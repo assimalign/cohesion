@@ -42,10 +42,14 @@ public sealed class DocumentClientPagingTests
         empty.IsDocumentQuery.ShouldBeTrue();
         empty.Columns.ShouldHaveSingleItem();
         empty.AffectedCount.ShouldBe(-1);
-        foreach (string suffix in new[] { "", " LIMIT 1", " LIMIT 0", " OFFSET 10" })
+        foreach (var (suffix, type) in new[]
+        {
+            ("", DatabaseType.Null), (" LIMIT 1", DatabaseType.Decimal), (" LIMIT 1 OFFSET 2", DatabaseType.String),
+            (" LIMIT 0", DatabaseType.Null), (" OFFSET 10", DatabaseType.Null),
+        })
         {
             var projected = await connection.QueryAsync("SELECT v FROM items ORDER BY v" + suffix, cancellationToken: harness.Token);
-            projected.Columns.Single().Type.ShouldBe(DatabaseType.Null);
+            projected.Columns.Single().Type.ShouldBe(type, suffix);
         }
         var count = await connection.QueryAsync("SELECT COUNT(*) FROM items LIMIT 0", cancellationToken: harness.Token);
         count.ShouldBeEmpty();

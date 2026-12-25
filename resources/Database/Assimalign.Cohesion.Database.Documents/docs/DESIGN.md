@@ -854,9 +854,9 @@ segment as written, including synthetic-star and GROUP AS wrapper keys. The plan
 query copy retains the resolved name, so group members and expression
 equivalence comparisons reuse it without allocating a system-name substring.
 META validation and identity lookup use this same name; only a different receiver searches joined/captured frames.
-Identity paging recognizes only local-source
-META().id or META(local_source).id; EXPLAIN reports identity_paging=True for that path. Captured metadata
-is constant and keeps ascending inner identity ties. Metadata equivalence compares receiver bindings.
+An order by the document id needs no sort (#2323). It is recognized for the local source only, as
+META().id or META(local_source).id. Captured metadata is constant and keeps ascending inner identity
+ties. Metadata equivalence compares receiver bindings.
 Captured expressions are also checked against every enclosing grouped scope, including captures
 under inner aggregates and in FROM. Only group keys, group bindings and the enclosing aggregate's
 row inputs remain visible; hidden source paths use the direct-reference CD05001 refusal. GROUP AS
@@ -895,11 +895,11 @@ precedence.
 
 DocumentNestedExecutionContext borrows the statement's DocumentOperation and database, parameter
 snapshot, frozen function catalog and cancellation token. It never creates or completes an operation,
-transaction or snapshot. EvaluateAsync receives the caller's lexical binding chain. Each evaluator keeps outer bindings separate from its local source and UNNEST frames, so stars contain only local rows. Every nested access uses ReadCandidatesAsync, including
-asynchronous index/intersection access; there is no sync-over-async bridge. The context drives the
-existing selection, grouping and result helpers through a separate async expression/row path.
-The original synchronous evaluator and executor remain the allocation path for ordinary queries.
-Both paths call the same helpers for Boolean short circuits, binary operations, IN, BETWEEN,
+transaction or snapshot. EvaluateAsync receives the caller's lexical binding chain. Each evaluator keeps outer bindings separate from its local source and UNNEST frames, so stars contain only local rows. Every nested access uses ReadEntriesAsync, including
+asynchronous index/intersection access; there is no sync-over-async bridge. Plain and nested SELECTs
+share one executor (#2323). Without a nested context it calls the synchronous evaluator, so an
+ordinary query allocates no state machine per expression.
+Both evaluators call the same helpers for Boolean short circuits, binary operations, IN, BETWEEN,
 CASE matching, LIKE compilation/cache/results, collection admission, quantified truth, lazy
 conditional arguments, scalar invocation and aggregate creation/admission/result retention.
 DocumentJsonValue owns constructor serialization, MISSING handling, duplicate-key policy and
@@ -1019,10 +1019,12 @@ headers describe the selected page; paging precedes projection. Source stars use
 synthetic wrapper helper with the FROM alias, even without UNNEST. META yields NULL for rows
 without stored identity. Stored collection stars and metadata keep their existing contracts.
 
-Grouping, DISTINCT and sorting use the existing blocking helpers. They charge the source content
-and the bindings that they keep to the same CD05018 counter before the input advances. Consecutive
-rows share the source content and the outer bindings that they have in common, and those are copied
-and charged once. Temporary projected rows, expression values and result rows have scoped owners.
+Grouping and windows keep rows of the input, and so does a sorted page whose projections compute
+something ([Reading in portions](#reading-in-portions-and-ranges-of-ids-2323)). They charge the
+source content and the bindings that they keep to the same CD05018 counter before the input
+advances. Consecutive rows share the source content and the outer bindings that they have in common,
+and those are copied and charged once. DISTINCT and every other sort keep projected rows. Temporary
+projected rows, expression values and result rows have scoped owners.
 The source UNNEST cursor also reserves independently generated arrays while re-reading their elements.
 Only surviving final results transfer their reservation to DocumentQueryResult. Cached nested arrays keep statement ownership; uncached arrays use expression or consumer ownership. Candidate discovery uses the operation snapshot
 and sees own writes. No new public execution seam, interface, reference or friend grant is needed.
@@ -1121,15 +1123,15 @@ remains a residual after candidate deduplication and array expansion. See array 
 EXPLAIN inserts Unnest/LeftUnnest nodes, naming each variable in Detail, between projection
 and access while retaining the existing Select detail string.
 
-With UNNEST each stored document is cloned once and shared across its expanded rows.
-Without UNNEST, WHERE reads the borrowed root and only matching documents are cloned;
-no expansion iterator or stack is created. Path navigation keeps the root as a JsonElement
-and consults variable frames only when bindings exist, avoiding a boxed root per path.
+WHERE and UNNEST read the borrowed root of a stored document. Grouping, a window or a sorted page
+that keeps one of its rows copies the document once for all rows that come from it (#2323).
+Without UNNEST no expansion iterator or stack is created. Path navigation keeps the root as a
+JsonElement and consults variable frames only when bindings exist, avoiding a boxed root per path.
 The selective-scan allocation regression allows 10% above an in-test control that reads the
 same catalog/storage snapshot and filters borrowed JSON roots directly. A separate path
 regression subtracts a NULL-expression control and allows Boolean leaf boxes plus 10%.
-Synthetic stars have a fixed object result type, so unsorted, ungrouped, non-DISTINCT LIMIT
-queries stop expansion and projection at the completed window. Constant array and object
+A page without ORDER BY, grouping and windows stops expansion and projection once it is complete,
+whatever it projects. Constant array and object
 constructors cache their owned JSON per evaluator and result-depth limit. Path navigation
 does not revalidate JSON subtrees already validated by storage; parameter JSON normalizes
 once per evaluator. UNNEST, quantifiers and array IN enumerate arrays without indexing them
@@ -1216,11 +1218,13 @@ key joins enable it; plain collection scans remain uncharged even beside a charg
 wrapper exceptions are unwrapped so a coded budget refusal stays coded.
 
 Static types widen across operand descriptors; heterogeneous columns retain the Null descriptor
-through later operators, independently of genuinely all-null columns. Dynamic value/named types observe the pre-page
-stream and promote Int64/Decimal as ordinary SELECT does while retaining only the requested page.
-Fixed-type unordered pages stop before another operand row is pulled. LIMIT 0 preserves eager
-binding and parameter validation, then opens no operand, invokes no callback and skips every
-blocking stage. Returned values are independently owned; no borrowed source frame escapes.
+through later operators, independently of genuinely all-null columns. A result column has the type
+of the values that are returned, with Int64 beside Decimal promoted as in an ordinary SELECT, and
+its static type when no returned row has a value (#2323). With ORDER BY and LIMIT only the first
+OFFSET + LIMIT rows are kept. Without ORDER BY a complete page stops before another operand row is
+pulled. LIMIT 0 preserves eager binding and parameter validation, then opens no operand, invokes no
+callback and skips every blocking stage. Returned values are independently owned; no borrowed source
+frame escapes.
 
 EXPLAIN's Union/UnionAll, Intersect/IntersectAll and Except/ExceptAll parents have both complete
 operand trees, a static shape, order-key count
@@ -1395,12 +1399,13 @@ rounding; fractional inputs cannot normalize to zero or round into an integer. C
 the issue's original Int32 bound under the 2026-10-18 ruling. NULL and LIMIT ALL remain invalid,
 diverging from PostgreSQL (src/backend/executor/nodeLimit.c:359-408).
 
-Unless LIMIT is zero, paging runs last, after HAVING, DISTINCT, ORDER BY and complete column-type
-inference and numeric promotion. Alias rewrites retain both AST operands. Empty and zero-limit
-pages keep the header and static function types, including Int64 COUNT. The window clamps offset to row count, then
-limit to remaining rows; it never adds counts, so Int64.MaxValue is safe. The same output slice
-carries original whole-document bytes. Query AffectedCount stays -1; wire Complete's result
-count is the number of frames after paging. INSERT and UPSERT SELECT write only that page.
+Unless LIMIT is zero, paging runs after HAVING, DISTINCT and ORDER BY. The columns then get the
+types of the values that are returned, with numeric promotion among these (#2323). Alias rewrites
+retain both AST operands. Empty and zero-limit pages keep the header and the planned types,
+including Int64 COUNT. OFFSET and LIMIT are added only where the sum fits, so Int64.MaxValue is
+safe. The returned rows carry their original whole-document bytes. Query AffectedCount stays -1;
+wire Complete's result count is the number of frames after paging. INSERT and UPSERT SELECT write
+only that page.
 No catalog, storage or wire layout changes are involved; no format bump or migration is needed.
 
 Scan and seek pages follow ordinal document-ID order before filtering; groups use group-key
@@ -1409,14 +1414,12 @@ order. System sources enumerate by ordinal collection name. Within a collection,
 ORDER BY ties preserve baseline ordinal order, so pages concatenate without gaps on unchanged
 data. Writes between separate statements may shift pages; use a shared snapshot for repeatability.
 EXPLAIN's select detail includes resolved limit (none when absent) and offset (zero when absent).
-Unsorted, ungrouped, non-DISTINCT queries whose projections have fixed static result types stop reads
-once the page is complete, including registered scalar functions, unary and binary operators,
-META, literals and constructors. LIMIT 0 skips all execution stages after static validation and
-uses planned column types without reading documents or invoking callbacks; a completed window never
-evaluates the next predicate, following PostgreSQL src/backend/executor/nodeLimit.c:153-159.
-Paths and lone stars can observe heterogeneous scalar roots and
-still inspect all matches to guarantee page-independent column types; their result is materialized.
-This preserves the metadata contract while making early termination safe where types are fixed.
+A query without ORDER BY, grouping and windows stops reading once its page is complete, whatever it
+projects, also with DISTINCT. A completed page never evaluates the next predicate, following
+PostgreSQL src/backend/executor/nodeLimit.c:153-159. LIMIT 0 skips all execution stages after static
+validation and uses the planned column types without reading documents or invoking callbacks. What
+the other statements read and keep is in [Reading in
+portions](#reading-in-portions-and-ranges-of-ids-2323).
 
 #### Aggregate quantifiers and native accumulators (#1729, OQ-G1)
 
@@ -1611,7 +1614,10 @@ to one NULL row. This preserves Couchbase's observable bare-MISSING JSON null ou
 (query `execution/project_initial.go:128-167`, `value/missing.go:66-68` at 179bff61402a),
 while embedded object members still omit MISSING and array elements still become NULL.
 
-Evaluation proceeds through WHERE, GROUP BY/HAVING, projection, DISTINCT, ORDER BY, then OFFSET/LIMIT. Duplicate removal uses grouping's total-order equality and
+Evaluation proceeds through WHERE, GROUP BY/HAVING, projection, DISTINCT, ORDER BY, then
+OFFSET/LIMIT. A projection that computes something runs only for the returned rows, except as
+[Reading in portions](#reading-in-portions-and-ranges-of-ids-2323) lists.
+Duplicate removal uses grouping's total-order equality and
 retains the first occurrence. This differs from predicate equality: two objects containing NULL
 deduplicate, and decimal values 2 and 2.0 are equal. Couchbase documents
 [duplicate result removal](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectclause.html#all-distinct);
@@ -1831,7 +1837,7 @@ Put/Get works on the new collection. A schema-owned DROP returns ExecutionFailur
 
 ### Partial updates and serialization (#1133)
 
-UPDATE materializes candidate identities through DELETE's generalized scan/seek path and
+UPDATE reads its candidates through DELETE's generalized scan/seek path and
 reapplies the complete WHERE predicate against the statement snapshot. It evaluates every SET
 value and builds every patched document before the first write. Thus all right-hand sides read
 the pre-update content, even a swap such as `SET amount = details.score, details.score = amount`.
@@ -1996,7 +2002,8 @@ It changes no documents or catalog entries, including when its explicit transact
 | `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
 | `CollectionScan` | Candidate retrieval from the named collection |
-| `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds, the number of values of an IN list and bounded index-entry estimate |
+| `KeyRangeScan` | The documents of the named collection whose ids lie in a range. Detail names the limits of the range |
+| `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds, the number of values of an IN list and bounded index-entry estimate. `id_range=` names a range that the ids have to lie in as well, here and on the other index operators |
 | `IndexOrderCandidate` | Per-index ordering eligibility, reason, direction and equal-key bucket contract; consumed=True and sort=elided when selected |
 | `IndexIntersection` | Ordinal identity intersection before JSON reads; children are the selected IndexSeek inputs |
 | `Delete` | Snapshot-filtered deletion; detail names its child, an access such as IndexSeek, KeyLookup or CollectionScan |
@@ -2199,7 +2206,7 @@ reference can occur in several cells. Deduplicate references before loading
 candidates and run the full WHERE in ordinal document order, including for
 UPDATE and DELETE. This removes coarse-cell and envelope false positives.
 
-`GeoNearest` shares the planar ordering, result inference and 4,096-row
+`GeoNearest` shares the planar ordering and 4,096-row
 window rules below. Only a nonempty Point can seed the shared expanding
 search. Stored values may have any shape. If a closer shape were unseen, a
 cell covering its closest point would still lie outside the visited rings,
@@ -2207,9 +2214,9 @@ whose lower bound already exceeds the cutoff. The callback checks the full
 predicate and uses exact shape distance. A bounded set keeps a multi-cell
 winner out of the OQL queue on subsequent encounters. An evicted identity
 cannot beat the improving cutoff. The nearest operator reads the two
-non-cell ranges at the statement snapshot for NULLS FIRST, an underfilled
-NULLS LAST page or result inference. It resolves only references from the
-index. A filled NULLS LAST page with fixed types skips both cursors.
+non-cell ranges at the statement snapshot for NULLS FIRST or an underfilled
+NULLS LAST page. It resolves only references from the
+index. A filled NULLS LAST page skips both cursors.
 `ExactGeo` reports the reason for exact evaluation, including non-point
 or empty query shapes.
 
@@ -2287,15 +2294,12 @@ NULLs tie by ascending ordinal ID even for DESC. DESC continues to use
 exact evaluation. Nearest merges the two prefix cursors by ID before
 ranking cells for default ASC or NULLS FIRST, or after ranking for NULLS
 LAST. It stops once LIMIT plus OFFSET matching
-rows are retained, subject to the long-ID tie and type inference rules.
-The posting supplies the NULL distance. Only a residual predicate or
-data-dependent projection needs the content during this scan.
+rows are retained, subject to the long-ID tie rule.
+The posting supplies the NULL distance. Only a residual predicate
+needs the content during this scan.
 
-The executor reloads only the winners for ordinary projection, ordering and
-paging. For data-dependent projection types, the nearest traversal visits
-every qualifying row and keeps a bounded set of observed types per column.
-For a star, every point-bearing root is JSON, so one such match and the
-complete NULL partition suffice. This preserves the unsliced result header. The range buffers, both queues, identities, candidate DOM and retained
+The executor reloads only the winners for projection, ordering and
+paging. The range buffers, both queues, identities, candidate DOM and retained
 winners use the statement budget. Cursors and geometry operations poll cancellation.
 Candidate counter exhaustion reopens the complete input at the same snapshot.
 Larger windows and unsupported ordering use exact evaluation. EXPLAIN records
@@ -2543,9 +2547,10 @@ the full predicate to candidates, preserving mixed-shape semantics. See the
 [catalog design](DESIGN.md#catalog-component)
 for composite key collation, NULL/MISSING rules, uniqueness arbitration, visibility and restart recovery. META expressions are
 not document paths and never select a content index. An equality or an IN on META(alias).id names
-the documents to read ([Lists and document ids](#lists-and-document-ids-2321-2322)). Other
-metadata comparisons stay residual filters over the access that another conjunct chose, or over
-a scan.
+the documents to read ([Lists and document ids](#lists-and-document-ids-2321-2322)). An inequality
+or BETWEEN on it limits the ids that are read ([Ranges of
+ids](#reading-in-portions-and-ranges-of-ids-2323)). Other metadata conditions stay residual filters
+over the access that another conjunct chose, or over a scan.
 
 ## RETURNING results (#1727)
 
@@ -3026,12 +3031,14 @@ the database's own retry, a `FailureBackoff` after the failure, not the next
 
 ## Limits and verification
 
-The current engine materializes query inputs/results and whole JSON values in
-managed memory. UNNEST multiplies input rows and has no row cap; scalar key JOIN/NEST can
-look up another stored collection in the same database. Chunk persistence handles documents larger than a page but does
-not promise a bounded heap independent of document/query size. Database-wide
-writer locking is conservative; there are no persisted query statistics, general-predicate joins,
-external sort, replication, model-specific security or compiled-schema provisioning.
+The engine holds results, whole JSON values, and the rows that grouping, windows and sorting need in
+managed memory. It reads the other documents of a statement one after the other ([Reading in
+portions](#reading-in-portions-and-ranges-of-ids-2323)). UNNEST multiplies input rows and has no row
+cap; scalar key JOIN/NEST can look up another stored collection in the same database. Chunk
+persistence handles documents larger than a page but does not promise a bounded heap independent of
+document/query size. Database-wide writer locking is conservative; there are no persisted query
+statistics, general-predicate joins, external sort, replication, model-specific security or
+compiled-schema provisioning.
 
 Co-located tests cover nested/mixed JSON, expected-version writes, explicit commit
 and rollback, both isolation levels, cross-database/session guards, direct-marked
@@ -3817,12 +3824,12 @@ the same normalized keys with a canonical `v` variable and quoted source root. R
 every catalog path segment, retaining integer subscripts and quoting punctuation, keywords,
 Unicode and embedded quotes in source, projection and WHEN paths so typed definitions reparse.
 
-Ungrouped, non-DISTINCT pages with fixed projection types (including META().id) can stop after
-OFFSET + LIMIT residual survivors when there is no ORDER BY or the sole ordering is document
-identity, ASC or DESC. Projection aliases resolving to META().id have the same behavior. Candidates
-are visited in that identity direction, and every visited document receives the full residual.
-Proven scalar index order also supports early paging (#1632); grouping, DISTINCT and projections requiring type inference retain materialization.
-Candidate metadata and index probes are not limited by this content-read optimization.
+Pages without grouping and windows stop after OFFSET + LIMIT residual survivors when there is no
+ORDER BY or the sole ordering is document identity, ASC or DESC, whatever they project (#2323).
+Projection aliases resolving to META().id have the same behavior. Candidates are visited in that
+identity direction, and every visited document receives the full residual. Proven scalar index order
+also supports early paging (#1632). The list of an index is complete before its first document is
+read, and index probes are not limited by this content-read optimization.
 
 For the benchmark-shaped `(category, DISTINCT ARRAY v.price FOR v IN variants END)` query with
 category = X and any price <= Y, all candidates satisfy the residual: an identity-ordered page
@@ -4304,15 +4311,16 @@ retain their identity merge and fallback sort.
 The catalog cursor uses the statement snapshot and releases every page/latch before returning
 metadata. It materializes one complete equal-ORDER-BY-prefix bucket, including trailing physical
 components, then emits that bucket in ascending document identity order in either scan direction.
-The full WHERE predicate filters this stream without changing its order. Bucket metadata, keys
-and identities charge the existing statement memory budget (CD05018); cancellation and failure
-release the cursor and reservations.
+The full WHERE predicate filters this stream without changing its order. Bucket metadata, keys and
+identities charge the existing statement memory budget; cancellation and failure release the cursor
+and reservations. A bucket that needs more than half of the memory that is left gives the index up:
+the statement then reads the access that its predicate chose, and sorts (#2323).
 
 An index that only supplies the order is read until the page is full. With `total` entries of
 which `documents` match, a row of the page costs `total / documents` entries on average. The
 documents of the predicate's own access are read and sorted instead when that costs less: when
-`documents * documents <= (OFFSET + LIMIT) * total`. Without LIMIT, or when type inference reads
-every match, this access always wins. It needs a known count of at most 512 documents. The count
+`documents * documents <= (OFFSET + LIMIT) * total`. Without LIMIT this access always wins. It needs
+a known count of at most 512 documents. The count
 comes from the document ids or from the bounded probe. `total` is the number of entries between
 the equalities of the ordered index. Without equalities, or when the probe finds no end, it is the
 number of documents in the database. A range on the ordered key does not change how often a
@@ -4321,13 +4329,9 @@ keeps both. The values of a list are separate runs of an index, so an ordered re
 only the equalities before the list. EXPLAIN reports few_documents, on the statement as
 order_reason and on the eligible candidates as consumption_reason.
 
-With fixed projection types, LIMIT/OFFSET stop after OFFSET + LIMIT residual survivors. LIMIT 0
-opens no cursor. One next-bucket entry establishes completeness, and the B-tree may already have
-read ahead in its bounded batch. SELECT * has a fixed JSON type and stops early on a consumed
-ordered path. Projections needing result type inference still read all matching documents so
-column headers retain the existing full-result contract;
-their proven index order still elides sorting. EXPLAIN reports consumed=True; sort=elided on the
-selected access and candidate, early_paging, and paging_reason=result_type_inference when needed.
+LIMIT/OFFSET stop after OFFSET + LIMIT residual survivors. LIMIT 0 opens no cursor. One next-bucket
+entry establishes completeness, and the B-tree may already have read ahead in its bounded batch.
+EXPLAIN reports consumed=True; sort=elided on the selected access and candidate.
 VALUE/RAW ordering by its projected expression retains sorting unless MISSING is rejected,
 because projection promotes MISSING to NULL and changes equal-key ties (value_missing_becomes_null).
 Other candidates retain consumed=False and their eligibility/selection reason; the root describes
@@ -4448,8 +4452,8 @@ least eight pages. A sampled count proves nothing, so a longer list never joins 
 One id, or none, is used without a probe, because no index reads less. Several ids are used when
 they are not more than the cost of the best index. AND takes the shorter of two lists of ids. A
 value that is no string names no document. A list without a value that can match reads no document
-at all. The catalog looks up one id after the other and takes no lock for it. The statement snapshot
-keeps all of them in one state.
+at all. The catalog looks up one id after the other and takes no lock for it, and a complete page
+looks up no further ids. The statement snapshot keeps all of them in one state.
 
 The values of a subquery are known only while the statement runs. When they could name documents or
 seek an index, the plan leaves the choice open, unless the access chosen without them is known to
@@ -4466,7 +4470,66 @@ These conditions choose neither access:
 - a list that depends on the document
 - NOT IN, and a condition below OR or NOT
 - a list, value or id that calls a function
-- a range of ids (#2323)
+
+### Reading in portions and ranges of ids (#2323)
+
+A SELECT reads its input while it builds its result. The catalog hands out the ids of a collection
+256 at a time and resolves each of them against the statement snapshot. A document is lent to the
+statement until the next one is read, and it counts against StatementMemoryBudget for that time
+only. A condition gives back the memory of the values that it built. How much memory a statement
+needs is therefore decided by what it keeps besides its result:
+
+| Statement | Keeps |
+| --- | --- |
+| No ORDER BY | Nothing. Reading ends when the page is complete |
+| ORDER BY the document id, or in the order of an index | The same |
+| ORDER BY with LIMIT | The first OFFSET + LIMIT rows so far. When a projection computes something, also their documents |
+| ORDER BY without LIMIT | The sort keys of all rows |
+| DISTINCT | Also the rows before OFFSET |
+| GROUP BY, an aggregate without GROUP BY, a window | All matching documents |
+| UPDATE, DELETE, INSERT, UPSERT, MERGE | The ids and contents of all changes, before the first write |
+
+**Projections.** A projection that computes something runs only for the rows that are returned. An
+error, a function or a subquery in it has no effect for any other row. Every row that is read gets
+its projections when DISTINCT compares them, when VALUE is sorted by its own projection, and when a
+subquery in ORDER BY uses the name of a projection.
+
+**Column types.** A column has the type of the values that are returned. Int64 beside Decimal is
+Decimal, and any other mix has no type. A column without a value keeps its planned type. Two pages
+of one query can therefore have different types. To know the type that all rows together have, the
+statement would have to read all of them.
+
+**Lists of an index.** A search in an index finds the ids of its documents before the first document
+is read. Each one takes 224 bytes and its id during the search, and 80 bytes and its id in the
+finished list, which is handed over in blocks of 64. The memory of a block is free once its
+documents are read. A list that needs more than half of the memory the statement has left is given
+up, and the collection is read instead, by UPDATE and DELETE as well. An intersection leaves out an
+input that is too long. There are two exceptions. A full-text search keeps all of its hits, and a
+spatial index needs a workspace of 64 KiB.
+
+**Ranges of ids.** `META(alias).id` compared with a text by `<`, `<=`, `>`, `>=` or BETWEEN limits
+the ids that are read. The text is a value that no document changes, as for a list of ids. AND
+combines several limits. SELECT, UPDATE, DELETE and the stored source of a MERGE, INSERT or UPSERT
+use the range. It removes the ids outside it from a list of ids. An index is used in place of the
+range when it costs less than the range has ids, and it is given up when it turns out to have more
+entries than that. It keeps only the ids of the range, as full-text, nearest and vector searches do.
+EXPLAIN shows KeyRangeScan with the limits, or `id_range=` on the index. The number of ids is exact
+for up to 16 blocks of the directory (`estimate_kind=exact_ids`). For more it is estimated from the
+average length of a block (`approximate_ids`). The complete predicate filters the documents of the
+range, so an error in another condition is raised only where one of them reaches it.
+
+**Cost.** Documents are read in the order of their ids. A small one takes about 3 microseconds while
+its page is in the page cache. With random ids, neighbors in this order lie on different pages, so a
+collection larger than BufferPoolCapacity can need a page read for every document. A scan of
+1,000,000 small documents with random ids took 18 s with the default of 32 MiB and 3.2 s with a
+cache that holds the collection. With ids that grow with time it took 2.4 s with the default.
+
+These parts are not there:
+
+- a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
+  function or a subquery
+- aggregates that are computed while the documents are read
+- a sort that moves rows to temporary files
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

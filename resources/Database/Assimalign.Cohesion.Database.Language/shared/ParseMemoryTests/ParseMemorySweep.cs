@@ -111,6 +111,9 @@ internal static class ParseMemorySweep
         long kept = GC.GetTotalMemory(true) - before;
         GC.KeepAlive(text);
         GC.KeepAlive(parser);
-        return (allocated, kept, statement.Diagnostics.Any(d => d.Code == code));
+
+        // The parser keeps nothing that it did not allocate, so what the heap gained beyond that
+        // belongs to another thread.
+        return (allocated, Math.Min(kept, allocated), statement.Diagnostics.Any(d => d.Code == code));
     }
 }

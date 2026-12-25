@@ -1,31 +1,27 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Language;
-using Assimalign.Cohesion.Database.Execution;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static partial class DocumentPlanExecutor
 {
-    private static async ValueTask<DatabaseResult> ExecuteOrderedSelectAsync(DocumentDatabase database,
-        DocumentOperation operation, DocumentPlan plan, DocumentOrderedIndexCandidate consumed,
-        DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
+    // Adds the rows of a select that takes its order from an index. False when the documents of one
+    // key do not fit in the statement's memory: the caller reads the whole input then.
+    private static async ValueTask<bool> TryReadOrderedAsync(DocumentDatabase database, DocumentOperation operation,
+        DocumentPlan plan, DocumentOrderedIndexCandidate consumed, DocumentExpressionEvaluator evaluator,
+        DocumentNestedExecutionContext? nested, SelectedRows rows, CancellationToken cancellationToken)
     {
-        var logical = plan.Logical;
-        var query = logical.Query;
+        var query = plan.Logical.Query;
         var seek = consumed.Path;
-        var matches = new List<DocumentEvaluationContext>();
-        using var sourceMemory = evaluator.Memory.Reserve();
-        using var bucketMemory = evaluator.Memory.Reserve();
-        using var bucketStorage = evaluator.Memory.Reserve();
+        var memory = evaluator.Memory;
+        using var listed = memory.Reserve();
         var bucket = new List<DocumentCatalogEntry>();
         ReadOnlyMemory<byte> prefix = default;
-        // LIMIT 0 with fixed headers opens no cursor and reads no entries/content.
-        if (PageComplete(logical, 0)) { return ExecuteRows(logical, matches, evaluator, cancellationToken, ordered: true); }
+        long limit = 0;
         await using var cursor = database.Catalog.ReadIndexInOrderAsync(seek.Index, seek.EqualityPrefix ?? [],
             seek.Lower?.Value, seek.Lower?.Inclusive ?? false, seek.Upper?.Value, seek.Upper?.Inclusive ?? false,
             consumed.Ordering.Reverse, operation.Context.Snapshot,
@@ -35,62 +31,57 @@ internal static partial class DocumentPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
             var current = cursor.Current;
+            if (plan.Access.IdentityRange?.Contains(current.Document.Id) == false) { continue; }
             if (bucket.Count > 0 && !current.Key.Encoded.Span.StartsWith(prefix.Span))
             {
-                ConsumeBucket();
+                if (await AddBucketAsync().ConfigureAwait(false)) { return true; }
                 bucket.Clear();
-                prefix = default;
-                bucketMemory.Rewind(0);
-                if (PageComplete(logical, matches.Count)) { break; }
+
+                // The backing array is used again for the next key and stays charged.
+                listed.Rewind(bucket.Capacity * 96L);
             }
             if (bucket.Count == 0)
             {
                 prefix = DocumentIndexKeys.OrderPrefix(current.Key, consumed.Ordering.OrderPrefixKeys);
+
                 // Retaining a prefix retains the cursor's complete key array.
-                bucketMemory.Charge(64L + current.Key.Encoded.Length);
+                listed.Charge(64L + current.Key.Encoded.Length);
+
+                // The rows of the page need memory as well.
+                limit = listed.Bytes + memory.Remaining / 2;
             }
-            bucketMemory.Charge(192);
-            bucketMemory.Retain(current.Document.Id);
-            if (bucket.Count == bucket.Capacity)
-            {
-                int capacity = Math.Max(4, checked(bucket.Capacity * 2));
-                // Keep the reusable backing array charged across smaller buckets.
-                bucketStorage.Charge((capacity - bucket.Capacity) * 96L);
-                bucket.Capacity = capacity;
-            }
+            int capacity = bucket.Count < bucket.Capacity ? bucket.Capacity : Math.Max(4, checked(bucket.Capacity * 2));
+            long bytes = 192L + 64L + memory.ValueBytes(current.Document.Id) + (capacity - bucket.Capacity) * 96L;
+            if (bytes > limit - listed.Bytes) { return false; }
+            listed.Charge(bytes);
+            bucket.Capacity = capacity;
             bucket.Add(current.Document);
         }
-        if (!PageComplete(logical, matches.Count)) { ConsumeBucket(); }
-        bucket.Clear();
-        bucket.Capacity = 0;
-        prefix = default;
-        bucketMemory.Rewind(0);
-        bucketStorage.Rewind(0);
-        return ExecuteRows(logical, matches, evaluator, cancellationToken, ordered: true);
+        await AddBucketAsync().ConfigureAwait(false);
+        return true;
 
-        void ConsumeBucket()
+        async ValueTask<bool> AddBucketAsync()
         {
-            // Physical duplicate order is entry-reference/writer, and reverse scans
-            // reverse those ties. OQL always uses ascending document identity instead.
-            bucket.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
-            string? previous = null;
-            foreach (var entry in bucket)
+            if (bucket.Count > 1)
             {
-                if (PageComplete(logical, matches.Count)) { break; }
-                cancellationToken.ThrowIfCancellationRequested();
-                operation.EnsureActive();
-                if (entry.Id == previous) { continue; }
-                previous = entry.Id;
-                operation.Session.LastQueryDocumentsRead++;
-                var document = database.ReadDocument(entry);
-                using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-                var context = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version,
-                    query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression ? document.Content : default);
-                if (!evaluator.Matches(query.Predicate, context)) { continue; }
-                RetainSource(context, sourceMemory, evaluator.Memory);
-                sourceMemory.Charge(128);
-                matches.Add(context with { Content = json.RootElement.Clone() });
+                // Physical duplicate order is entry-reference/writer, and reverse scans
+                // reverse those ties. OQL always uses ascending document identity instead.
+                bucket.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
+                string? previous = null;
+                bucket.RemoveAll(entry =>
+                {
+                    bool isRepeated = entry.Id == previous;
+                    previous = entry.Id;
+                    return isRepeated;
+                });
             }
+            foreach (var row in ReadDocuments(database, operation, bucket, ReturnsWholeDocument(query), evaluator, cancellationToken))
+            {
+                if (!await MatchesAsync(query.Predicate, row, null, evaluator, nested).ConfigureAwait(false)) { continue; }
+                await rows.AddAsync(row).ConfigureAwait(false);
+                if (rows.IsComplete) { return true; }
+            }
+            return false;
         }
     }
 }

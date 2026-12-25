@@ -46,6 +46,15 @@ internal sealed class RecordDirectory<TRecord>
     public int GetNameCount(Guid parent) => _parents.TryGetValue(parent, out var names) ? names.Count : 0;
 
     /// <summary>
+    /// Counts the names of a range under a parent, whichever snapshot sees them. A large count is not exact.
+    /// </summary>
+    public (int Count, bool IsExact) GetNameCount(Guid parent, RecordNameRange range)
+    {
+        if (!_parents.TryGetValue(parent, out var names)) { return (0, true); }
+        lock (_sync) { return names.GetCount(range); }
+    }
+
+    /// <summary>
     /// Adds a stored version of a name as its newest one.
     /// </summary>
     /// <param name="parent">The parent of the name.</param>
@@ -102,7 +111,8 @@ internal sealed class RecordDirectory<TRecord>
     }
 
     /// <summary>
-    /// Enumerates the versions under a parent that a snapshot sees, in ordinal order of their names.
+    /// Enumerates the versions under a parent that a snapshot sees, in ordinal order of their names or
+    /// in the reverse order.
     /// </summary>
     /// <remarks>
     /// The names are read in portions, and changes go on between two portions. A name that the
@@ -110,12 +120,13 @@ internal sealed class RecordDirectory<TRecord>
     /// </remarks>
     /// <param name="parent">The parent of the names.</param>
     /// <param name="snapshot">The snapshot of the reader.</param>
-    /// <param name="from">The name to start with. It need not exist.</param>
+    /// <param name="range">The names to read, or null for all of them.</param>
+    /// <param name="descending">Whether the last name comes first.</param>
     /// <param name="cancellationToken">Ends the enumeration between two names.</param>
-    public IEnumerable<(string Name, RecordVersion<TRecord> Version)> Enumerate(Guid parent, TransactionSnapshot snapshot, string from = "",
-        CancellationToken cancellationToken = default)
+    public IEnumerable<(string Name, RecordVersion<TRecord> Version)> Enumerate(Guid parent, TransactionSnapshot snapshot,
+        RecordNameRange? range = null, bool descending = false, CancellationToken cancellationToken = default)
     {
-        foreach (var history in EnumerateHistories(parent, from))
+        foreach (var history in EnumerateHistories(parent, range, descending))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (history.Find(snapshot) is { } version) { yield return (history.Name, version); }
@@ -123,24 +134,29 @@ internal sealed class RecordDirectory<TRecord>
     }
 
     /// <summary>
-    /// Enumerates the histories under a parent in ordinal order of their names, whichever snapshot sees
-    /// a version of them.
+    /// Enumerates the histories under a parent in ordinal order of their names or in the reverse order,
+    /// whichever snapshot sees a version of them.
     /// </summary>
     /// <param name="parent">The parent of the names.</param>
-    /// <param name="from">The name to start with. It need not exist.</param>
-    public IEnumerable<RecordHistory<TRecord>> EnumerateHistories(Guid parent, string from = "")
+    /// <param name="range">The names to read, or null for all of them.</param>
+    /// <param name="descending">Whether the last name comes first.</param>
+    public IEnumerable<RecordHistory<TRecord>> EnumerateHistories(Guid parent, RecordNameRange? range = null, bool descending = false)
     {
         if (!_parents.TryGetValue(parent, out var names)) { yield break; }
 
         // One place more than there are names: a portion that is not full is the last one.
         var portion = new RecordHistory<TRecord>[Math.Min(portionSize, names.Count + 1)];
-        for (bool including = true; ; including = false)
+        while (true)
         {
             int count;
-            lock (_sync) { count = names.CopyTo(portion, from, including); }
+            lock (_sync) { count = names.CopyTo(portion, range, descending); }
             for (int i = 0; i < count; i++) { yield return portion[i]; }
             if (count < portion.Length) { yield break; }
-            from = portion[^1].Name;
+
+            // The rest of the range begins after the last name that was read.
+            string last = portion[^1].Name;
+            range ??= new RecordNameRange(null, false, null, false);
+            range = descending ? range with { Upper = last, IncludesUpper = false } : range with { Lower = last, IncludesLower = false };
         }
     }
 

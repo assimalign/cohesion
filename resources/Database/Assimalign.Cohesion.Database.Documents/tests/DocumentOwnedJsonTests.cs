@@ -245,7 +245,7 @@ public sealed class DocumentOwnedJsonTests
         builder.Options.StatementMemoryBudget = width + 16_384;
         builder.Functions.Add(DocumentScalarFunction.Create<decimal, decimal>("mark", number =>
         {
-            // The source and its clone already exist when the last expression runs.
+            // The source is already read when the first expression runs.
             before = GC.GetAllocatedBytesForCurrentThread();
             return number;
         }));
@@ -255,7 +255,7 @@ public sealed class DocumentOwnedJsonTests
         var collection = await session.CreateCollectionAsync("c", CancellationToken.None);
         byte[] content = Encoding.UTF8.GetBytes("{\"wide\":[\"" + new string('p', width) + "\"],\"k\":1}");
         await collection.PutAsync(session, "a", content, cancellationToken: CancellationToken.None);
-        var request = DocumentQueryRequest.FromOql("SELECT d.wide, mark(d.k) FROM c d");
+        var request = DocumentQueryRequest.FromOql("SELECT mark(d.k), d.wide FROM c d");
         long allocated = 0;
 
         // Act
@@ -296,7 +296,9 @@ public sealed class DocumentOwnedJsonTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session, count);
         var items = JsonElement.Parse("[{\"text\":\"" + new string('p', documentBytes) + "\"}]");
-        var parameters = new Dictionary<string, object?> { ["items"] = items, ["item"] = items[0] };
+        var mixed = JsonElement.Parse("[" + string.Join(",", Enumerable.Range(0, count).Select(SmallObject)) +
+            ",\"" + new string('p', 2 * count * documentBytes) + "\"]");
+        var parameters = new Dictionary<string, object?> { ["items"] = items, ["item"] = items[0], ["mixed"] = mixed };
         string[] cases =
         [
             "SELECT mark(d.k) FROM c d UNNEST @items AS i",
@@ -306,10 +308,16 @@ public sealed class DocumentOwnedJsonTests
             "SELECT mark(d.k) FROM c d UNNEST [d.small,d] AS i WHERE i.v >= 0",
             "SELECT mark(d.k) FROM c d UNNEST [d.small,d] AS i WHERE i.v >= 0 AND EXISTS (SELECT VALUE 1 FROM [1] AS z)",
             "SELECT mark(d.k) FROM (SELECT VALUE x FROM c x) AS d UNNEST [d.small,d] AS i WHERE i.v >= 0 ORDER BY d.k",
+            "SELECT mark(COUNT(*)) FROM c d UNNEST @items AS i GROUP BY d.k",
+            "SELECT mark(COUNT(*)) FROM c d UNNEST [@item] AS i GROUP BY d.k",
+            "SELECT mark(COUNT(*)) FROM c d UNNEST [d.small,d] AS i WHERE i.v >= 0 GROUP BY d.k",
+            "SELECT mark(COUNT(*)) FROM c d UNNEST [d.small,d] AS i WHERE i.v >= 0 AND EXISTS (SELECT VALUE 1 FROM [1] AS z) GROUP BY d.k",
             "SELECT mark(COUNT(*)) FROM c d GROUP BY FIRST x.small FOR x IN [d] END",
             "SELECT mark(COUNT(*)) FROM c d GROUP BY FIRST x.small FOR x IN (SELECT VALUE d FROM [1] AS z) END",
             "SELECT d.k FROM c d ORDER BY FIRST x.small FOR x IN [d] END, mark(d.k)",
             "SELECT d.k FROM c d ORDER BY FIRST x.small FOR x IN (SELECT VALUE d FROM [1] AS z) END, mark(d.k)",
+            // The condition drops the long item of the temporary array.
+            "SELECT mark(x.v) FROM ARRAY i FOR i IN @mixed END AS x WHERE x.v >= 0 GROUP BY x.v",
         ];
         var failures = new List<string>();
 
@@ -364,15 +372,19 @@ public sealed class DocumentOwnedJsonTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - UNNEST: an item of a temporary array is copied once for all of its rows")]
-    [InlineData("c d", "")]
-    [InlineData("c d", " AND EXISTS (SELECT VALUE 1 FROM [1] AS z)")]
-    [InlineData("(SELECT VALUE x FROM c x) AS d", "")]
-    [InlineData("c b JOIN c d ON META(d).id = META(b).id", "")]
-    public async Task ExecuteAsync_RepeatedItem_ShouldCopyItOnce(string source, string filter)
+    [InlineData("c d", "", "GROUP BY i.small, n ORDER BY n DESC")]
+    [InlineData("c d", "", "ORDER BY n DESC LIMIT 1000")]
+    [InlineData("c d", " AND EXISTS (SELECT VALUE 1 FROM [1] AS z)", "GROUP BY i.small, n ORDER BY n DESC")]
+    [InlineData("c d", " AND EXISTS (SELECT VALUE 1 FROM [1] AS z)", "ORDER BY n DESC LIMIT 1000")]
+    [InlineData("(SELECT VALUE x FROM c x) AS d", "", "GROUP BY i.small, n ORDER BY n DESC")]
+    [InlineData("(SELECT VALUE x FROM c x) AS d", "", "ORDER BY n DESC LIMIT 1000")]
+    [InlineData("c b JOIN c d ON META(d).id = META(b).id", "", "GROUP BY i.small, n ORDER BY n DESC")]
+    [InlineData("c b JOIN c d ON META(d).id = META(b).id", "", "ORDER BY n DESC LIMIT 1000")]
+    public async Task ExecuteAsync_RepeatedItem_ShouldCopyItOnce(string source, string filter, string tail)
     {
         // Arrange
         const int rows = 1_000;
-        await using var engine = DocumentDatabaseEngine.Create("repeated", new() { StatementMemoryBudget = 2 * 1024 * 1024 });
+        await using var engine = DocumentDatabaseEngine.Create("repeated", new() { StatementMemoryBudget = 4 * 1024 * 1024 });
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session, 1);
@@ -383,7 +395,7 @@ public sealed class DocumentOwnedJsonTests
 
         // Act: a copy per row would need 100 MB.
         await using var result = (DatabaseResultSet)await session.ExecuteAsync(
-            $"SELECT i.small, n FROM {source} UNNEST [d.small,d] AS i UNNEST @numbers AS n WHERE i.k = 0{filter} ORDER BY n DESC",
+            $"SELECT i.small, n + 0 AS n FROM {source} UNNEST [d.small,d] AS i UNNEST @numbers AS n WHERE i.k = 0{filter} {tail}",
             parameters, CancellationToken.None);
 
         // Assert
@@ -410,9 +422,9 @@ public sealed class DocumentOwnedJsonTests
 
         // Act
         await using var fits = (DatabaseResultSet)await session.ExecuteAsync(
-            $"SELECT i.k FROM c d UNNEST [d] AS i{filter} ORDER BY d.k", cancellationToken: CancellationToken.None);
+            $"SELECT i.k FROM c d UNNEST [d] AS i{filter} GROUP BY i.k", cancellationToken: CancellationToken.None);
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
-            $"SELECT i.k FROM c d UNNEST [d,d,d,d] AS i{filter} ORDER BY d.k", cancellationToken: CancellationToken.None));
+            $"SELECT i.k FROM c d UNNEST [d,d,d,d] AS i{filter} GROUP BY i.k", cancellationToken: CancellationToken.None));
 
         // Assert
         (await fits.GetRowsAsync(CancellationToken.None).CountAsync()).ShouldBe(count);
@@ -446,13 +458,15 @@ public sealed class DocumentOwnedJsonTests
         allocated.ShouldBeInRange(2L * documentBytes, 4L * documentBytes);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Projection: a value that fills its buffer is not copied")]
-    [InlineData("d")]
-    [InlineData("[d.pad]")]
-    [InlineData("{'pad': d.pad}")]
-    [InlineData("ARRAY x FOR x IN d.pad END")]
-    [InlineData("(SELECT VALUE z.pad FROM [d] AS z)")]
-    public async Task ExecuteAsync_WholeValue_ShouldNotCopyIt(string expression)
+    [Theory(DisplayName = "Cohesion Test [Documents] - Projection: a value that fills its buffer is copied only when the buffer is lent")]
+    [InlineData("d", "", 1)]
+    [InlineData("d", " ORDER BY d.k LIMIT 1", 0)]
+    [InlineData("d", " GROUP BY d, d.k", 0)]
+    [InlineData("[d.pad]", "", 0)]
+    [InlineData("{'pad': d.pad}", "", 0)]
+    [InlineData("ARRAY x FOR x IN d.pad END", "", 0)]
+    [InlineData("(SELECT VALUE z.pad FROM [d] AS z)", "", 0)]
+    public async Task ExecuteAsync_WholeValue_ShouldCopyOnlyALentBuffer(string expression, string tail, int copies)
     {
         // Arrange
         long before = 0;
@@ -467,14 +481,14 @@ public sealed class DocumentOwnedJsonTests
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session, 1);
-        var request = DocumentQueryRequest.FromOql($"SELECT {expression} AS v, mark(d.k) FROM c d");
+        var request = DocumentQueryRequest.FromOql($"SELECT {expression} AS v, mark(d.k) FROM c d{tail}");
 
         // Act
         long allocated = await AllocateAsync(database, session, request, () => before);
 
-        // Assert
+        // Assert: a stored document is lent until the next row. A page or a group keeps its own copy.
         before.ShouldBeGreaterThan(0);
-        allocated.ShouldBeInRange(0L, documentBytes / 2);
+        allocated.ShouldBeInRange(copies * (long)documentBytes, copies * (long)documentBytes + documentBytes / 2);
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Parameter scan: a blocking stage shares the items of the parameter")]
@@ -507,17 +521,22 @@ public sealed class DocumentOwnedJsonTests
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session, 1);
-        var path = DocumentQueryRequest.FromOql("SELECT d.k FROM c d UNNEST d.pad AS i ORDER BY d.k");
-        var computed = DocumentQueryRequest.FromOql("SELECT d.k FROM c d UNNEST CASE WHEN d.k = 0 THEN d.pad END AS i ORDER BY d.k");
-        await AllocateAsync(database, session, path);
-        await AllocateAsync(database, session, computed);
+        var lent = DocumentQueryRequest.FromOql("SELECT d.k FROM c d");
+        var kept = DocumentQueryRequest.FromOql("SELECT d.k FROM c d GROUP BY d.k");
+        var path = DocumentQueryRequest.FromOql("SELECT d.k FROM c d UNNEST d.pad AS i GROUP BY d.k");
+        var computed = DocumentQueryRequest.FromOql("SELECT d.k FROM c d UNNEST CASE WHEN d.k = 0 THEN d.pad END AS i GROUP BY d.k");
+        foreach (var request in new[] { lent, kept, path, computed }) { await AllocateAsync(database, session, request); }
 
         // Act
-        long expected = await AllocateAsync(database, session, path);
-        long allocated = await AllocateAsync(database, session, computed);
+        long ofLent = await AllocateAsync(database, session, lent);
+        long ofKept = await AllocateAsync(database, session, kept);
+        long ofPath = await AllocateAsync(database, session, path);
+        long ofComputed = await AllocateAsync(database, session, computed);
 
-        // Assert
-        allocated.ShouldBeInRange(1L, expected + documentBytes / 2);
+        // Assert: a group keeps one copy of the document, and the item is a part of that copy.
+        (ofKept - ofLent).ShouldBeInRange(documentBytes / 2, documentBytes * 3L / 2);
+        (ofPath - ofKept).ShouldBeLessThan(documentBytes / 2);
+        (ofComputed - ofKept).ShouldBeLessThan(documentBytes / 2);
     }
 
     // Reads the counter inside the operation. Its commit can continue on another thread.

@@ -1,6 +1,8 @@
 using Assimalign.Cohesion.Orm;
 using Assimalign.Cohesion.Orm.Tests;
 
+[assembly: OrmEntity(typeof(Assimalign.Cohesion.Database.Graph.Orm.Tests.Visit))]
+
 namespace Assimalign.Cohesion.Database.Graph.Orm.Tests;
 
 // The cities do not know about their routes: only the edge class refers to its ends.
@@ -41,3 +43,46 @@ internal sealed partial record TransferEntity(CategoryEntity? Category, EditorEn
 
 [OrmEntity]
 internal sealed partial record ConnectionEntity(TripEntity? Trip, CityEntity? City);
+
+[OrmEntity]
+internal sealed partial class FlightEntity
+{
+    public int Id { get; set; }
+
+    public CityEntity? Start { get; set; }
+
+    public CityEntity? Finish { get; set; }
+
+    public string? Airline { get; set; }
+
+    public decimal Price { get; set; }
+}
+
+// Each city numbers the parcels that it gets.
+[OrmEntity]
+internal sealed partial class ParcelEntity
+{
+    public CityEntity? Sender { get; set; }
+
+    public CityEntity? Receiver { get; set; }
+
+    public int Number { get; set; }
+
+    public string? Content { get; set; }
+}
+
+internal sealed class Visit
+{
+    public int Id { get; set; }
+
+    public int Year { get; set; }
+}
+
+internal sealed partial class VisitEntity
+{
+    public CityEntity? Home { get; set; }
+
+    public CityEntity? Destination { get; set; }
+
+    public string? Note { get; set; }
+}

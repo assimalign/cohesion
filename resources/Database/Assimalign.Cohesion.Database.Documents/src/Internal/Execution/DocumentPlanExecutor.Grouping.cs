@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Language;
 
@@ -10,6 +12,96 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static partial class DocumentPlanExecutor
 {
+    // The groups that HAVING accepts, in the order of their keys. Without GROUP BY all rows are one group.
+    // The array of GROUP AS lives until the next group, or as long as the groups when the caller keeps them.
+    private static async IAsyncEnumerable<StagedRow> GroupsAsync(DocumentLogicalPlan logical, List<DocumentEvaluationContext> matches,
+        DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested, DocumentAggregateMemory.Reservation retained,
+        bool keepsWrappers, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var query = logical.Query;
+        var memory = evaluator.Memory;
+        var groups = new SortedDictionary<object?[], List<DocumentEvaluationContext>>(TupleComparer.Instance);
+        // Alias frames share key representations, including repeated JSON views.
+        // Track ownership only on this path so ordinary grouping keeps its allocation shape.
+        var retainedValues = query.GroupAliases.Any(name => name is not null) ? new HashSet<object>(GroupValueComparer.Instance) : null;
+        retained.Charge(256);
+        if (retainedValues is not null) { retained.Charge(128); }
+        if (query.GroupBy.Count == 0)
+        {
+            retained.Charge(128);
+            groups.Add([], matches);
+        }
+        else
+        {
+            foreach (var document in matches)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var key = await GroupKeyAsync(query, document, evaluator, nested).ConfigureAwait(false);
+                if (!groups.TryGetValue(key, out var group))
+                {
+                    retained.Charge(192L + key.Length * 16L);
+                    foreach (var value in key) { retained.Charge(GroupValueBytes(value, retainedValues, memory)); }
+                    groups.Add(key, group = []);
+                }
+                retained.Charge(128);
+                var member = document;
+                for (int index = 0; index < query.GroupAliases.Count; index++)
+                {
+                    if (query.GroupAliases[index] is not string name) { continue; }
+                    retained.Charge(64);
+                    retained.Charge(GroupValueBytes(key[index], retainedValues, memory));
+                    member = member.Bind(name, key[index]);
+                }
+                group.Add(member);
+            }
+        }
+        foreach (var group in groups.Values)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var document = group.Count > 0 ? group[0] : default;
+            long before = retained.Bytes;
+            if (query.GroupAs is string name) { document = document.Bind(name, GroupWrapper(query, group, retained, memory, cancellationToken)); }
+            if (await MatchesAsync(query.Having, document, group, evaluator, nested).ConfigureAwait(false))
+            {
+                yield return new StagedRow(document, group);
+                if (keepsWrappers) { continue; }
+            }
+            retained.Rewind(before);
+        }
+    }
+
+    // A key is a part of a row that is kept, of a parameter, or a value of its own, so it needs no copy.
+    private static async ValueTask<object?[]> GroupKeyAsync(OqlSelectExpression query, DocumentEvaluationContext document,
+        DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested)
+    {
+        var memory = evaluator.Memory;
+        var key = new object?[query.GroupBy.Count];
+        long before = memory.Bytes - (nested?.RetainedBytes ?? 0);
+        try
+        {
+            for (int index = 0; index < key.Length; index++)
+            {
+                key[index] = nested is null ? evaluator.Evaluate(query.GroupBy[index], document)
+                    : await evaluator.EvaluateAsync(query.GroupBy[index], document, null, nested).ConfigureAwait(false);
+            }
+        }
+        finally { memory.Release(memory.Bytes - (nested?.RetainedBytes ?? 0) - before); }
+        return key;
+    }
+
+    private static JsonElement GroupWrapper(OqlSelectExpression query, IReadOnlyList<DocumentEvaluationContext> group,
+        DocumentAggregateMemory.Reservation retained, DocumentAggregateMemory memory, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var array = GroupArray(query, group, memory, cancellationToken);
+            retained.Adopt(array.RetainedBytes);
+            return array.Value;
+        }
+        catch (DocumentPlanningException error) when (error.Diagnostics[0].Start is null && query.Location is not null)
+        { throw error.At(query.Location); }
+    }
+
     private static long GroupValueBytes(object? value, HashSet<object>? retainedValues, DocumentAggregateMemory memory)
     {
         // Every key/alias slot retains its overhead. A new representation also owns

@@ -21,10 +21,8 @@ internal sealed partial class QueryPart
     /// <param name="map">The entity class.</param>
     /// <param name="steps">The calls on the query.</param>
     public QueryPart(QueryStatement statement, EntityMap map, IReadOnlyList<QueryStep> steps)
-        : this(statement, map)
+        : this(EntitySource.Create(new QuerySelect(statement), map), steps)
     {
-        Items.Rows.Add((Item, EntitySource.Create(Select, map), other => EntitySource.Create(other.Select, map)));
-        Translate(steps);
     }
 
     /// <summary>
@@ -34,20 +32,20 @@ internal sealed partial class QueryPart
     /// <param name="parent">The part with the entities that have the relationship.</param>
     /// <param name="include">The relationship and the calls on the nested query.</param>
     public QueryPart(int index, QueryPart parent, QueryStep.Include include)
-        : this(parent.Select.Statement, include.Link.Target)
+        : this(AddRelated(parent, include.Link), include.Steps, index, parent, include.Link)
+    {
+    }
+
+    private QueryPart(EntitySource source, IReadOnlyList<QueryStep> steps, int index = 0, QueryPart? parent = null, EntityLink? link = null)
     {
         Index = index;
         Parent = parent;
-        Link = include.Link;
-        Items.Rows.Add((Item, AddRelated(parent, Link), other => EntitySource.Create(other.Select, Link.Target)));
-        Translate(include.Steps);
-    }
-
-    private QueryPart(QueryStatement statement, EntityMap map)
-    {
-        Item = Expression.Parameter(map.Accessor.Type, "entity");
+        Link = link;
+        Item = Expression.Parameter(source.Map.Accessor.Type, "entity");
         Shape = Item;
-        Items = new QueryTranslator(new QuerySelect(statement));
+        Items = new QueryTranslator(source.Select);
+        Items.Rows.Add((Item, source, other => EntitySource.Create(other.Select, source.Map)));
+        Translate(steps);
     }
 
     /// <summary>
@@ -152,7 +150,7 @@ internal sealed partial class QueryPart
     /// <param name="parent">The part with the entities that have the relationship.</param>
     /// <param name="link">The relationship.</param>
     /// <returns>The related entities.</returns>
-    private partial EntitySource AddRelated(QueryPart parent, EntityLink link);
+    private static partial EntitySource AddRelated(QueryPart parent, EntityLink link);
 
     /// <summary>
     /// Adds what a row needs to have for an entity.
@@ -165,16 +163,7 @@ internal sealed partial class QueryPart
     /// <summary>
     /// Continues with the rows of the page, which a further condition or order must not change.
     /// </summary>
-    /// <param name="keepsColumns">Whether all columns stay, and not only those that lead to a parent.</param>
-    private void Nest(bool keepsColumns)
-    {
-        int count = keepsColumns ? Select.Columns.Count : Select.Keys.Count;
-        QuerySelect outer = Select.Nest();
-        (ParameterExpression item, EntitySource source, var copy) = Items.Rows[0];
-        Items = new QueryTranslator(outer);
-        Items.Rows.Add((item, source.Import(outer), copy));
-        outer.Columns.AddRange(Enumerable.Range(0, count).Select(i => $"t0.c{i}"));
-    }
+    private partial void ClosePage();
 
     private void Translate(IReadOnlyList<QueryStep> steps)
     {
@@ -182,7 +171,7 @@ internal sealed partial class QueryPart
         {
             if (Select.HasPage && step is QueryStep.Where or QueryStep.OrderBy)
             {
-                Nest(keepsColumns: false);
+                ClosePage();
             }
 
             switch (step)

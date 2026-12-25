@@ -151,8 +151,8 @@ public sealed class DocumentOrderedConsumptionTests
         session.LastQueryDocumentsRead.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Ordered scans preserve full-result dynamic type inference (#1632)")]
-    public async Task Execute_DynamicProjection_ShouldElideSortAndRetainTypeInferenceAsync()
+    [Fact(DisplayName = "Cohesion Test [Documents] - Ordered scans stop after the page and give it the types of its own rows (#1632)")]
+    public async Task Execute_DynamicProjection_ShouldElideSortAndStopAsync()
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("ordered-types", new());
@@ -164,17 +164,17 @@ public sealed class DocumentOrderedConsumptionTests
 
         // Act / Assert
         await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT p, v AS sort_key FROM items ORDER BY sort_key LIMIT 1", cancellationToken: CancellationToken.None);
-        result.Columns[0].Type.ShouldBe(DatabaseType.Null);
-        session.LastQueryDocumentsRead.ShouldBe(2);
+        result.Columns[0].Type.ShouldBe(DatabaseType.Decimal);
+        session.LastQueryDocumentsRead.ShouldBe(1);
         session.LastQueryIndexEntriesRead.ShouldBe(2);
         var plan = await DetailsAsync(session, "EXPLAIN SELECT p, v AS sort_key FROM items ORDER BY sort_key LIMIT 1");
-        plan.ShouldContain(detail => detail.Contains("sort=elided; early_paging=False; paging_reason=result_type_inference", StringComparison.Ordinal));
+        plan.ShouldContain(detail => detail.Contains("sort=elided", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Complete equal-key buckets charge the existing statement budget (#1632)")]
-    public async Task Execute_OversizedTieBucket_ShouldFailBudgetBeforeFetchingAndReleaseStatementAsync()
+    [Fact(DisplayName = "Cohesion Test [Documents] - A key whose documents do not fit in the memory is sorted from the collection (#2323)")]
+    public async Task Execute_OversizedTieBucket_ShouldReadTheCollectionAsync()
     {
-        // Arrange: even LIMIT 1 must retain this whole metadata bucket before emitting.
+        // Arrange: the list of the documents of one key exceeds the budget. A page of them fits.
         await using var engine = DocumentDatabaseEngine.Create("ordered-budget", new() { StatementMemoryBudget = 16 * 1024 });
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -184,11 +184,11 @@ public sealed class DocumentOrderedConsumptionTests
         await session.ExecuteAsync("CREATE INDEX ix ON items (v INCLUDE MISSING)", cancellationToken: CancellationToken.None);
 
         // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT META().id FROM items ORDER BY v LIMIT 1", cancellationToken: CancellationToken.None));
+        string[] page = await IdsAsync(session, "SELECT META().id FROM items ORDER BY v LIMIT 2");
 
         // Assert
-        error.Diagnostics[0].Code.ShouldBe("CD05018");
-        session.LastQueryDocumentsRead.ShouldBe(0);
+        page.ShouldBe(["000", "001"]);
+        session.LastQueryDocumentsRead.ShouldBe(128);
         await session.ExecuteAsync("DROP INDEX ix ON items", cancellationToken: CancellationToken.None);
         await session.CreateCollectionAsync("empty", CancellationToken.None);
         (await IdsAsync(session, "SELECT META().id FROM empty LIMIT 1")).ShouldBeEmpty();
@@ -291,7 +291,7 @@ public sealed class DocumentOrderedConsumptionTests
         session.LastQueryIndexEntriesRead.ShouldBe(51);
         session.LastQueryDocumentsRead.ShouldBe(50);
         var details = await DetailsAsync(session, $"EXPLAIN SELECT * FROM items ORDER BY k {direction} LIMIT 50");
-        details.ShouldContain(detail => detail.Contains("sort=elided; early_paging=True", StringComparison.Ordinal));
+        details.ShouldContain(detail => detail.Contains("sort=elided", StringComparison.Ordinal));
     }
 
     private static async Task<string[]> IdsAsync(DocumentDatabaseSession session, string query)

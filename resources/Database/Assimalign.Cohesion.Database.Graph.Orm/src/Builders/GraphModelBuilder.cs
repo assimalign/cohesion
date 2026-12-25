@@ -6,6 +6,7 @@ using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Graph.Orm.Internal;
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Orm;
 
@@ -20,6 +21,7 @@ namespace Assimalign.Cohesion.Database.Graph.Orm;
 public sealed class GraphModelBuilder : OrmModelBuilder
 {
     private readonly Dictionary<IOrmEntityType, (IOrmEntityNavigation From, IOrmEntityNavigation To)> _edges = [];
+    private readonly Dictionary<Type, EntityAccessor> _accessors = [];
 
     /// <summary>
     /// Initializes a builder for graph nodes and edges.
@@ -67,6 +69,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     {
         ArgumentNullException.ThrowIfNull(configure);
         GraphEdgeBuilder<TEdge> edge = new(this);
+        _accessors.Add(typeof(TEdge), new EntityAccessor<TEdge>());
         configure(edge);
         (GraphEdgeBuilder from, GraphEdgeBuilder to) = edge.GetEnds();
         if (TEdge.Navigations is { Count: > 2 } properties)
@@ -100,7 +103,8 @@ public sealed class GraphModelBuilder : OrmModelBuilder
     /// <param name="model">The validated model of classes and relationships.</param>
     /// <returns>The model with graph nodes and edges.</returns>
     /// <exception cref="InvalidOperationException">A node key contains a relationship, an edge has an extra relationship,
-    /// two edges between the same nodes share a name, two entities share a node label, or property names collide.</exception>
+    /// two edges between the same nodes share a name, two entities share a node label, property names collide, or the
+    /// database has no property of the type of a value.</exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
         List<GraphNode> nodes = [];
@@ -148,7 +152,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
             }
         }
 
-        return new GraphModel(model, nodes.AsReadOnly(), edges.AsReadOnly());
+        return new GraphModel(model, nodes.AsReadOnly(), edges.AsReadOnly(), EntityMap.Create(model, nodes, edges, _accessors));
 
         static string Describe(GraphEdge edge) => edge.Entity?.Type.Name ?? $"{edge.To.Source.Type.Name}.{edge.To.Name}";
     }
@@ -169,6 +173,7 @@ public sealed class GraphModelBuilder : OrmModelBuilder
         where TEntity : class, IOrmEntity<TEntity>
     {
         OrmEntityBuilder<TEntity, GraphEdgeBuilder> node = new(this, label, (navigation, setName) => new GraphEdgeBuilder(navigation, setName));
+        _accessors.Add(typeof(TEntity), new EntityAccessor<TEntity>());
         configure?.Invoke(node);
     }
 }

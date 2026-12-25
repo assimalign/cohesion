@@ -49,7 +49,8 @@ internal sealed partial class DocumentNestedExecutionContext
         return best.HasValue ? ApproximateNumber.ToDecimal(best.Value) : null;
     }
 
-    internal async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchAsync(DocumentSearchPath path, Guid collection, CancellationToken token)
+    // Null when no search restricts the documents and the collection is read.
+    internal async ValueTask<IReadOnlyList<DocumentCatalogEntry>?> SearchAsync(DocumentSearchPath path, CancellationToken token)
     {
         _searches ??= new(ReferenceEqualityComparer.Instance);
         if (!_searches.ContainsKey(path.Inputs[0].Predicate))
@@ -59,7 +60,7 @@ internal sealed partial class DocumentNestedExecutionContext
             {
                 bool ranked = path.Scores.Values.Contains(input.Alias);
                 var hits = new SearchHits(input, new(StringComparer.Ordinal), path.RankOrdered ? [] : null);
-                try { await LoadAsync(hits, ranked, path.TopK, token).ConfigureAwait(false); }
+                try { await LoadAsync(hits, ranked, path.TopK, input.Joined ? null : path.IdentityRange, token).ConfigureAwait(false); }
                 catch (IndexException error) when (error is not (IndexCorruptionException or IndexFormatException))
                 { throw new DocumentPlanningException("CD02030", ErrorMessages.SearchLimit, input.Predicate.Arguments[1].Location, error); }
                 _searches.Add(input.Predicate, [hits]);
@@ -73,12 +74,12 @@ internal sealed partial class DocumentNestedExecutionContext
         // Only a mandatory conjunct can restrict the input universe. The full
         // expression is evaluated again, including OR, NOT and joined aliases.
         var seed = path.Inputs.Where(i => i.Mandatory).Select(i => _searches[i.Predicate][0]).MinBy(hit => hit.Rows.Count);
-        if (seed is null) { return _database.Catalog.GetDocuments(collection, null, _operation.Context.Snapshot); }
+        if (seed is null) { return null; }
         if (seed.Ranked is not null) { return seed.Ranked; }
         return seed.Rows.Values.Select(hit => hit.Document).ToArray();
     }
 
-    private async ValueTask LoadAsync(SearchHits hits, bool ranked, int? topK, CancellationToken token)
+    private async ValueTask LoadAsync(SearchHits hits, bool ranked, int? topK, RecordNameRange? ids, CancellationToken token)
     {
         var input = hits.Input;
         var snapshot = _operation.Context.Snapshot;
@@ -120,7 +121,8 @@ internal sealed partial class DocumentNestedExecutionContext
         void Add(ulong reference, float rank)
         {
             token.ThrowIfCancellationRequested();
-            if (_database.Catalog.PostingDocument(input.Index.CollectionId, reference, snapshot) is not { } document) { return; }
+            if (_database.Catalog.PostingDocument(input.Index.CollectionId, reference, snapshot) is not { } document ||
+                ids?.Contains(document.Id) == false) { return; }
             _retained.Charge(320L + document.Id.Length * 2L + (hits.Ranked is null ? 0 : 192L));
             hits.Rows.Add(document.Id, (document, rank));
             hits.Ranked?.Add(document);

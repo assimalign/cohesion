@@ -274,6 +274,9 @@
 		<File Path="Database/Assimalign.Cohesion.Database.Graph.Orm/docs/DESIGN.md" />
 		<File Path="Database/Assimalign.Cohesion.Database.Graph.Orm/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Orm/samples/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Orm/samples/Assimalign.Cohesion.Database.Graph.Orm.AotSample/Assimalign.Cohesion.Database.Graph.Orm.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph.Orm/src/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Graph.Orm/src/Assimalign.Cohesion.Database.Graph.Orm.csproj" />
 	</Folder>

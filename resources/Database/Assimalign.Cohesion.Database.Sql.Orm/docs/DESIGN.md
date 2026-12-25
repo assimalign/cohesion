@@ -225,13 +225,21 @@ the text of a statement.
 The tests evaluate each condition in SQL and in C#, and compare the entities that both find.
 
 - **SQL knows a third result besides true and false**, for a comparison with `null`. A condition gets the additional
-  checks that make `!=`, `!` and a comparison of two missing values behave as in C#.
+  checks that make `!=`, `!` and a comparison of two missing values behave as in C#. `Contains` on a list in a column
+  gets them as well, because a `null` among the items leaves its result open.
 - **What cannot be made the same is refused.** `Math.Round` rounds a half to the even number in C# and away from zero in
-  SQL, so it needs `MidpointRounding.AwayFromZero`. An enum that is stored by its name has no order.
+  SQL, so it needs `MidpointRounding.AwayFromZero`. An enum that is stored by its name has no order. C# compares a
+  `char` with a number by its code, and SQL has only the text, so a `char` cannot be compared with a stored number.
 - **A missing related entity or value object counts as `null`**, and so does everything in it. C# would throw. Entity
   Framework does the same.
 - **Texts are compared by their characters.** `Contains`, `StartsWith` and `==` do not depend on a culture, and only
-  `StringComparison.Ordinal` and `OrdinalIgnoreCase` are accepted.
+  `StringComparison.Ordinal` and `OrdinalIgnoreCase` are accepted. An emoji is one character in SQL and two in C#, so
+  `Length`, `IndexOf`, `Substring` and the order can differ for a text that has one.
+- **A `char` can be a space.** A `CHAR` column loses the spaces at its end when it becomes a text, and such a `char`
+  would be an empty one. So it is written as `RPAD(column, 1)`, which no index serves. Only `==` with a known value and
+  `Contains` on a list of known values use the column itself.
+- **Fractions are calculated with decimals**, also those of a `double`. `7 * 0.1` is `0.7` in SQL, and
+  `0.7000000000000001` in C#.
 
 ### A list of keys uses the index
 

@@ -20,6 +20,16 @@ internal readonly record struct DocumentCatalogEntry(Guid CollectionId, string I
 {
     internal string Name => Id;
 
+    /// <summary>
+    /// Gets the memory of an entry and its id in a list, as a statement counts it.
+    /// </summary>
+    internal long ListedBytes => 80L + 2L * Id.Length;
+
+    /// <summary>
+    /// Gets the memory of an entry while an index search collects and sorts its documents.
+    /// </summary>
+    internal long SearchBytes => 224L + 2L * Id.Length;
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Documents.Internal.DocumentCatalogEntry _target;

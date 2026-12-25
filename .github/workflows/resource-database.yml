@@ -320,7 +320,7 @@ jobs:
         env:
           MSBUILDDISABLENODEREUSE: '1'
         run: |
-          foreach ($model in "Sql", "Documents") {
+          foreach ($model in "Sql", "Documents", "Graph") {
             $sample = "Assimalign.Cohesion.Database.$model.Orm.AotSample"
             $output = Join-Path $env:RUNNER_TEMP $sample
             $log = dotnet publish "./resources/Database/Assimalign.Cohesion.Database.$model.Orm/samples/$sample/$sample.csproj" `

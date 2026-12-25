@@ -111,7 +111,7 @@ internal sealed partial class QueryTranslator
                 return IsEmpty(text);
 
             case "IsNullOrWhiteSpace":
-                return IsEmpty(Trim("Trim"));
+                return IsEmpty(Trim(name));
 
             case "Trim" or "TrimStart" or "TrimEnd" when operands.Length == 1:
                 return Trim(name);
@@ -168,9 +168,9 @@ internal sealed partial class QueryTranslator
     private ValueNode Concat(Expression expression)
     {
         // C# leaves out null.
-        IEnumerable<string> parts = GetParts(expression).Select(part => TryEvaluate(part, out object? known)
-            ? Select.Statement.AddParameter(known?.ToString() ?? "") : OrEmpty(Print(part, expression)).Text);
-        return new ValueNode($"CONCAT({string.Join(", ", parts)})", ValueMapping.Text);
+        string[] parts = [.. GetParts(expression).Select(part => TryEvaluate(part, out object? known)
+            ? Select.Statement.AddParameter(known?.ToString() ?? "") : OrEmpty(Print(part, expression)).Text)];
+        return new ValueNode(Format("Concat", parts)!, ValueMapping.Text);
     }
 
     private IEnumerable<Expression> GetParts(Expression expression)
@@ -212,7 +212,7 @@ internal sealed partial class QueryTranslator
     private ValueNode Print(Expression expression, Expression whole)
     {
         ValueNode value = TranslateValue(expression);
-        return IsText(value) ? value
+        return IsText(value) ? value with { Mapping = ValueMapping.Text }
             : value.Mapping.ToStored is not null || value.Mapping.Stored.IsArray ? throw NotSupported(whole)
             : value.Mapping.Stored.IsName ? Call("NameToText", whole, ValueMapping.Text, value)
             : value.Mapping.Stored is { IsInteger: true, Element.IsEnum: false } ? Call("NumberToText", whole, ValueMapping.Text, value)
@@ -234,8 +234,14 @@ internal sealed partial class QueryTranslator
             StoredType items = array.Mapping.Stored;
             ValueNode one = TranslateValue(item, new ValueMapping(items.Element, items.Item)).Match(array);
             EnsureSameForm(one, array, whole);
-            return items.IsArray && one.Mapping.ToStored is null
-                ? Condition(Format("In", one.Operand, array.Operand)!, one.CanBeNull || array.CanBeNull) : throw NotSupported(whole);
+            if (!items.IsArray || one.Mapping.ToStored is not null)
+            {
+                throw NotSupported(whole);
+            }
+
+            // C# finds a null in a list. A database compares it with nothing, and a null among the items leaves the result open.
+            return one.CanBeNull && items.HasOptionalItems ? Condition(Format("InWithNull", one.Operand, array.Operand)!, array.CanBeNull)
+                : Condition(Format("In", one.Operand, array.Operand)!, one.CanBeNull || array.CanBeNull || items.HasOptionalItems);
         }
 
         ValueNode value = TranslateValue(item).Match(new ConstantNode(list, source.Type));
@@ -300,7 +306,6 @@ internal sealed partial class QueryTranslator
         bool isFilter = name is "Any" or "All" or "Count" or "LongCount";
         argument ??= isFilter ? null : collection.Selector ?? throw NotSupported(whole);
 
-        // The results for all entities come from one SELECT, because one for each entity would read all items each time.
         QueryTranslator items = new(new QuerySelect(Select.Statement));
         IReadOnlyList<string> keys = AddItems(items, collection, collection.Filters.Append(argument).Any(part => part is not null && UsesRow(part)), whole);
         foreach (Expression filter in collection.Filters)
@@ -335,13 +340,16 @@ internal sealed partial class QueryTranslator
     }
 
     /// <summary>
-    /// Adds the items of a collection to a <c>SELECT</c> of their own, as one group for each entity that has some.
+    /// Adds the items of a collection to a query of their own. It returns a group for each entity that has some, or it is
+    /// nested and runs for each entity.
     /// </summary>
     /// <param name="items">The translator for the expressions about an item. It has no source yet.</param>
     /// <param name="collection">The collection.</param>
     /// <param name="usesRows">Whether one of these expressions uses an entity of this query as well.</param>
     /// <param name="whole">The expression to name in an error.</param>
-    /// <returns>The values of this query that lead to a group. The first columns of the groups have the same values.</returns>
+    /// <returns>
+    /// The values of this query that lead to a group. The first columns of the groups have the same values. A nested query has none.
+    /// </returns>
     private partial IReadOnlyList<string> AddItems(QueryTranslator items, CollectionNode collection, bool usesRows, Expression whole);
 
     /// <summary>
@@ -365,6 +373,9 @@ internal sealed partial class QueryTranslator
     private static ValueNode OrEmpty(ValueNode text) => text.CanBeNull ? Coalesce(text, _empty) : text;
 
     private static ValueNode IsEmpty(ValueNode text) => Condition($"{OrEmpty(text).Operand} = ''", canBeNull: false);
+
+    private static string JoinOperands(string separator, int count)
+        => string.Join(separator, Enumerable.Range(0, count).Select(index => $"{{{index}}}"));
 
     private static bool IsText(ValueNode value)
         => value.Mapping is { ToStored: null, Stored: { IsName: false, IsArray: false, Element: var type } } && (type == typeof(string) || type == typeof(char));

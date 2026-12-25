@@ -20,7 +20,7 @@ internal sealed partial class DocumentPlanner
 
     private DocumentAccessPath ChooseWriteAccess(DocumentCollectionMetadata collection, OqlExpression? predicate, string alias)
     {
-        var access = ChooseAccess(predicate, alias, _catalog.GetIndexes(collection.Id, _snapshot), out _, out var lists);
+        var access = ChooseAccess(collection.Id, predicate, alias, _catalog.GetIndexes(collection.Id, _snapshot), out _, out var lists);
         return lists is null ? access : new DocumentDeferredPath(access, lists, null, null);
     }
 
@@ -45,6 +45,50 @@ internal sealed partial class DocumentPlanner
                 return list.Scalars.Length == 0 && list.Composites.Count == 0 ? [] : null;
             default:
                 return null;
+        }
+    }
+
+    // The range to which comparisons with a text limit the ids.
+    private RecordNameRange? IdentityRange(OqlExpression? predicate, string? alias)
+    {
+        DocumentSeekBound? lower = null;
+        DocumentSeekBound? upper = null;
+        LimitIdentities(predicate, alias, ref lower, ref upper);
+        return lower is null && upper is null ? null
+            : new RecordNameRange((string?)lower?.Value, lower?.Inclusive ?? false, (string?)upper?.Value, upper?.Inclusive ?? false);
+    }
+
+    private void LimitIdentities(OqlExpression? predicate, string? alias, ref DocumentSeekBound? lower, ref DocumentSeekBound? upper)
+    {
+        switch (predicate)
+        {
+            case OqlBinaryExpression { Operator: "AND" } and:
+                LimitIdentities(and.Left, alias, ref lower, ref upper);
+                LimitIdentities(and.Right, alias, ref lower, ref upper);
+                break;
+            case OqlBinaryExpression { Operator: ">" or ">=" } above when IsIdentity(above.Left, alias):
+                Tighten(ref lower, above.Right, above.Operator == ">=", isLower: true);
+                break;
+            case OqlBinaryExpression { Operator: ">" or ">=" } above when IsIdentity(above.Right, alias):
+                Tighten(ref upper, above.Left, above.Operator == ">=", isLower: false);
+                break;
+            case OqlBinaryExpression { Operator: "<" or "<=" } below when IsIdentity(below.Left, alias):
+                Tighten(ref upper, below.Right, below.Operator == "<=", isLower: false);
+                break;
+            case OqlBinaryExpression { Operator: "<" or "<=" } below when IsIdentity(below.Right, alias):
+                Tighten(ref lower, below.Left, below.Operator == "<=", isLower: true);
+                break;
+            case OqlBetweenExpression { Negated: false } between when IsIdentity(between.Operand, alias):
+                Tighten(ref lower, between.Lower, isInclusive: true, isLower: true);
+                Tighten(ref upper, between.Upper, isInclusive: true, isLower: false);
+                break;
+        }
+
+        // No id matches a value of another kind. The predicate itself decides that.
+        void Tighten(ref DocumentSeekBound? bound, OqlExpression value, bool isInclusive, bool isLower)
+        {
+            if (!IsConstant(value) || !TryEvaluateBound(value, alias, out var limit) || limit is not string) { return; }
+            bound = Tighter(bound, new DocumentSeekBound(limit, isInclusive), isLower);
         }
     }
 

@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal static partial class DocumentPlanExecutor
 {
     private static async ValueTask ApplyFrameAsync(OqlWindowExpression window, OqlWindowFunctionKind kind, long offset,
-        OqlWindowFrame? frame, OqlOrdering? order, object?[][] ordering, List<EvaluatedRow> rows, int[] indexes, int start, int count, Comparison<int> comparePeers,
+        OqlWindowFrame? frame, OqlOrdering? order, object?[][] ordering, List<StagedRow> rows, int[] indexes, int start, int count, Comparison<int> comparePeers,
         Dictionary<OqlWindowExpression, object?>[] results, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext nested,
         DocumentAggregateMemory.Reservation retained, CancellationToken cancellationToken)
     {

@@ -52,7 +52,7 @@ internal sealed partial class DocumentPlanner
             if (index.Similarity != similarity) { continue; }
             sameMetric = true;
             if (index.Dimension != dimension) { continue; }
-            return new DocumentVectorPath(index, operand, (int)(limit + logical.Offset), query.Predicate is not null);
+            return new DocumentVectorPath(index, operand, (int)(limit + logical.Offset), query.Predicate is not null) { IdentityRange = input.IdentityRange };
         }
         return Exact(sameMetric ? "dimension_mismatch" : samePath ? "metric_mismatch" : "no_vector_index");
 

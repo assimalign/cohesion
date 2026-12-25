@@ -11,8 +11,8 @@ namespace Assimalign.Cohesion.Orm.Internal;
 /// Is one statement for a query and everything it includes. Each database adds the text and how it finds the parts again.
 /// </summary>
 /// <remarks>
-/// The rows of the query and of each <c>Include</c> are parts of one <c>UNION ALL</c>. A join instead would repeat each
-/// entity for every row of its relationships.
+/// The rows of the query and of each list that it includes are parts of a <c>UNION ALL</c>. A join instead would repeat each
+/// entity for every item of its lists.
 /// </remarks>
 internal sealed partial class QueryPlan
 {
@@ -44,7 +44,7 @@ internal sealed partial class QueryPlan
         foreach (QueryPart part in Parts.Skip(1))
         {
             EntityLink link = part.Link!;
-            (EntityEntry Entry, EntityKey? Key)[] parents = [.. part.Parent!.Loaded
+            (EntityEntry Entry, EntityKey? Key)[] parents = [.. part.Parent!.Loaded.DistinctBy(parent => parent.Entry)
                 .Select(parent => (parent.Entry, parent.Entry.Map.GetLink(link.Navigation).GetSourceKey(parent.Row)))];
             Dictionary<EntityKey, List<object>> groups = [];
             foreach ((_, EntityKey? key) in parents)
@@ -57,8 +57,9 @@ internal sealed partial class QueryPlan
 
             foreach (QueryRow row in rows(part))
             {
-                // A database can return more rows than the parents need.
-                if (part.ReadKey(row) is { } key && groups.TryGetValue(key, out List<object>? group) && part.Read(row, work) is { } related)
+                // A database can return more rows than the parents need, and one related entity several times.
+                if (part.ReadKey(row) is { } key && groups.TryGetValue(key, out List<object>? group) && !(link.IsOnSource && group.Count > 0)
+                    && part.Read(row, work) is { } related && (link.IsCollection || !group.Contains(related, ReferenceEqualityComparer.Instance)))
                 {
                     group.Add(related);
                 }

@@ -284,7 +284,7 @@ public sealed class DocumentSubqueryListAccessTests
 
         // Assert
         ordered.Single(node => node.Operator == "Select" && node.ParentId == null).Detail.ShouldNotBeNull()
-            .ShouldContain("consumed=True; sort=elided; early_paging=True");
+            .ShouldContain("consumed=True; sort=elided");
         ordered.Single(node => node.Operator == "IndexSeek").Index.ShouldBe("by_n");
         spatial.Single(node => node.Operator == "ExactGeo").ParentId.ShouldBe(spatial.Single(node => node.Operator == "DeferredAccess").NodeId);
     }

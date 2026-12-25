@@ -286,16 +286,16 @@ public sealed partial class DocumentQueryTests
         int sum = 0;
         source.Arm(64);
 
-        // Act: read bound values directly so only Expand can observe cancellation after a read.
+        // Act: read bound values directly so only the expansion can observe cancellation after a read.
         await Should.ThrowAsync<OperationCanceledException>(async () =>
-            await database.RunAsync(session, operation =>
+            await database.RunAsync(session, async operation =>
             {
-                foreach (var row in DocumentPlanExecutor.Expand(query, context, evaluator, operation, cancellation.Token))
+                await foreach (var row in DocumentPlanExecutor.ExpandSourceAsync(query, context, evaluator, operation, null, null, cancellation.Token))
                 {
                     sum += ((JsonElement)row.Bindings!.Value!).GetInt32();
                     expanded++;
                 }
-                return ValueTask.FromResult(expanded);
+                return expanded;
             }, cancellation.Token));
 
         // Assert: cancellation originated inside an expanded element, well before exhaustion.
@@ -445,9 +445,11 @@ public sealed partial class DocumentQueryTests
             .ShouldHaveSingleItem().GetValue(0).ShouldBe(1m);
         (await RowsAsync(session, "SELECT META().id FROM items d UNNEST d.tags t WHERE 1 / t > 0 LIMIT 1"))
             .ShouldHaveSingleItem().GetValue(0).ShouldBe("b");
-        // Unknown column types retain #1129's full-input type inference.
+        (await RowsAsync(session, "SELECT t FROM items d UNNEST d.tags t WHERE 1 / t > 0 LIMIT 1"))
+            .ShouldHaveSingleItem().GetValue(0).ShouldBe(2m);
+        // The third element, 0, is read only without the page.
         await Should.ThrowAsync<DatabaseException>(async () => await RowsAsync(session,
-            "SELECT t FROM items d UNNEST d.tags t WHERE 1 / t > 0 LIMIT 1"));
+            "SELECT t FROM items d UNNEST d.tags t WHERE 1 / t > 0"));
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Arrays: virtual sources and write queries share tuple evaluation")]

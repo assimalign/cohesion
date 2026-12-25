@@ -274,6 +274,8 @@ ordering on the same inputs and a bounded LIMIT can stream the core's
 FindTopK result directly. Its verifier certifies the match. A stopped
 top-k falls back to ordinary evaluation and ordering. The dialect lists
 the exclusions, query limits, analyzer differences and rank tolerance.
+A volatile projection is one of the exclusions. The ordered index read has
+the same check for it.
 EXPLAIN identifies both physical paths and names the selected index.
 
 ## Index registration storage
@@ -2054,6 +2056,10 @@ and index-backed text/CHAR codecs have the same order as the SQL comparer. JSON 
 on the existing sorter. Queries with scalar subqueries, volatile projections, recursive demand,
 joins, groups or windows retain their existing sorting operators. Plain DISTINCT can omit sorting but
 still consumes all candidates before duplicate elimination and pagination.
+A projection is volatile when it holds a call to a volatile overload, nextval or a cast to REGCLASS.
+The check resolves each call with the evaluator that bound the statement, so it sees the overload
+that binding chose. An evaluator without the columns does not know their types: it finds no overload
+for `ABS(COALESCE(b, a))`. The ranked top-k read and the seek bounds use the same check.
 
 ORDER BY keeps its existing defaults, ASC NULLS FIRST and DESC NULLS LAST. Index DDL now
 uses these same defaults (#1787). A default nullable index serves both default scan directions;
@@ -8799,8 +8805,14 @@ BEGIN-time catalog image serves metadata relations alone. Integrity checks use l
 under lock and check the latest rows.
 
 At a deferred check, READ COMMITTED admits a parent another transaction has since
-inserted. REPEATABLE READ requires the parent version to be visible in the fixed
-snapshot as well as still live. If another transaction committed the parent's deletion,
+inserted. REPEATABLE READ, and a single statement, require a live parent and a parent
+with the key that the fixed snapshot saw (#2320). The check locks the live version.
+When its writer is newer than the snapshot, a second cursor over the same key range
+reads through the snapshot. A committed update of the parent's other columns keeps the
+reference, as PostgreSQL's key-share lock does. A parent another transaction deleted and
+inserted again with the same key also keeps it. PostgreSQL reports 40001 for that case,
+because its locking read meets the deletion. A parent first inserted after the snapshot
+fails. If another transaction committed the parent's deletion,
 both levels report the named foreign-key violation CS03039. PostgreSQL 16.15 reports
 23503 at READ COMMITTED and 40001 at REPEATABLE READ when the locking read encounters
 that deletion. SQL keeps the constraint identity in the commit diagnostic at both

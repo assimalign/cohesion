@@ -10,7 +10,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
@@ -151,47 +150,6 @@ public sealed partial class DocumentCatalogTests
         estimate.Count.ShouldBe(600);
         estimate.PagesVisited.ShouldBeGreaterThan(2 * 16);
         sampled.ShouldBeTrue();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Named documents come in the order of their ids and from one snapshot (#2322)")]
-    public async Task FindDocuments_ManyIds_ShouldReturnTheVisibleOnesAsync()
-    {
-        // Arrange: a snapshot of 1,100 documents, then one is deleted, one is changed and one is new.
-        await using var f = await Fixture.Create();
-        for (int i = 0; i < 1100; i++) { await f.Write($"{i:D4}", "{}"); }
-        var reader = await f.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        var writer = await f.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        await f.Catalog.DeleteDocumentAsync(f.Collection.Id, "0000", writer);
-        await f.WriteIn(writer, "0001", "{\"v\":1}");
-        await f.WriteIn(writer, "1100", "{}");
-        await f.Coordinator.CommitAsync(writer);
-        string[] ids = [.. Enumerable.Range(0, 1200).Select(i => i.ToString("D4")).Reverse()];
-
-        // Act
-        var before = f.Catalog.FindDocuments(f.Collection.Id, ids, reader.Snapshot);
-        var after = f.Catalog.FindDocuments(f.Collection.Id, ids, Latest());
-        var elsewhere = f.Catalog.FindDocuments(Guid.NewGuid(), ids, Latest());
-
-        // Assert
-        before.Select(document => document.Id).ShouldBe(ids.Skip(100));
-        before[^2].Version.ShouldBe(1UL);
-        after.Select(document => document.Id).ShouldBe(ids.Skip(99).SkipLast(1));
-        after[^1].Version.ShouldBe(2UL);
-        elsewhere.ShouldBeEmpty();
-        f.Catalog.GetDocumentCount(f.Collection.Id).ShouldBe(1101);
-        await f.Coordinator.CommitAsync(reader);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - A canceled statement does not look up its ids (#2322)")]
-    public async Task FindDocuments_Canceled_ShouldThrowAsync()
-    {
-        // Arrange
-        await using var f = await Fixture.Create();
-        using var cancellation = new CancellationTokenSource();
-        await cancellation.CancelAsync();
-
-        // Act / Assert
-        Should.Throw<OperationCanceledException>(() => f.Catalog.FindDocuments(f.Collection.Id, ["a"], Latest(), cancellation.Token));
     }
 
     private static object[] Numbers(int first, int count) => [.. Enumerable.Range(first, count).Select(i => (object)(decimal)i)];

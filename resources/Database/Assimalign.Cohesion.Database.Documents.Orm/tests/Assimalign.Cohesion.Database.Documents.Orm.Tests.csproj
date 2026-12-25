@@ -28,6 +28,7 @@
 	<ItemGroup>
 		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
 		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\Shop\*.cs" Link="Shared\Shop\%(Filename)%(Extension)" />
+		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\Shop\Lists\*.cs" Link="Shared\Shop\Lists\%(Filename)%(Extension)" />
 	</ItemGroup>
 
 </Project>

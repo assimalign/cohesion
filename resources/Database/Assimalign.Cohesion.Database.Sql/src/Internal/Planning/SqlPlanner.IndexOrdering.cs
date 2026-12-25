@@ -18,7 +18,7 @@ internal sealed partial class SqlPlanner
         IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering,
         SqlBoundExpression? where, SqlExpressionEvaluator evaluator)
     {
-        if (SelectTextAccess(table, select, projections, ordering, where) is { } text) { return text; }
+        if (SelectTextAccess(table, select, projections, ordering, where, evaluator) is { } text) { return text; }
         var original = SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null, out var predicates);
         if (original is SqlIndexSeekPath { Index.IsUnique: true } unique && unique.EqualityValues.Count == unique.Index.ColumnNames.Count)
         { return original; }
@@ -59,7 +59,7 @@ internal sealed partial class SqlPlanner
         OrderedPrecheck?.Invoke(true);
         if (!possible) { return original; }
         foreach (var projection in select.Columns)
-        { if (RequiresRuntimeEvaluation(projection.Expression)) { return original; } }
+        { if (RequiresRuntimeEvaluation(projection.Expression, evaluator)) { return original; } }
 
         if (hasNullEquality) { CollectOrderedNullEqualities(where, predicates!); }
         OrderedCandidatesStarted?.Invoke();

@@ -156,7 +156,8 @@ public sealed class DocumentSubqueryBoundaryTests
             return true;
         }, CancellationToken.None);
         calls.ShouldBe(1);
-        if (cancel) { session.LastQueryDocumentsRead.ShouldBe(4); }
+        // One document of the outer select and one of the subquery.
+        if (cancel) { session.LastQueryDocumentsRead.ShouldBe(2); }
         session.LastQuerySubqueriesExecuted.ShouldBe(1);
         (await DocumentSubqueryTests.RowsAsync(session, "SELECT n FROM items")).Count.ShouldBe(3);
     }

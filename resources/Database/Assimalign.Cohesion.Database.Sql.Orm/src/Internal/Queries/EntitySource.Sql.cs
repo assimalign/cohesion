@@ -23,7 +23,7 @@ internal sealed partial class EntitySource
     /// </summary>
     public Func<int, string> GetColumn { get; }
 
-    public partial IReadOnlyList<ValueNode> Key => [.. Map.Key.Select(GetValue)];
+    public partial IReadOnlyList<ValueNode> Key => [.. Map.Key.Select(slot => GetValue(slot).Match(other: null))];
 
     public partial string Presence => GetColumn(Map.Key[0]);
 
@@ -95,7 +95,18 @@ internal sealed partial class EntitySource
     }
 
     public partial ValueNode GetValue(int slot)
-        => new(GetColumn(slot), Map.Slots[slot].Mapping) { CanBeNull = IsOptional || !Map.Slots[slot].IsRequired };
+    {
+        string column = GetColumn(slot);
+        ValueMapping mapping = Map.Slots[slot].Mapping;
+        // A CHAR column drops the spaces at its end when it becomes a text, and with them a character that is a space.
+        string? text = mapping.Stored.Element != typeof(char) ? null
+            : mapping.Stored.IsArray ? $"ARRAY_REPLACE(CAST({column} AS TEXT[]), '', ' ')" : $"RPAD({column}, 1)";
+        return new ValueNode(text ?? column, mapping)
+        {
+            CanBeNull = IsOptional || !Map.Slots[slot].IsRequired,
+            Column = text is null ? null : column
+        };
+    }
 
     public partial EntitySource GetReference(EntityLink link)
     {

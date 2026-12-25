@@ -489,7 +489,9 @@ numbers outside the decimal domain, become CD00007 for paging. Direct AST counts
 No new shared public member or visibility grant is required; the two assemblies keep the message
 locally, with equality covered by planner/parser tests.
 
-Unless LIMIT is zero, paging follows WHERE, grouping/HAVING, projection, DISTINCT and ORDER BY.
+Unless LIMIT is zero, paging follows WHERE, grouping/HAVING, DISTINCT and ORDER BY. A projection
+that computes something runs only for the returned rows, unless DISTINCT or the order needs it, and
+the columns have the types of the returned values (#2323).
 LIMIT 0 preserves eager static validation, then returns no rows with planned column names and
 types before opening any stored, system, expression or derived source or running a blocking stage.
 This also applies to an inner derived SELECT's own zero limit. INSERT and UPSERT SELECT
@@ -739,7 +741,7 @@ An enclosing aggregate may capture its source-row inputs; its GROUP AS binding r
 there (CD01031). An absent alias uses the collection name in every context, including nested captures and META
 receivers. Own and captured paths share group-key, DISTINCT and RAW-order equivalence. Metadata validation
 rejects UNNEST, comprehension and unknown receivers with CD05001 before evaluation.
-Local metadata alone permits identity paging, identified in EXPLAIN by identity_paging=True.
+Only local metadata gives an order by the document id that needs no sort.
 ORDER BY's standalone alias substitution, direct grouped-row paths and nested projection-alias
 captures share one planning rule; reused source and UNNEST names keep local grouping restrictions.
 The engine parity and conformance corpora cover these scope distinctions alongside shadowing and group bindings.
@@ -1345,17 +1347,14 @@ in ordinal name order wins. Intersections retain their identity merge and fallba
 The catalog cursor uses the statement snapshot and releases every page/latch before returning
 metadata. It materializes one complete equal-ORDER-BY-prefix bucket, including trailing physical
 components, then emits that bucket in ascending document identity order in either scan direction.
-The full WHERE predicate filters this stream without changing its order. Bucket metadata, keys
-and identities charge the existing statement memory budget (CD05018); cancellation and failure
-release the cursor and reservations.
+The full WHERE predicate filters this stream without changing its order. Bucket metadata, keys and
+identities charge the existing statement memory budget; cancellation and failure release the cursor
+and reservations. When a bucket needs more than half of the memory that is left, the statement gives
+the index up and sorts (#2323).
 
-With fixed projection types, LIMIT/OFFSET stop after OFFSET + LIMIT residual survivors. LIMIT 0
-opens no cursor. One next-bucket entry establishes completeness, and the B-tree may already have
-read ahead in its bounded batch. SELECT * has a fixed JSON type and stops early on a consumed
-ordered path. Projections needing result type inference still read all matching documents so
-column headers retain the existing full-result contract;
-their proven index order still elides sorting. EXPLAIN reports consumed=True; sort=elided on the
-selected access and candidate, early_paging, and paging_reason=result_type_inference when needed.
+LIMIT/OFFSET stop after OFFSET + LIMIT residual survivors. LIMIT 0 opens no cursor. One next-bucket
+entry establishes completeness, and the B-tree may already have read ahead in its bounded batch.
+EXPLAIN reports consumed=True; sort=elided on the selected access and candidate.
 VALUE/RAW ordering by its projected expression retains sorting unless MISSING is rejected,
 because projection promotes MISSING to NULL and changes equal-key ties (value_missing_becomes_null).
 Other candidates retain consumed=False and their eligibility/selection reason; the root describes

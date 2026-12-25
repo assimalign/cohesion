@@ -14,6 +14,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<!-- A context is tested against a real Graph engine, served in memory. -->
+		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Orm" />
 	</ItemGroup>
 
@@ -21,9 +24,11 @@
 		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Orm" />
 	</ItemGroup>
 
-	<!-- The same entity classes in every database's tests: only the model differs. -->
+	<!-- The same entity classes in every database's tests: only the model differs. The shop also has the same results. It comes without its
+	     lists, because a node cannot store one yet (#2149). -->
 	<ItemGroup>
 		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\Shop\*.cs" Link="Shared\Shop\%(Filename)%(Extension)" />
 	</ItemGroup>
 
 </Project>

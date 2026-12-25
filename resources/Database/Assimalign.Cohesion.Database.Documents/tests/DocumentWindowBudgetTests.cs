@@ -146,7 +146,7 @@ public sealed class DocumentWindowBudgetTests
         const int count = 64;
         int keys = 0;
         var builder = DocumentDatabaseEngine.CreateBuilder("window-sort-charge");
-        builder.Options.StatementMemoryBudget = 80_000;
+        builder.Options.StatementMemoryBudget = 70_000;
         builder.Functions.Add(DocumentScalarFunction.Create<decimal, decimal>("sort_probe", value => { keys++; return value; }));
         await using var engine = builder.Build();
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);

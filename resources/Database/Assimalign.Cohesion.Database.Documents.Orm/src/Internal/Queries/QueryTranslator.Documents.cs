@@ -26,6 +26,7 @@ internal sealed partial class QueryTranslator
         // It has one kind of number.
         "ToDecimal" or "ToDouble" or "ToSingle" => "{0}",
         "In" => "{0} IN {1}",
+        "InWithNull" => "ANY v IN {1} SATISFIES v IS NOT DISTINCT FROM IFMISSING({0}, NULL) END",
         "Count" => "ARRAY_LENGTH({0})",
         "Length" => "LENGTH({0})",
         // A date is a text such as 2026-03-04T05:06:07.0000000Z, and a time is the end of it.
@@ -39,7 +40,8 @@ internal sealed partial class QueryTranslator
         // The first of January 1970 was a Thursday.
         "DayOfWeek" => $"(({day} % 7 + 11) % 7)",
         "DayOfYear" => $"({day} - FLOOR(STR_TO_MILLIS(SUBSTR({{0}}, 0, 4) || '-01-01') / 86400000) + 1)",
-        "Trim" => "TRIM({0}, {1})",
+        "Concat" => $"CONCAT({JoinOperands(", ", count)})",
+        "Trim" or "IsNullOrWhiteSpace" => "TRIM({0}, {1})",
         "ToLower" => "LOWER({0})",
         "ToUpper" => "UPPER({0})",
         "Replace" => "REPLACE({0}, {1}, {2})",
@@ -93,6 +95,7 @@ internal sealed partial class QueryTranslator
             }
         }
 
+        // One SELECT has the results for all entities, because one for each entity would read all items each time.
         items.Select.AddColumn(owner.Id);
         items.Select.Groups.Add(owner.Id);
         return [collection.Source.Id];

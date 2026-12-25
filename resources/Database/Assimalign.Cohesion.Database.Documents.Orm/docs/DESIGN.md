@@ -7,7 +7,7 @@ other by id, and what belongs inside a document stays inside it.
 
 An application should find the same context here as [for
 SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md). The tests of the queries and of the saves are one
-source for both databases. This document says what is different, and why.
+source for every database with a context. This document says what is different, and why.
 
 ## Where it sits
 
@@ -124,8 +124,8 @@ class](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#an-abstract-cla
 factory and no pool](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#no-factory-and-no-pool-of-contexts)
 because `DocumentClient` keeps the connections, and it [remembers what it
 loaded](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#the-context-remembers-what-it-loaded). Most of the
-code behind it is [source that both packages
-compile](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
+code behind it is [source that the packages
+share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the-contexts-share-is-source-and-not-a-base-class).
 
 ## Queries
 
@@ -178,7 +178,8 @@ another way:
 - **The parts of a date are calculated from its characters.** `o.PlacedAt.Year == 2026` reads every document, and
   `o.PlacedAt >= start && o.PlacedAt < end` can use an index.
 - **Every number is a decimal.** The sum of several `double` values can differ from the one in C# in the last digit. A
-  `double` that does not fit is refused by the save. The database would round it, and store `1E-30` as `0`.
+  `double` that does not fit is refused by the save. The database would round it, and store `1E-30` as `0`. A `float` is
+  stored with the digits that it prints, so `0.1f` equals the `double` `0.1` in the database, and not in C#.
 - **A number does not become a text.** A reference to a number therefore has no order: the text `10` comes before `9`.
 
 ### Values are read strictly

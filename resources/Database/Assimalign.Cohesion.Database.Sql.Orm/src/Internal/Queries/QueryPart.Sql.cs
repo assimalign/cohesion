@@ -43,18 +43,19 @@ internal sealed partial class QueryPart
         return EntityKey.Create(values, [.. values.Select((_, i) => i)]);
     }
 
-    private partial EntitySource AddRelated(QueryPart parent, EntityLink link)
+    private static partial EntitySource AddRelated(QueryPart parent, EntityLink link)
     {
+        QuerySelect select = new(parent.Select.Statement);
         string[] keys = [.. link.SourceSlots.Select(slot => $"n{parent.Index}.c{parent.Columns[slot]}")];
-        string parents = Select.AddSource($"(SELECT DISTINCT {string.Join(", ", keys.Select((key, i) => $"{key} AS k{i}"))} FROM n{parent.Index}"
+        string parents = select.AddSource($"(SELECT DISTINCT {string.Join(", ", keys.Select((key, i) => $"{key} AS k{i}"))} FROM n{parent.Index}"
             + $" WHERE {string.Join(" AND ", keys.Select(key => $"{key} IS NOT NULL"))})");
-        Select.Keys = [.. keys.Select((_, i) => $"{parents}.k{i}")];
-        foreach (string key in Select.Keys)
+        select.Keys = [.. keys.Select((_, i) => $"{parents}.k{i}")];
+        foreach (string key in select.Keys)
         {
-            Select.AddColumn(key);
+            select.AddColumn(key);
         }
 
-        return EntitySource.Join(Select, link, Select.Keys).Rows;
+        return EntitySource.Join(select, link, select.Keys).Rows;
     }
 
     private partial Func<QueryRow, (EntityMap Map, object?[] Values)?> AddValues(EntitySource source, bool isItem)
