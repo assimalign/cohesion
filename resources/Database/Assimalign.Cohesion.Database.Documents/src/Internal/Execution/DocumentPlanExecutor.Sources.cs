@@ -347,6 +347,7 @@ internal static partial class DocumentPlanExecutor
             yield break;
         }
         var select = (DocumentPlan)plan;
+        if (select.Access is DocumentDeferredPath deferred) { select = await nested!.ChooseAccessAsync(select, deferred, cancellationToken).ConfigureAwait(false); }
         var access = select.Access is DocumentOrderingPath ordering ? ordering.Input : select.Access;
         var candidates = await ReadCandidatesAsync(database, operation, select.Collection, access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var candidatesMemory = evaluator.Memory.Reserve();

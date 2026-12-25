@@ -18,12 +18,19 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentPlanner.DebugView))]
 internal sealed partial class DocumentPlanner
 {
+    // Fewer documents than this are read and tested directly. Looking for a better access costs more.
+    private const int fewDocuments = 16;
+
     private readonly DocumentCatalog _catalog;
     private readonly DocumentFunctionCatalog _functions;
     private readonly CancellationToken _cancellationToken;
     private readonly TransactionSnapshot _snapshot;
     private readonly IReadOnlyDictionary<string, object?>? _parameters;
     private readonly bool _estimateSinglePath;
+    private readonly IReadOnlyDictionary<OqlInExpression, DocumentInList?>? _inLists;
+
+    // The nested queries of the statement being planned. Null while an access is chosen again.
+    private IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? _queries;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DocumentPlanner"/> class.
@@ -33,10 +40,14 @@ internal sealed partial class DocumentPlanner
     /// <param name="parameters">The OQL parameter values, or <see langword="null"/> when the statement supplies none.</param>
     /// <param name="cancellationToken">The statement cancellation token, including constant evaluation.</param>
     /// <param name="estimateSinglePath">Whether description planning includes uncontested estimates and ordering eligibility.</param>
+    /// <param name="functions">The functions of the engine, or <see langword="null"/> for the standard functions.</param>
+    /// <param name="inLists">The lists of <c>IN</c> conditions that the statement has read, or <see langword="null"/> when it has read none.</param>
     public DocumentPlanner(DocumentCatalog catalog, TransactionSnapshot snapshot, IReadOnlyDictionary<string, object?>? parameters,
-        CancellationToken cancellationToken = default, bool estimateSinglePath = false, DocumentFunctionCatalog? functions = null)
+        CancellationToken cancellationToken = default, bool estimateSinglePath = false, DocumentFunctionCatalog? functions = null,
+        IReadOnlyDictionary<OqlInExpression, DocumentInList?>? inLists = null)
     {
         _catalog = catalog;
+        _inLists = inLists;
         _functions = functions ?? DocumentFunctionCatalog.Standard;
         _cancellationToken = cancellationToken;
         _snapshot = snapshot;
@@ -104,10 +115,18 @@ internal sealed partial class DocumentPlanner
     internal DocumentPlan Plan(OqlSelectExpression query, IReadOnlySet<string>? outerNames = null, DocumentOperation? operation = null)
     {
         var logical = CreateLogicalPlan(query, _cancellationToken, _parameters, _functions, outerNames);
-        var collection = ResolveCollection(query.Collection, query.Location);
+        return PlanAccess(logical, ResolveCollection(query.Collection, query.Location), outerNames, operation);
+    }
+
+    // Runs again, from the same logical plan, once subqueries have supplied the lists of a deferred path.
+    private DocumentPlan PlanAccess(DocumentLogicalPlan logical, DocumentCollectionMetadata collection,
+        IReadOnlySet<string>? outerNames, DocumentOperation? operation)
+    {
+        var query = logical.Query;
+        var original = logical;
         var indexes = _catalog.GetIndexes(collection.Id, _snapshot);
         var nonSourceNames = NonSourceNames(logical.UnnestVariables, outerNames);
-        var access = ChooseAccess(query.Predicate, DocumentSourceName.Of(query), indexes, out var accessCandidates, nonSourceNames, query.Unnest, outerNames);
+        var access = ChooseAccess(query.Predicate, DocumentSourceName.Of(query), indexes, out var accessCandidates, out var lists, nonSourceNames, query.Unnest, outerNames);
         var fallback = access as DocumentExactSpatialPath;
         access = fallback?.Input ?? access;
         if (access is not DocumentSpatialRangePath &&
@@ -118,11 +137,7 @@ internal sealed partial class DocumentPlanner
             access = AnalyzeOrdering(logical, access, indexes, accessCandidates, nonSourceNames);
             if (access is DocumentOrderingPath { Consumed: not null })
             {
-                // Type inference observes every match before paging. Only fixed result
-                // types can stop content reads without changing the result header.
-                logical = logical with { CanStopEarly = logical.Projections.All(projection =>
-                    projection.Type != DatabaseType.Null ||
-                    projection.Expression is OqlLiteralExpression { Value: null or JsonElement { ValueKind: JsonValueKind.Null } } or OqlMissingExpression) };
+                logical = logical with { CanStopEarly = StopsEarly(logical) };
             }
         }
         if (fallback is not null) { access = fallback with { Input = access }; }
@@ -150,6 +165,7 @@ internal sealed partial class DocumentPlanner
             else if (logical.Query.Projections.Any(projection => ContainsSpatial(projection.Expression, false)))
             { access = new DocumentExactSpatialPath(access, "projection_only"); }
         }
+        if (lists is not null) { access = new DocumentDeferredPath(access, lists, original, outerNames); }
         return new DocumentPlan(logical, collection, access);
     }
 
@@ -375,11 +391,7 @@ internal sealed partial class DocumentPlanner
     }
 
     private DocumentAccessPath ChooseAccess(OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
-        IReadOnlySet<string>? variables = null, IReadOnlyList<OqlUnnestExpression>? unnest = null)
-        => ChooseAccess(predicate, alias, indexes, out _, variables, unnest);
-
-    private DocumentAccessPath ChooseAccess(OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
-        out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed,
+        out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed, out List<OqlInExpression>? lists,
         IReadOnlySet<string>? variables = null, IReadOnlyList<OqlUnnestExpression>? unnest = null, IReadOnlySet<string>? outerNames = null)
     {
         string? reason = null;
@@ -387,9 +399,12 @@ internal sealed partial class DocumentPlanner
             SpatialRange(predicate, alias, indexes, ref reason) is { } spatial)
         {
             analyzed = [];
+            lists = null;
             return spatial;
         }
-        var input = ChooseScalarAccess(predicate, alias, indexes, out analyzed, variables, unnest, outerNames);
+        var input = ChooseScalarAccess(predicate, alias, indexes, out analyzed, out lists, variables, unnest, outerNames);
+        // Reading a few known documents costs less than choosing again.
+        if (Expected(input) < fewDocuments) { lists = null; }
         if (!_estimateSinglePath) { return input; }
         bool geo = ContainsSpatial(predicate, true);
         return geo || ContainsSpatial(predicate, false)
@@ -397,16 +412,22 @@ internal sealed partial class DocumentPlanner
     }
 
     private DocumentAccessPath ChooseScalarAccess(OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
-        out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed, IReadOnlySet<string>? variables,
-        IReadOnlyList<OqlUnnestExpression>? unnest, IReadOnlySet<string>? outerNames)
+        out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed, out List<OqlInExpression>? lists,
+        IReadOnlySet<string>? variables, IReadOnlyList<OqlUnnestExpression>? unnest, IReadOnlySet<string>? outerNames)
     {
-        var predicates = new List<(string Path, string? LegacyPath, string Operator, object Value)>();
+        var candidates = new List<(DocumentIndexPath Path, int Prefix, bool Range)>();
+        analyzed = candidates;
+        lists = null;
+        // No index reads less than one named document.
+        var identities = Identities(predicate, alias);
+        if (identities is { Count: < 2 }) { return new DocumentIdentityPath(identities); }
+        // The value of an IN term is the array of the list's scalars.
+        var predicates = new List<(string Path, string Operator, object Value)>();
         if (predicate is not null) { Collect(predicate); }
         DocumentIndexPath? best = null;
         int bestPrefix = -1;
         bool bestRange = false;
         long bestCost = long.MaxValue;
-        var candidates = new List<(DocumentIndexPath Path, int Prefix, bool Range)>();
         var scopes = unnest is { Count: > 0 } || HasArrayPredicate(predicate)
             ? ArrayScopes(predicate, alias, variables, unnest, outerNames).ToArray() : null;
         foreach (var index in indexes.OrderBy(index => index.Name, StringComparer.Ordinal))
@@ -419,7 +440,6 @@ internal sealed partial class DocumentPlanner
             if (scopes is null) { continue; }
             AddArrayCandidates(index);
         }
-        analyzed = candidates;
 
         // Keep captured array-key detection state off the scalar iteration path.
         void AddArrayCandidates(DocumentIndexMetadata index)
@@ -428,29 +448,38 @@ internal sealed partial class DocumentPlanner
             if (array is null) { return; }
             foreach (var scope in scopes)
             {
-                if (IndexPath(scope.Source, alias) != array.ArraySource && LegacyIndexPath(scope.Source, alias) != array.ArraySource ||
+                if (IndexPath(scope.Source, alias) != array.ArraySource ||
                     !WhenImplied(array.When, scope.Predicate, scope.Variable)) { continue; }
                 // Each ANY is a separate witness. Combining terms from separate scopes
                 // would lose documents whose two predicates match different elements.
-                var elementTerms = new List<(string Path, string? LegacyPath, string Operator, object Value)>();
+                var elementTerms = new List<(string Path, string Operator, object Value)>();
                 Collect(scope.Predicate, scope.Variable, elementTerms);
-                if (!elementTerms.Any(term => term.Path == array.Path || term.LegacyPath == array.Path)) { continue; }
+                if (!elementTerms.Any(term => term.Path == array.Path)) { continue; }
                 AddCandidate(index, elementTerms);
             }
         }
 
-        void AddCandidate(DocumentIndexMetadata index,
-            List<(string Path, string? LegacyPath, string Operator, object Value)>? elementTerms)
+        void AddCandidate(DocumentIndexMetadata index, List<(string Path, string Operator, object Value)>? elementTerms)
         {
             var prefix = new List<object>();
+            DocumentIndexList? list = null;
             DocumentSeekBound? lower = null;
             DocumentSeekBound? upper = null;
             foreach (var key in index.Keys)
             {
                 var terms = key.ArraySource is null ? predicates : elementTerms!;
-                var usable = terms.Where(term => term.Path == key.Path || term.LegacyPath == key.Path).ToArray();
+                var usable = terms.Where(term => term.Path == key.Path).ToArray();
                 var equality = usable.FirstOrDefault(term => term.Operator == "=");
                 if (equality.Value is not null) { prefix.Add(equality.Value); continue; }
+                if (list is null)
+                {
+                    foreach (var term in usable)
+                    {
+                        if (term.Value is object[] values && (list is null || values.Length < list.Values.Count))
+                        { list = new DocumentIndexList(prefix.Count, values); }
+                    }
+                    if (list is not null) { continue; }
+                }
                 foreach (var term in usable)
                 {
                     if (term.Operator is ">" or ">=")
@@ -461,28 +490,26 @@ internal sealed partial class DocumentPlanner
                 break;
             }
             bool range = lower is not null || upper is not null;
-            if (prefix.Count == 0 && !range) { return; }
+            if (prefix.Count == 0 && !range && list is null) { return; }
             // Keep the single-key plan's bound shape for callers inspecting it.
             DocumentIndexPath candidate;
             if (index.Keys.Count == 1 && prefix.Count == 1)
             { candidate = new DocumentIndexPath(index, new DocumentSeekBound(prefix[0], true), new DocumentSeekBound(prefix[0], true)); }
-            else { candidate = new DocumentIndexPath(index, lower, upper, prefix.AsReadOnly()); }
-            candidates.Add((candidate, prefix.Count, range));
+            else { candidate = new DocumentIndexPath(index, lower, upper, prefix.AsReadOnly()) { List = list }; }
+            candidates.Add((candidate, list is null ? prefix.Count : prefix.Count + 1, range));
         }
-        if (candidates.Count == 0) { return new DocumentScanPath(); }
-        if (candidates.Count == 1 && !_estimateSinglePath) { return candidates[0].Path; }
+        if (_queries is not null) { lists = DeferredLists(predicate, alias, indexes, variables, predicates); }
+        if (candidates.Count == 0) { return identities is null ? new DocumentScanPath() : new DocumentIdentityPath(identities); }
+        if (candidates.Count == 1 && !_estimateSinglePath && identities is null && lists is null) { return candidates[0].Path; }
         var probed = new List<DocumentIndexPath>(candidates.Count);
         for (int i = 0; i < candidates.Count; i++)
         {
             var (path, prefix, range) = candidates[i];
             var index = path.Index;
-            var estimate = _catalog.CountIndexRange(index, path.EqualityPrefix ?? [], path.Lower?.Value,
-                path.Lower?.Inclusive ?? false, path.Upper?.Value, path.Upper?.Inclusive ?? false,
-                _snapshot, _cancellationToken);
-            var candidate = path with { Estimate = estimate };
+            var candidate = Estimated(path);
             candidates[i] = (candidate, prefix, range);
             probed.Add(candidate);
-            long cost = estimate.IsComplete ? estimate.Count : Math.Max(1024, estimate.Count * 2);
+            long cost = Cost(candidate);
             bool better = best is null || cost < bestCost || cost == bestCost &&
                 (prefix > bestPrefix || prefix == bestPrefix &&
                     (range && !bestRange || range == bestRange && index.IsUnique && !best.Index.IsUnique));
@@ -492,10 +519,12 @@ internal sealed partial class DocumentPlanner
             bestPrefix = prefix;
             bestRange = range;
         }
+        // A named document costs what the document of one index entry costs.
+        if (identities is not null && identities.Count <= bestCost) { return new DocumentIdentityPath(identities); }
         // Exact, comparable inputs bound the extra index work. Tiny selective inputs
         // are cheaper to filter directly; incomplete probes retain a single driver.
         var selected = best!;
-        if (selected.Estimate is not { IsComplete: true, Count: >= 16 }) { return selected; }
+        if (selected.Estimate is not { IsComplete: true, Count: >= fewDocuments }) { return selected; }
         var inputs = new List<DocumentIndexPath> { selected };
         var covered = new HashSet<string>(ConstrainedPaths(selected), StringComparer.Ordinal);
         foreach (var candidate in probed.OrderBy(path => path.Estimate!.Value.Count)
@@ -513,28 +542,32 @@ internal sealed partial class DocumentPlanner
         return inputs.Count == 1 ? selected : new DocumentIntersectionPath(inputs.AsReadOnly());
 
         void Collect(OqlExpression expression, string? elementVariable = null,
-            List<(string Path, string? LegacyPath, string Operator, object Value)>? destination = null)
+            List<(string Path, string Operator, object Value)>? destination = null)
         {
             destination ??= predicates;
-            static string? Name(OqlPathExpression path, string? alias, IReadOnlySet<string>? variables,
-                string? elementVariable, bool legacy = false)
+            static string? Name(OqlPathExpression path, string? alias, IReadOnlySet<string>? variables, string? elementVariable)
             {
-                if (elementVariable is null)
-                { return IsVariablePath(path, variables) ? null : legacy ? LegacyIndexPath(path, alias) : IndexPath(path, alias); }
-                return path.Segments.Count == 0 || path.Segments[0].Name != elementVariable ? null :
-                    (legacy ? LegacyIndexPath(path, elementVariable) : IndexPath(path, elementVariable)) ?? string.Empty;
+                if (elementVariable is null) { return IsVariablePath(path, variables) ? null : IndexPath(path, alias); }
+                return path.Segments.Count == 0 || path.Segments[0].Name != elementVariable ? null : IndexPath(path, elementVariable) ?? string.Empty;
             }
             if (expression is OqlBetweenExpression { Negated: false, Operand: OqlPathExpression rangePath } between &&
                 IsConstant(between.Lower) && IsConstant(between.Upper))
             {
-                if (!TryEvaluateBound(between.Lower, out var lower) || !TryEvaluateBound(between.Upper, out var upper)) { return; }
+                if (!TryEvaluateBound(between.Lower, alias, out var lower) || !TryEvaluateBound(between.Upper, alias, out var upper)) { return; }
                 string? name = Name(rangePath, alias, variables, elementVariable);
                 if (name is not null && lower is bool or decimal or string && upper is bool or decimal or string)
                 {
-                    var legacy = Name(rangePath, alias, variables, elementVariable, true);
-                    destination.Add((name, legacy, ">=", lower));
-                    destination.Add((name, legacy, "<=", upper));
+                    destination.Add((name, ">=", lower));
+                    destination.Add((name, "<=", upper));
                 }
+                return;
+            }
+            if (expression is OqlInExpression { Negated: false, Operand: OqlPathExpression listPath } membership)
+            {
+                // An array or object has no complete index key, so a list that holds one stays with the predicate.
+                if (Name(listPath, alias, variables, elementVariable) is { } listName &&
+                    List(membership) is { Composites.Count: 0, Scalars: { Length: > 0 } scalars })
+                { destination.Add(scalars.Length == 1 ? (listName, "=", scalars[0]) : (listName, "IN", scalars)); }
                 return;
             }
             if (expression is not OqlBinaryExpression binary) { return; }
@@ -550,35 +583,69 @@ internal sealed partial class DocumentPlanner
                 operation = operation switch { ">" => "<", ">=" => "<=", "<" => ">", "<=" => ">=", _ => operation };
             }
             if (path is null || !IsConstant(constant)) { return; }
-            if (!TryEvaluateBound(constant, out var value)) { return; }
+            if (!TryEvaluateBound(constant, alias, out var value)) { return; }
             string? pathName = Name(path, alias, variables, elementVariable);
             if (pathName is not null && value is bool or decimal or string)
             {
-                destination.Add((pathName, Name(path, alias, variables, elementVariable, true), operation, value));
+                destination.Add((pathName, operation, value));
             }
         }
+    }
 
-        bool TryEvaluateBound(OqlExpression expression, out object? value)
+    private bool TryEvaluateBound(OqlExpression expression, string? alias, out object? value)
+    {
+        try
         {
-            try
-            {
-                value = new DocumentExpressionEvaluator(alias, _parameters, _cancellationToken).Evaluate(expression, default);
-                return true;
-            }
-            catch (DocumentPlanningException)
-            {
-                // Bounds are speculative: a skipped branch or empty candidate set may never
-                // evaluate this expression. Leave its error to the full residual predicate.
-                // Cancellation and infrastructure failures still propagate.
-                value = null;
-                return false;
-            }
+            value = new DocumentExpressionEvaluator(alias, _parameters, _cancellationToken).Evaluate(expression, default);
+            return true;
         }
+        catch (DocumentPlanningException)
+        {
+            // Bounds are speculative: a skipped branch or empty candidate set may never
+            // evaluate this expression. Leave its error to the full residual predicate.
+            // Cancellation and infrastructure failures still propagate.
+            value = null;
+            return false;
+        }
+    }
+
+    private DocumentIndexPath Estimated(DocumentIndexPath path)
+    {
+        if (path.Estimate is not null) { return path; }
+        if (path.List is not { } list)
+        {
+            return path with
+            {
+                Estimate = _catalog.CountIndexRange(path.Index, path.EqualityPrefix ?? [], path.Lower?.Value,
+                    path.Lower?.Inclusive ?? false, path.Upper?.Value, path.Upper?.Inclusive ?? false,
+                    _snapshot, _cancellationToken),
+            };
+        }
+        var estimate = _catalog.CountIndexSeeks(path.Index, path.EqualityPrefix ?? [], list, path.Lower?.Value,
+            path.Lower?.Inclusive ?? false, path.Upper?.Value, path.Upper?.Inclusive ?? false,
+            _snapshot, out bool sampled, _cancellationToken);
+        return path with { Estimate = estimate, IsSampled = sampled };
+    }
+
+    // The number of documents an access reads. Null when no probe has found an end.
+    private static long? Expected(DocumentAccessPath access) => access switch
+    {
+        DocumentIdentityPath identity => identity.Ids.Count,
+        DocumentIndexPath { Estimate: { } estimate } path when estimate.IsComplete || path.IsSampled => estimate.Count,
+        _ => null,
+    };
+
+    private static long Cost(DocumentIndexPath path)
+    {
+        long entries = Expected(path) ?? Math.Max(1024, path.Estimate!.Value.Count * 2);
+        // Each value of a list costs one descent, whether or not it finds an entry.
+        return path.List is { } list ? entries + list.Values.Count : entries;
     }
 
     private static IEnumerable<string> ConstrainedPaths(DocumentIndexPath path)
     {
         int count = path.EqualityPrefix?.Count ?? 0;
+        if (path.List is not null) { count++; }
         if (path.Lower is not null || path.Upper is not null) { count++; }
         for (int i = 0; i < count; i++)
         {
@@ -627,28 +694,6 @@ internal sealed partial class DocumentPlanner
             if (!(char.IsLetterOrDigit(name[i]) || name[i] == '_')) { return false; }
         }
         return true;
-    }
-
-    // The removed extension API accepted unquoted property segments whenever
-    // they contained no structural path delimiter. Keep those persisted
-    // definitions selectable after OQL DDL moves new paths to canonical
-    // bracket quoting.
-    private static string? LegacyIndexPath(OqlPathExpression path, string? alias)
-    {
-        int start = alias is not null && path.Segments.Count > 0 && path.Segments[0].Name == alias ? 1 : 0;
-        var builder = new StringBuilder();
-        for (int i = start; i < path.Segments.Count; i++)
-        {
-            var segment = path.Segments[i];
-            if (segment.Name is string name)
-            {
-                if (name.Length == 0 || name.IndexOfAny(['.', '[', ']']) >= 0) { return null; }
-                if (builder.Length > 0) { builder.Append('.'); }
-                builder.Append(name);
-            }
-            else { builder.Append('[').Append(segment.Index).Append(']'); }
-        }
-        return builder.Length == 0 ? null : builder.ToString();
     }
 
     internal static bool IsConstant(OqlExpression expression) => IsConstant(expression, null);

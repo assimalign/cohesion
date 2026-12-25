@@ -190,9 +190,9 @@ the catalog.
 
 OQL `CREATE INDEX` and `DROP INDEX` manage scalar and DISTINCT array indexes.
 Document writes maintain every visible index in the same transaction as the metadata.
-`SearchIndexAsync` performs a B+Tree equality or range seek and resolves only
-snapshot-visible document versions, ordered by ordinal identity. See [DESIGN.md](DESIGN.md) for
-the format and the precise scalar/array posting semantics.
+`SearchIndexAsync` performs a B+Tree equality or range seek, or one seek for each value of a
+list, and resolves only snapshot-visible document versions, ordered by ordinal identity.
+See [DESIGN.md](DESIGN.md) for the format and the precise scalar/array posting semantics.
 
 
 ## Storage component
@@ -252,6 +252,13 @@ identities before reading JSON; full residual filtering, ordering, snapshot and 
 remain intact. EXPLAIN names IndexSeek/IndexIntersection and labels entry estimates or bounds,
 without executing the statement. There are no persisted statistics, ANALYZE command or format
 changes. See DESIGN for probe budgets, eligibility thresholds and the limits of incomplete counts.
+
+`d.path IN (...)` seeks an index for each value of its list. `META(d).id = value` and
+`META(d).id IN (...)` read the named documents directly. The list may be written out, or come from
+a parameter, an array or a subquery without outer references.
+[DESIGN.md](DESIGN.md#lists-and-document-ids-2321-2322) describes the estimates and lists the
+conditions that choose neither access.
+
 The server options for all five models derive from `DatabaseServerOptions`.
 Import `Assimalign.Cohesion.Database` for
 [plain TCP and TLS listeners](../../Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md).

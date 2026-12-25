@@ -303,6 +303,7 @@ internal sealed partial class DocumentPlanner
                     or DocumentExactSpatialPath { Geo: true } => null,
                 DocumentExactSpatialPath exact => GeoReason(exact.Input),
                 DocumentExactDistancePath exact => GeoReason(exact.Input),
+                DocumentDeferredPath deferred => GeoReason(deferred.Input),
                 DocumentSearchPath => "full_text_access",
                 DocumentSpatialRangePath or DocumentSpatialNearestPath => "planar_access",
                 DocumentVectorPath => "vector_access",
@@ -323,7 +324,7 @@ internal sealed partial class DocumentPlanner
                             "include_missing=" + candidate.Path.Index.IncludeMissing + "; " + OrderDetail(candidate.Ordering) +
                             (consumed ? "; consumed=True; sort=elided" : "; consumed=False; sort=retained" +
                                 (candidate.Ordering.Eligible ? "; consumption_reason=" + (ordering.Input is DocumentIntersectionPath
-                                    ? "intersection_erases_order" : "not_selected") : "")));
+                                    ? "intersection_erases_order" : ordering.Consumed is null ? "few_documents" : "not_selected") : "")));
                     }
                     break;
                 case DocumentSpatialRangePath geo when geo.Index.IsGeo:
@@ -361,14 +362,30 @@ internal sealed partial class DocumentPlanner
                     }
                     if (!search.Inputs.Any(input => input.Mandatory)) { Add("CollectionScan", parent); }
                     break;
+                case DocumentIdentityPath identity:
+                    Add("KeyLookup", parent, detail: "ids=" + identity.Ids.Count.ToString(CultureInfo.InvariantCulture) +
+                        (analysis is null ? "" : "; " + OrderDetail(new(false, "key_lookup"))), estimated: identity.Ids.Count);
+                    break;
+                case DocumentDeferredPath deferred:
+                    int deferredId = nodes.Count;
+                    Add("DeferredAccess", parent, detail: "subquery_lists=" + deferred.Lists.Count.ToString(CultureInfo.InvariantCulture) +
+                        "; chosen=when_lists_are_read");
+                    AddAccess(deferred.Input, deferredId);
+                    break;
                 case DocumentScanPath:
                     Add("CollectionScan", parent, detail: analysis is null ? null : OrderDetail(new(false, "collection_scan")));
                     break;
                 case DocumentIndexPath seek:
                     var bounds = new List<string>();
                     var prefix = seek.EqualityPrefix ?? [];
-                    for (int i = 0; i < prefix.Count; i++) { bounds.Add($"{DocumentIndexRendering.Key(seek.Index.Keys[i])} = {Value(prefix[i])}"); }
-                    string rangePath = DocumentIndexRendering.Key(seek.Index.Keys[Math.Min(prefix.Count, seek.Index.Keys.Count - 1)]);
+                    int position = 0;
+                    for (int i = 0; i <= prefix.Count; i++)
+                    {
+                        if (seek.List is { } list && list.Position == i)
+                        { bounds.Add($"{DocumentIndexRendering.Key(seek.Index.Keys[position++])} IN ({list.Values.Count.ToString(CultureInfo.InvariantCulture)} values)"); }
+                        if (i < prefix.Count) { bounds.Add($"{DocumentIndexRendering.Key(seek.Index.Keys[position++])} = {Value(prefix[i])}"); }
+                    }
+                    string rangePath = DocumentIndexRendering.Key(seek.Index.Keys[Math.Min(position, seek.Index.Keys.Count - 1)]);
                     if (seek.Lower is { } lower) { bounds.Add($"{rangePath} {(lower.Inclusive ? ">=" : ">")} {Value(lower.Value)}"); }
                     if (seek.Upper is { } upper) { bounds.Add($"{rangePath} {(upper.Inclusive ? "<=" : "<")} {Value(upper.Value)}"); }
                     string description = string.Join(" AND ", bounds);
@@ -376,7 +393,7 @@ internal sealed partial class DocumentPlanner
                     { description += "; distinct_documents=True; array_residual=True"; }
                     if (seek.Estimate is { } estimate)
                     {
-                        description += $"; estimate_kind={(estimate.IsComplete ? "exact_index_entries" : "lower_bound")}; probe_entries={estimate.EntriesExamined}; probe_pages={estimate.PagesVisited}";
+                        description += $"; estimate_kind={(estimate.IsComplete ? "exact_index_entries" : seek.IsSampled ? "sampled" : "lower_bound")}; probe_entries={estimate.EntriesExamined}; probe_pages={estimate.PagesVisited}";
                     }
                     if (analysis is not null)
                     {
@@ -452,12 +469,15 @@ internal sealed partial class DocumentPlanner
         DocumentSpatialRangePath range => range.Index.IsGeo ? "GeoRangeScan" : "PlanarRangeScan",
         DocumentSearchPath => "FullTextSearch",
         DocumentIndexPath => "IndexSeek",
+        DocumentIdentityPath => "KeyLookup",
+        DocumentDeferredPath => "DeferredAccess",
         DocumentIntersectionPath => "IndexIntersection",
         _ => "CollectionScan",
     };
 
     private static string SelectDetail(DocumentLogicalPlan logical, DocumentAccessPath? access = null)
-        => $"filter={logical.Query.Predicate is not null}; grouped={logical.IsGrouped}; order_keys={logical.Query.OrderBy.Count}; limit={logical.Limit?.ToString(CultureInfo.InvariantCulture) ?? "none"}; offset={logical.Offset.ToString(CultureInfo.InvariantCulture)}" +
+        => access is DocumentDeferredPath deferred ? SelectDetail(logical, deferred.Input) :
+            $"filter={logical.Query.Predicate is not null}; grouped={logical.IsGrouped}; order_keys={logical.Query.OrderBy.Count}; limit={logical.Limit?.ToString(CultureInfo.InvariantCulture) ?? "none"}; offset={logical.Offset.ToString(CultureInfo.InvariantCulture)}" +
             (logical.CanStopEarly && logical.Query.OrderBy.Count == 1 && logical.Query.OrderBy[0].Expression is OqlMetaExpression
                 ? "; identity_paging=True" : "") +
             (logical.Query.OrderBy.Count == 0 ? "" : "; ordering=" + OrderingDetail(logical) +
@@ -469,6 +489,7 @@ internal sealed partial class DocumentPlanner
                     : access is DocumentVectorPath ? "; sort=retained; order_reason=vector_candidates"
                     : "; sort=retained; order_reason=" + (access is DocumentOrderingPath analysis
                         ? analysis.Input is DocumentIntersectionPath ? "intersection_erases_order" :
+                            analysis.Candidates.Any(candidate => candidate.Ordering.Eligible) ? "few_documents" :
                             analysis.Candidates.FirstOrDefault()?.Ordering.Reason ?? "no_index"
                         : "no_ordered_access")));
 

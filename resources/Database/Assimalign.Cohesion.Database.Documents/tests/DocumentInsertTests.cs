@@ -280,7 +280,7 @@ public sealed class DocumentInsertTests
         await using var planningSession = await database.CreateSessionAsync(CancellationToken.None);
         var plan = await database.RunAsync(planningSession, operation => ValueTask.FromResult(new DocumentPlanner(database.Catalog,
             operation.Context.Snapshot, null).Plan((OqlSelectExpression)DocumentQueryRequest.FromOql("SELECT d.name FROM items d WHERE META(d).id = 'b'").Statement.OqlExpression)), CancellationToken.None);
-        plan.Access.ShouldBeOfType<DocumentScanPath>();
+        plan.Access.ShouldBeOfType<DocumentIdentityPath>().Ids.ShouldBe(["b"]);
         (await RowsAsync(session, "SELECT META().id FROM items WHERE id = 'content'")).ShouldHaveSingleItem()[0].ShouldBe("f");
     }
 

@@ -45,7 +45,7 @@ internal static partial class DocumentPlanExecutor
             _wholeDocument = plan.Projections.Count == 1 && plan.Projections[0].Expression is OqlStarExpression;
             _evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Query), parameters, cancellationToken,
                 transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name,
-                resultClause: "RETURNING", operation: nested is null && !operation.HasSpatialShapes ? null : operation, nested: nested);
+                resultClause: "RETURNING", operation: nested is null && !operation.HasPreparedInputs ? null : operation, nested: nested);
             Charge(128L + plan.Projections.Count * 64L);
             long headerBytes = 5;
             foreach (var projection in plan.Projections)

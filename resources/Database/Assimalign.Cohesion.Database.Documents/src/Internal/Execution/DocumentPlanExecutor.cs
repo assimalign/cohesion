@@ -24,7 +24,7 @@ internal static partial class DocumentPlanExecutor
         cancellationToken.ThrowIfCancellationRequested();
         var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         if (error is not null) { throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryRequestFromOqlDatabaseParse, error.Code, error.Message), statement.Diagnostics); }
-        var plan = new DocumentPlanner(database.Catalog, operation.Context.Snapshot, parameters, cancellationToken, functions: database.Engine.Functions).Plan(statement.OqlExpression, operation: operation);
+        var plan = new DocumentPlanner(database.Catalog, operation.Context.Snapshot, parameters, cancellationToken, functions: database.Engine.Functions, inLists: operation.InLists).Plan(statement.OqlExpression, operation: operation);
         return plan switch
         {
             DocumentSetOperationPlan compound => await ExecuteSetOperationAsync(database, operation, compound, parameters, cancellationToken).ConfigureAwait(false),
@@ -121,12 +121,20 @@ internal static partial class DocumentPlanExecutor
         {
             DocumentSpatialRangePath spatial => SpatialCandidatesAsync(database, operation, spatial, evaluator!, cancellationToken),
             DocumentSearchPath search => nested!.SearchAsync(search, collection.Id, cancellationToken),
-            DocumentIndexPath seek => database.Catalog.SearchIndexAsync(collection.Id, seek.Index.Name, seek.EqualityPrefix ?? [],
+            DocumentIndexPath seek => database.Catalog.SearchIndexAsync(collection.Id, seek.Index.Name, seek.EqualityPrefix ?? [], seek.List,
                 seek.Lower?.Value, seek.Lower?.Inclusive ?? false, seek.Upper?.Value, seek.Upper?.Inclusive ?? false,
                 operation.Context.Snapshot, cancellationToken),
+            DocumentIdentityPath identity => ReadIdentities(database, operation, collection, identity, cancellationToken),
             DocumentIntersectionPath intersection => ReadIntersectionAsync(database, operation, collection, intersection, cancellationToken),
             _ => ValueTask.FromResult(database.Catalog.GetDocuments(collection.Id, null, operation.Context.Snapshot)),
         };
+
+    private static ValueTask<IReadOnlyList<DocumentCatalogEntry>> ReadIdentities(DocumentDatabase database,
+        DocumentOperation operation, DocumentCollectionMetadata collection, DocumentIdentityPath identity, CancellationToken cancellationToken)
+    {
+        operation.Session.LastQueryKeyLookups += identity.Ids.Count;
+        return ValueTask.FromResult(database.Catalog.FindDocuments(collection.Id, identity.Ids, operation.Context.Snapshot, cancellationToken));
+    }
 
     private static async ValueTask<IReadOnlyList<DocumentCatalogEntry>> ReadIntersectionAsync(DocumentDatabase database,
         DocumentOperation operation, DocumentCollectionMetadata collection, DocumentIntersectionPath intersection,

@@ -9,6 +9,12 @@ internal sealed record DocumentIndexPath(DocumentIndexMetadata Index, DocumentSe
 {
     internal BTreeRangeCount? Estimate { get; init; }
 
+    // EqualityPrefix leaves the position of this list out.
+    internal DocumentIndexList? List { get; init; }
+
+    // The count of some values of a long list stands for all of them.
+    internal bool IsSampled { get; init; }
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Documents.Internal.DocumentIndexPath _target;

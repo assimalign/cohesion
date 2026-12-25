@@ -218,40 +218,6 @@ public sealed partial class DocumentQueryTests
         (await RowsAsync(session, query)).Single().GetString(0).ShouldBe("match");
     }
 
-    [Fact]
-    public async Task Planner_adopts_legacy_extension_path_indexes_after_reopen()
-    {
-        string root = Path.Combine(Path.GetTempPath(), "cohesion-documents-legacy-index-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        try
-        {
-            await using (var engine = DocumentDatabaseEngine.Create("document-engine", new() { RootPath = root }))
-            {
-                var seedDatabase = await engine.CreateDatabaseAsync("test");
-                await using var seedSession = await seedDatabase.CreateSessionAsync();
-                var collection = await seedSession.CreateCollectionAsync("items");
-                await PutAsync(collection, seedSession, "a", "{\"name\":\"match\",\"postal-code\":2}");
-                await seedDatabase.RunAsync(seedSession, async operation =>
-                {
-                    await seedDatabase.LockWriterAsync(operation.Context, CancellationToken.None);
-                    var metadata = seedDatabase.Catalog.FindCollection("items", operation.Context.Snapshot).ShouldNotBeNull();
-                    await seedDatabase.Catalog.CreateIndexAsync(metadata.Id, "legacy_postal", "postal-code", operation.Context);
-                    return true;
-                }, CancellationToken.None);
-            }
-
-            await using var reopened = DocumentDatabaseEngine.Create("document-engine", new() { RootPath = root });
-            var database = await reopened.OpenDatabaseAsync("test");
-            const string query = "SELECT name FROM items WHERE \"postal-code\" = 2";
-
-            (await PlanAsync(database, query)).Access.ShouldBeOfType<DocumentIndexPath>()
-                .Index.Name.ShouldBe("legacy_postal");
-            await using var session = await database.CreateSessionAsync();
-            (await RowsAsync(session, query)).Single().GetString(0).ShouldBe("match");
-        }
-        finally { Directory.Delete(root, recursive: true); }
-    }
-
     [Theory(DisplayName = "Cohesion Test [Documents] - Ordered string index ranges match ordinal UTF-16 for supplementary characters (#1632)")]
     [InlineData("score >= @minimum", "\uD800\uDC00")]
     [InlineData("score < @minimum", "\uE000")]

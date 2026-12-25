@@ -1713,6 +1713,16 @@ Total ordering remains separate for grouping, ordering and index bounds.
 No scalar coercion occurs: `1 IN ('1')` is FALSE. A single JsonElement array parameter in
 `tags IN (@expected)` is one structural item. Empty value lists are syntax errors.
 
+A list that no document changes is read once for the statement. Constants, parameters and arrays
+of them are read before the first document, a subquery without outer references where the
+statement first needs its result. The list becomes a hash set of its Booleans, numbers and
+strings, with its arrays and objects beside it and one flag each for NULL and MISSING. A document
+then costs one lookup. When its own value is an array or object, it is compared with the arrays
+and objects of the list. The set counts in the statement's memory. A statement without room for
+it walks the list for each document. The statement also walks a list that cannot be read, so that
+its error is raised only where a document reaches it. Equality, the priorities above and NOT IN
+are the same both ways.
+
 | BETWEEN operands (input, lower, upper) | Result |
 | --- | --- |
 | Any MISSING, including alongside NULL or an excluding bound | M |
@@ -1773,8 +1783,10 @@ simple CASE. Grouping equivalence and recursive input, metadata and aggregate va
 include every new node and every branch, even when runtime evaluation skips it.
 
 Positive BETWEEN on an indexed path with constant bounds supplies inclusive lower and
-upper seeks; the full predicate remains a residual filter. IN and LIKE may scan. No plan
-record, catalog format, persisted query encoding, public interface or wire shape changes.
+upper seeks; the full predicate remains a residual filter. A positive IN seeks an index or
+names documents when no document changes its list
+([Lists and document ids](#lists-and-document-ids-2321-2322)). LIKE may scan. No catalog
+format, persisted query encoding, public interface or wire shape changes.
 
 ### Collection DDL (#1130)
 
@@ -1978,14 +1990,16 @@ It changes no documents or catalog entries, including when its explicit transact
 | `Distinct` | A separate parent node above Project, ProjectValue or Group, preserving the underlying stage |
 | `Unnest`, `LeftUnnest` | Array expansion between projection/grouping and access, with the variable name in Detail |
 | `KeyJoin`, `LeftKeyJoin`, `KeyNest`, `LeftKeyNest` | Key-equality source lookup, including left and nested-image variants |
-| `Merge`, `KeyLookup` | MERGE statement and its source-key target access. ANSI access uses KeyJoin |
+| `Merge` | MERGE statement. The ON KEY form reaches its target through KeyLookup, the ANSI form through KeyJoin |
+| `KeyLookup` | Documents read by id: the target of a MERGE source key, or the documents that a condition on `META().id` names (`ids=n` in Detail) |
+| `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
 | `CollectionScan` | Candidate retrieval from the named collection |
-| `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds and bounded index-entry estimate |
+| `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds, the number of values of an IN list and bounded index-entry estimate |
 | `IndexOrderCandidate` | Per-index ordering eligibility, reason, direction and equal-key bucket contract; consumed=True and sort=elided when selected |
 | `IndexIntersection` | Ordinal identity intersection before JSON reads; children are the selected IndexSeek inputs |
-| `Delete` | Snapshot-filtered deletion; detail names its IndexSeek, IndexIntersection or CollectionScan child |
-| `Update` | Snapshot-filtered partial update; detail names its IndexSeek, IndexIntersection or CollectionScan child |
+| `Delete` | Snapshot-filtered deletion; detail names its child, an access such as IndexSeek, KeyLookup or CollectionScan |
+| `Update` | Snapshot-filtered partial update; detail names its child as for `Delete` |
 | `Insert`, `InsertSelect` | Document creation from VALUES or a fully materialized query; SELECT children describe the source access |
 | `Upsert`, `UpsertSelect` | Whole-document insert-or-replace from the same staged inputs; SELECT children describe the source access |
 | `SystemCollection` | A virtual `COHESION_SCHEMA` collection. `FIELDS` samples visible documents and includes any pushed collection filter in its plan detail |
@@ -2527,8 +2541,10 @@ retain their existing inclusive/exclusive scalar-bound spelling. The executor re
 the full predicate to candidates, preserving mixed-shape semantics. See the
 [catalog design](DESIGN.md#catalog-component)
 for composite key collation, NULL/MISSING rules, uniqueness arbitration, visibility and restart recovery. META expressions are
-not document paths: META(alias).id comparisons stay residual filters over a scan or a content
-index chosen by another conjunct. T1 has no key-lookup access path.
+not document paths and never select a content index. An equality or an IN on META(alias).id names
+the documents to read ([Lists and document ids](#lists-and-document-ids-2321-2322)). Other
+metadata comparisons stay residual filters over the access that another conjunct chose, or over
+a scan.
 
 ## RETURNING results (#1727)
 
@@ -2614,7 +2630,7 @@ be normalized, as in INSERT. No public boundary or wire layout is widened.
 
 OQL DELETE FROM collection [AS? alias] [WHERE predicate] collects matching document ids from
 the statement snapshot before its first write, in ordinal identity order. Candidate retrieval
-uses the chosen scan or seek; the complete predicate is always reapplied, including metadata
+uses the chosen access; the complete predicate is always reapplied, including metadata
 and mixed-shape values. Each candidate and deletion checks cancellation. This materialization
 prevents mutations of index entries from changing the candidate set (Halloween safety).
 
@@ -3779,7 +3795,8 @@ The chooser retains #1527's bounded probes, ranking and identity intersection. A
 collection and captured array-key detection state are created only for eligible ANY/SOME or
 UNNEST shapes. Scalar-only predicates use the scalar Paths view without enumerating array keys;
 the Release regression retains the base chooser's measured allocation budget.
-For an array index, each top-level conjunctive ANY/SOME supplies its own source, variable and element bounds. Separate
+For an array index, each top-level conjunctive ANY/SOME supplies its own source, variable and
+element bounds. An IN list on the element is such a bound and seeks each of its values. Separate
 ANY witnesses never share bounds. INNER and LEFT UNNEST over direct document paths are eligible
 when a mandatory scalar comparison on the projected element rejects LEFT's synthetic MISSING row.
 Dependent expansion sources, EVERY, NOT ANY, OR-only predicates, complex projections and presence
@@ -3867,6 +3884,15 @@ truncates after it. Every component tag is below FF, so every nonempty prefix ha
 These bounds include trailing components, unlike an inclusive [P,P] range. The planner uses
 one range component and retains all other conjuncts as residual filters, matching PostgreSQL
 `doc/src/sgml/indices.sgml:461-466`. The ordinary search returns ordinal identities; proven ORDER BY uses the internal ordered cursor.
+
+A list (`DocumentIndexList`, #2321) takes the place of the equality on one key. Equalities may
+stand before and after it. The search seeks each distinct value once, in key order, so that
+neighboring seeks visit neighboring leaves. It collects the documents by identity, and a document
+that several values find appears once. A list of more than 64 values first counts the entries from
+its first value to its last one. The count stops at as many entries as the list has values, or at
+32 pages plus one for every 32 values. When the run ends within these limits, the search reads
+all of it once, because it holds no more entries than the list has values. The complete predicate
+removes the entries between the values.
 
 Index leaf entry references are packed metadata page/slot locations. Leaf entries carry writer
 and deleter stamps through the existing index API. Create snapshots only visible document/reference
@@ -4266,13 +4292,27 @@ A shorter ORDER BY than the physical key still requires a complete equal-ORDER-B
 including all trailing physical components, before identity sorting and LIMIT termination.
 Execution consumes a proven scalar index in forward or reverse order and elides the result
 sort. The existing predicate chooser's eligible index wins; otherwise the first eligible index
-in ordinal name order wins. Intersections retain their identity merge and fallback sort.
+in ordinal name order wins, unless the predicate names few documents (below). Intersections
+retain their identity merge and fallback sort.
 The catalog cursor uses the statement snapshot and releases every page/latch before returning
 metadata. It materializes one complete equal-ORDER-BY-prefix bucket, including trailing physical
 components, then emits that bucket in ascending document identity order in either scan direction.
 The full WHERE predicate filters this stream without changing its order. Bucket metadata, keys
 and identities charge the existing statement memory budget (CD05018); cancellation and failure
 release the cursor and reservations.
+
+An index that only supplies the order is read until the page is full. With `total` entries of
+which `documents` match, a row of the page costs `total / documents` entries on average. The
+documents of the predicate's own access are read and sorted instead when that costs less: when
+`documents * documents <= (OFFSET + LIMIT) * total`. Without LIMIT, or when type inference reads
+every match, this access always wins. It needs a known count of at most 512 documents. The count
+comes from the document ids or from the bounded probe. `total` is the number of entries between
+the equalities of the ordered index. Without equalities, or when the probe finds no end, it is the
+number of documents in the database. A range on the ordered key does not change how often a
+document matches, so `total` leaves it out. An index that serves both the predicate and the order
+keeps both. The values of a list are separate runs of an index, so an ordered read of it keeps
+only the equalities before the list. EXPLAIN reports few_documents, on the statement as
+order_reason and on the eligible candidates as consumption_reason.
 
 With fixed projection types, LIMIT/OFFSET stop after OFFSET + LIMIT residual survivors. LIMIT 0
 opens no cursor. One next-bucket entry establishes completeness, and the B-tree may already have
@@ -4322,7 +4362,8 @@ retain the prefix/range/UNIQUE/name tie rules. There are no persisted statistics
 format changes or upgrade readers. Counts cannot distinguish every range beyond the probe cap;
 those ties remain heuristic rather than claiming precise selectivity.
 
-An uncontested execution path skips probing because no access choice remains. EXPLAIN also
+An uncontested execution path skips probing because no access choice remains. Document ids, the
+list of a subquery or an index that supplies the order make it a choice again. EXPLAIN also
 probes that sole input to describe its estimate, while still reading no document content and
 executing no mutation. estimated_rows on IndexSeek is the visible-entry count. Detail labels
 exact_index_entries versus lower_bound, with physical probe_entries and probe_pages. actual_rows
@@ -4379,6 +4420,46 @@ assemblies, hashes and twelve-sample JSONL are retained outside the repository a
 Temp/Wave11DocumentCostProbe. Regression work counters reduce the rare-predicate JSON reads from
 550 to four and intersect two 100-entry inputs down to one JSON read. Five-input coverage keeps
 four index inputs and sixteen JSON reads, then the fifth residual returns eight identities.
+
+### Lists and document ids (#2321, #2322)
+
+An IN condition on an indexed path seeks the index once for each distinct value of its list.
+`META().id = value` and `META().id IN (...)` read the named documents from the catalog and need no
+index. Both take a list that no document changes: values, parameters, arrays of them, or a
+subquery without outer references. SELECT, UPDATE, DELETE and the stored source of a MERGE, INSERT
+or UPSERT choose them. The complete predicate filters what they find, as after every other access.
+An error in another condition is therefore raised only where one of these documents reaches it.
+
+| Access | Estimate | Cost |
+| --- | --- | --- |
+| A list of up to 16 values | The entries of each value are counted | Entries plus values |
+| A longer list | The entries of 16 values, spread evenly over the list, are counted and scaled to all values (`estimate_kind=sampled`) | Entries plus values |
+| Document ids | The number of ids | The number of ids |
+
+The probe of a list divides its 512 entries among the counted values and allows each of them at
+least eight pages. A sampled count proves nothing, so a longer list never joins an intersection.
+One id, or none, is used without a probe, because no index reads less. Several ids are used when
+they are not more than the cost of the best index. AND takes the shorter of two lists of ids. A
+value that is no string names no document. A list without a value that can match reads no document
+at all. The catalog looks ids up in portions of 1,024, so that a long list does not hold its
+monitor for the whole read. The statement snapshot keeps all portions in one state.
+
+The values of a subquery are known only while the statement runs. When they could name documents or
+seek an index, the plan leaves the choice open, unless the access chosen without them is known to
+read fewer than 16 documents. The executor runs these subqueries first, reads their lists and
+chooses the access again by the same rules, now with the real values. EXPLAIN runs no subquery. It
+shows DeferredAccess above the access chosen without them. An error of a subquery that runs ahead
+is dropped, and the predicate raises it where a document reaches the condition. A list that was
+read ahead counts in the memory and work of the statement, also when no document reaches the
+condition.
+
+These conditions choose neither access:
+
+- a list with an array or object on an indexed path, because these have no complete index key
+- a list that depends on the document
+- NOT IN, and a condition below OR or NOT
+- a list, value or id that calls a function
+- a range of ids (#2323)
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

@@ -143,7 +143,11 @@ internal sealed partial class DocumentExpressionEvaluator
             case OqlSubqueryExpression subquery:
                 ValidateInputs(subquery.Query);
                 break;
-            case OqlComprehensionExpression or OqlQuantifiedExpression or OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
+            case OqlInExpression membership:
+                foreach (var child in DocumentPlanner.PredicateChildren(membership)) { ValidateInputs(child); }
+                PrepareList(membership);
+                break;
+            case OqlComprehensionExpression or OqlQuantifiedExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
                 foreach (var child in DocumentPlanner.PredicateChildren(expression)) { ValidateInputs(child); }
                 break;
             case OqlLiteralExpression { Value: JsonElement json } literal:

@@ -22,6 +22,16 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentCatalog
 {
+    // An estimate visits a few leaves at most, whatever the index holds.
+    private const int probeEntries = 512;
+    private const int probePages = 32;
+
+    // A longer list is estimated from this many of its values.
+    private const int sampledValues = 16;
+
+    // Up to this many values are sought one by one, without a look at the entries between them.
+    private const int directSeeks = 64;
+
     // The engine supplies the spatial operation, as it supplies the text analyzer.
     internal Func<DocumentPlanarOptions, Types.DatabaseCoordinate, ulong>? PlanarCellAt { get; set; }
     internal Func<JsonElement, Action<long>, CancellationToken, HashSet<IndexKey>>? GeoKeys { get; set; }
@@ -353,9 +363,12 @@ internal sealed partial class DocumentCatalog
     /// Seeks an equality prefix and a range on the next component. A null bound leaves that end unrestricted.
     /// Apply the residual predicate to the candidates in ordinal document order using the same snapshot.
     /// </summary>
+    /// <remarks>
+    /// A list repeats the seek for each of its values and returns a document once, whichever of them find it.
+    /// </remarks>
     /// <exception cref="ArgumentException">The bounds are not scalar or exceed the index's key count.</exception>
     public async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,
-        IReadOnlyList<object> equalityPrefix, object? lower, bool includeLower, object? upper, bool includeUpper,
+        IReadOnlyList<object> equalityPrefix, DocumentIndexList? list, object? lower, bool includeLower, object? upper, bool includeUpper,
         TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(indexName);
@@ -368,8 +381,47 @@ internal sealed partial class DocumentCatalog
                 ?? throw new DocumentCatalogException("CD01025", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SearchIndexAsyncDocumentCatalog, indexName));
         }
         var index = ResolveIndex(definition);
-        var range = SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper);
         var result = new Dictionary<string, DocumentCatalogEntry>(StringComparer.Ordinal);
+        if (list is null)
+        {
+            await ReadRangeAsync(index, SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper),
+                collectionId, snapshot, result, cancellationToken).ConfigureAwait(false);
+        }
+        else if (ListSpan(index, definition, equalityPrefix, list, snapshot, cancellationToken) is { } span)
+        {
+            await ReadRangeAsync(index, span, collectionId, snapshot, result, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            // The values are in key order, so one seek after the other visits neighboring leaves.
+            var prefix = equalityPrefix.ToList();
+            prefix.Insert(list.Position, list.Values[0]);
+            foreach (var value in list.Values)
+            {
+                prefix[list.Position] = value;
+                await ReadRangeAsync(index, SeekRange(definition, prefix, lower, includeLower, upper, includeUpper),
+                    collectionId, snapshot, result, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        return result.Values.OrderBy(document => document.Id, StringComparer.Ordinal).ToArray();
+    }
+
+    // The entries from the first value of a long list to its last one, when they are fewer than its
+    // values. One read of them then costs less than the seeks.
+    private static IndexKeyRange? ListSpan(BTreeIndex index, DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix,
+        DocumentIndexList list, TransactionSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        int values = list.Values.Count;
+        if (values <= directSeeks) { return null; }
+        var span = SeekRange(definition, equalityPrefix.Take(list.Position).ToArray(), list.Values[0], true, list.Values[^1], true);
+        var count = index.CountRange(snapshot, span, entryLimit: values, pageLimit: probePages + values / 32, cancellationToken: cancellationToken);
+        return count.IsComplete ? span : null;
+    }
+
+    private async ValueTask ReadRangeAsync(BTreeIndex index, IndexKeyRange range, Guid collectionId, TransactionSnapshot snapshot,
+        Dictionary<string, DocumentCatalogEntry> result, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _indexRangesRead);
         await using var cursor = index.OpenCursor(snapshot, range, cancellationToken: cancellationToken);
         while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -392,11 +444,14 @@ internal sealed partial class DocumentCatalog
                 result[document.Id] = document;
             }
         }
-        return result.Values.OrderBy(document => document.Id, StringComparer.Ordinal).ToArray();
     }
 
     private long _indexRangesCounted;
+    private long _indexRangesRead;
     internal long IndexRangesCounted => System.Threading.Interlocked.Read(ref _indexRangesCounted);
+
+    // One for each value of a list that is sought alone, and one for a list that is read as a whole.
+    internal long IndexRangesRead => Interlocked.Read(ref _indexRangesRead);
 
     // Counts physical, snapshot-visible index entries without loading document content.
     // A completed count may still overestimate identities if catalog references are stale.
@@ -407,7 +462,39 @@ internal sealed partial class DocumentCatalog
         System.Threading.Interlocked.Increment(ref _indexRangesCounted);
         return ResolveIndex(definition).CountRange(snapshot,
             SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper),
-            entryLimit: 512, pageLimit: 32, cancellationToken: cancellationToken);
+            entryLimit: probeEntries, pageLimit: probePages, cancellationToken: cancellationToken);
+    }
+
+    // Counts what the seeks of a list find. A longer list is counted from a sample that is spread
+    // evenly over its values, so its count is never complete.
+    internal BTreeRangeCount CountIndexSeeks(DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix, DocumentIndexList list,
+        object? lower, bool includeLower, object? upper, bool includeUpper, TransactionSnapshot snapshot, out bool sampled,
+        CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _indexRangesCounted);
+        var index = ResolveIndex(definition);
+        var prefix = equalityPrefix.ToList();
+        prefix.Insert(list.Position, list.Values[0]);
+        int probes = Math.Min(sampledValues, list.Values.Count);
+        long count = 0;
+        int entries = 0;
+        int pages = 0;
+        bool complete = true;
+        for (int i = 0; i < probes; i++)
+        {
+            prefix[list.Position] = list.Values[(int)((long)i * list.Values.Count / probes)];
+            // The descent alone visits a page on every level of the tree.
+            var found = index.CountRange(snapshot, SeekRange(definition, prefix, lower, includeLower, upper, includeUpper),
+                entryLimit: probeEntries / probes, pageLimit: Math.Max(8, probePages / probes), cancellationToken: cancellationToken);
+            count += found.Count;
+            entries += found.EntriesExamined;
+            pages += found.PagesVisited;
+            complete &= found.IsComplete;
+        }
+        bool all = probes == list.Values.Count;
+        sampled = !all && complete;
+        return all ? new BTreeRangeCount(count, complete, entries, pages) :
+            new BTreeRangeCount((count * list.Values.Count + probes - 1) / probes, false, entries, pages);
     }
 
     // An existence probe over the first varying component's lossy tags, without

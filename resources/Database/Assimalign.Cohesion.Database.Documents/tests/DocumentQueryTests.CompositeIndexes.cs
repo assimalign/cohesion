@@ -96,16 +96,17 @@ public sealed partial class DocumentQueryTests
             ("b = 2", false), ("a = 2.0 AND b <= 2 AND c > 1", true),
             ("a >= 1 AND a <= 'z'", true), ("a = 2 AND a = 3", true),
             ("a >= 3 AND a < 1", true), ("2 <= a AND b BETWEEN 1 AND 3", true),
-            ("a BETWEEN 1 AND 3", true), ("a = 1 OR b = 2", false), ("a IN (1,2)", false),
+            ("a BETWEEN 1 AND 3", true), ("a = 1 OR b = 2", false), ("a IN (1,2)", true),
             ("a IS MISSING", false), ("a IS NULL", false), ("a >= @q AND b <= 2", true),
             ("a = 2 AND b = 2 AND c <= 45", true), ("a = 2 AND b = 2 AND c > 45", true),
         };
-        string[] operations = ["=", ">", ">=", "<", "<="];
-        for (int i = 0; i < 28; i++)
+        string[] operations = ["=", ">", ">=", "<", "<=", "IN", "IN"];
+        string[] listed = ["-1", "0", "1", "2", "2.0", "3", "TRUE", "FALSE", "''", "'x'", "'😀'", "'\ue000'"];
+        for (int i = 0; i < 42; i++)
         {
-            string predicate = $"a {operations[random.Next(5)]} {random.Next(-2, 4)}";
-            if (i % 2 == 0) { predicate += $" AND b {operations[random.Next(5)]} {random.Next(-2, 4)}"; }
-            if (i % 3 == 0) { predicate += $" AND c {operations[random.Next(5)]} {random.Next(-2, 4)}"; }
+            string predicate = Condition("a");
+            if (i % 2 == 0) { predicate += " AND " + Condition("b"); }
+            if (i % 3 == 0) { predicate += " AND " + Condition("c"); }
             predicates.Add((predicate, true));
         }
         var parameters = new Dictionary<string, object?> { ["p"] = 1, ["q"] = 2L };
@@ -127,6 +128,13 @@ public sealed partial class DocumentQueryTests
             { (await RowsAsync(session, queries[i], parameters)).Select(row => row.GetString(0)).ShouldBe(baseline[i], $"seed={seed}; after drop; {queries[i]}"); }
             // Only the full unique key is guaranteed distinct in this corpus.
             if (unique) { break; }
+        }
+
+        string Condition(string path)
+        {
+            string operation = operations[random.Next(operations.Length)];
+            return $"{path} {operation} " + (operation != "IN" ? random.Next(-2, 4) :
+                "(" + string.Join(", ", Enumerable.Range(0, random.Next(1, 6)).Select(_ => listed[random.Next(listed.Length)])) + ")");
         }
     }
 

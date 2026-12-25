@@ -448,6 +448,31 @@ internal sealed partial class DocumentCatalog
         return result;
     }
 
+    // The documents of one collection that exist under these ids, in the order of the ids. A long
+    // list lets writers in between its portions. The snapshot keeps all of them in one state.
+    internal IReadOnlyList<DocumentCatalogEntry> FindDocuments(Guid collectionId, IReadOnlyList<string> ids, TransactionSnapshot snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        const int portion = 1024;
+        var result = new List<DocumentCatalogEntry>(ids.Count);
+        for (int start = 0; start < ids.Count; start += portion)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_sync)
+            {
+                int end = Math.Min(ids.Count, start + portion);
+                for (int i = start; i < end; i++)
+                {
+                    if (FindDocumentVersion(collectionId, ids[i], snapshot)?.Record.Document is { } document) { result.Add(document); }
+                }
+            }
+        }
+        return result;
+    }
+
+    // Documents of every collection, visible or not: an upper bound for one collection.
+    internal long DocumentCount { get { lock (_sync) { return _documents.Count; } } }
+
     private Found? FindDocumentVersion(Guid collectionId, string name, TransactionSnapshot snapshot)
     {
         if (!_documents.TryGetValue((collectionId, name), out var versions))

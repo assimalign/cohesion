@@ -14,6 +14,7 @@ internal sealed partial class DocumentExpressionEvaluator
     private object? In(OqlInExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
     {
         var operand = Evaluate(expression.Operand, document, group);
+        if (_state?.InList(expression) is { } list) { return AnswerIn(expression, operand, list); }
         bool missing = false;
         bool nullItem = false;
         bool matched = false;

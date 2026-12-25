@@ -22,6 +22,7 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
     private readonly IReadOnlyDictionary<string, object?>? _parameters;
     private readonly Dictionary<OqlSubqueryExpression, JsonElement> _cache = new(ReferenceEqualityComparer.Instance);
     private readonly DocumentAggregateMemory.Reservation _retained;
+    private Dictionary<DocumentDeferredPath, DocumentStatementPlan>? _choices;
     private long _work;
     private readonly long _lookupLimit;
     private long _lookupBytes;
@@ -205,6 +206,55 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         return array;
     }
 
+    // The list of a subquery that ran once for the statement. Null when the subquery runs for each
+    // document, or when the statement's memory has no room for the table and the list is walked.
+    internal DocumentInList? PrepareList(OqlInExpression expression, DocumentExpressionEvaluator evaluator)
+    {
+        if (expression.Array is not OqlSubqueryExpression subquery || !_cache.TryGetValue(subquery, out var array)) { return null; }
+        var memory = evaluator.Memory;
+        memory.InLists ??= new(ReferenceEqualityComparer.Instance);
+        if (memory.InLists.TryGetValue(expression, out var known)) { return known; }
+        DocumentInList? list = null;
+        using var reservation = memory.Reserve();
+        try
+        {
+            list = evaluator.CreateList(array, reservation);
+            _retained.Adopt(reservation.Detach());
+        }
+        catch (DocumentPlanningException)
+        {
+            // The table saves time, so a statement that has no room for it goes on without it.
+        }
+        memory.InLists.Add(expression, list);
+        return list;
+    }
+
+    // Reads the lists that subqueries supply, then chooses the access again with their values.
+    internal async ValueTask<TPlan> ChooseAccessAsync<TPlan>(TPlan plan, DocumentDeferredPath deferred, CancellationToken cancellationToken)
+        where TPlan : DocumentStatementPlan
+    {
+        if (_choices is not null && _choices.TryGetValue(deferred, out var known)) { return (TPlan)known; }
+        var evaluator = new DocumentExpressionEvaluator(null, _parameters, cancellationToken, operation: _operation, nested: this);
+        foreach (var expression in deferred.Lists)
+        {
+            long work = _work;
+            try
+            {
+                await EvaluateAsync((OqlSubqueryExpression)expression.Array!, null, cancellationToken).ConfigureAwait(false);
+                PrepareList(expression, evaluator);
+            }
+            catch (DocumentPlanningException)
+            {
+                // Reading ahead is speculative. The predicate reports the error where a document reaches it.
+                _work = work;
+            }
+        }
+        var chosen = new DocumentPlanner(_database.Catalog, _operation.Context.Snapshot, _parameters, cancellationToken,
+            functions: _database.Engine.Functions, inLists: _operation.InLists).ChooseAccess(plan, deferred);
+        (_choices ??= new(ReferenceEqualityComparer.Instance)).Add(deferred, chosen);
+        return (TPlan)chosen;
+    }
+
     private async ValueTask<JsonElement> MaterializeAsync(OqlSubqueryExpression expression,
         DocumentNestedQueryPlan plan, CancellationToken cancellationToken)
     {
@@ -246,6 +296,7 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
     public void Dispose()
     {
         _cache.Clear();
+        _choices = null;
         _lookups?.Clear();
         _lookupOrder?.Clear();
         _lookupBytes = 0;

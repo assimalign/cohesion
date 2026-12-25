@@ -57,6 +57,9 @@ internal sealed partial class DocumentExpressionEvaluator
 
         internal Dictionary<(OqlExpression, int), (bool Constant, object? Value)>? Constructors { get; set; }
 
+        internal DocumentInList? InList(OqlInExpression expression)
+            => (_memory?.InLists ?? _operation?.InLists)?.GetValueOrDefault(expression);
+
         internal DocumentAggregateMemory GetMemory(CancellationToken cancellationToken)
             => _memory ??= _operation?.GetStatementMemory(cancellationToken) ??
                 new DocumentAggregateMemory(64L * 1024 * 1024, cancellationToken);

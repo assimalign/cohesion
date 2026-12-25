@@ -33,7 +33,7 @@ internal sealed partial class DocumentPlanner
             Validate(predicate, allowAggregate: false, functions: _functions);
         }
         return new DocumentUpdatePlan(collection, update, targets.AsReadOnly(),
-            chooseAccess ? ChooseAccess(update.Predicate, DocumentSourceName.Of(update.Collection, update.Alias), _catalog.GetIndexes(collection.Id, _snapshot)) : new DocumentScanPath(),
+            chooseAccess ? ChooseWriteAccess(collection, update.Predicate, DocumentSourceName.Of(update.Collection, update.Alias)) : new DocumentScanPath(),
             PlanReturning(update.Returning, update.Collection, update.Alias));
 
         void Add(OqlPathExpression path, OqlExpression? value)
@@ -106,7 +106,7 @@ internal sealed partial class DocumentPlanner
             Validate(predicate, allowAggregate: false, functions: _functions);
         }
         return new DocumentDeletePlan(collection, delete,
-            ChooseAccess(delete.Predicate, DocumentSourceName.Of(delete.Collection, delete.Alias), _catalog.GetIndexes(collection.Id, _snapshot)),
+            ChooseWriteAccess(collection, delete.Predicate, DocumentSourceName.Of(delete.Collection, delete.Alias)),
             PlanReturning(delete.Returning, delete.Collection, delete.Alias));
     }
 

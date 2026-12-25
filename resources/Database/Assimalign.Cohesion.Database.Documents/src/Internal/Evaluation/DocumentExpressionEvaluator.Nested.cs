@@ -87,13 +87,14 @@ internal sealed partial class DocumentExpressionEvaluator
     private async ValueTask<object?> InAsync(OqlInExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group, DocumentNestedExecutionContext nested)
     {
         var operand = (await EvaluateAsync(expression.Operand, document, group, nested).ConfigureAwait(false));
+        if (_state?.InList(expression) is { } known) { return AnswerIn(expression, operand, known); }
         bool missing = false;
         bool nullItem = false;
         bool matched = false;
         if (expression.Array is { } collection)
         {
             var value = (await EvaluateAsync(collection, document, group, nested).ConfigureAwait(false));
-            return InArray(operand, value, expression.Negated);
+            return nested.PrepareList(expression, this) is { } list ? AnswerIn(expression, operand, list) : InArray(operand, value, expression.Negated);
         }
         // Couchbase expression/coll_in.go:58-159: a match wins, then NULL, then MISSING.
         foreach (var item in expression.Values)

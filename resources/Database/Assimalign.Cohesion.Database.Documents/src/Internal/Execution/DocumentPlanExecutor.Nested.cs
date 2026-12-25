@@ -53,6 +53,7 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<DatabaseResult> ExecuteNestedSelectAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentPlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, string? writeVerb, DocumentNestedExecutionContext nested)
     {
+        if (plan.Access is DocumentDeferredPath deferred) { plan = await nested.ChooseAccessAsync(plan, deferred, cancellationToken).ConfigureAwait(false); }
         var query = plan.Logical.Query;
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(query), parameters, cancellationToken, writeVerb, operation.TransactionStart,
             query.Unnest.Count > 0 ? DocumentSourceName.Of(query) : null, database.Engine.Functions, database.Name, operation: operation, nested: nested);
