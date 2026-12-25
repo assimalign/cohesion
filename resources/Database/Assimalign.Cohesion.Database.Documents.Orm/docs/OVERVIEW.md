@@ -67,6 +67,13 @@ users, and when these are very many [the query fails](./DESIGN.md#what-it-costs)
 CREATE INDEX byUser ON userNotifications (userId)
 ```
 
+A page of the users by their surnames needs one for the order. `INCLUDE MISSING` puts the users without a surname into
+it, and without them the database does not use it:
+
+```sql
+CREATE INDEX bySurname ON users (info.surname INCLUDE MISSING)
+```
+
 ### How values are stored
 
 | In C# | In the document |

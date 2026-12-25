@@ -96,6 +96,21 @@ public abstract class ShopIncludeTests
         customers.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 11", "", "", "Order 21", ""]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should filter a collection by what belongs to its items")]
+    public async Task Include_FilterByACount_AppliesToEachItem()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        await using IOrmContext other = _shop.CreateShop();
+
+        List<CustomerEntity> customers = await shop.Customers.OrderBy(c => c.Id).Skip(1).Take(3)
+            .Include(c => c.Orders!.Where(o => o.Lines!.Count < 1 || o.Id == 12).OrderByDescending(o => o.Customer!.Orders!.Count).ThenBy(o => o.Id).Take(1)).ToListAsync();
+        List<CustomerEntity> known = await other.Customers.Where(c => c.Orders!.Count > 1 && c.Id == new CustomerId(1))
+            .Include(c => c.Orders!.OrderBy(o => o.Lines!.Count).Skip(1)).ToListAsync();
+
+        customers.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 12", "", "Order 20"]);
+        known.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 10"]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should load a collection of the entity that an item leads back to")]
     public async Task Include_CollectionOnTheWayBack_LoadsIt()
     {

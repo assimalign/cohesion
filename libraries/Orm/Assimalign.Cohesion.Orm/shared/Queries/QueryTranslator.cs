@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -56,17 +57,31 @@ internal sealed partial class QueryTranslator
     }
 
     /// <summary>
+    /// Filters the rows. The conditions on lists come last, because then the database needs their items only for the rows that
+    /// the others keep.
+    /// </summary>
+    /// <param name="conditions">The conditions.</param>
+    public void AddConditions(IEnumerable<Expression> conditions)
+    {
+        foreach (Expression condition in conditions.SelectMany(Split).OrderBy(UsesList))
+        {
+            if (!AddCondition(condition))
+            {
+                return;
+            }
+        }
+    }
+
+    private static IEnumerable<Expression> Split(Expression condition)
+        => condition is BinaryExpression { NodeType: ExpressionType.AndAlso } both ? Split(both.Left).Concat(Split(both.Right)) : [condition];
+
+    /// <summary>
     /// Filters the rows.
     /// </summary>
     /// <param name="condition">The condition.</param>
     /// <returns><see langword="false"/> when no row can satisfy it.</returns>
-    public bool AddCondition(Expression condition)
+    private bool AddCondition(Expression condition)
     {
-        if (condition is BinaryExpression { NodeType: ExpressionType.AndAlso } both)
-        {
-            return AddCondition(both.Left) && AddCondition(both.Right);
-        }
-
         switch (Translate(condition))
         {
             case ConstantNode { Value: bool isTrue }:
@@ -135,7 +150,10 @@ internal sealed partial class QueryTranslator
         }
     }
 
-    private bool UsesRow(Expression expression) => ParameterFinder.IsUsed(expression, Rows.Select(row => row.Item));
+    private bool UsesRow(Expression expression) => ExpressionFinder.Contains(expression, part => Rows.Any(row => row.Item == part));
+
+    private bool UsesList(Expression expression) => ExpressionFinder.Contains(expression,
+        part => part.Type != typeof(string) && part.Type.IsAssignableTo(typeof(IEnumerable)) && UsesRow(part));
 
     /// <summary>
     /// Gets how the database writes an operator or a member of C#.

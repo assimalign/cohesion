@@ -151,16 +151,35 @@ customers with their orders:
   the order, so an index on it helps. `o.Customer!.Name == name` is a `LEFT JOIN`.
 - **A related list is grouped once.** For `Any`, `Count` and the other functions of `c.Orders`, the orders are grouped
   by their reference, and the groups lead to the customers. When each customer looked for its own group instead, the
-  engine gave up at 5,000 customers (`CD05020`).
+  engine gave up at 5,000 customers (`CD05020`). All functions of the list share the groups.
 - **A known key is a condition on the id.** `WHERE META(t0).id = @p0` reads one document, and `IN @p0` only those of the
   list. The same ids find what belongs to them, so an `Include` does not read the customers a second time.
+
+### The documents come first, and then what belongs to them
+
+This works [as in
+SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#the-rows-come-first-and-then-what-belongs-to-them). A
+page of 20 customers with the number of their orders finds the ids of these 20, and groups only the orders that refer to
+one of them:
+
+```sql
+SELECT RAW [t0."name", COALESCE(g.a0, 0)] FROM (SELECT x.k AS k, MAX(x.a0) AS a0 FROM (
+    (SELECT k AS k FROM (SELECT RAW META(t0).id FROM "customers" AS t0 ORDER BY t0."name" LIMIT @p0) AS k) UNION ALL
+    (SELECT t0."customerId" AS k, COUNT(*) AS a0 FROM "orders" AS t0
+     WHERE t0."customerId" IN (SELECT RAW META(t0).id FROM "customers" AS t0 ORDER BY t0."name" LIMIT @p0)
+     GROUP BY t0."customerId")) AS x GROUP BY x.k) AS g
+JOIN "customers" AS t0 ON META(t0).id = g.k ORDER BY t0."name"
+```
+
+**The ids are found twice**, because OQL has no name for a result. Both times they are the same ones: a statement reads
+one state of the database, and the engine sorts documents with the same value by their ids.
 
 ### What is missing counts as `null`
 
 OQL tells a `null` from a field that is not there. The context does not: a condition finds both, and a save removes the
 field instead of storing a `null`. An order takes them for the same as well. Only a property of the entity itself is
-sorted as it is stored, so that an index can serve the order: a document with a stored `null` comes after those without
-the field.
+sorted as it is stored, so that [an index](#what-it-costs) can serve the order: a document with a stored `null` comes
+after those without the field.
 
 **A reference to a document that is gone counts as `null` too**, as nothing in the database prevents it. `o.Customer ==
 null` looks for the document and not at the field. The key that the reference has can still be read, as in
@@ -266,28 +285,46 @@ A missing required value is `ValueMissing`, and it is found before anything is s
 
 ## What it costs
 
-Measured on 2026-12-24 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
+Measured on 2026-12-25 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
 
 | Work | With the client | With a context |
 | --- | --- | --- |
-| Find a document by its key | 0.04 ms with `GetAsync`, 0.13 ms in OQL | 0.25 ms |
-| Insert a document | 0.09 ms with `PutAsync`, 0.12 ms in OQL | 0.36 ms |
-| Find a document, change a field and save | | 0.7 ms |
-| A page of 20 out of 3,000, with three conditions, a join and an order | 23 ms | 23 ms |
-| Read 1,000 documents | 7.7 ms | 14 ms |
-| Read 10,000 documents of three collections | 70 ms in three queries | 270 ms in one |
+| Find a document by its key | 0.02 ms with `GetAsync`, 0.08 ms in OQL | 0.11 ms |
+| Insert a document | 0.05 ms with `PutAsync`, 0.08 ms in OQL | 0.16 ms |
+| Find a document, change a field and save | | 0.37 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 14 ms | 15 ms |
+| Read 1,000 documents | 4.3 ms | 8.9 ms |
+| Read 10,000 documents of three collections | 39 ms in three queries | 128 ms in one |
 
-- **The field of every reference should have an index**, and a discriminator too. Out of 3,000 orders, a customer with
-  its three orders took 0.5 ms with an index and 12 ms without one. The context creates no index.
-- **An `Include` for several entities reads the whole related collection**, also with an index, because the engine
-  compares a field with a list of ids document by document. [#2321](https://github.com/assimalign/cohesion/issues/2321)
-  changes that. The same customer with the lines of its orders took 28 ms.
+What a query with related entities costs depends on the indexes. These are for 5,000 customers with 15,000 orders:
+
+| Query | No index | An index on the references | And one on the order of the page |
+| --- | --- | --- | --- |
+| One customer, with the number of its orders | 30 ms | 0.4 ms | |
+| A page of 20 customers by name, with the number of their orders | 63 ms | 32 ms | 1.2 ms |
+| A page of 20 customers by name, with their orders and the lines of these | 223 ms | 62 ms | 3.5 ms |
+| A page of 20 orders by total and id, with the name of the customer | 57 ms | 58 ms | 0.6 ms |
+| All customers, with the number of their orders | 170 ms | 170 ms | |
+| All customers by a condition that each of them meets, with the number of their orders | 240 ms | 260 ms | |
+
+- **The field of every reference should have an index**, and a discriminator too. The context creates no index.
+- **A page needs an index that serves its order**, and that one has to contain every document. Without `INCLUDE MISSING`
+  it leaves out the documents without a name, and the engine sorts all documents instead. For an order of two fields the
+  index has to be unique, and both fields go in the same direction:
+
+  ```sql
+  CREATE INDEX byName ON customers (name INCLUDE MISSING)
+  CREATE UNIQUE INDEX byTotal ON orders (total INCLUDE MISSING, id)
+  ```
+
 - **A query without an index fails on a large collection.** The engine counts every document that it reads against the
-  64 MiB of a statement, and answers with `CD05018`. With documents of 60 bytes, 220,000 of them still worked and
-  240,000 failed. An order without a condition failed at 50,000, also with `Take(1)`.
-  [#2323](https://github.com/assimalign/cohesion/issues/2323) changes that.
-- **A save compares about 800 entities in a millisecond.** With 10,000 loaded entities a single change takes 12 ms, so a
-  long job should create a new context now and then.
+  64 MiB of a statement (`StatementMemoryBudget`), and answers with `CD05018`. With documents of 55 bytes, a condition
+  worked for 240,000 of them and failed for 300,000. An order failed from 50,000 on, also with `Take(1)`. With an index
+  the first page of 300,000 took 0.8 ms. [#2323](https://github.com/assimalign/cohesion/issues/2323) is about the limit.
+- **A condition that keeps every document is the expensive one**, as in the last line. The query finds the ids first,
+  and then they exclude nothing. It takes about twice as long as without this step.
+- **A save compares about 1,000 entities in a millisecond.** With 10,000 loaded entities a single change takes 10 ms, so
+  a long job should create a new context now and then.
 
 ## AOT posture
 

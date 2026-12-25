@@ -90,6 +90,27 @@ public abstract class ShopQueryTests
         (await FindAsync(page.Where(o => o.Total > 1).Take(2).Where(o => o.Lines!.Any(l => l.Quantity == 1)))).ShouldBe("Order 10, Order 11");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should read what belongs to its results when several have the same place in the order")]
+    public async Task Take_SeveralWithTheSamePlace_ReadsWhatBelongsToTheResults()
+    {
+        Dictionary<int, string> known = _shop.Orders.ToDictionary(o => o.Id, Describe);
+        for (int count = 1; count < 6; count++)
+        {
+            await using IOrmContext shop = _shop.CreateShop();
+            IOrmNavigationQuery<OrderEntity> query = shop.Orders.OrderBy(o => o.Status).Take(count);
+
+            var values = await query.Select(o => new { o.Id, o.Customer!.Name, Lines = o.Lines!.Count, Last = o.Lines!.Max(l => (int?)l.Number) }).ToListAsync();
+            List<OrderEntity> loaded = await query.Include(o => o.Customer).Include(o => o.Lines).ToListAsync();
+
+            values.Count.ShouldBe(count);
+            values.Select(x => $"{x.Name}: {x.Lines} {x.Last}").ShouldBe(values.Select(x => known[x.Id]));
+            loaded.Count.ShouldBe(count);
+            loaded.Select(Describe).ShouldBe(loaded.Select(o => known[o.Id]));
+        }
+
+        static string Describe(OrderEntity order) => $"{order.Customer?.Name}: {order.Lines!.Count} {order.Lines.Max(l => (int?)l.Number)}";
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should return the first result or the default")]
     public async Task FirstOrDefaultAsync_ResultOrNone_ReturnsFirstOrDefault()
     {

@@ -308,15 +308,13 @@ internal sealed partial class QueryTranslator
 
         QueryTranslator items = new(new QuerySelect(Select.Statement));
         IReadOnlyList<string> keys = AddItems(items, collection, collection.Filters.Append(argument).Any(part => part is not null && UsesRow(part)), whole);
-        foreach (Expression filter in collection.Filters)
-        {
-            items.AddCondition(filter);
-        }
-
+        List<Expression> filters = [.. collection.Filters];
         if (isFilter && argument is not null)
         {
-            items.AddCondition(name == "All" ? Expression.Not(argument) : argument);
+            filters.Add(name == "All" ? Expression.Not(argument) : argument);
         }
+
+        items.AddConditions(filters);
 
         if (name is "Any" or "All")
         {

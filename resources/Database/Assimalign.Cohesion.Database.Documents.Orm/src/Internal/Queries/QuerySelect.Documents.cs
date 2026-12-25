@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -9,8 +10,10 @@ internal sealed partial class QuerySelect
 {
     private const string firstId = "META(t0).id";
 
-    private readonly List<(QuerySelect Select, int Column)> _groups = [];
+    private readonly List<(string Text, QuerySelect Select, int Column)> _groups = [];
     private string? _list;
+    private bool _startsFromRows;
+    private bool _hasGroups;
 
     private bool IsCollection => Inner is null && Sources[0].StartsWith('"');
 
@@ -37,6 +40,12 @@ internal sealed partial class QuerySelect
         {
             Conditions.Add(condition);
         }
+
+        // The groups that these rows need themselves were added before the list was known.
+        if (_groups.Count > 0 && value.StartsWith("t0.", StringComparison.Ordinal))
+        {
+            _list ??= $"(SELECT RAW {firstId} FROM {Sources[0]} WHERE {condition})";
+        }
     }
 
     /// <summary>
@@ -45,7 +54,8 @@ internal sealed partial class QuerySelect
     /// <param name="value">The value.</param>
     /// <returns>The text, or <see langword="null"/> for the ids of all documents of a collection.</returns>
     public string? GetList(string value)
-        => value != firstId || !IsCollection || _list is null && (Conditions.Count > 0 || HasPage) ? $"({ToText($"RAW {value}", isOrdered: false)})" : _list;
+        => value != firstId || !IsCollection || HasPage || Conditions.Count > 0 && (_list is null || _startsFromRows)
+            ? $"({ToText($"RAW {value}", isOrdered: false)})" : _list;
 
     /// <summary>
     /// Writes a list with the different values of a column.
@@ -57,29 +67,71 @@ internal sealed partial class QuerySelect
 
     public partial string AddGroups(QuerySelect groups, IReadOnlyList<string> keys, int column)
     {
-        string text = groups.ToText();
-        if (!IsCollection || keys[0] != firstId)
+        if (Take is not null || Conditions.Count > 0 && _list is null)
         {
-            // It compares the key with those of all groups.
-            return $"FIRST g.c{column} FOR g IN ({text}) WHEN g.c0 = {keys[0]} END";
+            StartFromRows();
         }
 
-        int index = _groups.FindIndex(other => other.Select.ToText() == text);
+        _hasGroups = true;
+        if (!IsCollection || keys[0] != firstId)
+        {
+            if (GetKeys(keys[0]) is { } list)
+            {
+                groups.Restrict(groups.Columns[0], list);
+            }
+
+            // It compares the key with those of all groups.
+            return $"FIRST g.c{column} FOR g IN ({groups.ToText()}) WHEN g.c0 = {keys[0]} END";
+        }
+
+        string text = groups.ToText("");
+        if (_groups.Find(other => other.Text == text).Select is { } known)
+        {
+            column = known.AddColumn(groups.Columns[column]);
+            groups = known;
+        }
+
+        int index = _groups.IndexOf((text, groups, column));
         if (index < 0)
         {
             index = _groups.Count;
-            _groups.Add((groups, column));
+            _groups.Add((text, groups, column));
         }
 
         return $"g.a{index}";
+    }
+
+    // The database evaluates the list again for each of the groups. That is too much when the rows need groups themselves.
+    private partial bool TryStartFromRows()
+    {
+        if (!IsCollection || _hasGroups)
+        {
+            return false;
+        }
+
+        _list = $"({ToText($"RAW {firstId}", isOrdered: false)})";
+        _startsFromRows = true;
+        return true;
+    }
+
+    // Few rows need few groups.
+    private string? GetKeys(string key)
+    {
+        string? rows = Inner is not null ? GetSource(0) : IsCollection && _list is not null ? $"{_list} AS k JOIN {Sources[0]} ON {firstId} = k" : null;
+        return rows is null || !key.StartsWith("t0.", StringComparison.Ordinal) ? null : $"(SELECT RAW {key} FROM {rows})";
     }
 
     /// <remarks>
     /// The database joins only documents, and only by their ids. So the ids of the documents and the results for the groups
     /// come together first, and lead to the documents then.
     /// </remarks>
-    private partial string GetFirstSource()
+    private partial string GetSource(int index)
     {
+        if (index > 0)
+        {
+            return Sources[index];
+        }
+
         if (Inner is not null)
         {
             return $"({Inner.ToText()}) AS t0";
@@ -87,21 +139,22 @@ internal sealed partial class QuerySelect
 
         if (_groups.Count == 0)
         {
-            return Sources[0];
+            return _startsFromRows ? $"{_list} AS k JOIN {Sources[0]} ON {firstId} = k" : Sources[0];
         }
 
         List<string> parts = [_list is null ? $"SELECT {firstId} AS k FROM {Sources[0]}" : $"SELECT k AS k FROM {_list} AS k"];
-        foreach ((int index, (QuerySelect select, int column)) in _groups.Index())
+        foreach (var results in _groups.Index().GroupBy(group => group.Item.Select))
         {
+            QuerySelect select = results.Key;
             if (_list is not null)
             {
                 select.Restrict(select.Columns[0], _list);
             }
 
-            parts.Add(select.ToText($"{select.Columns[0]} AS k, {select.Columns[column]} AS a{index}"));
+            parts.Add(select.ToText(string.Join(", ", results.Select(group => $"{select.Columns[group.Item.Column]} AS a{group.Index}").Prepend($"{select.Columns[0]} AS k"))));
         }
 
-        string results = string.Join(", ", _groups.Select((_, index) => $"MAX(x.a{index}) AS a{index}"));
-        return $"(SELECT x.k AS k, {results} FROM (({string.Join(") UNION ALL (", parts)})) AS x GROUP BY x.k) AS g JOIN {Sources[0]} ON {firstId} = g.k";
+        string values = string.Join(", ", _groups.Select((_, i) => $"MAX(x.a{i}) AS a{i}"));
+        return $"(SELECT x.k AS k, {values} FROM (({string.Join(") UNION ALL (", parts)})) AS x GROUP BY x.k) AS g JOIN {Sources[0]} ON {firstId} = g.k";
     }
 }

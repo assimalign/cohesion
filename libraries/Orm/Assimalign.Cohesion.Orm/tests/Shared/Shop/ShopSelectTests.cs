@@ -163,6 +163,40 @@ public abstract class ShopSelectTests
         ShopData.Name(buyers).ShouldBe("Grace, null,  alan ,  alan ");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should calculate with what belongs to a page or to the results of a condition")]
+    public async Task Select_FunctionsAfterPageOrCondition_ReturnsWhatCSharpReturns()
+    {
+        CustomerId[] ids = [new(4), new(9), new(1)];
+        (Func<IOrmQuery<CustomerEntity>, IOrmQuery<CustomerEntity>> Query, Func<IEnumerable<CustomerEntity>, IEnumerable<CustomerEntity>> Known)[] starts =
+        [
+            (query => query, known => known),
+            (query => query.Take(2), known => known.Take(2)),
+            (query => query.Skip(1).Take(3), known => known.Skip(1).Take(3)),
+            (query => query.Skip(3), known => known.Skip(3)),
+            (query => query.Take(4).Where(c => c.Level != CustomerLevel.Gold).Take(1), known => known.Take(4).Where(c => c.Level != CustomerLevel.Gold).Take(1)),
+            (query => query.Where(c => c.Name != "Ada"), known => known.Where(c => c.Name != "Ada")),
+            (query => query.Where(c => c.Orders!.Count > 0 && c.Name != "Ada").Take(1), known => known.Where(c => c.Orders!.Count > 0 && c.Name != "Ada").Take(1)),
+            (query => query.Where(c => c.Id == new CustomerId(1)), known => known.Where(c => c.Id == new CustomerId(1))),
+            (query => query.Where(c => ids.Contains(c.Id)).Take(1), known => known.Where(c => ids.Contains(c.Id)).Take(1)),
+            (query => query.Where(c => c.Orders!.Any(o => o.Total > 10)).Where(c => ids.Contains(c.Id)), known => known.Where(c => c.Orders!.Any(o => o.Total > 10)).Where(c => ids.Contains(c.Id))),
+            (query => query.OrderBy(c => c.Orders!.Count).ThenBy(c => c.Id.Value).Skip(1).Take(3), known => known.OrderBy(c => c.Orders!.Count).ThenBy(c => c.Id.Value).Skip(1).Take(3))
+        ];
+
+        await CompareAllAsync(c => c.Orders!.Count);
+        await CompareAllAsync(c => new { c.Name, Orders = c.Orders!.Count, High = c.Orders!.Count(o => o.Total > 10), Sum = c.Orders!.Sum(o => o.Total), Last = c.Orders!.Max(o => (int?)o.Id) });
+        await CompareAllAsync(c => new { Customer = c, c.Referrer, HasOpen = c.Orders!.Any(o => o.Status == OrderStatus.Open) });
+        await CompareAllAsync(c => new { Lines = c.Orders!.Sum(o => o.Lines!.Count), Items = c.Orders!.Sum(o => o.Lines!.Sum(l => l.Quantity)) });
+        await CompareAllAsync(c => c.Referrer == null ? -1 : c.Referrer.Referred!.Count);
+
+        async Task CompareAllAsync<T>(Expression<Func<CustomerEntity, T>> selector)
+        {
+            foreach (var start in starts)
+            {
+                await CompareAsync(shop => start.Query(shop.Customers.OrderBy(c => c.Id)), [.. start.Known(_shop.Customers)], selector);
+            }
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should refuse to filter by an object that only C# can create")]
     public async Task Where_OnCreatedObject_Refuses()
     {

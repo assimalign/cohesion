@@ -54,6 +54,11 @@ internal sealed partial class QuerySelect
     /// <returns>The name of the new source.</returns>
     public string AddSource(string source, string join = "JOIN", Func<string, string>? condition = null)
     {
+        if (Take is not null)
+        {
+            StartFromRows();
+        }
+
         string name = $"t{Sources.Count}";
         Sources.Add(Sources.Count == 0 ? $"{source} AS {name}"
             : $"{join} {source} AS {name}{(condition is null ? "" : " ON " + condition(name))}");
@@ -139,7 +144,7 @@ internal sealed partial class QuerySelect
     public string ToText(string result, bool isOrdered = true)
     {
         StringBuilder text = new("SELECT ");
-        text.Append(result).Append(" FROM ").AppendJoin(' ', Sources.Skip(1).Prepend(GetFirstSource()));
+        text.Append(result).Append(" FROM ").AppendJoin(' ', Enumerable.Range(0, Sources.Count).Select(GetSource));
         if (Conditions.Count > 0)
         {
             text.Append(" WHERE ").AppendJoin(" AND ", Conditions);
@@ -164,8 +169,29 @@ internal sealed partial class QuerySelect
         => Order.Count == 0 ? "" : $"ORDER BY {string.Join(", ", Order.Select(part => part.IsDescending ? $"{part.Text} DESC" : part.Text))}";
 
     /// <summary>
-    /// Writes the first source with its name.
+    /// Finds the rows before the sources that come next, so that the database reads these only for the rows. It changes nothing
+    /// when a row is more than the one of the first source, or when another <c>SELECT</c> has found the rows already.
     /// </summary>
+    private void StartFromRows()
+    {
+        if (Inner is null && Groups.Count == 0 && !(Keys.Count > 0 && HasPage)
+            && Sources.Skip(1).All(source => source.StartsWith("LEFT JOIN", StringComparison.Ordinal)) && TryStartFromRows())
+        {
+            Conditions.Clear();
+            (Skip, Take, _page) = (0, null, null);
+        }
+    }
+
+    /// <summary>
+    /// Makes the rows the first source, with all conditions and the page.
+    /// </summary>
+    /// <returns><see langword="false"/> when that would cost more than it saves.</returns>
+    private partial bool TryStartFromRows();
+
+    /// <summary>
+    /// Writes a source with its name and its join.
+    /// </summary>
+    /// <param name="index">Its index in <see cref="Sources"/>.</param>
     /// <returns>The text.</returns>
-    private partial string GetFirstSource();
+    private partial string GetSource(int index);
 }
