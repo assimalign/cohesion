@@ -26,7 +26,8 @@ internal sealed partial class QueryTranslator
         switch (call.Method.Name)
         {
             case "Equals" when operands.Length == 2:
-                return ignoresCase ? CompareText("{0} = {1}", operands, ignoresCase) : Compare(ExpressionType.Equal, operands[0], operands[1], call);
+                return ignoresCase ? Compare(ExpressionType.Equal, ToUpper(operands[0]), ToUpper(operands[1]))
+                    : Compare(ExpressionType.Equal, operands[0], operands[1], call);
 
             case "Contains" when operands.Length > 1 && owner != typeof(string):
                 // C# passes a comparer for a type that has none of its own, such as an enum. It is null for the usual comparison.
@@ -53,6 +54,8 @@ internal sealed partial class QueryTranslator
             : owner == typeof(Enumerable) ? TranslateCollection(call, operands)
             : owner == typeof(Math) ? TranslateMath(call, operands)
             : throw NotSupported(call);
+
+        ValueNode ToUpper(Expression operand) => Call("ToUpper", call, ValueMapping.Text, TranslateString(operand));
     }
 
     // An instance method is the same as a static one with the object as its first argument.
@@ -318,7 +321,7 @@ internal sealed partial class QueryTranslator
         ValueNode? value = isFilter ? null : name is "Min" or "Max" ? items.TranslateOrder(argument!) : items.TranslateValue(argument!);
         int column = items.Select.AddColumn(name switch
         {
-            "Sum" => $"SUM({value!.Text})",
+            "Sum" => (value!.Mapping.Stored.IsInteger ? Format("SumWhole", value.Text) : null) ?? $"SUM({value.Text})",
             "Min" => $"MIN({value!.Text})",
             "Max" => $"MAX({value!.Text})",
             "Average" => $"AVG({value!.Text})",

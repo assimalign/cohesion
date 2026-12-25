@@ -208,7 +208,8 @@ them together by their keys. The alternatives cost more:
   out of 1,000 users that took seconds instead of milliseconds.
 - A statement for each relationship needs a round trip for each, because the engine takes one statement in a request.
 
-`Any`, `Count` and the other functions of a related list are a grouped table that is joined once, for the same reason.
+`Any`, `Count` and the other functions of a related list are a grouped table, for the same reason. It is joined once for
+each entity that has the list.
 
 ### SQL evaluates an expression, or the query is refused
 

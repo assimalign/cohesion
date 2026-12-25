@@ -148,8 +148,13 @@ internal sealed partial class QueryTranslator
     /// </returns>
     private static partial string? GetFormat(string name, int count);
 
-    private static string? Format(string name, params string[] operands)
-        => GetFormat(name, operands.Length) is { } format ? string.Format(null, format, [.. operands]) : null;
+    private static string? Format(string name, params string[] operands) => (name switch
+    {
+        // Without one of the values there is no result, but a function such as GREATEST returns the other one.
+        "Max" => "CASE WHEN {0} >= {1} THEN {0} WHEN {0} < {1} THEN {1} END",
+        "Min" => "CASE WHEN {0} <= {1} THEN {0} WHEN {0} > {1} THEN {1} END",
+        _ => GetFormat(name, operands.Length)
+    }) is { } format ? string.Format(null, format, [.. operands]) : null;
 
     private static ValueNode Condition(string text, bool canBeNull)
         => new(text, ValueMapping.Boolean) { CanBeNull = canBeNull, IsCondition = true, IsOperation = true };
@@ -366,6 +371,11 @@ internal sealed partial class QueryTranslator
 
         QueryNode first = Translate(choice.IfTrue);
         QueryNode second = Translate(choice.IfFalse);
+        if (first is ConstantNode { Value: null } && second is ConstantNode { Value: null })
+        {
+            return first;
+        }
+
         ValueMapping? mapping = (first as ValueNode ?? second as ValueNode)?.Mapping;
         ValueNode a = ToValue(first, mapping, choice.IfTrue);
         ValueNode b = ToValue(second, mapping, choice.IfFalse);
@@ -497,6 +507,11 @@ internal sealed partial class QueryTranslator
 
     private static QueryNode IsNull(QueryNode node, bool isNull, Expression whole)
     {
+        if (node is ConstantNode constant)
+        {
+            return new ConstantNode(constant.Value is null == isNull, typeof(bool));
+        }
+
         string[] values = node switch
         {
             ValueNode { CanBeNull: false } or EntityNode { Source.IsOptional: false } or CollectionNode => [],

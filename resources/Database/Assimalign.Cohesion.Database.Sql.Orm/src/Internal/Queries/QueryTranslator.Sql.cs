@@ -18,7 +18,10 @@ internal sealed partial class QueryTranslator
         "IsNotNull" => "{0} IS NOT NULL",
         "IsSame" => "{0} IS NOT DISTINCT FROM {1}",
         "IsNotSame" or "IsOther" => "{0} IS DISTINCT FROM {1}",
-        "Divide" or "DivideWhole" => "{0} / {1}",
+        "Divide" => "{0} / {1}",
+        // An integer is already whole here, but a ulong is a decimal in the database, and so is the sum of integers.
+        "DivideWhole" => "FLOOR({0} / {1})",
+        "SumWhole" => "CAST(SUM({0}) AS BIGINT)",
         "And" => "{0} & {1}",
         "Or" => "{0} | {1}",
         "HasFlag" => "({0} & {1}) = {1}",
@@ -29,10 +32,11 @@ internal sealed partial class QueryTranslator
         "In" => "{0} = ANY({1})",
         "Count" => "CARDINALITY({0})",
         "Length" => "LENGTH({0})",
-        "Year" or "Month" or "Day" or "Hour" or "Minute" => $"EXTRACT({name.ToUpperInvariant()} FROM {{0}})",
-        "Second" => "FLOOR(EXTRACT(SECOND FROM {0}))",
-        "DayOfWeek" => "EXTRACT(DOW FROM {0})",
-        "DayOfYear" => "EXTRACT(DOY FROM {0})",
+        // The database returns a part of a date as a decimal.
+        "Year" or "Month" or "Day" or "Hour" or "Minute" => $"CAST(EXTRACT({name.ToUpperInvariant()} FROM {{0}}) AS INTEGER)",
+        "Second" => "CAST(FLOOR(EXTRACT(SECOND FROM {0})) AS INTEGER)",
+        "DayOfWeek" => "CAST(EXTRACT(DOW FROM {0}) AS INTEGER)",
+        "DayOfYear" => "CAST(EXTRACT(DOY FROM {0}) AS INTEGER)",
         "Date" => "DATE_TRUNC('day', {0})",
         "Trim" => "TRIM({0}, {1})",
         "TrimStart" => "LTRIM({0}, {1})",
@@ -47,8 +51,6 @@ internal sealed partial class QueryTranslator
         "Floor" => "FLOOR({0})",
         "Ceiling" => "CEILING({0})",
         "Round" => count > 1 ? "ROUND({0}, {1})" : "ROUND({0})",
-        "Max" => "GREATEST({0}, {1})",
-        "Min" => "LEAST({0}, {1})",
         _ => null
     };
 

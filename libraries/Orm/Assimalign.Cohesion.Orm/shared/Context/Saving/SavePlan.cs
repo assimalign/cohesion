@@ -215,7 +215,7 @@ internal sealed partial class SavePlan
                 if (change.References.TryGetValue(reference, out EntityChange? related) || change.Written.Contains(slot))
                 {
                     moved[(change.Entry, reference)] = related?.Entry
-                        ?? (change.Row[slot] is { } key ? Work.Keys.GetValueOrDefault((reference.Target.Root, EntityKey.FromReference(key))) : null);
+                        ?? (change.Row[slot] is { } key ? Work.Keys.GetValueOrDefault((reference.Target.Root, reference.Target.ReadReference(key))) : null);
                 }
             }
         }

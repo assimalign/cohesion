@@ -30,12 +30,12 @@ internal sealed partial class SavePlan
         var known = saved.ToLookup(change => (change.Map.Root, change.Key));
         foreach (var (change, link) in owners)
         {
-            change.SetKeys(link.FieldSlot,
+            change.SetKeys(link,
                 added: pairs[(change, link)].Where(pair => pair.IsAdded && pair.Related.State != EntityState.Removed).Select(pair => pair.Related.Key),
                 dropped: pairs[(change, link)].Where(pair => !pair.IsAdded).Select(pair => pair.Related.Key));
             // Nothing is known about what is stored for an entity that was not loaded.
-            IReadOnlyList<EntityKey> stored = EntityChange.GetKeys(change.State == EntityState.Loaded ? change.Entry.Row![link.FieldSlot] : null);
-            IReadOnlyList<EntityKey> current = EntityChange.GetKeys(change.Row[link.FieldSlot]);
+            IReadOnlyList<EntityKey> stored = EntityChange.GetKeys(link, change.State == EntityState.Loaded ? change.Entry.Row![link.FieldSlot] : null);
+            IReadOnlyList<EntityKey> current = EntityChange.GetKeys(link, change.Row[link.FieldSlot]);
             foreach (var (key, isAdded) in current.Except(stored).Select(key => (key, true)).Concat(stored.Except(current).Select(key => (key, false))))
             {
                 foreach (EntityChange related in known[(link.Target.Root, key)])

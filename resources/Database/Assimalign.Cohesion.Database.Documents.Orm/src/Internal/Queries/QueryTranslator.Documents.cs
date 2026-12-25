@@ -49,8 +49,6 @@ internal sealed partial class QueryTranslator
         "Floor" => "FLOOR({0})",
         "Ceiling" => "CEIL({0})",
         "Round" => count > 1 ? "ROUND({0}, {1})" : "ROUND({0})",
-        "Max" => "CASE WHEN {0} > {1} THEN {0} ELSE {1} END",
-        "Min" => "CASE WHEN {0} < {1} THEN {0} ELSE {1} END",
         _ => null
     };
 

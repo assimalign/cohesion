@@ -8,6 +8,8 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 internal sealed partial class QuerySelect
 {
+    private readonly Dictionary<string, string> _groups = [];
+
     public partial bool TryStartFrom(string list, string value)
     {
         // Only a join can use an index for several values. It needs a table, and not the results of another SELECT.
@@ -23,9 +25,14 @@ internal sealed partial class QuerySelect
     public partial string AddGroups(QuerySelect groups, IReadOnlyList<string> keys, int column)
     {
         string text = $"({groups.ToText()})";
-        int index = Sources.FindIndex(source => source.StartsWith($"LEFT JOIN {text} AS ", StringComparison.Ordinal));
-        string name = index >= 0 ? $"t{index}" : AddSource(text, "LEFT JOIN",
-            name => string.Join(" AND ", keys.Select((key, i) => $"{name}.c{i} = {key}")));
+        // Two entities of a row can need the same groups, and each of them another one.
+        string id = string.Join(' ', keys.Append(text));
+        if (!_groups.TryGetValue(id, out string? name))
+        {
+            name = AddSource(text, "LEFT JOIN", name => string.Join(" AND ", keys.Select((key, i) => $"{name}.c{i} = {key}")));
+            _groups.Add(id, name);
+        }
+
         return $"{name}.c{column}";
     }
 

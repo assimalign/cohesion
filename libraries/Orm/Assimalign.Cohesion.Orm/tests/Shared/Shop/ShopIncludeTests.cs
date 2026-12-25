@@ -85,6 +85,33 @@ public abstract class ShopIncludeTests
         rest.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["", "", "", "Order 21", ""]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should count the items of a page again after a filter")]
+    public async Task Include_PageOfFilteredPage_CountsWhatIsLeft()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+
+        List<CustomerEntity> customers = await shop.Customers.OrderBy(c => c.Id)
+            .Include(c => c.Orders, o => o.OrderBy(o => o.Id).Skip(1).Where(o => o.Total > 0).Take(1)).ToListAsync();
+
+        customers.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 11", "", "", "Order 21", ""]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should load a collection of the entity that an item leads back to")]
+    public async Task Include_CollectionOnTheWayBack_LoadsIt()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        Statements.Clear();
+
+        List<CustomerEntity> customers = await shop.Customers.OrderBy(c => c.Id)
+            .Include(c => c.Referred, r => r.Include(r => r.Referrer, c => c.Include(c => c.Orders, o => o.OrderBy(o => o.Id)))).ToListAsync();
+
+        Statements.Count.ShouldBe(1);
+        customers.Select(c => c.Referred!.Count).ShouldBe([2, 2, 0, 0, 0]);
+        customers[0].Referred![0].Referrer.ShouldBeSameAs(customers[0]);
+        customers.Select(c => c.Orders is null ? null : ShopData.Name(c.Orders)).ShouldBe(["Order 10, Order 11", "Order 12", null, null, null],
+            "only the way back includes the orders, and it leads only to those who have referred somebody");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should filter a collection by the entity it belongs to")]
     public async Task Include_ConditionOnTheWayBack_IsEvaluated()
     {

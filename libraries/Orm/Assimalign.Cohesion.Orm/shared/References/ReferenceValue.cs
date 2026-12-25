@@ -125,7 +125,9 @@ internal static class ReferenceValue
         if (reference.IsCollection)
         {
             Type list = scalar.StoredType;
-            if (list == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(list))
+            // No element can hold a key with several values.
+            if (list == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(list)
+                || GetKeyValue(reference.Target)?.Type is not IOrmScalarType part)
             {
                 return false;
             }
@@ -133,8 +135,7 @@ internal static class ReferenceValue
             // A list that can hold null is stored as an array of Nullable<T>.
             Type? element = list.IsArray ? list.GetElementType() : list.GenericTypeArguments is [var item] ? item : null;
             element = element is null ? null : Nullable.GetUnderlyingType(element) ?? element;
-            if (element is not null && GetKeyValue(reference.Target)?.Type is IOrmScalarType part
-                && element != part.Type && element != part.StoredType)
+            if (element is not null && element != part.Type && element != part.StoredType)
             {
                 mismatch = (element, part.StoredType);
                 return false;

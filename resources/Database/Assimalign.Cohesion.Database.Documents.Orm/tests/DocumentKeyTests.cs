@@ -128,6 +128,57 @@ public class DocumentKeyTests
             => (await Should.ThrowAsync<ArgumentException>(async () => await notes.FindAsync(key))).Message.ShouldStartWith(message);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Key: Should load and release a reference to an entity whose whole key is the one of another")]
+    public async Task Include_KeyThatIsAnotherKey_LoadsTheEntity()
+    {
+        await using DocumentTestDatabase database = await DocumentTestDatabase.CreateAsync($$$"""
+            {
+                "carts": {},
+                "cartItems": { "{{{_cart}}}|a\\|b": { "sku": "a|b", "quantity": 2, "cartId": "{{{_cart}}}" } },
+                "itemNotes": {},
+                "itemGifts": { "{{{_cart}}}|a\\|b": { "message": "Enjoy", "itemId": "{{{_cart}}}|a\\|b" } },
+                "giftCards": { "1": { "id": 1, "giftId": "{{{_cart}}}|a\\|b" }, "2": { "id": 2 } }
+            }
+            """);
+        await using (CartContext context = new(database.Client))
+        {
+            List<GiftCardEntity> cards = await context.Set<GiftCardEntity>().Include(card => card.Gift).OrderBy(card => card.Id).ToListAsync();
+
+            cards.Select(card => card.Gift?.Message).ShouldBe(["Enjoy", null]);
+            cards[0].Gift.ShouldBeSameAs(await context.Set<ItemGiftEntity>().FindAsync([new object[] { _cart, "a|b" }]));
+            cards[0].Gift = null;
+            (await context.SaveChangesAsync()).ShouldBe(1);
+        }
+
+        await using CartContext after = new(database.Client);
+        (await after.Set<GiftCardEntity>().Where(card => card.Gift == null).ToListAsync()).Count.ShouldBe(2);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Key: Should refuse a list of ids for entities whose key has several values")]
+    public async Task Model_ListOfIdsForSeveralValues_NamesTheProperty()
+    {
+        await using DocumentTestDatabase database = await DocumentTestDatabase.CreateAsync("{}");
+        await using WishContext context = new(database.Client);
+
+        Should.Throw<InvalidOperationException>(() => context.Model).Message.ShouldBe(
+            "WishListEntity.ItemIds and WishListEntity.Items both use the field itemIds of wishLists. Give each relationship its own field with HasField.");
+    }
+
+    internal sealed class WishContext : DocumentContext
+    {
+        public WishContext(DocumentClient client)
+            : base(client)
+        {
+        }
+
+        protected override void ConfigureModel(DocumentModelBuilder model)
+        {
+            model.Collection<CartEntity>(cart => cart.HasMany(c => c.Items).WithOne(i => i.Cart));
+            model.Collection<CartItemEntity>(item => item.HasKey(i => i.Cart, i => i.Sku));
+            model.Collection<WishListEntity>(list => list.HasMany(l => l.Items).WithMany().HasField("ItemIds"));
+        }
+    }
+
     internal sealed class CartContext : DocumentContext
     {
         public CartContext(DocumentClient client)
@@ -144,6 +195,12 @@ public class DocumentKeyTests
                 note.HasKey(n => n.Item, n => n.Kind);
                 note.HasOne(n => n.Item).WithMany().HasField("item");
             });
+            model.Collection<ItemGiftEntity>(gift =>
+            {
+                gift.HasKey(g => g.Item);
+                gift.HasOne(g => g.Item).WithMany();
+            });
+            model.Collection<GiftCardEntity>(card => card.HasOne(c => c.Gift).WithMany());
         }
     }
 }

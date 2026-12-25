@@ -87,6 +87,11 @@ internal sealed partial record ValueNode(Func<string> Write, ValueMapping Mappin
     public string Term => IsCombination ? $"({Text})" : Text;
 
     /// <summary>
+    /// Gets the text to order by. The database must not tell one missing value from another there.
+    /// </summary>
+    public partial string OrderText { get; }
+
+    /// <summary>
     /// Takes the form that is best next to another value, when the database has this one in several.
     /// </summary>
     /// <param name="other">The other side of a comparison, or <see langword="null"/> for a result of the query.</param>

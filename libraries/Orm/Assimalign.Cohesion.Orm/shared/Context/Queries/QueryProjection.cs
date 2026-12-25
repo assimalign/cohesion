@@ -59,7 +59,9 @@ internal sealed class QueryProjection
 
             // A choice can be between objects, which no database has.
             case ConditionalExpression choice:
-                return choice.Update(Translate(choice.Test), Translate(choice.IfTrue), Translate(choice.IfFalse));
+                Expression test = Translate(choice.Test);
+                return test is ConstantExpression { Value: bool isTrue } ? Translate(isTrue ? choice.IfTrue : choice.IfFalse)
+                    : choice.Update(test, Translate(choice.IfTrue), Translate(choice.IfFalse));
 
             case BinaryExpression { NodeType: ExpressionType.Coalesce } choice:
                 return choice.Update(Translate(choice.Left), choice.Conversion, Translate(choice.Right));
