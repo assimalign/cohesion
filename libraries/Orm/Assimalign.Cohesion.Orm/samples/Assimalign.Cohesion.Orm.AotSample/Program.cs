@@ -58,7 +58,7 @@ internal static class Program
 
     private static void CheckClasses()
     {
-        Check("class: a base class, value objects, an enum and a list", DescribeClass<CustomerEntity>(),
+        Check("class: a base class, value objects and an enum", DescribeClass<CustomerEntity>(),
         [
             "Id: CustomerId as Guid",
             "Name: PersonName",
@@ -70,7 +70,6 @@ internal static class Program
             "Address.Location.Latitude: Double",
             "Address.Location.Longitude: Double",
             "Status: CustomerStatus",
-            "Labels: List`1 as String[]",
             "relationships: Purchases, Referrals, ReferredBy",
         ]);
         Check("class: a private setter and a nullable value", DescribeClass<PurchaseEntity>(),
@@ -80,17 +79,22 @@ internal static class Program
             "ShippedAt: DateTimeOffset?",
             "relationships: Customer, Products",
         ]);
+        Check("class: a list", DescribeClass<SurveyEntity>(), ["Id: Int32", "Answers: List`1 as String[]", "relationships: "]);
     }
 
     private static void CheckValues()
     {
-        object?[] values = [Guid.Empty, "Ada", "Lovelace", "Main Street 1", 1.5, 2.5, CustomerStatus.Closed, new[] { "vip" }];
+        object?[] values = [Guid.Empty, "Ada", "Lovelace", "Main Street 1", 1.5, 2.5, CustomerStatus.Closed];
         CustomerEntity customer = Create<CustomerEntity>(values);
         Check("entity: created from its stored values, with a setter that only the base class can call",
-            [$"{customer.Name} {customer.Address?.Location} {customer.Status} {customer.Labels[0]} {customer.Purchases is null}"],
-            ["PersonName { First = Ada, Last = Lovelace } Coordinates { Latitude = 1.5, Longitude = 2.5 } Closed vip True"]);
+            [$"{customer.Name} {customer.Address?.Location} {customer.Status} {customer.Purchases is null}"],
+            ["PersonName { First = Ada, Last = Lovelace } Coordinates { Latitude = 1.5, Longitude = 2.5 } Closed True"]);
         Check("entity: read back", Read(customer).Zip(values, StructuralComparisons.StructuralEqualityComparer.Equals).Select(same => same.ToString()),
             [.. values.Select(_ => bool.TrueString)]);
+
+        SurveyEntity survey = Create<SurveyEntity>([17, new[] { "yes", "no" }]);
+        Check("entity: a list created and read back", [string.Join(", ", survey.Answers), string.Join(", ", (string[])Read(survey)[1]!)],
+            ["yes, no", "yes, no"]);
 
         static TEntity Create<TEntity>(object?[] values) where TEntity : class, IOrmEntity<TEntity> => TEntity.Create(values);
 
@@ -145,14 +149,16 @@ internal static class Program
             referral.HasOne(r => r.Referrer).WithMany(c => c.Referrals);
             referral.HasOne(r => r.Referred).WithMany(c => c.ReferredBy);
         });
+        model.Table<SurveyEntity>();
 
         Check("sql: tables, columns, a second table, foreign keys and a join table", Describe(model.Build()),
         [
-            "Customer (Id, FirstName, NameLast, Status VARCHAR(20), Labels) key (Id)",
+            "Customer (Id, FirstName, NameLast, Status VARCHAR(20)) key (Id)",
             "CustomerAddress (CustomerId, Street, Latitude, LocationLongitude) key (CustomerId)",
             "Purchase (Id, Total, ShippedAt, CustomerId -> Customer) key (Id)",
             "Catalog (Sku) key (Sku)",
             "Referral (Since, ReferrerId -> Customer, ReferredId -> Customer) key (ReferrerId, ReferredId)",
+            "Survey (Id, Answers) key (Id)",
             "PurchaseLine (ProductsSku -> Catalog, PurchasesId -> Purchase) key (ProductsSku, PurchasesId)",
         ]);
     }
@@ -171,7 +177,7 @@ internal static class Program
 
         Check("graph: nodes, edges and an edge with data", Describe(model.Build()),
         [
-            "(:Customer {id, nameFirst, nameLast, addressStreet, addressLocationLatitude, addressLocationLongitude, status, labels}) key (id)",
+            "(:Customer {id, nameFirst, nameLast, addressStreet, addressLocationLatitude, addressLocationLongitude, status}) key (id)",
             "(:Purchase {id, total, shippedAt}) key (id)",
             "(:Product {sku}) key (sku)",
             "(:Customer)-[:BOUGHT]->(:Purchase)",
@@ -192,6 +198,7 @@ internal static class Program
             referral.HasOne(r => r.Referrer).WithMany(c => c.Referrals);
             referral.HasOne(r => r.Referred).WithMany(c => c.ReferredBy).HasField("to");
         });
+        model.Collection<SurveyEntity>();
 
         model.Collection<NotificationEntity>("notifications");
         model.Collection<EmailNotificationEntity>(email => email.HasDiscriminator("kind", "email"));
@@ -199,10 +206,11 @@ internal static class Program
 
         Check("documents: collections, nested objects and references", Describe(model.Build()),
         [
-            "customers { id, name.first, name.last, address.street, address.location.latitude, address.location.longitude, status, labels } key (id)",
+            "customers { id, name.first, name.last, address.street, address.location.latitude, address.location.longitude, status } key (id)",
             "purchases { id, total, shippedAt, customerId, products[] } key (id)",
             "catalog { sku } key (sku)",
             "referrals { since, referrerId, to } key (referrerId, to)",
+            "surveys { id, answers } key (id)",
             "notifications { id, kind } key (id)",
             "notifications { id, kind = email, address } key (id)",
             "notifications { id, kind = sms, phone } key (id)",
@@ -251,6 +259,14 @@ internal static class Program
             GraphModelBuilder model = new();
             model.Edge<ReferralEntity>(referral => referral.From(r => r.Referrer));
         }, "ReferralEntity has no To end. An edge needs both.");
+
+        CheckRefusal("refused: a list in a node", () =>
+        {
+            GraphModelBuilder model = new();
+            model.Node<SurveyEntity>();
+            model.Build();
+        }, "SurveyEntity.Answers is stored as String[], and a Graph database has no property of this type. "
+            + "Store it as a text, a number, a date, a GUID or binary data. A list needs nodes of its own.");
 
         CheckRefusal("refused: a document reference in a field of another type", () =>
         {
