@@ -157,7 +157,9 @@ customers with their orders:
 ### What is missing counts as `null`
 
 OQL tells a `null` from a field that is not there. The context does not: a condition finds both, and a save removes the
-field instead of storing a `null`.
+field instead of storing a `null`. An order takes them for the same as well. Only a property of the entity itself is
+sorted as it is stored, so that an index can serve the order: a document with a stored `null` comes after those without
+the field.
 
 **A reference to a document that is gone counts as `null` too**, as nothing in the database prevents it. `o.Customer ==
 null` looks for the document and not at the field. The key that the reference has can still be read, as in
@@ -175,7 +177,7 @@ another way:
 - **The parts of a date are calculated from its characters.** `o.PlacedAt.Year == 2026` reads every document, and
   `o.PlacedAt >= start && o.PlacedAt < end` can use an index.
 - **Every number is a decimal.** The sum of several `double` values can differ from the one in C# in the last digit. A
-  `double` that a decimal does not hold exactly is refused by the save, as the database would refuse it.
+  `double` that does not fit is refused by the save. The database would round it, and store `1E-30` as `0`.
 - **A number does not become a text.** A reference to a number therefore has no order: the text `10` comes before `9`.
 
 ### Values are read strictly

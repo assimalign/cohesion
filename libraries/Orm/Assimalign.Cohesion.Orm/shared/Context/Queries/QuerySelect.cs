@@ -155,7 +155,8 @@ internal sealed partial class QuerySelect
     /// <returns>The position, or zero when the rows have no order.</returns>
     public string GetNumber()
     {
-        if (Number is not null && Order is [(var first, false)] && first == Number)
+        // A page counts its own rows, because the ones before it may have left out some.
+        if (!HasPage && Number is not null && Order is [(var first, false)] && first == Number)
         {
             return Number;
         }

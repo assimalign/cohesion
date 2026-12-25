@@ -59,6 +59,21 @@ public abstract class ShopSelectTests
         await CompareCustomersAsync(c => c.Home, c => c.Id.Value > 2 ? null : c.Home, c => c.Home ?? new Address("none", c.Name), c => new Address(c.Name + _three, null));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should read and evaluate only the side of a choice that is known to count")]
+    public async Task Select_ChoiceKnownBefore_LeavesOutTheOtherSide()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        _shop.Statements.Clear();
+        DateTime? from = null;
+
+        List<DateTime> dates = await shop.Orders.OrderBy(o => o.Id).Select(o => from == null ? o.PlacedAt : from.Value).ToListAsync();
+        List<string?> texts = await shop.Orders.OrderBy(o => o.Id).Select(o => from != null ? o.Note : $"Order {o.Id}").ToListAsync();
+
+        dates.ShouldBe(_shop.Orders.Select(o => o.PlacedAt));
+        texts.ShouldBe(["Order 10", "Order 11", "Order 12", "Order 13", "Order 20", "Order 21"]);
+        _shop.Statements[1].ShouldNotContain("Note", Case.Insensitive);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return entities and related entities")]
     public async Task Select_Entities_ReturnsWhatCSharpReturns()
     {

@@ -34,6 +34,17 @@ public abstract class ShopQueryTests
         (await FindAsync(shop.Customers.OrderByDescending(c => c.Id))).ShouldBe("ALAN,  alan , Linus, Grace, Ada");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should put all results without a value to order by in one place")]
+    public async Task OrderBy_ValueMissingForSeveralReasons_ContinuesWithTheNextOrder()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+
+        // There is no value because of the choice or of the order, and because of the orders or of the customer who has none.
+        (await FindAsync(shop.Orders.OrderBy(o => o.Note != null ? null : o.ShippedAt).ThenByDescending(o => o.Id)))
+            .ShouldBe("Order 21, Order 20, Order 13, Order 11, Order 10, Order 12");
+        (await FindAsync(shop.Customers.OrderBy(c => c.Orders!.Min(o => o.ShippedAt)).ThenBy(c => c.Id))).ShouldBe("Ada, Linus, ALAN,  alan , Grace");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should replace the order with a second OrderBy")]
     public async Task OrderBy_Twice_KeepsTheLast()
     {

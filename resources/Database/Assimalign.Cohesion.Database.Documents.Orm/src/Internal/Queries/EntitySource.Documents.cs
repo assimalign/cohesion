@@ -77,7 +77,12 @@ internal sealed partial class EntitySource
         EntitySlot value = Map.Slots[slot];
         bool isKey = Map.Key is [var key] && key == slot;
         return isKey && value.Mapping.Stored is { IsText: true } or { Key: not null } ? new ValueNode(_getId, value.Mapping) { CanBeNull = IsOptional }
-            : new ValueNode(() => _getField(value.Access), value.Mapping) { CanBeNull = IsOptional || !value.IsRequired, WriteId = isKey ? _getId : null };
+            : new ValueNode(() => _getField(value.Access), value.Mapping)
+            {
+                CanBeNull = IsOptional || !value.IsRequired,
+                IsField = !IsOptional,
+                WriteId = isKey ? _getId : null
+            };
     }
 
     public partial EntitySource GetReference(EntityLink link)

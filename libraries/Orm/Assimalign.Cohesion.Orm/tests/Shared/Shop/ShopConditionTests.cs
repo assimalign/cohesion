@@ -21,6 +21,8 @@ public abstract class ShopConditionTests
     private readonly string? _none = null;
     private readonly int _two = 2;
     private readonly int? _nothing = null;
+    private readonly DateTimeOffset? _from = null;
+    private readonly DateTimeOffset? _to = null;
     private readonly CustomerLevel _level = CustomerLevel.Silver;
     private readonly string[] _names = ["Ada", "Linus", "Ada"];
     private readonly string?[] _mixed = ["ada@example.org", null];
@@ -104,7 +106,9 @@ public abstract class ShopConditionTests
             c => c.Profile != null,
             c => c.Profile!.Age > 0,
             c => c.Profile!.Age.HasValue,
-            c => c.Profile!.Age!.Value == 54);
+            c => c.Profile!.Age!.Value == 54,
+            c => Math.Max(c.Profile!.Age!.Value, 40) == 40,
+            c => Math.Min(c.Profile!.Age!.Value, 40) == 40);
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should find a value in a list as C# does")]
     public Task Where_ListInMemory_FindsWhatCSharpFinds()
@@ -180,6 +184,8 @@ public abstract class ShopConditionTests
             c => c.Orders!.Any(o => o.Total < c.Id.Value),
             c => c.Orders!.Any(o => o.Lines!.Any(l => l.Quantity == c.Id.Value)),
             c => c.Referrer!.Orders!.Any(o => o.Total > 50),
+            c => c.Referrer!.Orders!.Count > c.Orders!.Count,
+            c => c.Orders!.Any() && c.Referrer!.Referrer!.Orders!.Any(),
             c => c.Referred!.Any(r => r.Orders!.Count > 1),
             c => c.Referred!.Any(r => r.Name == c.Name),
             c => c.Referred!.Count(r => r.Referred!.Any(s => s.Name.Length > c.Name.Length)) == 1);
@@ -237,6 +243,7 @@ public abstract class ShopConditionTests
             o => o.PlacedAt.Minute == 45,
             o => o.PlacedAt.Second == 59,
             o => o.PlacedAt.DayOfWeek == DayOfWeek.Sunday,
+            o => ((int)o.PlacedAt.DayOfWeek - 6) / 2 == -1,
             o => o.PlacedAt.DayOfYear == 45);
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should compare moments with an offset as C# does")]
@@ -247,7 +254,9 @@ public abstract class ShopConditionTests
             o => o.ShippedAt > new DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero),
             o => o.ShippedAt == new DateTimeOffset(2026, 2, 15, 9, 0, 0, TimeSpan.FromHours(2)),
             o => o.ShippedAt!.Value.Year == 2026,
-            o => o.ShippedAt!.Value.Hour == 1);
+            o => o.ShippedAt!.Value.Hour == 1,
+            o => (o.Note != null ? _from : _to) == null,
+            o => (o.Total > 0 ? o.ShippedAt : o.Note != null ? _from : _to) == null);
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should compare a text that can be missing as C# does")]
     public Task Where_OptionalText_FindsWhatCSharpFinds()
@@ -261,7 +270,11 @@ public abstract class ShopConditionTests
             o => o.Note!.Length == 0,
             o => (o.Note ?? "none") == "none",
             o => o.Note + "!" == "!",
-            o => o.Note == o.Customer!.Name);
+            o => o.Note == o.Customer!.Name,
+            o => string.Equals(o.Note, "NO CUSTOMER", StringComparison.OrdinalIgnoreCase),
+            o => !string.Equals(o.Note, "NO CUSTOMER", StringComparison.OrdinalIgnoreCase),
+            o => string.Equals(o.Note, _none, StringComparison.OrdinalIgnoreCase),
+            o => string.Equals(o.Note, o.Note, StringComparison.OrdinalIgnoreCase));
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should follow several references as C# does")]
     public Task Where_ReferencePath_FindsWhatCSharpFinds()
@@ -285,6 +298,7 @@ public abstract class ShopConditionTests
             o => o.Lines!.Any(l => l.ProductSku == "BOOK"),
             o => o.Lines!.Any(l => l.Product!.Weight > 1),
             o => o.Lines!.Sum(l => l.Quantity) == 4,
+            o => (o.Lines!.Sum(l => l.Quantity) - 1) / 2 == 1,
             o => o.Lines!.Sum(l => l.Quantity * l.Product!.Weight) > 2.9,
             o => o.Lines!.Any(l => l.Product!.Labels.Contains("used")),
             o => o.Lines!.Any(l => l.Product!.Topics!.Any(t => t.Name == "Writing")),

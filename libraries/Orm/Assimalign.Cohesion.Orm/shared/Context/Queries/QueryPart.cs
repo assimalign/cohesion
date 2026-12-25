@@ -204,7 +204,7 @@ internal sealed partial class QueryPart
                     Expression key = ExpressionSubstitution.Apply(order.Key, Shape);
                     if (!Items.TryEvaluate(key, out _))
                     {
-                        Select.Order.Add((Items.TranslateOrder(key).Operand, order.IsDescending));
+                        Select.Order.Add((Items.TranslateOrder(key).OrderText, order.IsDescending));
                     }
 
                     break;

@@ -123,7 +123,7 @@ internal sealed partial class StoredType
         _ => value
     };
 
-    // A document has only decimal numbers. The database refuses one that it would have to round.
+    // A document has only decimal numbers. The database would round this one, and the next load would return another number.
     private static decimal ToDecimal(IFormattable value)
     {
         string text = value.ToString(null, CultureInfo.InvariantCulture);

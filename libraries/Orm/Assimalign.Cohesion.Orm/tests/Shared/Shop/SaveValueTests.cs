@@ -78,7 +78,8 @@ public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : 
             s => s.Char == sample.Char, s => s.Text == sample.Text, s => s.Bytes == sample.Bytes, s => s.Guid == sample.Guid,
             s => s.Date == sample.Date, s => s.Time == sample.Time, s => s.Duration == sample.Duration, s => s.Moment == sample.Moment,
             s => s.Instant == sample.Instant, s => s.Number == sample.Number, s => s.Name == sample.Name, s => s.Label == sample.Label,
-            s => s.Flags == sample.Flags, s => s.Maybe == sample.Maybe, s => s.MaybeBytes == sample.MaybeBytes, s => s.MaybeName == sample.MaybeName
+            s => s.Flags == sample.Flags, s => s.Maybe == sample.Maybe, s => s.MaybeBytes == sample.MaybeBytes, s => s.MaybeName == sample.MaybeName,
+            s => s.UInt64 / 3 == sample.UInt64 / 3
         ];
 
         foreach (Expression<Func<SampleEntity, bool>> condition in conditions)
