@@ -51,15 +51,22 @@ public sealed class RecordDirectoryTests
                 // Assert
                 directory.GetNameCount(_parent).ShouldBe(model.Count);
                 directory.EnumerateHistories(_parent).Select(history => history.Name).ShouldBe(model.Keys, $"seed={seed}, round={round}, step={step}");
-                string from = random.Next(2) == 0 && model.Count != 0 ? model.Keys.ElementAt(random.Next(model.Count)) : RandomName(random);
-                directory.EnumerateHistories(_parent, from).Select(history => history.Name)
-                    .ShouldBe(model.Keys.Where(key => string.CompareOrdinal(key, from) >= 0), $"seed={seed}, round={round}, step={step}, from={from}");
+                var range = new RecordNameRange(RandomLimit(random, model.Keys), random.Next(2) == 0, RandomLimit(random, model.Keys), random.Next(2) == 0);
+                string place = $"seed={seed}, round={round}, step={step}, range={range}";
+                string[] expected = [.. model.Keys.Where(key => IsInRange(key, range))];
+                directory.EnumerateHistories(_parent, range).Select(history => history.Name).ShouldBe(expected, place);
+                directory.EnumerateHistories(_parent, range, descending: true).Select(history => history.Name).ShouldBe(expected.Reverse(), place);
+                var (count, isExact) = directory.GetNameCount(_parent, range);
+                if (isExact) { count.ShouldBe(expected.Length, place); }
+                else { count.ShouldBeInRange(expected.Length / 4, expected.Length * 4, place); }
             }
             foreach (var (name, version) in model) { directory.FindHistory(_parent, name)!.Newest.ShouldBeSameAs(version); }
             foreach (var (name, version) in model) { directory.Remove(_parent, name, version.Location, version.Writer, undo: false); }
             model.Clear();
             directory.GetNameCount(_parent).ShouldBe(0);
+            directory.GetNameCount(_parent, new RecordNameRange(null, false, null, false)).ShouldBe((0, true));
             directory.EnumerateHistories(_parent).ShouldBeEmpty();
+            directory.EnumerateHistories(_parent, descending: true).ShouldBeEmpty();
         }
     }
 
@@ -118,7 +125,8 @@ public sealed class RecordDirectoryTests
 
         // Act
         var listed = snapshots.Select(snapshot => directory.Enumerate(_parent, snapshot).Select(found => (found.Name, found.Version)).ToList()).ToList();
-        var listedFrom = directory.Enumerate(_parent, snapshots[1], from: "b").Select(found => found.Name);
+        var listedFrom = directory.Enumerate(_parent, snapshots[1], new RecordNameRange("b", true, null, false)).Select(found => found.Name);
+        var listedLastFirst = directory.Enumerate(_parent, snapshots[2], descending: true).Select(found => found.Name).ToList();
         directory.Restore(_parent, "a", a.Location, a.Writer, b.Writer);
         directory.Restore(_parent, "missing", a.Location, a.Writer, b.Writer);
         directory.Restore(Guid.NewGuid(), "a", a.Location, a.Writer, b.Writer);
@@ -126,6 +134,7 @@ public sealed class RecordDirectoryTests
         // Assert
         listed.ShouldBe([[], [("a", a), ("c", c)], [("b", b), ("c", c)], [("b", b), ("c", later)]]);
         listedFrom.ShouldBe(["c"]);
+        listedLastFirst.ShouldBe(["c", "b"]);
         directory.Find(_parent, "c", snapshots[2]).ShouldBeSameAs(c);
         directory.Find(_parent, "c", snapshots[3]).ShouldBeSameAs(later);
         directory.Find(_parent, "missing", snapshots[3]).ShouldBeNull();
@@ -233,6 +242,21 @@ public sealed class RecordDirectoryTests
         var version = new RecordVersion<int>(location: writer, new TransactionSequence(writer), record: 0);
         directory.Publish(parent, name, version, keepOwn: false);
         return version;
+    }
+
+    // A limit is absent, the text of a name, or a text that need not be a name.
+    private static string? RandomLimit(Random random, ICollection<string> names) => random.Next(4) switch
+    {
+        0 => null,
+        1 => RandomName(random),
+        _ => names.Count == 0 ? null : names.ElementAt(random.Next(names.Count)),
+    };
+
+    private static bool IsInRange(string name, RecordNameRange range)
+    {
+        int lower = range.Lower is null ? 1 : string.CompareOrdinal(name, range.Lower);
+        int upper = range.Upper is null ? -1 : string.CompareOrdinal(name, range.Upper);
+        return (lower > 0 || lower == 0 && range.IncludesLower) && (upper < 0 || upper == 0 && range.IncludesUpper);
     }
 
     // Names that are prefixes of each other, and characters whose ordinal order is not that of a language.

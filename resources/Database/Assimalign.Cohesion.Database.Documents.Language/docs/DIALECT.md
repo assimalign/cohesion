@@ -227,10 +227,10 @@ when recreating an index with CREATE INDEX.
 META on an UNNEST variable, comprehension variable or unknown name is refused with CD05001
 before evaluation. A standalone ORDER BY projection alias keeps precedence, including
 SELECT x AS items FROM items ORDER BY items.
-Local META identity ordering retains identity paging; EXPLAIN
-reports identity_paging=True when this path applies. A source alias or UNNEST variable that reuses
-a captured name still obeys its own query's grouping restrictions. Complete group keys are matched
-before descending into their subqueries at every depth.
+Ordering by the local META identity alone needs no sort, and EXPLAIN shows
+`ordering=META().id ASC; sort=elided`. A source alias or UNNEST variable that reuses a captured name
+still obeys its own query's grouping restrictions. Complete group keys are matched before descending
+into their subqueries at every depth.
 In ORDER BY only a standalone projection alias substitutes its projection. Direct paths inside
 other expressions resolve through row and outer bindings; nested SELECTs inside ORDER BY can
 capture projection aliases. Their own lexical variables retain precedence over those aliases.
@@ -246,7 +246,7 @@ aggregate's row inputs may capture source fields; GROUP AS is unavailable in tho
 Inner aggregates do not restore an enclosing query's hidden fields. This follows SQL++'s
 [grouped-object visibility](https://docs.couchbase.com/server/7.6/n1ql/n1ql-language-reference/groupby.html#group-as-clause).
 Captured paths never constrain local indexes or prove local index ordering. Only local-source
-META().id / META(local_alias).id permits identity paging; ordering by captured metadata keeps
+META().id / META(local_alias).id orders without a sort; ordering by captured metadata keeps
 ascending inner document identity for equal keys. Metadata equivalence includes its receiver.
 Repeated subquery group keys must also capture the same bindings; matching text alone does not
 prove grouping when a comprehension or quantifier shadows an enclosing name.
@@ -747,8 +747,16 @@ validating m, including ALL, negative and string operands. FETCH FIRST gives one
 only when FETCH starts a construct; c.fetch FIRST and c.limit ALL still reject FIRST and ALL.
 LIMIT/OFFSET are reserved: quote field names or use d.limit/d.offset; SELECT a AS limit is valid.
 UPDATE/DELETE and INSERT/UPSERT VALUES paging stays unsupported, naming the statement and clause
-(for example, DELETE LIMIT or INSERT VALUES OFFSET). Column types are computed before ordinary paging;
-LIMIT 0 uses planned column names and types, including Int64 COUNT, without reading the source.
+(for example, DELETE LIMIT or INSERT VALUES OFFSET).
+
+The columns of a page have the types of the values on it (#2323). A page that holds only numbers has
+a number column, although another page of the same query may hold texts as well. A column without a
+value keeps its planned type. LIMIT 0 uses planned column names and types, including Int64 COUNT,
+without reading the source. A projection that computes something runs only for the rows that are
+returned, so `SELECT 1 / n.a FROM notes AS n ORDER BY n.b LIMIT 10` fails only when one of those ten
+rows has a zero. DISTINCT, and VALUE sorted by its own projection, need the projections of every row
+that is read.
+
 Scan and seek pages share ordinal document-ID order;
 groups use group-key order, system sources catalog order, and ORDER BY ties retain baseline order.
 Separate pages need unchanged data or a shared snapshot for repeatability. Completion counts
@@ -929,12 +937,11 @@ A compound's header shape is chosen statically at planning
 | Differing names, order, arity, mixed RAW/named, or wildcard document shapes | One `document` Json column in whole-document mode |
 
 Named columns widen compatible Int64/Decimal values to Decimal; heterogeneous columns have the
-existing Null type descriptor and numeric cells use Decimal. Fixed operand types determine their
-common header before opening sources. Static heterogeneous descriptors propagate through later
-operators; an all-null operand alone does not make a column heterogeneous. Dynamic
-named/value columns inspect the complete pre-page
-stream while retaining only the selected page; LIMIT 0 uses the static descriptors without opening
-any source, evaluating a callback or running a blocking stage.
+existing Null type descriptor and numeric cells use Decimal. The values on the returned page decide
+the type of a column, as in a simple SELECT. A column without a value has the static type that its
+operands have in common. Static heterogeneous descriptors propagate through later operators; an
+all-null operand alone does not make a column heterogeneous. LIMIT 0 uses the static descriptors
+without opening any source, evaluating a callback or running a blocking stage.
 
 Compound ORDER BY expressions address the result members declared by any operand. A member absent
 from a particular row evaluates to MISSING; input collection aliases are outside this result scope.
@@ -952,7 +959,7 @@ StatementMemoryBudget (CD05018); row processing,
 equality comparisons and sorting consume StatementWorkBudget (CD05020). Each top-level operand
 follows standalone SELECT's work rule: only its own subqueries, expression sources or
 key joins enable expression charges; plain collection scans remain uncharged beside charged siblings.
-Fixed-type unordered pages stop pulling as soon as the window is complete. EXPLAIN reports
+Unordered pages stop pulling as soon as the window is complete. EXPLAIN reports
 Union/UnionAll, Intersect/IntersectAll or Except/ExceptAll and both
 operand trees, header shape, order-key count and resolved paging, without executing sources.
 
@@ -1381,11 +1388,9 @@ origin and LIMIT with **LIMIT + OFFSET ≤ 4,096**. Stored shapes may be of any
 supported kind. The full WHERE runs before ranking. Ties use ascending ordinal
 document ID. NULL distances sort first by default. Use NULLS LAST or a distance
 IS NOT NULL predicate to keep them off a full page. When NULLs can contribute,
-the executor checks the same catalog snapshot for unindexed values. When column
-types depend on data, inference must see all matches before paging, as
-`paging_reason=result_type_inference` indicates. EXPLAIN gives the reason for
-`ExactGeo`, including non-point origins, descending or additional sort keys,
-a missing index or LIMIT, and a larger window.
+the executor checks the same catalog snapshot for unindexed values. EXPLAIN gives
+the reason for `ExactGeo`, including non-point origins, descending or additional
+sort keys, a missing index or LIMIT, and a larger window.
 
 #### Differences from MongoDB 2dsphere
 
@@ -1475,9 +1480,6 @@ with LIMIT and **LIMIT + OFFSET ≤ 4,096** can drive `PlanarNearest`. The searc
 checks the entire WHERE before ranking, including another shape on the same path.
 Equal distances use ascending ordinal document ID. NULL distances come first by
 default and last with NULLS LAST, including when a page cuts through a tie.
-When a projection's type depends on the data, a nearest query still reads every
-matching document because OQL infers column types from the full result before
-paging. `EXPLAIN` shows `paging_reason=result_type_inference` on `PlanarNearest`.
 The same exact functions apply with or without an index. EXPLAIN reports
 `ExactPlanar` with the reason when a spatial access cannot be used, including
 a larger window, descending order or an origin outside the closed grid.
@@ -1735,28 +1737,6 @@ EXPLAIN exposes the chosen IndexSeek or IndexIntersection and index-entry estima
 incomplete lower bounds and the intersection's minimum-input upper bound. It does not execute
 the data statement; actual_rows remains NULL. No persisted statistics or ANALYZE command is added.
 
-### Lists and document ids (#2321, #2322)
-
-```sql
-SELECT * FROM notes AS n WHERE n.userId IN ('u1', 'u2');
-SELECT * FROM notes AS n WHERE n.userId IN $users;
-SELECT * FROM notes AS n WHERE n.userId IN (SELECT RAW META(u).id FROM users AS u WHERE u.active);
-UPDATE notes AS n SET n.seen = TRUE WHERE META(n).id IN $ids;
-```
-
-With an index on `userId`, the first three statements seek it once for each distinct value. The
-last statement reads the named documents and needs no index, and `META(n).id = $id` does the same
-for one document. The list may hold values and parameters, or be one array or a subquery without
-outer references. The rules for NULL, MISSING, mixed types and `1.0` against `1` stay those of IN
-above, and the full predicate filters what the access finds.
-
-A list that depends on the document, NOT IN, a condition below OR and a list with a function call
-stay filters. So does a list with an array or object on an indexed path. EXPLAIN shows
-`IndexSeek` with the number of values, `KeyLookup` with the number of ids, or `DeferredAccess` when
-a subquery supplies the list, because EXPLAIN runs no subquery. The
-[engine design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#lists-and-document-ids-2321-2322)
-describes the estimates.
-
 One key may instead be `DISTINCT ARRAY v.p FOR v IN arr [WHEN cond] END` (#1530).
 Scalar keys may precede or follow it. The source must be a document path and the mapping a path
 rooted in the variable (or that variable itself). WHEN supports element-path comparisons to
@@ -1786,9 +1766,9 @@ Candidates deduplicate by document identity before fetching. The complete predic
 executes as a residual, rejecting cross-element false positives. UNNEST then expands the stored
 array with its original element multiplicity: `[1,1,2]` still produces three rows. EXPLAIN prints
 DISTINCT ARRAY keys, `distinct_documents=True; array_residual=True`, and posting-count estimates.
-Ungrouped, non-DISTINCT queries with fixed projection types can stop after OFFSET + LIMIT residual
-survivors when unordered or ordered solely by META().id (including a projection alias), ASC or DESC.
-Proven scalar index order also permits early paging (#1632); projections requiring type inference retain materialization. This limits content
+Queries without grouping and windows stop after OFFSET + LIMIT residual survivors when unordered or
+ordered solely by META().id (including a projection alias), ASC or DESC, or in a proven scalar index
+order (#1632). This limits content
 fetches, not candidate metadata or index probes. The benchmark category = X AND any variant price
 <= Y shape with a `(category, DISTINCT ARRAY v.price FOR v IN variants END)` index has no residual
 rejections and fetches at most OFFSET + LIMIT documents in identity order. Among 256 candidates,
@@ -1800,6 +1780,48 @@ after 1,001 fetches. WHEN alone guarantees no ratio for additional residuals or 
 These are local probes, not an SF10 run.
 The syntax/matching basis is [Couchbase array indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html);
 the DISTINCT-only, scalar projection and no-UNIQUE restrictions are Cohesion's approved boundary.
+
+### Lists and document ids (#2321, #2322)
+
+```sql
+SELECT * FROM notes AS n WHERE n.userId IN ('u1', 'u2');
+SELECT * FROM notes AS n WHERE n.userId IN $users;
+SELECT * FROM notes AS n WHERE n.userId IN (SELECT RAW META(u).id FROM users AS u WHERE u.active);
+UPDATE notes AS n SET n.seen = TRUE WHERE META(n).id IN $ids;
+```
+
+With an index on `userId`, the first three statements seek it once for each distinct value. The
+last statement reads the named documents and needs no index, and `META(n).id = $id` does the same
+for one document. The list may hold values and parameters, or be one array or a subquery without
+outer references. The rules for NULL, MISSING, mixed types and `1.0` against `1` stay those of IN
+above, and the full predicate filters what the access finds.
+
+A list that depends on the document, NOT IN, a condition below OR and a list with a function call
+stay filters. So does a list with an array or object on an indexed path. EXPLAIN shows
+`IndexSeek` with the number of values, `KeyLookup` with the number of ids, or `DeferredAccess` when
+a subquery supplies the list, because EXPLAIN runs no subquery. The
+[engine design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#lists-and-document-ids-2321-2322)
+describes the estimates.
+
+### Ranges of document ids (#2323)
+
+```sql
+SELECT * FROM notes AS n WHERE META(n).id >= 'a' AND META(n).id < 'b';
+SELECT * FROM notes AS n WHERE META(n).id > $last ORDER BY META(n).id LIMIT 100;
+DELETE FROM notes AS n WHERE META(n).id BETWEEN $first AND $last;
+```
+
+`<`, `<=`, `>`, `>=` and BETWEEN on the document id read only the documents whose ids lie in the
+range. Ids compare by their UTF-16 code units, as they do in ORDER BY. The other side is a text that
+no document changes, such as a literal or a parameter, and AND combines several limits. With `$last`
+as the last id of the page before, the second statement reads the next page and nothing before it,
+where OFFSET reads all documents up to the page.
+
+EXPLAIN shows `KeyRangeScan` with the limits. An index that finds fewer documents than the range
+holds is read instead, and `id_range=` on it shows that it keeps only ids of the range. LIKE, a
+condition below OR or NOT, and a limit with a function call or a subquery stay filters. The [engine
+design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#reading-in-portions-and-ranges-of-ids-2323)
+says what a statement keeps in memory while it reads.
 
 ### INCLUDE MISSING and ordered index execution (#1632)
 
@@ -1838,17 +1860,14 @@ fallback sort.
 The catalog cursor uses the statement snapshot and releases every page/latch before returning
 metadata. It materializes one complete equal-ORDER-BY-prefix bucket, including trailing physical
 components, then emits that bucket in ascending document identity order in either scan direction.
-The full WHERE predicate filters this stream without changing its order. Bucket metadata, keys
-and identities charge the existing statement memory budget (CD05018); cancellation and failure
-release the cursor and reservations.
+The full WHERE predicate filters this stream without changing its order. Bucket metadata, keys and
+identities charge the existing statement memory budget; cancellation and failure release the cursor
+and reservations. When a bucket needs more than half of the memory that is left, the statement gives
+the index up and sorts (#2323).
 
-With fixed projection types, LIMIT/OFFSET stop after OFFSET + LIMIT residual survivors. LIMIT 0
-opens no cursor. One next-bucket entry establishes completeness, and the B-tree may already have
-read ahead in its bounded batch. SELECT * has a fixed JSON type and stops early on a consumed
-ordered path. Projections needing result type inference still read all matching documents so
-column headers retain the existing full-result contract;
-their proven index order still elides sorting. EXPLAIN reports consumed=True; sort=elided on the
-selected access and candidate, early_paging, and paging_reason=result_type_inference when needed.
+LIMIT/OFFSET stop after OFFSET + LIMIT residual survivors. LIMIT 0 opens no cursor. One next-bucket
+entry establishes completeness, and the B-tree may already have read ahead in its bounded batch.
+EXPLAIN reports consumed=True; sort=elided on the selected access and candidate.
 VALUE/RAW ordering by its projected expression retains sorting unless MISSING is rejected,
 because projection promotes MISSING to NULL and changes equal-key ties (value_missing_becomes_null).
 Other candidates retain consumed=False and their eligibility/selection reason; the root describes

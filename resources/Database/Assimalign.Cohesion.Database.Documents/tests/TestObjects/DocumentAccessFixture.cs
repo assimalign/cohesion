@@ -149,22 +149,31 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
         switch (access)
         {
             case DocumentScanPath:
-                return "scan";
+                return "scan" + DescribeRange(access);
             case DocumentIdentityPath identity:
                 return identity.Ids.Count == 0 ? "nothing" : "ids " + string.Join(",", identity.Ids);
             case DocumentDeferredPath deferred:
                 return "deferred " + Describe(deferred.Input);
             case DocumentOrderingPath { Consumed: { } ordered }:
-                return "ordered " + Describe(ordered.Path);
+                return "ordered " + Describe(ordered.Path) + DescribeRange(access);
             case DocumentOrderingPath sorted:
                 return Describe(sorted.Input);
             case DocumentIntersectionPath intersection:
-                return string.Join(" + ", intersection.Inputs.Select(Describe));
+                return string.Join(" + ", intersection.Inputs.Select(Describe)) + DescribeRange(access);
             case DocumentIndexPath seek:
-                return Describe(seek);
+                return Describe(seek) + DescribeRange(access);
             default:
                 return access.GetType().Name;
         }
+    }
+
+    // in >='a' <'c'
+    private static string DescribeRange(DocumentAccessPath access)
+    {
+        if (access.IdentityRange is not { } ids) { return ""; }
+        string lower = ids.Lower is null ? "" : (ids.IncludesLower ? " >=" : " >") + Text(ids.Lower);
+        string upper = ids.Upper is null ? "" : (ids.IncludesUpper ? " <=" : " <") + Text(ids.Upper);
+        return " in" + lower + upper;
     }
 
     // by_ab: =1 IN(2,3) >4

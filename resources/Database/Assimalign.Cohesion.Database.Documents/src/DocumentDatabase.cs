@@ -353,8 +353,7 @@ public sealed class DocumentDatabase : DatabaseInstance
                 diagnostic: DocumentPlanningException.CreateDiagnostic("CD03011", null, location));
         }
 
-        var visible = Catalog.GetDocuments(collection.Id, null, operation.Context.Snapshot);
-        if (!visible.SequenceEqual(Catalog.GetDocuments(collection.Id, null, LatestSnapshot(operation.Context))))
+        if (!Catalog.SeesSameDocuments(collection.Id, operation.Context.Snapshot, LatestSnapshot(operation.Context), token))
         {
             DatabaseTransactionAbortedException.ThrowDocumentsChanged(name);
         }
@@ -364,7 +363,7 @@ public sealed class DocumentDatabase : DatabaseInstance
             DatabaseTransactionAbortedException.ThrowIndexesChanged(name);
         }
 
-        foreach (var document in visible)
+        foreach (var (document, _) in Catalog.EnumerateDocuments(collection.Id, operation.Context.Snapshot, cancellationToken: token))
         {
             await DataStorage.TombstoneContentAsync(Coordinator, operation.Context, Content(document), token).ConfigureAwait(false);
             await Catalog.DeleteDocumentAsync(collection.Id, document.Id, operation.Context, token, long.MaxValue).ConfigureAwait(false);

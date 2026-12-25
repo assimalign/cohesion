@@ -5,24 +5,25 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Language;
-using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static partial class DocumentPlanExecutor
 {
-    private static async ValueTask<DatabaseResult?> TryVectorPageAsync(DocumentDatabase database, DocumentOperation operation,
-        DocumentPlan plan, DocumentVectorPath path, DocumentExpressionEvaluator evaluator, CancellationToken token)
+    // Adds the documents of the page. False when the graph ends before the page is full, which can
+    // happen without a bound: a document found late is left out to keep the order.
+    private static async ValueTask<bool> TryVectorPageAsync(DocumentDatabase database, DocumentOperation operation,
+        DocumentPlan plan, DocumentVectorPath path, DocumentExpressionEvaluator evaluator, SelectedRows rows,
+        CancellationToken token)
     {
         var index = path.Index;
-        var logical = plan.Logical;
-        var query = logical.Query;
+        var query = plan.Logical.Query;
         var snapshot = operation.Context.Snapshot;
         using var sources = evaluator.Memory.Reserve();
         sources.Charge(4096L + 96L * index.Dimension);
         var target = DocumentVectorValue.Read(evaluator.VectorOperand(path.Query, default, null), index.Similarity, token, index.Dimension);
-        if (target is null) { return null; }
+        if (target is null) { return false; }
 
         var matches = new List<DocumentEvaluationContext>();
         if (query.OrderBy[0].NullPlacement != OqlNullPlacement.Last)
@@ -57,18 +58,20 @@ internal static partial class DocumentPlanExecutor
             }
             // This covers both visit exhaustion and omissions required for
             // strict incremental order. NULLS LAST may also need the tail.
-            if (matches.Count < path.Count) { return null; }
+            if (matches.Count < path.Count) { return false; }
         }
 
         matches.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
-        return ExecuteRows(logical, matches, evaluator, token);
+        foreach (var match in matches) { await rows.AddAsync(match).ConfigureAwait(false); }
+        return true;
 
         void Consider(ulong reference)
         {
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
             operation.Session.LastQueryIndexEntriesRead++;
-            if (database.Catalog.PostingDocument(index.CollectionId, reference, snapshot) is not { } entry) { return; }
+            if (database.Catalog.PostingDocument(index.CollectionId, reference, snapshot) is not { } entry ||
+                path.IdentityRange?.Contains(entry.Id) == false) { return; }
             using var scratch = evaluator.Memory.Reserve();
             scratch.Charge(128L + entry.Length);
             operation.Session.LastQueryDocumentsRead++;
@@ -76,7 +79,7 @@ internal static partial class DocumentPlanExecutor
             DocumentIndexKeys.ReserveDom(document.Content, 0, token, scratch.Charge);
             using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
             var row = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version,
-                query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression ? document.Content : default);
+                ReturnsWholeDocument(query) ? document.Content : default);
             if (!evaluator.Matches(query.Predicate, row)) { return; }
             RetainSource(row, sources, evaluator.Memory);
             sources.Charge(128L);

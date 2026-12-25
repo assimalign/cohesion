@@ -20,8 +20,7 @@ internal sealed partial class DocumentPlanner
         DocumentStatementPlan input = query.Source is not null ? PlanFrom(query, nested, outerNames) :
             DocumentSystemCollections.Find(query.Collection) is string system ?
                 PlanSystemCollection(query, system, outerNames) : Plan(query, outerNames);
-        var logical = QueryLogical(input);
-        return new DocumentJoinPlan(input, logical with { CanStopEarly = !HasWindows(query) && !logical.IsGrouped && !query.IsDistinct && query.OrderBy.Count == 0 }, collections);
+        return new DocumentJoinPlan(input, QueryLogical(input), collections);
     }
 
     private static void ValidateQueryMetadata(OqlExpression expression, OqlSelectExpression query,

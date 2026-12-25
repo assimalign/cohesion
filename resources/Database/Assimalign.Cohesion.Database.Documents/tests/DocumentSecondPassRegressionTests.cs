@@ -27,7 +27,7 @@ public sealed class DocumentSecondPassRegressionTests
         ((JsonElement)rows.Single().GetValue(0)!).GetRawText().ShouldBe(expected);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Implicit META: identity paging is retained and explained")]
+    [Fact(DisplayName = "Cohesion Test [Documents] - Implicit META: an order by id needs no sort, and EXPLAIN says so")]
     public async Task ExecuteAsync_ImplicitMetadataOrder_ShouldPageByIdentityAsync()
     {
         // Arrange
@@ -40,7 +40,7 @@ public sealed class DocumentSecondPassRegressionTests
         var plan = await DocumentSubqueryTests.RowsAsync(session, "EXPLAIN " + query);
         var rows = await DocumentSubqueryTests.RowsAsync(session, query);
         // Assert
-        plan.Single(row => row.GetString(2) == "Select").GetString(5)!.ShouldContain("identity_paging=True", Case.Sensitive);
+        plan.Single(row => row.GetString(2) == "Select").GetString(5)!.ShouldEndWith("; ordering=META().id ASC; sort=elided", Case.Sensitive);
         rows.Select(row => row.GetString(0)).ShouldBe(new[] { "a", "b" });
         session.LastQueryDocumentsRead.ShouldBe(2);
     }

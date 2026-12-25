@@ -91,7 +91,6 @@ public sealed partial class DocumentQueryTests
                     var access = plan.Access.ShouldBeOfType<DocumentOrderingPath>();
                     access.Consumed.ShouldNotBeNull().Path.Index.Name.ShouldBe("by_g");
                     access.Consumed.Ordering.OrderPrefixKeys.ShouldBe(1);
-                    plan.Logical.CanStopEarly.ShouldBeTrue();
                 }
                 else { plan.Access.ShouldBeOfType<DocumentIndexPath>().Index.Name.ShouldBe("by_g"); }
             }
@@ -103,8 +102,13 @@ public sealed partial class DocumentQueryTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Paging: metadata and numeric cell promotion are independent of the page")]
-    public async Task Execute_Pages_ShouldRetainCompleteColumnTypesAsync()
+    [Theory(DisplayName = "Cohesion Test [Documents] - Paging: a page has the column types of its own rows")]
+    [InlineData("", DatabaseType.Null, DatabaseType.Null)]
+    [InlineData(" LIMIT 1", DatabaseType.Decimal, DatabaseType.Int64)]
+    [InlineData(" OFFSET 1 LIMIT 1", DatabaseType.String, DatabaseType.String)]
+    [InlineData(" LIMIT 0", DatabaseType.Null, DatabaseType.Null)]
+    [InlineData(" OFFSET 100", DatabaseType.Null, DatabaseType.Null)]
+    public async Task Execute_Pages_ShouldHaveTheTypesOfTheirRowsAsync(string page, DatabaseType type, DatabaseType integerType)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("paging", new());
@@ -115,32 +119,62 @@ public sealed partial class DocumentQueryTests
         await PutAsync(items, session, "b", "{\"v\":\"x\"}");
 
         // Act / Assert
-        foreach (string page in new[] { "", " LIMIT 1", " LIMIT 0", " OFFSET 1 LIMIT 1", " OFFSET 100" })
+        await using var ordered = (DatabaseResultSet)await session.ExecuteAsync("SELECT v FROM items ORDER BY v" + page, cancellationToken: CancellationToken.None);
+        ordered.Columns.Single().Type.ShouldBe(type);
+        ordered.AffectedCount.ShouldBe(-1);
+        await using var unordered = (DatabaseResultSet)await session.ExecuteAsync("SELECT v FROM items" + page, cancellationToken: CancellationToken.None);
+        unordered.Columns.Single().Type.ShouldBe(type);
+        await using var value = (DatabaseResultSet)await session.ExecuteAsync("SELECT VALUE v FROM items" + page, cancellationToken: CancellationToken.None);
+        value.Columns.Single().Type.ShouldBe(type);
+
+        // An integer beside a string is a decimal, because no column type says that it was an integer.
+        await using var integer = (DatabaseResultSet)await session.ExecuteAsync(
+            "SELECT CASE WHEN v = 1 THEN LENGTH('a') ELSE 'x' END AS n FROM items" + page, cancellationToken: CancellationToken.None);
+        integer.Columns.Single().Type.ShouldBe(integerType);
+        await foreach (var row in integer.GetRowsAsync(CancellationToken.None))
         {
-            await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT v FROM items ORDER BY v" + page, cancellationToken: CancellationToken.None);
-            result.Columns.Single().Type.ShouldBe(DatabaseType.Null);
-            result.AffectedCount.ShouldBe(-1);
-            await using var unordered = (DatabaseResultSet)await session.ExecuteAsync("SELECT v FROM items" + page, cancellationToken: CancellationToken.None);
-            unordered.Columns.Single().Type.ShouldBe(DatabaseType.Null);
-            await using var numeric = (DatabaseResultSet)await session.ExecuteAsync(
-                "SELECT CASE WHEN v = 1 THEN LENGTH('a') ELSE 'x' END AS n FROM items" + page, cancellationToken: CancellationToken.None);
-            numeric.Columns.Single().Type.ShouldBe(DatabaseType.Null);
-            await foreach (var row in numeric.GetRowsAsync(CancellationToken.None))
-            {
-                if (row.GetValue(0) is not string) { row.GetValue(0).ShouldBeOfType<decimal>().ShouldBe(1m); }
-            }
+            if (row.GetValue(0) is not string) { row.GetValue(0).ShouldBe(integerType == DatabaseType.Int64 ? 1L : 1m); }
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Paging: a page without rows keeps the types that the statement gives")]
+    public async Task Execute_EmptyPages_ShouldKeepThePlannedTypesAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("paging", new());
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        var items = await session.CreateCollectionAsync("items", CancellationToken.None);
+        await PutAsync(items, session, "a", "{\"v\":1}");
+
+        // Act
         await using var count = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*) FROM items LIMIT 0", cancellationToken: CancellationToken.None);
-        count.Columns.Single().Type.ShouldBe(DatabaseType.Int64);
-        await using var emptyCount = (DatabaseResultSet)await session.ExecuteAsync(
+        await using var groups = (DatabaseResultSet)await session.ExecuteAsync(
             "SELECT v, COUNT(*) AS n FROM items WHERE FALSE GROUP BY v LIMIT 0", cancellationToken: CancellationToken.None);
-        emptyCount.Columns[1].Type.ShouldBe(DatabaseType.Int64);
-        // Lone stars can encounter scalar roots; their column metadata also needs the complete input.
+
+        // Assert
+        count.Columns.Single().Type.ShouldBe(DatabaseType.Int64);
+        groups.Columns[1].Type.ShouldBe(DatabaseType.Int64);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Paging: a star over documents that are plain values has the types of the page")]
+    public async Task Execute_StarOverPlainValues_ShouldHaveTheTypesOfThePageAsync()
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("paging", new());
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
         var roots = await session.CreateCollectionAsync("roots", CancellationToken.None);
         await PutAsync(roots, session, "a", "1");
         await PutAsync(roots, session, "b", "\"x\"");
-        await using var star = (DatabaseResultSet)await session.ExecuteAsync("SELECT * FROM roots LIMIT 1", cancellationToken: CancellationToken.None);
-        star.Columns.Single().Type.ShouldBe(DatabaseType.Null);
+
+        // Act
+        await using var all = (DatabaseResultSet)await session.ExecuteAsync("SELECT * FROM roots", cancellationToken: CancellationToken.None);
+        await using var page = (DatabaseResultSet)await session.ExecuteAsync("SELECT * FROM roots LIMIT 1", cancellationToken: CancellationToken.None);
+
+        // Assert
+        all.Columns.Single().Type.ShouldBe(DatabaseType.Null);
+        page.Columns.Single().Type.ShouldBe(DatabaseType.Decimal);
     }
 
     public static IEnumerable<object?[]> InvalidPagingValues()
@@ -251,7 +285,7 @@ public sealed partial class DocumentQueryTests
             {
                 if (row.GetString(2) == "Select")
                 {
-                    row.GetString(5).ShouldBe("filter=False; grouped=False; order_keys=1; limit=1; offset=1; identity_paging=True; ordering=META().id ASC; sort=retained; order_reason=no_index");
+                    row.GetString(5).ShouldBe("filter=False; grouped=False; order_keys=1; limit=1; offset=1; ordering=META().id ASC; sort=elided");
                     sourceDescribed = true;
                 }
             }

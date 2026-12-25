@@ -179,8 +179,8 @@ public sealed class DocumentGeoTests
         nodes.Single(row => row.GetString(2) == name).GetString(5)!.ShouldContain(reason, Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - GEO keeps the unsliced column types and reports only applicable settings")]
-    public async Task Execute_GeoNearest_ShouldPreserveTypesAndCatalog()
+    [Fact(DisplayName = "Cohesion Test [Documents] - GEO pages have the types of their own rows and the catalog reports only applicable settings")]
+    public async Task Execute_GeoNearest_ShouldHaveTheTypesOfThePageAndCatalog()
     {
         await using var engine = DocumentDatabaseEngine.Create("headers", new());
         var database = await engine.CreateDatabaseAsync("db");
@@ -201,15 +201,15 @@ public sealed class DocumentGeoTests
             string sql = "SELECT d.label,d.extra,d.other FROM items d" + distance + placement + " LIMIT 1";
             await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql))
             {
-                result.Columns[0].Type.ShouldBe(DatabaseType.Null);
-                result.Columns[1].Type.ShouldBe(DatabaseType.String);
-                result.Columns[2].Type.ShouldBe(DatabaseType.Boolean);
+                // Without NULLS LAST the document without a point comes first.
+                result.Columns.Select(column => column.Type).ShouldBe(placement.Length == 0
+                    ? [DatabaseType.Null, DatabaseType.Null, DatabaseType.Boolean] : [DatabaseType.Decimal, DatabaseType.Null, DatabaseType.Null]);
                 session.LastQueryIndexEntriesRead.ShouldBeGreaterThan(0);
             }
             await using var plan = (DatabasePlanDescription)await session.ExecuteAsync("EXPLAIN " + sql);
             var nodes = new List<DatabaseRow>();
             await foreach (var node in plan.GetRowsAsync(CancellationToken.None)) { nodes.Add(node); }
-            nodes.Single(n => n.GetString(2) == "GeoNearest").GetString(5)!.ShouldContain("result_type_inference", Case.Sensitive);
+            nodes.Count(n => n.GetString(2) == "GeoNearest").ShouldBe(1);
         }
         await session.ExecuteAsync(Drop);
         (await DocumentSubqueryTests.RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.INDEXES")).ShouldBeEmpty();

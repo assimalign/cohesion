@@ -206,7 +206,8 @@ internal sealed partial class DocumentCatalog
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var result = new List<DocumentCatalogEntry>();
-        foreach (var (document, _) in EnumerateDocuments(collectionId, snapshot, prefix ?? ""))
+        var range = prefix is null ? null : new RecordNameRange(prefix, true, null, false);
+        foreach (var (document, _) in EnumerateDocuments(collectionId, snapshot, range))
         {
             if (prefix is not null && !document.Name.StartsWith(prefix, StringComparison.Ordinal)) { break; }
             result.Add(document);
@@ -342,27 +343,28 @@ internal sealed partial class DocumentCatalog
     private static DocumentCatalogEntry Entry(Guid collectionId, string name, RecordVersion<DocumentContentVersion> version)
         => new(collectionId, name, version.Record.Version, version.Record.HeadLocation, version.Record.Length, version.Record.Checksum);
 
-    // The documents of a collection that a snapshot sees, in the order of their ids.
+    // The documents of a collection that a snapshot sees, in the order of their ids or in the reverse order.
     internal IEnumerable<(DocumentCatalogEntry Entry, RecordVersion<DocumentContentVersion> Version)> EnumerateDocuments(Guid collectionId,
-        TransactionSnapshot snapshot, string from = "", CancellationToken cancellationToken = default)
-        => _documents.Enumerate(collectionId, snapshot, from, cancellationToken)
+        TransactionSnapshot snapshot, RecordNameRange? range = null, bool descending = false, CancellationToken cancellationToken = default)
+        => _documents.Enumerate(collectionId, snapshot, range, descending, cancellationToken)
             .Select(found => (Entry(collectionId, found.Name, found.Version), found.Version));
 
-    // The documents of one collection that exist under these ids, in the order of the ids.
-    internal IReadOnlyList<DocumentCatalogEntry> FindDocuments(Guid collectionId, IReadOnlyList<string> ids, TransactionSnapshot snapshot,
-        CancellationToken cancellationToken = default)
+    // Whether two snapshots see the same version of every document of a collection.
+    internal bool SeesSameDocuments(Guid collectionId, TransactionSnapshot first, TransactionSnapshot second, CancellationToken cancellationToken = default)
     {
-        var result = new List<DocumentCatalogEntry>(ids.Count);
-        foreach (string id in ids)
+        foreach (var history in _documents.EnumerateHistories(collectionId))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (FindDocument(collectionId, id, snapshot) is { } document) { result.Add(document); }
+            if (!ReferenceEquals(history.Find(first), history.Find(second))) { return false; }
         }
-        return result;
+        return true;
     }
 
     // The documents of a collection, visible or not: an upper bound for every snapshot.
     internal long GetDocumentCount(Guid collectionId) => _documents.GetNameCount(collectionId);
+
+    // The same for a range of ids. A large count is not exact.
+    internal (int Count, bool IsExact) CountDocuments(Guid collectionId, RecordNameRange range) => _documents.GetNameCount(collectionId, range);
 
     private static void EnsureActive(TransactionContext context)
     {

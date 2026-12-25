@@ -42,5 +42,11 @@ internal static class DocumentCatalogExtensions
             CancellationToken cancellationToken = default)
             => catalog.SearchIndexAsync(collectionId, indexName, [], null, lower, includeLower, upper, includeUpper,
                 snapshot, cancellationToken);
+
+        internal async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,
+            IReadOnlyList<object> equalityPrefix, DocumentIndexList? list, object? lower, bool includeLower, object? upper, bool includeUpper,
+            TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
+            => (await catalog.SearchIndexAsync(collectionId, indexName, equalityPrefix, list, lower, includeLower, upper, includeUpper,
+                new DocumentSearchLimits(null, long.MaxValue, long.MaxValue), snapshot, cancellationToken))!;
     }
 }

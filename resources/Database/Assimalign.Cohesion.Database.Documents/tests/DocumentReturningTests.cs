@@ -391,16 +391,16 @@ public sealed class DocumentReturningTests
     public async Task ExecuteAsync_DeleteCountDiverges_ShouldFailInvariantAndRollback()
     {
         // Arrange: violate executor ownership through existing test-only internal access.
-        // Removing b while projecting a leaves two staged images but only one later deletion.
+        // Removing a while projecting b leaves two staged images but only one later deletion.
         DocumentCollection? collection = null;
         DocumentDatabaseTransaction? transaction = null;
         int injected = 0;
         var builder = DocumentDatabaseEngine.CreateBuilder("returning");
         builder.Functions.Add(DocumentScalarFunction.Create<decimal, decimal>("remove_peer", value =>
         {
-            if (value == 1)
+            if (value == 2)
             {
-                collection!.DeleteAsync(transaction!.Context, "b", null, CancellationToken.None).AsTask().GetAwaiter().GetResult().ShouldBeTrue();
+                collection!.DeleteAsync(transaction!.Context, "a", null, CancellationToken.None).AsTask().GetAwaiter().GetResult().ShouldBeTrue();
                 injected++;
             }
             return value;

@@ -14,7 +14,7 @@ internal static partial class DocumentPlanExecutor
     // An execution-only binding, outside the language identifier grammar. It never renders.
     internal const string WindowBindingName = "\0OQL_WINDOW";
 
-    private static async ValueTask ApplyWindowsAsync(OqlSelectExpression query, List<EvaluatedRow> rows,
+    private static async ValueTask ApplyWindowsAsync(OqlSelectExpression query, List<StagedRow> rows,
         DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext nested,
         DocumentAggregateMemory.Reservation retained, CancellationToken cancellationToken)
     {
@@ -157,7 +157,7 @@ internal static partial class DocumentPlanExecutor
         for (int i = 0; i < rows.Count; i++)
         { rows[i] = rows[i] with { Document = rows[i].Document.Bind(WindowBindingName, results[i]) }; }
 
-        async ValueTask<object?> EvaluateAsync(OqlExpression expression, EvaluatedRow row, DocumentAggregateMemory.Reservation owner)
+        async ValueTask<object?> EvaluateAsync(OqlExpression expression, StagedRow row, DocumentAggregateMemory.Reservation owner)
         {
             long before = memory.Bytes - nested.RetainedBytes;
             object? value;

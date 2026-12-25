@@ -42,7 +42,7 @@ internal static partial class DocumentPlanExecutor
             _cancellationToken = cancellationToken;
             _limit = database.Engine.EngineOptions.StatementMemoryBudget;
             _memory = operation.GetStatementMemory(cancellationToken);
-            _wholeDocument = plan.Projections.Count == 1 && plan.Projections[0].Expression is OqlStarExpression;
+            _wholeDocument = ReturnsWholeDocument(plan.Query);
             _evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Query), parameters, cancellationToken,
                 transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name,
                 resultClause: "RETURNING", operation: nested is null && !operation.HasPreparedInputs ? null : operation, nested: nested);
@@ -95,14 +95,11 @@ internal static partial class DocumentPlanExecutor
             var row = new DocumentQueryResult.DocumentQueryRow(values, rawContent, _plan.Query.IsValue || _wholeDocument);
             if (_writer.Write(row, _columns, DocumentRowWriter.WritesBareValue(_plan.Query), _plan.Query.Location, "RETURNING").Length > ProtocolFrameHeader.MaxPayloadLength)
             { throw new DocumentPlanningException("CD05016", ErrorMessages.ResultTooLarge, _plan.Query.Location); }
-            // Evaluated JSON values own their clones. Do not retain a disposed JsonDocument
-            // or an unprojected image through the row's evaluation context.
-            _rows.Add(new EvaluatedRow(values, new DocumentEvaluationContext(default,
-                RawContent: _wholeDocument ? document.Content : default), null, _rows.Count));
+            _rows.Add(new EvaluatedRow(values, rawContent));
         }
 
         internal DocumentQueryResult Complete(long affectedCount)
-            => CreateResult(_plan, _rows, _cancellationToken, affectedCount, ownsValues: true);
+            => CreateResult(_plan, _rows, _cancellationToken, affectedCount);
 
         public void Dispose() => _writer.Dispose();
 
