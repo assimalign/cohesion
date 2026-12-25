@@ -230,9 +230,10 @@ it](#what-the-contexts-share-is-source-and-not-a-base-class). The design of the 
 SQL](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#saving) describes it: a
 relationship can be changed on both sides, and what is taken out of a relationship that it needs is not removed
 silently. The designs of the contexts for
-[Documents](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/DESIGN.md#saving) and for
-[Graph](../../../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/docs/DESIGN.md#saving) say what is
-different without foreign keys.
+[Documents](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/DESIGN.md#saving),
+[Graph](../../../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/docs/DESIGN.md#saving) and
+[Key-Value](../../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/DESIGN.md#saving) say what
+is different without foreign keys.
 
 ### Our own LINQ, and not `IQueryable<T>`
 
@@ -283,7 +284,8 @@ public interface IOrmQuerySet<T> : IOrmEntitySet<T>, IOrmNavigationQuery<T>
 two interfaces because a Key-Value database has no query language: it finds an entry by its key or by the
 start of it, and a `Where` on anything else would read every entry. `IOrmContext.Set<T>()` therefore returns the
 smaller one, and the context class of a database with queries returns the larger one from a method of its own, as
-`SqlContext`, `GraphContext` and `DocumentContext` do.
+`SqlContext`, `GraphContext` and `DocumentContext` do. `KeyValueContext` returns a set with one method more, which reads
+an entity with everything under its key.
 
 ### What the contexts share is source, and not a base class
 
@@ -306,9 +308,9 @@ database compiles these files into its own assembly.
   query can go on with the rows of a page or a group. SQL and Documents link it. Graph is asked in another way, and says
   itself how its text continues after a page.
 - **So are the values that are stored as text.** `shared/Texts` writes a date or a GUID as a text that sorts like the
-  value, and binary data as Base64. Graph and Documents link it, because they have no types for these.
-- **So is JSON.** `shared/Json` writes a value as a text, a number, `true` or `false`, or an array of these, and reads it
-  back without loss. Documents links it.
+  value, and binary data as Base64. Graph, Documents and Key-Value link it, because they have no types for these.
+- **So is JSON.** `shared/Json` writes a value as a text, a number, `true` or `false`, or an array of these, and reads
+  it back without loss. Documents and Key-Value link it.
 
 ## The neutral model
 
@@ -444,7 +446,7 @@ takes an expression tree.
 family. `.github/workflows/library-orm.yml` publishes it with NativeAOT, where every trim or AOT warning is an
 error, and runs it. The sample maps the same entities to SQL, Graph and Documents, a cart to Key-Value, and
 notifications that were written from models to one document collection, and it compares the results. It also converts a
-model to its entity and back. A database with a context has a sample of its own, which saves and queries for real.
+model to its entity and back. A database with a context has a sample of its own, which reads and saves for real.
 
 ## Adding a database
 
@@ -463,20 +465,18 @@ model to its entity and back. A database with a context has a sample of its own,
    property that is the reference.
 3. Refuse there what the database cannot hold, with a message that says what to do.
 4. Let `ToString()` write one line for each thing the database stores. The tests compare it.
-5. For a context, link `shared/Context` and complete its partial classes in `src/Internal`. Link `shared/Queries` as well
-   when the database has a query language, `shared/Select` when its queries are `SELECT` statements, and `shared/Texts`
-   when it has no types for dates and GUIDs. The texts of the errors come from the `ErrorMessages.resx` of the package.
+5. For a context, link `shared/Context` and complete its partial classes in `src/Internal`. Link `shared/Queries` as
+   well when the database has a query language, `shared/Select` when its queries are `SELECT` statements, `shared/Texts`
+   when it has no types for dates and GUIDs, and `shared/Json` when it stores JSON. The texts of the errors come from
+   the `ErrorMessages.resx` of the package.
 6. Link `tests/Shared/*.cs` into the tests, so that the same entity classes are mapped to every database. For a context,
    link `tests/Shared/Shop/*.cs` as well, so that the same queries and saves run on every database, and
-   `tests/Shared/Shop/Lists/*.cs` when it can store a list of values. The test project names the generator with
-   `CohesionAnalyzerReference`.
+   `tests/Shared/Shop/Lists/*.cs` when it can store a list of values. The saves need a `SaveData` from the database, or
+   only a `PersonData` when it has no queries. The test project names the generator with `CohesionAnalyzerReference`.
 7. Map the entities of the AOT sample to it as well.
 
 ## Not here yet
 
-- **A context for Key-Value.** The contracts were tried on its engine with code that was thrown away (2026-12-22), and
-  [what that found](../../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/DESIGN.md#what-the-engine-asks-of-the-sets)
-  is in the design of its package.
 - **More of LINQ:** `Count`, `Any`, `First`, `join` and `group`. The compiler refuses them today, and for some it
   names a method of another type that does not help.
 - **A check of the model against the database.** A column that the schema renamed shows up at the first
@@ -489,5 +489,3 @@ model to its entity and back. A database with a context has a sample of its own,
 - **The same model for several entities.** A model that is listed gives one entity.
 - **The scalar types of a database.** They are read as value objects, so a property of the type `DatabaseVector`,
   `DatabaseGeography` or `DatabaseGeometry` is a build error (`COHORM0004`).
-- **A check of the stored types for Key-Value.** `Uri` or a list is one stored value of the neutral model, whether the
-  database has a type for it or not. The others refuse what they do not have when the model is built.

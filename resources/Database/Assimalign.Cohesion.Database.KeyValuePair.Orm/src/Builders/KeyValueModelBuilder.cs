@@ -4,9 +4,9 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 
-using Assimalign.Cohesion.Orm.Internal;
 using Assimalign.Cohesion.Database.KeyValuePair.Orm.Internal;
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 
@@ -21,6 +21,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 /// </remarks>
 public sealed class KeyValueModelBuilder : OrmModelBuilder
 {
+    private readonly Dictionary<Type, EntityAccessor> _accessors = [];
+
     /// <summary>
     /// Initializes a builder for key-value entries and their parent keys.
     /// </summary>
@@ -92,7 +94,7 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
     /// <returns>The model with key-value entries and their parent keys.</returns>
     /// <exception cref="InvalidOperationException">
     /// Two entities share a key prefix, or an entry has multiple parents, a repeated parent key,
-    /// a many-to-many relationship or duplicate property names.
+    /// a many-to-many relationship, duplicate property names or a value that JSON cannot have.
     /// </exception>
     protected override IOrmModel CreateModel(IOrmModel model)
     {
@@ -119,8 +121,12 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
 
             string prefix = GetPrefix(entity);
             EnsureUniqueNames(entity, entity.Values, StoredName, StringComparer.Ordinal);
-            entries.Add(new KeyValueEntry(entity, prefix, GetPath(entity, prefix),
-                [.. entity.Values.Select(member => new KeyValueProperty(member, StoredName(member)))]));
+            IOrmTypeMember? repeated = FindParentKey(entity);
+            entries.Add(new KeyValueEntry(entity, GetSegment(entity), prefix, GetPath(entity, prefix),
+                [.. entity.Values.Select(member => new KeyValueProperty(member, StoredName(member))
+                {
+                    Reference = member == repeated ? GetParent(entity) : null
+                })]));
         }
 
         foreach (var place in entries.GroupBy(entry => entry.GetPlace()))
@@ -128,7 +134,7 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
             EnsureOneEntity(place.First().Prefix, place.Select(entry => entry.Entity));
         }
 
-        return new KeyValueModel(model, entries.AsReadOnly());
+        return new KeyValueModel(model, entries.AsReadOnly(), EntityMap.Create(model, entries, _accessors));
     }
 
     private static IOrmEntityNavigation? GetParent(IOrmEntityType entity)
@@ -142,12 +148,27 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
         };
     }
 
+    // An entity can repeat the key of its parent in a property, such as CartId beside Cart.
+    private IOrmTypeMember? FindParentKey(IOrmEntityType entity)
+    {
+        // HasSegment names the parent's place in the key, and not a property.
+        if (GetParent(entity) is not { } parent || ReferenceValue.Find(parent, _ => null, StoredName, StringComparer.Ordinal) is not { } value)
+        {
+            return null;
+        }
+
+        return ReferenceValue.CanHold(parent, value, out var mismatch) ? value : throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.ParentKeyTypeDiffers, entity.Type.Name, value.Name, mismatch?.Value.Name, parent.Target.Type.Name, mismatch?.Key.Name));
+    }
+
     private string GetPrefix(IOrmEntityType entity)
+        => GetParent(entity) is { } parent ? $"{GetPath(parent.Target)}/{GetSegment(entity)}" : GetSegment(entity);
+
+    private string GetSegment(IOrmEntityType entity)
     {
         IOrmEntityNavigation? parent = GetParent(entity);
-        string segment = (parent is null ? null : GetName(parent)) ?? GetName(entity, name =>
+        return (parent is null ? null : GetName(parent)) ?? GetName(entity, name =>
             parent is { Inverse.IsShadow: false } ? ToKebabCase(parent.Inverse.Name) : PluralName.Get(ToKebabCase(name)));
-        return parent is null ? segment : $"{GetPath(parent.Target)}/{segment}";
     }
 
     // The prefix already includes the entire key of the parent.
@@ -167,6 +188,7 @@ public sealed class KeyValueModelBuilder : OrmModelBuilder
         where TEntity : class, IOrmEntity<TEntity>
     {
         OrmEntityBuilder<TEntity, KeyValueChildBuilder> entry = new(this, name, (navigation, setName) => new KeyValueChildBuilder(navigation, setName));
+        _accessors.Add(typeof(TEntity), new EntityAccessor<TEntity>());
         configure?.Invoke(entry);
     }
 }

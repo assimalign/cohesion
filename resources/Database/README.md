@@ -220,7 +220,7 @@ architecture test is deferred until implementation.
 | Blob wire streaming fixture | `Assimalign.Cohesion.Database.Blob.Client.StreamingFixture` | Non-packable process fixture under `Blob.Client/fixtures/`; transfers 256 MiB through the real client/server over InMemory with a 64 MiB managed heap |
 | KeyValuePair | `Assimalign.Cohesion.Database.KeyValuePair` | Ordered key space, conditional writes by etag, catalog, storage and `KeyValueDatabaseServer` with an internal [command grammar](Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#typed-execution-and-the-wire-command-grammar) |
 | KeyValuePair client | `Assimalign.Cohesion.Database.KeyValuePair.Client` | Typed entry operations, scans, key-space discovery, function calls and statistics |
-| KeyValuePair ORM | `Assimalign.Cohesion.Database.KeyValuePair.Orm` | Maps [entity classes](Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/OVERVIEW.md) to entries; the model only, nothing reads or writes yet |
+| KeyValuePair ORM | `Assimalign.Cohesion.Database.KeyValuePair.Orm` | Finds and saves an application's [entity classes](Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/OVERVIEW.md) by their keys through a context, over the KeyValuePair client and the shared [`Assimalign.Cohesion.Orm`](../../libraries/Orm/README.md); not released yet |
 | Cache | `Assimalign.Cohesion.Database.Cache` | **Placeholder** — empty `Class1` only |
 | Cache client | `Assimalign.Cohesion.Database.Cache.Client` | **Placeholder** — no client implementation |
 | Cache language | `Assimalign.Cohesion.Database.Cache.Language` | **Placeholder** — no parser implementation |

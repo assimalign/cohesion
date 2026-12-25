@@ -10,8 +10,8 @@ The shared base of the Cohesion ORM. It has three parts:
 - **One neutral model.** `OrmModelBuilder` collects what an application declares, checks it, and describes it
   as an `IOrmModel`: the classes, what they hold and how they relate, without a word about storage. Each
   database derives its own builder and adds its tables, nodes, collections or keys.
-- **The contracts to work with the data.** `IOrmContext` saves everything together, `IOrmEntitySet<T>` is a set
-  of entities, and `IOrmQuery<T>` is a query. So far the packages for SQL, Graph and Documents implement them.
+- **The contracts to work with the data.** `IOrmContext` saves everything together, `IOrmEntitySet<T>` is a set of
+  entities, and `IOrmQuery<T>` is a query. The packages of the databases implement them, and Key-Value has no queries.
 
 An application references the package of its database, such as `Assimalign.Cohesion.Database.Sql.Orm`.
 
@@ -68,8 +68,7 @@ trimmed or compiled ahead of time.
 Stored is every public property that a query can give back, through a setter or through a constructor parameter of its
 name. One that has neither is left out, and so is a field. A property with a setter cannot be left out yet, and the
 attributes of Entity Framework, such as `[Key]`, `[Column]` and `[NotMapped]`, are not read. An enum, a collection and
-every type of .NET is one stored value. SQL, Graph and Documents refuse a type that they do not have when the model is
-built, and Key-Value does not check it yet.
+every type of .NET is one stored value. A database that cannot store such a type refuses it when the model is built.
 
 ### Written from a model
 
@@ -218,8 +217,8 @@ An application derives a context from the class of its database, and creates one
 - [`SqlContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#a-context)
 - [`GraphContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Graph.Orm/docs/OVERVIEW.md#a-context)
 - [`DocumentContext`](../../../../resources/Database/Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md#a-context)
-
-Key-Value has none yet.
+- [`KeyValueContext`](../../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/OVERVIEW.md#a-context),
+  which finds entities by their keys and has no queries
 
 ```csharp
 // Users and Notifications are sets of the application's own context.

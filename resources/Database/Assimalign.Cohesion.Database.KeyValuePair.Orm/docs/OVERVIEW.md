@@ -2,17 +2,21 @@
 
 ## Summary
 
-Maps entity classes to the entries of a Cohesion Key-Value database. `KeyValueModelBuilder` maps an
-entity to an entry and puts related entities under the key of their parent, so that a scan of one key
-prefix reads an entity with everything under it.
+Reads and saves the entities of an application in a Cohesion Key-Value database. The application derives a context from
+`KeyValueContext`. The context declares the key of each entity. What belongs to an entity is stored under its key, so
+one request reads a cart with all of its items.
 
-## Usage
+The database finds entries by their keys and in no other way. So the sets of this package have no `Where`.
+
+## A context
 
 ```csharp
 [OrmEntity]
 public sealed partial class CartEntity
 {
     public Guid Id { get; set; }
+
+    public string? Voucher { get; set; }
 
     public List<CartItemEntity>? Items { get; set; }
 }
@@ -29,27 +33,112 @@ public sealed partial class CartItemEntity
 ```
 
 ```csharp
-KeyValueModelBuilder model = new();
+public sealed class ShopContext : KeyValueContext
+{
+    public ShopContext(KeyValueClient client)
+        : base(client)
+    {
+    }
 
-model.Entry<CartEntity>(cart => cart.HasMany(c => c.Items).WithOne(i => i.Cart));
-model.Entry<CartItemEntity>(item => item.HasKey(i => i.Sku));
+    public KeyValueSet<CartEntity> Carts => Set<CartEntity>();
 
-IOrmModel built = model.Build();
+    public KeyValueSet<CartItemEntity> Items => Set<CartItemEntity>();
+
+    protected override void ConfigureModel(KeyValueModelBuilder model)
+    {
+        model.Entry<CartEntity>(cart => cart.HasMany(c => c.Items).WithOne(i => i.Cart));
+        model.Entry<CartItemEntity>(item => item.HasKey(i => i.Sku));
+    }
+}
 ```
 
-`built.ToString()` writes the key and the value of each entry:
+An application has one `KeyValueClient`, which keeps the open connections. It creates a context for each unit of work,
+such as a request:
+
+```csharp
+await using ShopContext db = new(client);
+```
+
+`db.Model.ToString()` writes the key and the value of each entry:
 
 ```
-carts/{id} = { id }
+carts/{id} = { id, voucher }
 carts/{id}/items/{sku} = { sku, quantity }
 ```
 
-`HasKey` names what is the item's own. The cart is part of the key as well, because the item sits under it, so an item
-is found by both: `FindAsync([cartId, sku])`.
+`HasKey` names what is the item's own. The cart is part of the key as well, because the item is stored under it. So two
+carts can have an item with the same `Sku`.
+
+A cart with one item is stored like this:
+
+```
+carts/3f0c5a52-2f0c-4b39-8f4a-6d1f2f5f9a01             {"id":"3f0c5a52-2f0c-4b39-8f4a-6d1f2f5f9a01"}
+carts/3f0c5a52-2f0c-4b39-8f4a-6d1f2f5f9a01/items/PEN   {"sku":"PEN","quantity":3}
+```
+
+The value of an entry is a JSON object. Dates, enums and lists are written [as in a
+document](../../Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md#how-values-are-stored). A value object is
+not an object of its own there. Its properties have joined names, such as `infoGivenName`.
+
+**An entry can have 8,070 bytes**, its key included. A long text or a picture needs another place, such as a Blob
+database.
+
+## Finding
+
+```csharp
+CartItemEntity? pen = await db.Items.FindAsync([cartId, "PEN"]);
+
+CartEntity? cart = await db.Carts.FindWithChildrenAsync([cartId]);
+```
+
+- **`FindAsync` reads one entry.** The key of the parent comes first, and then the item's own. A parent whose key has
+  several parts takes its own `object[]`, as in `FindAsync([new object[] { day, number }, "PEN"])`.
+- **`FindWithChildrenAsync` reads an entity with everything under it**, at every depth and with one request. The lists
+  are complete then, and in the order of their keys.
+
+What has to be found in another way needs an entry of its own. To find a customer by e-mail address, store another
+entity with the address as its key and the id of the customer as its value. A save stores both together.
+
+## Saving
+
+```csharp
+CartEntity cart = (await db.Carts.FindWithChildrenAsync([cartId]))!;
+cart.Voucher = "WELCOME";
+cart.Items!.RemoveAll(i => i.Sku == "PEN");
+cart.Items.Add(new CartItemEntity { Sku = "MUG", Quantity = 1 });
+
+int saved = await db.SaveChangesAsync();
+```
+
+[Everything about saving in SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#saving) that does not need
+a foreign key holds here as well. The save finds what changed, and stores everything together or not at all. This is
+different:
+
+- **Properties that the class does not have stay in the entry.** Two applications can keep different things about a
+  cart.
+- **A new entity needs its parent**, in the database or in the same save. `ReferenceNotFound` says that it is missing.
+- **An entity with others under it cannot be removed alone.** The others would stay without it, so the save fails with
+  `StillReferenced`. Remove them together:
+
+```csharp
+CartEntity old = (await db.Carts.FindWithChildrenAsync([cartId]))!;
+old.Items!.ForEach(db.Items.Remove);
+db.Carts.Remove(old);
+```
+
+A save that fails throws an `OrmException` with [the same codes as in
+SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#when-a-save-fails). A lookup that fails throws the
+`KeyValueClientException` of the client.
+
+## Coming from Entity Framework
+
+What the [table for SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md#coming-from-entity-framework) says
+about contexts, keys and saving holds here as well. There are no queries: `FindWithChildrenAsync` takes the place of
+`Include`, and nothing takes the place of `Where`, `OrderBy` and `Select`.
 
 ## Dependencies
 
 - `Assimalign.Cohesion.Orm`, the base.
-- `Assimalign.Cohesion.Database.KeyValuePair.Client`, which will run the queries. Nothing calls it yet.
+- `Assimalign.Cohesion.Database.KeyValuePair.Client`, which sends the requests and keeps the connections.
 
-See [DESIGN.md](./DESIGN.md) for the conventions and what the builder refuses.
+See [DESIGN.md](./DESIGN.md) for the conventions, what the builder refuses, how a save works, and what is not here yet.
