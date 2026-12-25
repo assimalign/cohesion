@@ -98,7 +98,7 @@ public class GraphSaveTests : IAsyncLifetime
     public async Task SaveChangesAsync_ManyKindsOfChanges_SendsOneStatement()
     {
         await using ShopContext shop = CreateShop();
-        CustomerEntity ada = (await shop.Customers.Include(c => c.Orders, o => o.Include(o => o.Lines, l => l.Include(l => l.Product))).Where(c => c.Id == new CustomerId(1)).FirstOrDefaultAsync())!;
+        CustomerEntity ada = (await shop.Customers.Include(c => c.Orders).ThenInclude(o => o.Lines).ThenInclude(l => l.Product).Where(c => c.Id == new CustomerId(1)).FirstOrDefaultAsync())!;
         shop.Orders.Remove((await shop.Orders.FindAsync([13]))!);
         ada.Orders![0].Lines![0] = ada.Orders[0].Lines![0] with { Number = 7 };
         ada.Orders[1].Customer = new CustomerEntity { Id = new CustomerId(7), Name = "Edsger" };

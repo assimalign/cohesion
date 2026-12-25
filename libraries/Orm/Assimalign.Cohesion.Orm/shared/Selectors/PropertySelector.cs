@@ -18,12 +18,18 @@ internal static class PropertySelector
     /// </summary>
     /// <param name="selector">The expression to inspect.</param>
     /// <returns>The path, or <see langword="null"/> when the lambda selects anything other than a property of its parameter.</returns>
-    public static string? GetPath(LambdaExpression selector)
+    public static string? GetPath(LambdaExpression selector) => GetPath(selector.Body, selector.Parameters[0]);
+
+    /// <summary>
+    /// Gets the path from a parameter to the property that an expression selects.
+    /// </summary>
+    /// <param name="expression">The expression to inspect.</param>
+    /// <param name="parameter">The parameter that the path starts from.</param>
+    /// <returns>The path, or <see langword="null"/> when the expression is anything other than a property of the parameter.</returns>
+    public static string? GetPath(Expression? expression, ParameterExpression parameter)
     {
         Stack<string> path = new();
-        Expression? expression = selector.Body;
-
-        while (expression != selector.Parameters[0])
+        while (expression != parameter)
         {
             switch (expression)
             {

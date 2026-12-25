@@ -81,7 +81,7 @@ public class DocumentSavePairTests : IAsyncLifetime
     public async Task SaveChangesAsync_ChangedList_ChangesTheProperty()
     {
         await using MusicContext music = new(_database.Client);
-        List<PlaylistEntity> playlists = await music.Playlists.OrderBy(p => p.Id).Include(p => p.Songs, song => song.Include(s => s.Playlists)).ToListAsync();
+        List<PlaylistEntity> playlists = await music.Playlists.OrderBy(p => p.Id).Include(p => p.Songs).ThenInclude(s => s.Playlists).ToListAsync();
         SongEntity third = (await music.Songs.Include(s => s.Playlists).Where(s => s.Id == 3).FirstOrDefaultAsync())!;
         third.Playlists!.AddRange(playlists);
         playlists[0].Songs!.RemoveAt(0);
@@ -99,7 +99,7 @@ public class DocumentSavePairTests : IAsyncLifetime
     public async Task SaveChangesAsync_ChangedProperty_ChangesTheLists()
     {
         await using MusicContext music = new(_database.Client);
-        PlaylistEntity playlist = (await music.Playlists.Where(p => p.Id == 1).Include(p => p.Songs, song => song.Include(s => s.Playlists)).FirstOrDefaultAsync())!;
+        PlaylistEntity playlist = (await music.Playlists.Where(p => p.Id == 1).Include(p => p.Songs).ThenInclude(s => s.Playlists).FirstOrDefaultAsync())!;
         SongEntity first = playlist.Songs![0];
         SongEntity third = (await music.Songs.Include(s => s.Playlists).Where(s => s.Id == 3).FirstOrDefaultAsync())!;
         playlist.SongIds = [3, 2];

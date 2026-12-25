@@ -27,19 +27,34 @@ public sealed class QueryTests
         items.ShouldNotBeAssignableTo<IAsyncEnumerable<CartItemEntity>>();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should choose the single, list and read-only list includes")]
-    public async Task Include_WithNestedQueries_ShouldChooseTheMatchingOverloadAsync()
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should choose the include for a single entity, a list and a read-only list")]
+    public async Task Include_WithSingleAndLists_ShouldChooseTheMatchingOverloadAsync()
     {
         List<string> calls = [];
-        IOrmQuery<GroupEntity> groups = new RecordingQuery<GroupEntity>(calls);
+        IOrmNavigationQuery<GroupEntity> groups = new RecordingQuery<GroupEntity>(calls);
 
-        IOrmQuery<CartItemEntity> items = new RecordingQuery<CartItemEntity>(calls);
-        items.Include(i => i.Cart, cart => cart.Include(c => c.Items));
-        var result = groups.Include(g => g.Guests)
-            .Include(g => g.Members, members => members.Where(p => p.Id != 0).OrderBy(p => p.Id).ThenByDescending(p => p.Id).Take(5));
-        await result.FirstOrDefaultAsync(CancellationToken.None);
+        List<GroupEntity> found = await groups
+            .Include(g => g.Leader)
+            .Include(g => g.Guests).ThenInclude(p => p.Groups).ThenInclude(g => g.Deputy)
+            .Include(g => g.Members!.Where(p => p.Id != 0).OrderBy(p => p.Id).ThenByDescending(p => p.Id).Take(5)).ThenInclude(p => p.Current)
+            .ToListAsync(CancellationToken.None);
 
-        calls.ShouldBe(["One CartEntity", "Many CartItemEntity", "Many PeerEntity", "Many PeerEntity",
-            "Where", "OrderBy", "ThenByDescending", "Take", "FirstOrDefaultAsync"]);
+        found.ShouldBeEmpty("the query still returns groups, and the included classes only say what else to load");
+        calls.ShouldBe(["One PeerEntity", "Many PeerEntity", "Then many GroupEntity", "Then one PeerEntity", "Many PeerEntity", "Then one GroupEntity",
+            "ToListAsync"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should allow an include after every operator that keeps the entity")]
+    public async Task Include_AfterOtherOperators_ShouldBindAsync()
+    {
+        List<string> calls = [];
+        IOrmNavigationQuery<CartItemEntity> items = new RecordingQuery<CartItemEntity>(calls);
+
+        IOrmNavigationQuery<CartItemEntity> query = from item in items where item.Quantity > 0 orderby item.Sku select item;
+        await query.ThenBy(i => i.Quantity).Skip(1).Take(2).Include(i => i.Cart).OrderByDescending(i => i.Sku).ThenByDescending(i => i.Quantity)
+            .Include(i => i.Cart).Where(i => i.Sku != "").FirstOrDefaultAsync(CancellationToken.None);
+
+        calls.ShouldBe(["Where", "OrderBy", "ThenBy", "Skip", "Take", "One CartEntity", "OrderByDescending", "ThenByDescending", "One CartEntity", "Where",
+            "FirstOrDefaultAsync"]);
     }
 }

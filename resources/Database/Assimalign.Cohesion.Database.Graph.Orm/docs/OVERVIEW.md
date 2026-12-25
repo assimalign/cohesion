@@ -160,7 +160,7 @@ List<UserEntity> users = await db.Users
     .Where(u => u.Info!.Surname == surname && u.Notifications!.Any())
     .OrderBy(u => u.Info!.GivenName)
     .Take(20)
-    .Include(u => u.Notifications, notifications => notifications.OrderByDescending(n => n.Id).Take(5))
+    .Include(u => u.Notifications!.OrderByDescending(n => n.Id).Take(5))
     .ToListAsync();
 ```
 

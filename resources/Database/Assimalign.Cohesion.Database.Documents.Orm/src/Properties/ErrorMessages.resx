@@ -35,10 +35,9 @@
   <data name="StoredValueInvalid" xml:space="preserve"><value>{0} is stored as {1}, but a document has another value for it: {2}. Change the type of the property, or correct the document.</value></data>
   <data name="RelatedRowRepeated" xml:space="preserve"><value>{0} leads to one entity, but {2} has {1} documents for it.</value></data>
   <data name="OrderMissing" xml:space="preserve"><value>ThenBy needs an order to continue. Start with OrderBy.</value></data>
-  <data name="IncludeAfterSelect" xml:space="preserve"><value>Include({0}) has to come before Select.</value></data>
-  <data name="IncludeNotRelationship" xml:space="preserve"><value>{0} is not a relationship of {1}. Name the property alone, and filter in the nested query.</value></data>
-  <data name="IncludeQueryInvalid" xml:space="preserve"><value>The nested query of {0} has to continue the query that it receives, and it cannot use Select.</value></data>
-  <data name="IncludeQueryNotNeeded" xml:space="preserve"><value>{0} leads to one entity, so its nested query can only use Include.</value></data>
+  <data name="IncludeNotSupported" xml:space="preserve"><value>{0} cannot be included. Name a relationship of {1}, and call nothing but Where, OrderBy, ThenBy, Skip and Take on a list.</value></data>
+  <data name="IncludeFilterUsesEntity" xml:space="preserve"><value>{0} uses {1} in the filter. A filter can only use the items of the list, and what their properties lead to.</value></data>
+  <data name="IncludeFilterRepeated" xml:space="preserve"><value>{0} already has a filter, and a list is loaded only once. Filter it in one Include, and name the property alone in the others.</value></data>
   <data name="EntityClassDiffers" xml:space="preserve"><value>A {0} cannot be saved as {1}, because it is not stored with it. Declare its collection in ConfigureModel, and use the set or a relationship of its own class.</value></data>
   <data name="EntityNotNew" xml:space="preserve"><value>This {0} is already stored. Add is only for a new one, and saving finds what changed in it.</value></data>
   <data name="EntityKnownTwice" xml:space="preserve"><value>This context already has another object for the same {0}. Get it with FindAsync, and change that one.</value></data>

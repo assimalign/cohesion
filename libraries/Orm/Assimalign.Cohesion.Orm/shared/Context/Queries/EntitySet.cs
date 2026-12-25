@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 /// Finds and queries the entities of a class, and notes changes for the next save.
 /// </summary>
 /// <typeparam name="T">The entity class.</typeparam>
-internal sealed class EntitySet<T> : Query<T>, IOrmQuerySet<T>
+internal sealed class EntitySet<T> : NavigationQuery<T>, IOrmQuerySet<T>
     where T : class, IOrmEntity<T>
 {
     public EntitySet(UnitOfWork work, EntityMap map)

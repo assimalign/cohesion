@@ -28,7 +28,7 @@ internal sealed partial class QueryPart
         int[] columns = [.. Enumerable.Range(0, map.Accessor.Values.Count).Select(slot => Select.AddColumn(source.GetValue(slot).Text))];
         // A node does not tell what it is related to. Only a query that includes the related entity finds out.
         Func<QueryRow, EntityKey?>?[] references = [.. map.Slots.Skip(columns.Length).Select(slot => map.GetLink(slot.Reference!)).Select(link
-            => map.Edge is not null || isItem && Includes.Exists(include => include.Link == link) ? AddKey(source.GetReference(link)) : null)];
+            => map.Edge is not null || isItem && Includes.ContainsKey(link) ? AddKey(source.GetReference(link)) : null)];
         if (isItem && Parent is not null)
         {
             _readKey = AddKey(Link!.IsOnSource ? source : Parent.Source);

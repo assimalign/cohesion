@@ -128,7 +128,7 @@ public class GraphQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
              MATCH (n0)<-[:"TOPICS"]-(n1:"Product") RETURN 1 AS p, [n1."sku", n1."name", n1."weight", n0."id"] AS r } RETURN p, r
             """);
         // Two topics can have the same product, whose topics are read once.
-        await CheckAsync(shop => shop.Topics.OrderBy(t => t.Name).Take(2).Include(t => t.Products, p => p.Include(p => p.Topics)),
+        await CheckAsync(shop => shop.Topics.OrderBy(t => t.Name).Take(2).Include(t => t.Products).ThenInclude(p => p.Topics),
             """
             MATCH (n0:"Topic") WITH n0 ORDER BY n0."name" NULLS FIRST, n0."id" NULLS FIRST LIMIT @p0 CALL (n0) { RETURN 0 AS p, [n0."id", n0."name"] AS r UNION ALL
              MATCH (n0)<-[:"TOPICS"]-(n1:"Product") RETURN 1 AS p, [n1."sku", n1."name", n1."weight", n0."id"] AS r } RETURN p, r UNION ALL

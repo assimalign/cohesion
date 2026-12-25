@@ -19,7 +19,7 @@ public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : S
     public async Task SaveChangesAsync_NothingChanged_SendsNothing()
     {
         await using IOrmContext shop = Data.CreateShop();
-        await shop.Customers.Include(c => c.Profile).Include(c => c.Referrer).Include(c => c.Orders, o => o.Include(o => o.Lines, l => l.Include(l => l.Product))).ToListAsync();
+        await shop.Customers.Include(c => c.Profile).Include(c => c.Referrer).Include(c => c.Orders).ThenInclude(o => o.Lines).ThenInclude(l => l.Product).ToListAsync();
         await shop.Products.Include(p => p.Topics).ToListAsync();
         Data.Statements.Clear();
 
