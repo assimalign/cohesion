@@ -96,7 +96,11 @@ internal sealed partial class SqlPlanExecutor
             var (writer, deleter) = ReadVersionStamps(reference.Parent, page, slot);
             if (deleter == TransactionSequence.None)
             {
-                if (statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted || statement.Snapshot.IsVisible(writer)) { return; }
+                // A fixed snapshot needs the live parent and a parent with this key that it saw:
+                // a newer committed version of the row, or one inserted again under the same key
+                // after a delete, keeps the reference. A parent new to the snapshot does not.
+                if (statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted || statement.Snapshot.IsVisible(writer) ||
+                    await SnapshotSawKeyAsync(index, range, statement, cancellationToken).ConfigureAwait(false)) { return; }
                 locks.ReleaseSince(mark);
                 break;
             }
@@ -104,5 +108,14 @@ internal sealed partial class SqlPlanExecutor
         }
         throw new SqlConstraintViolationException(reference.Constraint.Name, $"{reference.Child.Schema}.{reference.Child.Name}",
             "FOREIGN KEY", offendingValue);
+    }
+
+    // Read only when the live parent's writer is newer than the snapshot. The snapshot holds the
+    // purge horizon, so the version it saw is still in the index.
+    private static async ValueTask<bool> SnapshotSawKeyAsync(SqlLiveIndex index, IndexKeyRange range,
+        SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        await using var cursor = index.Index.OpenCursor(statement.Snapshot, range, cancellationToken: cancellationToken);
+        return await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false);
     }
 }

@@ -938,6 +938,13 @@ Validation waits for a writer deleting or updating that row. An uncommitted pare
 another transaction cannot satisfy the check. Transactions referencing disjoint parent rows
 can validate concurrently.
 
+Under REPEATABLE READ, and for a single statement, the parent must be live and the
+transaction's snapshot must have seen a parent with the key. Another transaction's committed
+update of the parent's other columns keeps the reference, as in PostgreSQL. A parent that other
+transactions deleted and inserted again with the same key also keeps it; PostgreSQL reports
+40001 (serialization failure) there. A deleted or re-keyed parent, and a parent first inserted
+after the snapshot, fail with CS03039. READ COMMITTED accepts any live parent.
+
 An unsatisfied check at COMMIT reports CS03039 with the constraint name and rolls back the transaction.
 The session accepts a new statement on the same connection. The existing error and ready frames carry the outcome.
 
