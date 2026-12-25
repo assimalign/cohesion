@@ -270,6 +270,8 @@ The tests evaluate each condition in SQL and in C#, and compare the entities tha
   `Contains` on a list of known values use the column itself.
 - **Fractions are calculated with decimals**, also those of a `double`. `7 * 0.1` is `0.7` in SQL, and
   `0.7000000000000001` in C#.
+- **Two `byte[]` are the same when their bytes are**, for `==` and for `SequenceEqual`. With `==`, C# asks whether both
+  are one array.
 
 ### A list of keys uses the index
 
@@ -385,7 +387,8 @@ What a query with related entities costs depends on the indexes. These are for 5
 ## AOT posture
 
 Nothing looks a member up at run time, and no code is generated then. The expressions of a query are read, and the few
-that C# has to evaluate are interpreted.
+that C# has to evaluate are interpreted. The interpreter has no spans, and C# makes one of an array for `Contains`,
+`SequenceEqual`, `Max` and `Min`. So the context evaluates these four itself.
 
 [`Assimalign.Cohesion.Database.Sql.Orm.AotSample`](../samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Program.cs)
 saves, queries and changes a small shop on the engine. `.github/workflows/resource-database.yml` publishes it with

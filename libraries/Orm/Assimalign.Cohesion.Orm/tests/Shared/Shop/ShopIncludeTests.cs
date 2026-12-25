@@ -202,15 +202,20 @@ public abstract class ShopIncludeTests
     {
         decimal minimum = 100;
         int count = -1;
+        string[] roles = [];
         await using IOrmContext shop = _shop.CreateShop();
         IOrmNavigationQuery<CustomerEntity> query = shop.Customers.Where(c => c.Name == "Ada")
-            .Include(c => c.Orders!.Where(o => o.Total > minimum).OrderBy(o => o.Id).Skip(-1).Take(count));
+            .Include(c => c.Orders!.Where(o => o.Total > minimum || roles.Contains("admin")).OrderBy(o => o.Id).Skip(-1).Take(count));
 
         minimum = 1;
         (await query.FirstOrDefaultAsync())!.Orders.ShouldBeEmpty("as in C#, a negative number takes nothing");
         count = 1;
         ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10");
         count = 5;
+        ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10, Order 11");
+        minimum = 20;
+        ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10");
+        roles = ["admin"];
         ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10, Order 11");
     }
 

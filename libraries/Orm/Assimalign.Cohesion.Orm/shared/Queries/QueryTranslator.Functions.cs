@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -33,6 +32,10 @@ internal sealed partial class QueryTranslator
                 // C# passes a comparer for a type that has none of its own, such as an enum. It is null for the usual comparison.
                 return operands.Length == 2 || TryEvaluate(operands[2], out object? comparer) && comparer is null
                     ? Contains(operands[0], operands[1], call) : throw NotSupported(call);
+
+            // C# compares the bytes of two arrays with it, and only the arrays themselves with ==.
+            case "SequenceEqual" when operands is [var bytes, var others] && SpanSubstitution.GetArray(bytes) is { } first && first.Type == typeof(byte[]):
+                return Compare(ExpressionType.Equal, first, SpanSubstitution.GetArray(others), call);
 
             case "ToString" when operands.Length == 1:
                 return Print(operands[0], call);
@@ -219,20 +222,14 @@ internal sealed partial class QueryTranslator
 
     private QueryNode Contains(Expression source, Expression item, Expression whole)
     {
-        // C# passes an array as a span.
-        source = source switch
-        {
-            MethodCallExpression { Method.Name: "op_Implicit", Arguments: [var array] } => array,
-            UnaryExpression { Method.Name: "op_Implicit", Operand: var array } => array,
-            _ => source
-        };
+        source = SpanSubstitution.GetArray(source);
         if (!TryEvaluate(source, out object? list))
         {
             ValueNode array = TranslateValue(source);
             StoredType items = array.Mapping.Stored;
-            ValueNode one = TranslateValue(item, new ValueMapping(items.Element, items.Item)).Match(array);
+            ValueNode one = items.IsArray ? TranslateValue(item, new ValueMapping(items.Element, items.Item)).Match(array) : throw NotSupported(whole);
             EnsureSameForm(one, array, whole);
-            if (!items.IsArray || one.Mapping.ToStored is not null)
+            if (one.Mapping.ToStored is not null)
             {
                 throw NotSupported(whole);
             }
@@ -244,7 +241,7 @@ internal sealed partial class QueryTranslator
 
         ValueNode value = TranslateValue(item).Match(new ConstantNode(list, source.Type));
         ValueMapping mapping = value.Mapping;
-        object?[] all = [.. ((IEnumerable)list!).Cast<object?>().Select(one => one is null || mapping.Type.IsInstanceOfType(one)
+        object?[] all = [.. SpanSubstitution.GetItems(list).Select(one => one is null || mapping.Type.IsInstanceOfType(one)
             ? mapping.ToSent(one) : throw NotSupported(whole)).Distinct()];
         object[] known = [.. all.OfType<object>()];
         bool findsNull = all.Length > known.Length && value.CanBeNull;

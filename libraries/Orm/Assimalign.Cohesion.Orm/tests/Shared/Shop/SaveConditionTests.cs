@@ -48,6 +48,8 @@ public abstract class SaveConditionTests<TData> : SaveTestBase<TData> where TDat
         SampleEntity[] samples = [SampleData.Create(1), SampleData.CreateSmallest(2), SampleData.CreateLargest(3), SampleData.CreateSpace(4)];
         DateTimeOffset instant = new(samples[0].Moment, TimeSpan.FromHours(1));
         char[] letters = [' ', 'x'];
+        byte[] bytes = [1, 0, 255];
+        byte[] seven = [7];
 
         await CompareAsync(samples, s => s.SByte < 0, s => s.Byte >= 200, s => s.Int16 > s.SByte, s => s.UInt16 > 1, s => s.Int32 < -1, s => s.UInt32 > int.MaxValue,
             s => s.Int64 < s.Int32, s => s.UInt64 > long.MaxValue, s => s.Single > 0.05f, s => s.Double <= 0.1, s => s.Decimal > 12.4m, s => s.Guid > Guid.Empty,
@@ -55,7 +57,8 @@ public abstract class SaveConditionTests<TData> : SaveTestBase<TData> where TDat
             s => s.Instant > instant, s => s.Number > CustomerLevel.Basic, s => s.Name == s.Label, s => s.Name != s.MaybeName, s => s.Flags > Permissions.Write,
             s => s.Maybe > -1, s => s.Maybe == null, s => s.Byte * 2 > s.SByte, s => (long)s.UInt32 > s.Int64,
             s => s.Char == ' ', s => s.Char > '\t', s => s.Char < 'x', s => letters.Contains(s.Char), s => s.Text.Contains(s.Char), s => s.Text.StartsWith(s.Char),
-            s => s.Text.Replace(s.Char, '-') == "a-b", s => s.Char + "!" == " !", s => s.Char.ToString() == " ");
+            s => s.Text.Replace(s.Char, '-') == "a-b", s => s.Char + "!" == " !", s => s.Char.ToString() == " ",
+            s => s.Bytes.SequenceEqual(bytes), s => !s.Bytes.SequenceEqual(bytes), s => seven.SequenceEqual(s.MaybeBytes!), s => !s.MaybeBytes!.SequenceEqual(seven));
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Values: Should refuse to compare a character with a stored number")]

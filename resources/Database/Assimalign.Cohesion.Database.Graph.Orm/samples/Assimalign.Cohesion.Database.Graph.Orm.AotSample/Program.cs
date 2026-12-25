@@ -125,6 +125,8 @@ internal static class Program
             await FindAsync(c => c.Id != _ada),
             await FindAsync(c => known.Contains(c.Id)),
             await FindAsync(c => names.Contains(c.Name)),
+            await FindAsync(c => names.Contains("Ada") || c.Name == "Grace"),
+            await FindAsync(c => c.Level == levels.Max()),
             await FindAsync(c => levels.Contains(c.Level) && c.Level > CustomerLevel.Basic),
             await FindAsync(c => c.Email!.Value == "ada@example.org"),
             await FindAsync(c => c.Home!.Street.Contains(street, StringComparison.OrdinalIgnoreCase) && c.Home.City!.StartsWith("Lon")),
@@ -136,7 +138,7 @@ internal static class Program
             await FindAsync(c => c.Orders!.Count == 2)
         ],
         [
-            "Ada", "Grace", "Ada", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Grace", "Grace", "Ada", "Ada"
+            "Ada", "Grace", "Ada", "Ada", "Ada, Grace", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Grace", "Grace", "Ada", "Ada"
         ]);
 
         async Task<string> FindAsync(Expression<Func<CustomerEntity, bool>> condition)

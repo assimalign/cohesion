@@ -112,6 +112,16 @@ public abstract class ShopSelectTests
         await CompareOrdersAsync(o => (Tag)o.Note, o => (Tag)(isKnown ? o.Note : _label), o => (Tag)(o.Id > 11 ? o.Note : _label));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return what C# finds in an array")]
+    public async Task Select_Array_ReturnsWhatCSharpReturns()
+    {
+        string[] names = ["Ada", "Linus"];
+        int[] ids = [3, 2];
+
+        await CompareCustomersAsync(c => names.Contains("Ada"), c => names.Contains(_label), c => names.Contains(c.Name), c => c.Id.Value > ids.Min());
+        await CompareCustomersAsync(c => new { c.Name, Highest = ids.Max(), Id = ids.Contains(_three) ? c.Id.Value : 0 });
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return entities and related entities")]
     public async Task Select_Entities_ReturnsWhatCSharpReturns()
     {

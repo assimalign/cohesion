@@ -121,6 +121,49 @@ public abstract class ShopConditionTests
             c => _ids.Contains(c.Id.Value) && c.Name != "Ada",
             c => _ids.Contains(c.Id.Value) || c.Name == "Grace");
 
+    [Theory(DisplayName = "Cohesion Test [Orm] - Condition: Should find what C# finds when an array or a list is asked for something that no row has")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Where_ListWithoutTheEntity_FindsWhatCSharpFinds(bool isAdmin)
+    {
+        // C# passes an array to these functions as a span, and a list as itself.
+        string[] roles = isAdmin ? ["reader", "admin"] : ["reader"];
+        List<string> list = [.. roles];
+        string?[] allowed = ["admin", null];
+        OrderStatus[] states = isAdmin ? [OrderStatus.Open] : [];
+        int?[] numbers = isAdmin ? [11, null] : [12];
+        int[] ids = isAdmin ? [12, 11] : [10];
+        byte[] key = [1, 2];
+        byte[] other = isAdmin ? [1, 2] : [1];
+
+        return _shop.CompareAsync(shop => shop.Orders.OrderBy(o => o.Id), _shop.Orders,
+            o => roles.Contains("admin") || o.Status == OrderStatus.Paid,
+            o => list.Contains("admin") || o.Status == OrderStatus.Paid,
+            o => roles.Contains("ADMIN", StringComparer.OrdinalIgnoreCase) || o.Status == OrderStatus.Paid,
+            o => roles.Any(r => allowed.Contains(r)) || o.Status == OrderStatus.Paid,
+            o => states.Contains(OrderStatus.Open) || o.Status == OrderStatus.Paid,
+            o => numbers.Contains(null) || o.Status == OrderStatus.Paid,
+            o => key.SequenceEqual(other) || o.Status == OrderStatus.Paid,
+            o => (roles.Contains("admin") ? o.Id : o.Id + 1) == 11,
+            o => o.Id == ids.Max(),
+            o => o.Id == ids.Min(),
+            o => o.Id == numbers.Max());
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should find nothing in an array or a list that is null")]
+    public Task Where_ListIsNull_FindsNothing()
+    {
+        int[]? noIds = null;
+        List<int>? noList = null;
+
+        // C# finds nothing in the array either, and throws for the list.
+        return FindAsync(shop => shop.Customers.OrderBy(c => c.Id),
+            (c => noIds!.Contains(c.Id.Value), ""),
+            (c => !noIds!.Contains(c.Id.Value), "Ada, Grace, Linus,  alan , ALAN"),
+            (c => noIds!.Contains(1) || c.Name == "Ada", "Ada"),
+            (c => noList!.Contains(c.Id.Value), ""));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Condition: Should find a part of a text as C# does")]
     public Task Where_PartOfText_FindsWhatCSharpFinds()
         => _shop.CompareAsync(shop => shop.Customers.OrderBy(c => c.Id), _shop.Customers,

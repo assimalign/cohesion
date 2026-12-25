@@ -120,6 +120,8 @@ internal static class Program
             await FindAsync(c => c.Id != _ada),
             await FindAsync(c => known.Contains(c.Id)),
             await FindAsync(c => names.Contains(c.Name)),
+            await FindAsync(c => names.Contains("Ada") || c.Name == "Grace"),
+            await FindAsync(c => c.Level == levels.Max()),
             await FindAsync(c => levels.Contains(c.Level) && c.Level == CustomerLevel.Gold),
             await FindAsync(c => c.Channels.HasFlag(Channels.Phone) && (c.Channels & Channels.Mail) != 0),
             await FindAsync(c => c.Email!.Value == "ada@example.org"),
@@ -132,7 +134,7 @@ internal static class Program
             await FindAsync(c => c.Orders!.Sum(o => o.Total) > 25 && c.Orders!.Max(o => o.PlacedAt.Year) == 2026)
         ],
         [
-            "Ada", "Grace", "Ada", "Ada", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Ada", "Grace", "Ada", "Ada"
+            "Ada", "Grace", "Ada", "Ada", "Ada, Grace", "Ada", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Ada", "Grace", "Ada", "Ada"
         ]);
 
         async Task<string> FindAsync(Expression<Func<CustomerEntity, bool>> condition)

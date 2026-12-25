@@ -40,7 +40,7 @@ internal sealed partial class QueryTranslator
         ConstantExpression constant => constant.Value,
         // A variable is a field of a class that the compiler creates.
         MemberExpression { Member: FieldInfo field, Expression: { } owner } when Evaluate(owner) is { } target => field.GetValue(target),
-        _ => Expression.Lambda<Func<object?>>(Expression.Convert(expression, typeof(object))).Compile(preferInterpretation: true)()
+        _ => Expression.Lambda<Func<object?>>(Expression.Convert(SpanSubstitution.Apply(expression), typeof(object))).Compile(preferInterpretation: true)()
     };
 
     /// <summary>
