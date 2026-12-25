@@ -141,30 +141,30 @@ public sealed class DocumentSetOperationTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - UNION: T3-30 chooses static value typed-column and document headers")]
-    [InlineData("SELECT RAW 1 FROM [1] AS a UNION SELECT VALUE 2 FROM [1] AS b", "value", DatabaseType.Decimal)]
-    [InlineData("SELECT LENGTH('a') AS n FROM [1] AS a UNION ALL SELECT 2 AS n FROM [1] AS b", "n", DatabaseType.Decimal)]
-    [InlineData("SELECT 1 AS a FROM [1] AS a UNION ALL SELECT 2 AS b FROM [1] AS b", "document", DatabaseType.Json)]
-    [InlineData("SELECT RAW 1 FROM [1] AS a UNION ALL SELECT 2 AS a FROM [1] AS b", "document", DatabaseType.Json)]
-    [InlineData("SELECT 1 AS a,2 AS b FROM [1] AS x UNION ALL SELECT 3 AS c FROM [1] AS y", "document", DatabaseType.Json)]
-    [InlineData("SELECT 1 AS a, 2 AS b FROM [1] AS a UNION ALL SELECT 2 AS b, 1 AS a FROM [1] AS b", "document", DatabaseType.Json)]
-    [InlineData("SELECT 1 AS n FROM [1] AS x UNION ALL SELECT 's' AS n FROM [1] AS y UNION ALL SELECT 2 AS n FROM [1] AS z", "n", DatabaseType.Null)]
-    [InlineData("SELECT 1 AS n FROM [1] AS x UNION ALL (SELECT 's' AS n FROM [1] AS y UNION ALL SELECT 2 AS n FROM [1] AS z)", "n", DatabaseType.Null)]
-    [InlineData("SELECT RAW 1 FROM [1] AS x UNION ALL SELECT RAW 's' FROM [1] AS y UNION ALL SELECT RAW 2 FROM [1] AS z", "value", DatabaseType.Null)]
-    [InlineData("SELECT RAW 1 FROM [1] AS x UNION ALL (SELECT RAW 's' FROM [1] AS y UNION ALL SELECT RAW 2 FROM [1] AS z)", "value", DatabaseType.Null)]
-    [InlineData("SELECT NULL AS n FROM [1] AS x UNION ALL SELECT LENGTH('x') AS n FROM [1] AS y UNION ALL SELECT 2 AS n FROM [1] AS z", "n", DatabaseType.Decimal)]
-    [InlineData("SELECT RAW NULL FROM [1] AS x UNION ALL SELECT RAW LENGTH('x') FROM [1] AS y UNION ALL SELECT RAW NULL FROM [1] AS z", "value", DatabaseType.Int64)]
-    public async Task ExecuteAsync_HeaderShapes_ShouldBeStaticAsync(string text, string name, DatabaseType type)
+    [InlineData("SELECT RAW 1 FROM [1] AS a UNION SELECT VALUE 2 FROM [1] AS b", "value", DatabaseType.Decimal, DatabaseType.Decimal)]
+    [InlineData("SELECT LENGTH('a') AS n FROM [1] AS a UNION ALL SELECT 2 AS n FROM [1] AS b", "n", DatabaseType.Decimal, DatabaseType.Int64)]
+    [InlineData("SELECT 1 AS a FROM [1] AS a UNION ALL SELECT 2 AS b FROM [1] AS b", "document", DatabaseType.Json, DatabaseType.Json)]
+    [InlineData("SELECT RAW 1 FROM [1] AS a UNION ALL SELECT 2 AS a FROM [1] AS b", "document", DatabaseType.Json, DatabaseType.Json)]
+    [InlineData("SELECT 1 AS a,2 AS b FROM [1] AS x UNION ALL SELECT 3 AS c FROM [1] AS y", "document", DatabaseType.Json, DatabaseType.Json)]
+    [InlineData("SELECT 1 AS a, 2 AS b FROM [1] AS a UNION ALL SELECT 2 AS b, 1 AS a FROM [1] AS b", "document", DatabaseType.Json, DatabaseType.Json)]
+    [InlineData("SELECT 1 AS n FROM [1] AS x UNION ALL SELECT 's' AS n FROM [1] AS y UNION ALL SELECT 2 AS n FROM [1] AS z", "n", DatabaseType.Null, DatabaseType.Decimal)]
+    [InlineData("SELECT 1 AS n FROM [1] AS x UNION ALL (SELECT 's' AS n FROM [1] AS y UNION ALL SELECT 2 AS n FROM [1] AS z)", "n", DatabaseType.Null, DatabaseType.Decimal)]
+    [InlineData("SELECT RAW 1 FROM [1] AS x UNION ALL SELECT RAW 's' FROM [1] AS y UNION ALL SELECT RAW 2 FROM [1] AS z", "value", DatabaseType.Null, DatabaseType.Decimal)]
+    [InlineData("SELECT RAW 1 FROM [1] AS x UNION ALL (SELECT RAW 's' FROM [1] AS y UNION ALL SELECT RAW 2 FROM [1] AS z)", "value", DatabaseType.Null, DatabaseType.Decimal)]
+    [InlineData("SELECT NULL AS n FROM [1] AS x UNION ALL SELECT LENGTH('x') AS n FROM [1] AS y UNION ALL SELECT 2 AS n FROM [1] AS z", "n", DatabaseType.Decimal, DatabaseType.Decimal)]
+    [InlineData("SELECT RAW NULL FROM [1] AS x UNION ALL SELECT RAW LENGTH('x') FROM [1] AS y UNION ALL SELECT RAW NULL FROM [1] AS z", "value", DatabaseType.Int64, DatabaseType.Int64)]
+    public async Task ExecuteAsync_HeaderShapes_ShouldBeStaticAsync(string text, string name, DatabaseType type, DatabaseType first)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("set-header", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        // Act / Assert
-        foreach (string page in new[] { "", " LIMIT 0", " LIMIT 1", " OFFSET 100" })
+        // Act / Assert: a page with rows has the type of their values, a page without rows that of the statement.
+        foreach (var (page, expected) in new[] { ("", type), (" LIMIT 0", type), (" LIMIT 1", first), (" OFFSET 100", type) })
         {
             await using var result = (DatabaseResultSet)await session.ExecuteAsync(text + page, cancellationToken: CancellationToken.None);
             result.Columns.ShouldHaveSingleItem().Name.ShouldBe(name);
-            result.Columns[0].Type.ShouldBe(type);
+            result.Columns[0].Type.ShouldBe(expected, page);
         }
     }
 
@@ -254,20 +254,22 @@ public sealed class DocumentSetOperationTests
         calls.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - UNION: dynamic column widening observes pre-page values without retaining discarded rows")]
-    public async Task ExecuteAsync_DynamicHeader_ShouldWidenBeforePagingAsync()
+    [Theory(DisplayName = "Cohesion Test [Documents] - UNION: a page has the column types of its own rows")]
+    [InlineData("", DatabaseType.Null, 3)]
+    [InlineData(" LIMIT 2", DatabaseType.Null, 2)]
+    [InlineData(" LIMIT 1", DatabaseType.Decimal, 1)]
+    [InlineData(" LIMIT 1 OFFSET 1", DatabaseType.String, 1)]
+    public async Task ExecuteAsync_DynamicHeader_ShouldHaveTheTypesOfThePageAsync(string page, DatabaseType type, int count)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("set-widen", new());
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         // Act
-        await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT x AS n FROM [1] AS x UNION ALL SELECT y AS n FROM ['a',2] AS y LIMIT 1", cancellationToken: CancellationToken.None);
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT x AS n FROM [1] AS x UNION ALL SELECT y AS n FROM ['a',2] AS y" + page, cancellationToken: CancellationToken.None);
         // Assert
-        result.Columns.Single().Type.ShouldBe(DatabaseType.Null);
-        var values = new List<object?>();
-        await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { values.Add(row.GetValue(0)); }
-        values.ShouldBe(new object?[] { 1m });
+        result.Columns.Single().Type.ShouldBe(type);
+        (await CountAsync(result)).ShouldBe(count);
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - UNION: distinct retention shares the statement grant and releases every refusal")]
@@ -428,7 +430,8 @@ public sealed class DocumentSetOperationTests
         (await ValuesAsync(session, right)).ShouldBe(new[] { "99" });
         var values = await ValuesAsync(session, left + " UNION " + modifier + right + tail);
         values.ShouldBe(modifier.Length == 0 || tail.Contains("LIMIT", StringComparison.Ordinal) ? new[] { "99" } : new[] { "99", "99" });
-        session.LastQueryDocumentsRead.ShouldBe(200);
+        // The page of the first operand is full, so the second is not read.
+        session.LastQueryDocumentsRead.ShouldBe(tail.Contains("LIMIT", StringComparison.Ordinal) ? 100 : 200);
         // An expression source in a sibling does not turn the plain operand into a nested scan.
         (await ValuesAsync(session, left + " UNION ALL SELECT 1 AS n FROM [1] AS z")).ShouldBe(new[] { "99", "1" });
         (await ValuesAsync(session, "(" + left + " ORDER BY n) UNION ALL (" + right + " ORDER BY n)")).ShouldBe(new[] { "99", "99" });

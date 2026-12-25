@@ -279,10 +279,10 @@ public sealed class DocumentSpatialNearestTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - The NULL tail and type inference read the same spatial postings")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - The NULL tail is read only as far as the page needs it, whatever its columns are")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Execute_UnderfilledNullsLast_ShouldReadOnlyRequiredTailUnlessInferring(bool geo)
+    public async Task Execute_UnderfilledNullsLast_ShouldReadOnlyTheRequiredTail(bool geo)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("tail", new());
@@ -303,15 +303,14 @@ public sealed class DocumentSpatialNearestTests
         var ids = await IdsAsync(session, "SELECT META().id" + order);
         long reads = session.LastQueryDocumentsRead;
         long entries = session.LastQueryIndexEntriesRead;
-        await using var inferred = (DatabaseResultSet)await session.ExecuteAsync("SELECT one,two" + order);
+        await using var page = (DatabaseResultSet)await session.ExecuteAsync("SELECT one,two" + order);
 
         // Assert
         ids.ShouldBe(["point", "a"]);
         reads.ShouldBe(3);
         entries.ShouldBe(3);
-        inferred.Columns[0].Type.ShouldBe(DatabaseType.Boolean);
-        inferred.Columns[1].Type.ShouldBe(DatabaseType.String);
-        session.LastQueryIndexEntriesRead.ShouldBe(5);
-        session.LastQueryDocumentsRead.ShouldBe(7);
+        page.Columns.ShouldAllBe(column => column.Type == DatabaseType.Null);
+        session.LastQueryIndexEntriesRead.ShouldBe(3);
+        session.LastQueryDocumentsRead.ShouldBe(3);
     }
 }

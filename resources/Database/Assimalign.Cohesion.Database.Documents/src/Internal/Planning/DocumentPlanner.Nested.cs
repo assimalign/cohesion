@@ -324,6 +324,14 @@ internal sealed partial class DocumentPlanner
         return function is DocumentBuiltinScalarFunction or DocumentBuiltinAggregateFunction && function.Name.ToString() is not ("NOW_STR" or "NOW_MILLIS");
     }
 
+    // Unlike HasSubquery, not true for a search or a window, which need the nested statement context as well.
+    internal static bool ContainsSubquery(OqlExpression expression)
+    {
+        if (expression is OqlSubqueryExpression) { return true; }
+        foreach (var child in NestedChildren(expression)) { if (ContainsSubquery(child)) { return true; } }
+        return false;
+    }
+
     internal static IEnumerable<OqlExpression> NestedChildren(OqlExpression node)
     {
         switch (node)

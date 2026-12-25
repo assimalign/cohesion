@@ -27,6 +27,36 @@ public sealed class DocumentIdentityAccessTests
         ["none"] = JsonSerializer.SerializeToElement(Array.Empty<string>()),
     };
 
+    [Theory(DisplayName = "Cohesion Test [Documents] - Identity: the documents that an index finds arrive in the order of their ids")]
+    [InlineData("d.n > 0", "by_n: >0")]
+    [InlineData("d.n IN [1, 2, 3, 4]", "by_n: IN(1,2,3,4)")]
+    [InlineData("SEARCH(d.words, 'red')", "DocumentSearchPath")]
+    [InlineData("GEO_WITHIN_DISTANCE(d.place, {type:'Point',coordinates:[0,0]}, 1000000)", "DocumentSpatialRangePath")]
+    [InlineData("PLANAR_WITHIN_CIRCLE(d.p, [0,0], 10)", "DocumentSpatialRangePath")]
+    public async Task Execute_IndexFindsDocuments_ShouldReturnThemInTheOrderOfTheirIdsAsync(string predicate, string access)
+    {
+        // Arrange: neither their numbers nor their places have the order of the ids, in which "B" is before "a".
+        await using var fixture = await DocumentAccessFixture.CreateAsync();
+        await fixture.FillAsync(40, _ => "{}");
+        string[] ids = ["c", "a", "B", "d"];
+        for (int i = 1; i <= ids.Length; i++)
+        {
+            await fixture.PutAsync(ids[i - 1], $"{{\"n\":{i},\"words\":\"red\",\"place\":{{\"type\":\"Point\",\"coordinates\":[{i},{i}]}},\"p\":[{i},{i}]}}");
+        }
+        await fixture.ExecuteAsync("CREATE INDEX by_n ON items (n)");
+        await fixture.ExecuteAsync("CREATE INDEX by_words ON items (words) USING FTS");
+        await fixture.ExecuteAsync("CREATE INDEX by_place ON items (place) USING GEO");
+        await fixture.ExecuteAsync("CREATE INDEX by_p ON items (p) USING PLANAR");
+
+        // Act
+        var rows = await fixture.RowsAsync(query + predicate);
+
+        // Assert
+        rows.ShouldBe(["B", "a", "c", "d"]);
+        fixture.Session.LastQueryDocumentsRead.ShouldBe(4);
+        (await fixture.AccessAsync(query + predicate)).ShouldBe(access);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents] - Identity: a condition on META().id reads only the named documents")]
     [InlineData("META(d).id = 'b'", "ids b")]
     [InlineData("'b' = META(d).id", "ids b")]
@@ -40,7 +70,7 @@ public sealed class DocumentIdentityAccessTests
     [InlineData("d.n >= 2 AND META(d).id IN ('a', 'b', 'c') AND d.n < 3", "ids a,b,c")]
     [InlineData("META(d).id IN ('a', 'b', 'c') AND META(d).id IN ('b', 'z')", "ids b,z")]
     [InlineData("META(d).id IN ('a', 'b') AND META(d).id = 'b'", "ids b")]
-    [InlineData("META(d).id >= 'b' AND META(d).id IN ('a', 'b', 'c')", "ids a,b,c")]
+    [InlineData("META(d).id >= 'b' AND META(d).id IN ('a', 'b', 'c')", "ids b,c")]
     public async Task Execute_NamedDocuments_ShouldReadOnlyTheseAsync(string predicate, string access)
     {
         // Arrange
@@ -82,13 +112,15 @@ public sealed class DocumentIdentityAccessTests
         (await fixture.AccessAsync(query + predicate, _parameters)).ShouldBe("nothing");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Identity: a condition that does not name the documents keeps the scan")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - Identity: a condition that neither names the documents nor limits their ids keeps the scan")]
     [InlineData("META(d).id = 'b' OR d.n = 3")]
     [InlineData("NOT (META(d).id = 'b')")]
     [InlineData("META(d).id != 'b'")]
     [InlineData("META(d).id NOT IN ('b', 'c')")]
-    [InlineData("META(d).id >= 'b'")]
-    [InlineData("META(d).id BETWEEN 'b' AND 'c'")]
+    [InlineData("META(d).id >= 'b' OR d.n = 1")]
+    [InlineData("NOT (META(d).id < 'b')")]
+    [InlineData("META(d).id NOT BETWEEN 'b' AND 'c'")]
+    [InlineData("META(d).id >= d.self")]
     [InlineData("META(d).id = d.self")]
     [InlineData("META(d).id IN (d.self, 'a')")]
     [InlineData("CONCAT(META(d).id, '') = 'b'")]
@@ -238,6 +270,28 @@ public sealed class DocumentIdentityAccessTests
         rows.ShouldBe(Enumerable.Range(0, 650).Select(i => (i * 2).ToString("D4")));
         fixture.Session.LastQueryKeyLookups.ShouldBe(2600);
         fixture.Session.LastQueryDocumentsRead.ShouldBe(650);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Identity: a complete page looks up no further ids")]
+    [InlineData("LIMIT 2", new[] { "0000", "0002" }, 3)]
+    [InlineData("OFFSET 1 LIMIT 1", new[] { "0002" }, 3)]
+    [InlineData("ORDER BY META(d).id LIMIT 1", new[] { "0000" }, 1)]
+    [InlineData("ORDER BY META(d).id DESC LIMIT 2", new[] { "0098", "0096" }, 4)]
+    [InlineData("ORDER BY d.n DESC LIMIT 1", new[] { "0098" }, 100)]
+    public async Task Execute_PageOfNamedDocuments_ShouldStopLookingUpAsync(string page, string[] expected, long lookups)
+    {
+        // Arrange: every second id has a document.
+        await using var fixture = await DocumentAccessFixture.CreateAsync();
+        await fixture.FillAsync(200, i => $"{{\"n\":{i}}}");
+        await fixture.ExecuteAsync("DELETE FROM items WHERE n % 2 = 1");
+        var parameters = new Dictionary<string, object?> { ["ids"] = JsonSerializer.SerializeToElement(Enumerable.Range(0, 100).Select(i => i.ToString("D4"))) };
+
+        // Act
+        var rows = await fixture.RowsAsync(query + "META(d).id IN $ids " + page, parameters);
+
+        // Assert
+        rows.ShouldBe(expected);
+        fixture.Session.LastQueryKeyLookups.ShouldBe(lookups);
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Identity: an index that finds fewer documents than the ids name is used instead")]

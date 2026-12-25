@@ -29,8 +29,8 @@ with matching wire column types; the language [dialect](../../Assimalign.Cohesio
 records the full contract. LIMIT/OFFSET page stored and system queries after grouping, DISTINCT
 and ordering. Counts accept literals or parameters through Int64.MaxValue; invalid values carry
 CD00007. LIMIT 0 returns planned column metadata after static validation and skips all sources
-and blocking stages. Other stored and system pages retain full-result column types, including
-empty results; expression and derived sources infer theirs over the selected page.
+and blocking stages. The columns of every other page have the types of the values that are
+returned, and a column without a value keeps its planned type.
 INNER/LEFT key JOIN and NEST use statement-snapshot document lookups with a bounded statement
 cache capped at one eighth of the statement memory grant, per-source metadata and synthetic stars.
 NEST returns zero/one-element arrays, with MISSING for unknown keys on LEFT NEST. Collection names
@@ -51,9 +51,8 @@ selective fetch bound and its limit for unfiltered multi-field predicates.
 
 Proven scalar index order serves ORDER BY forward or reverse and elides sorting. INCLUDE MISSING
 supports ORDER BY alone; sparse indexes require a predicate rejecting leading MISSING. Complete
-equal-key buckets retain document identity ties. Fixed result types, including SELECT *, permit early LIMIT/OFFSET;
-projections needing full-result type inference retain complete reads. DESIGN and DIALECT state
-the eligibility and fallback rules.
+equal-key buckets retain document identity ties. LIMIT/OFFSET end the read when the page is
+complete. DESIGN and DIALECT state the eligibility and fallback rules.
 
 `DocumentDatabaseServer.Create(engine, options)` or `engineBuilder.AddServer(options => ...)`
 serves OQL and document/collection commands on a consumer-supplied listener. Each authenticated
@@ -258,7 +257,14 @@ changes. See DESIGN for probe budgets, eligibility thresholds and the limits of 
 `META(d).id IN (...)` read the named documents directly. The list may be written out, or come from
 a parameter, an array or a subquery without outer references.
 [DESIGN.md](DESIGN.md#lists-and-document-ids-2321-2322) describes the estimates and lists the
-conditions that choose neither access.
+conditions that choose neither access. A range such as `META(d).id >= 'a' AND META(d).id < 'b'`
+reads only that part of the collection.
+
+A SELECT reads the documents of a collection one after the other and needs memory for its result,
+not for the collection. LIMIT ends the read when the page is complete. When the rows have to be
+sorted first, all documents are read and LIMIT keeps only the rows of the page. Grouping, aggregates
+and windows still keep all matching documents.
+[DESIGN.md](DESIGN.md#reading-in-portions-and-ranges-of-ids-2323) lists what each statement keeps.
 
 The server options for all five models derive from `DatabaseServerOptions`.
 Import `Assimalign.Cohesion.Database` for

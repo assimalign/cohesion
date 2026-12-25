@@ -79,8 +79,7 @@ internal sealed partial class DocumentPlanner
             if (point.X < options.Min || point.Y < options.Min || point.X > options.Max || point.Y > options.Max)
             { return Exact("origin_outside_grid"); }
         }
-        return new DocumentSpatialNearestPath(index, call, (int)(limit + logical.Offset),
-            logical.Projections.Any(DocumentSpatialNearestPath.NeedsInference));
+        return new DocumentSpatialNearestPath(index, call, (int)(limit + logical.Offset)) { IdentityRange = input.IdentityRange };
 
         DocumentAccessPath Exact(string why) => _estimateSinglePath ? new DocumentExactSpatialPath(input, why) { Geo = geo } : input;
     }

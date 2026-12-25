@@ -142,10 +142,10 @@ public sealed class DocumentOrderedDriverTests
         (await fixture.AccessAsync(select + condition)).ShouldBe(access);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Ordered driver: a page whose column types need every match sorts the known documents")]
-    public async Task Execute_PageWithoutFixedTypes_ShouldSortTheKnownDocumentsAsync()
+    [Fact(DisplayName = "Cohesion Test [Documents] - Ordered driver: a page stops in the index whatever its columns are")]
+    public async Task Execute_PageWithoutFixedTypes_ShouldStopInTheIndexAsync()
     {
-        // Arrange: the type of d.n is known only after every match.
+        // Arrange: the type of d.n is known only from its values, that of the id before the select runs.
         await using var fixture = await CreateAsync();
         const string page = " FROM items d WHERE d.tenth = 3 ORDER BY d.n LIMIT 1";
 
@@ -157,10 +157,10 @@ public sealed class DocumentOrderedDriverTests
 
         // Assert
         value.ShouldBe(["1"]);
-        valueRead.ShouldBe(60);
         id.ShouldBe(["0343"]);
         idRead.ShouldBeLessThan(20);
-        (await fixture.AccessAsync("SELECT d.n AS n" + page)).ShouldBe("by_tenth: =3");
+        valueRead.ShouldBe(idRead);
+        (await fixture.AccessAsync("SELECT d.n AS n" + page)).ShouldBe("ordered by_n:");
         (await fixture.AccessAsync("SELECT META(d).id AS id" + page)).ShouldBe("ordered by_n:");
     }
 

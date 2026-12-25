@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Documents.Language;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
@@ -46,8 +44,9 @@ internal sealed partial class DocumentPlanner
             { consumed = candidate; }
         }
         if (consumed is not null && KeepsDriver(logical, input, consumed.Path)) { consumed = null; }
-        return candidates is not null ? new DocumentOrderingPath(input, candidates.AsReadOnly(), consumed) :
-            consumed is null ? input : new DocumentOrderingPath(input, [consumed], consumed);
+        if (candidates is null && consumed is null) { return input; }
+        IReadOnlyList<DocumentOrderedIndexCandidate> analyzed = candidates is not null ? candidates.AsReadOnly() : [consumed!];
+        return new DocumentOrderingPath(input, analyzed, consumed) { IdentityRange = input.IdentityRange };
     }
 
     // An index that only supplies the order is read until the page is full, on average
@@ -62,7 +61,7 @@ internal sealed partial class DocumentPlanner
             input = Estimated(driver);
         }
         if (Expected(input) is not { } documents || documents > sortedDocuments) { return false; }
-        if (!StopsEarly(logical) || logical.Limit is not { } limit) { return true; }
+        if (logical.Limit is not { } limit) { return true; }
         long total = _catalog.GetDocumentCount(ordered.Index.CollectionId);
         if (ordered.EqualityPrefix is { Count: > 0 } equalities)
         {
@@ -71,12 +70,6 @@ internal sealed partial class DocumentPlanner
         }
         return (double)documents * documents <= ((double)logical.Offset + limit) * total;
     }
-
-    // Type inference observes every match before paging. Only fixed result
-    // types can stop content reads without changing the result header.
-    private static bool StopsEarly(DocumentLogicalPlan logical) => logical.Projections.All(projection =>
-        projection.Type != DatabaseType.Null || projection.Expression is
-            OqlLiteralExpression { Value: null or JsonElement { ValueKind: JsonValueKind.Null } } or OqlMissingExpression);
 
     private DocumentOrderEligibility OrderEligibility(DocumentLogicalPlan logical, DocumentIndexMetadata index, DocumentIndexPath? path,
         IReadOnlySet<string>? nonSourceNames)

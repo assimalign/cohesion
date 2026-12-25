@@ -35,51 +35,14 @@ internal static partial class DocumentPlanExecutor
     private static bool Streams(DocumentLogicalPlan logical)
         => !DocumentPlanner.HasWindows(logical.Query) && !logical.IsGrouped && !logical.Query.IsDistinct && logical.Query.OrderBy.Count == 0;
 
-    private static async ValueTask<DatabaseResult> ExecuteFromAsync(DocumentDatabase database, DocumentOperation operation,
-        DocumentStatementPlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken,
-        DocumentNestedExecutionContext nested, string? writeVerb = null)
+    // Tests a condition and gives back the memory of the values that it needed.
+    private static ValueTask<bool> MatchesAsync(OqlExpression? predicate, DocumentEvaluationContext row,
+        IReadOnlyList<DocumentEvaluationContext>? group, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested)
     {
-        var logical = SourceLogical(plan);
-        var evaluator = SourceEvaluator(database, operation, logical, parameters, cancellationToken, nested, writeVerb);
-        var memory = evaluator.Memory;
-        if (!Streams(logical))
-        {
-            // Grouping and ordering re-read their inputs. This is the only source-row
-            // materialization, and its lifetime is bounded by the statement reservation.
-            using var retained = memory.Reserve();
-            var matches = new List<DocumentEvaluationContext>();
-            DocumentEvaluationContext borrowed = default;
-            await foreach (var row in SourceMatchesAsync(database, operation, plan, evaluator, parameters, nested, cancellationToken).ConfigureAwait(false))
-            {
-                retained.Charge(128L + logical.Query.Bindings.Count * 64L);
-                JsonElement content;
-                if (matches.Count > 0 && HaveOneSource(row, borrowed)) { content = matches[^1].Content; }
-                else
-                {
-                    retained.Retain(row.Content);
-                    retained.Retain(row.Id);
-                    // The input iterator lends its JSON until the next MoveNext.
-                    content = ReadsDocuments(logical.Query) || ScansParameter(logical.Query)
-                        ? row.Content.Clone() : DocumentJsonValue.Own(row.Content);
-                }
-                matches.Add(RetainBindings(logical.Query, row with { Content = content }, evaluator, retained, nested, matches, borrowed.Bindings));
-                borrowed = row;
-            }
-            return await ExecuteNestedRowsAsync(logical, matches, evaluator, cancellationToken, false, nested).ConfigureAwait(false);
-        }
-
-        using var outputMemory = memory.Reserve();
-        var output = new List<EvaluatedRow>();
-        await foreach (var row in SourceMatchesAsync(database, operation, plan, evaluator, parameters, nested, cancellationToken).ConfigureAwait(false))
-        {
-            long before = outputMemory.Bytes;
-            var values = await SourceProjectionAsync(logical, row, evaluator, nested, outputMemory).ConfigureAwait(false);
-            output.Add(new EvaluatedRow(values, default, null, output.Count) { RetainedBytes = outputMemory.Bytes - before });
-        }
-        // The pull pipeline has already applied paging before projection.
-        var result = CreateResult(logical with { Limit = null, Offset = 0 }, output, cancellationToken, memory: memory, ownsValues: true);
-        outputMemory.Detach();
-        return result;
+        if (nested is not null) { return evaluator.MatchesAsync(predicate, row, group, nested); }
+        long before = evaluator.Memory.Bytes;
+        try { return ValueTask.FromResult(evaluator.Matches(predicate, row, group)); }
+        finally { evaluator.Memory.Release(evaluator.Memory.Bytes - before); }
     }
 
     // The rows of one source row follow each other. A stored document has one identity
@@ -88,14 +51,30 @@ internal static partial class DocumentPlanExecutor
         => row.Id is not null ? ReferenceEquals(row.Id, previous.Id) :
             JsonMarshal.GetRawUtf8Value(row.Content) == JsonMarshal.GetRawUtf8Value(previous.Content);
 
+    // Copies a lent row so that it outlives the next one. It shares the source row and the outer
+    // frames of the last kept row, which was made from the borrowed row.
+    private static DocumentEvaluationContext KeepRow(OqlSelectExpression query, DocumentEvaluationContext row,
+        DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested, DocumentAggregateMemory.Reservation retained,
+        DocumentEvaluationContext? last, DocumentEvaluationContext borrowed)
+    {
+        retained.Charge(128L + query.Bindings.Count * 64L);
+        JsonElement content;
+        if (last is { } kept && HaveOneSource(row, borrowed)) { content = kept.Content; }
+        else
+        {
+            RetainSource(row, retained, evaluator.Memory);
+            content = ReadsDocuments(query) || ScansParameter(query) ? row.Content.Clone() : DocumentJsonValue.Own(row.Content);
+        }
+        return RetainBindings(query, row with { Content = content }, evaluator, retained, nested, last?.Bindings, borrowed.Bindings);
+    }
+
     // Consecutive rows share their outer frames, so an item that matches many rows is copied
-    // and charged once: the last match already holds the frames that both rows share.
+    // and charged once: the last kept row already holds the frames that both rows share.
     private static DocumentEvaluationContext RetainBindings(OqlSelectExpression query, DocumentEvaluationContext row,
         DocumentExpressionEvaluator evaluator, DocumentAggregateMemory.Reservation retained, DocumentNestedExecutionContext? nested,
-        List<DocumentEvaluationContext> matches, DocumentVariableBinding? borrowed)
+        DocumentVariableBinding? owned, DocumentVariableBinding? borrowed)
     {
         if (row.Bindings is null) { return row; }
-        var owned = borrowed is null ? null : matches[^1].Bindings;
         var added = new Stack<DocumentVariableBinding>();
         for (var frame = row.Bindings; frame is not null && !ReferenceEquals(frame, borrowed); frame = frame.Parent)
         {
@@ -119,7 +98,7 @@ internal static partial class DocumentPlanExecutor
                 // temporary array must release its siblings when the cursor advances.
                 bool temporary = value is JsonElement item && query.Bindings[index] is OqlUnnestExpression unnest &&
                     !evaluator.KeepsArray(unnest.Collection, nested) && !Shares(item, row.Content, owned);
-                // CollectMatches charges the frames of a plain UNNEST, but not what they hold.
+                // The items of a plain UNNEST are parts of the document that the row keeps.
                 if (temporary || nested is not null) { retained.Retain(value); }
                 if (value is JsonElement json) { value = temporary ? DocumentJsonValue.Own(json) : json.Clone(); }
             }
@@ -144,25 +123,7 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<object?[]> SourceProjectionAsync(DocumentLogicalPlan logical, DocumentEvaluationContext row,
         DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested, DocumentAggregateMemory.Reservation retained)
     {
-        var memory = evaluator.Memory;
-        retained.Charge(192L + logical.Projections.Count * 32L);
-        var values = new object?[logical.Projections.Count];
-        for (int index = 0; index < values.Length; index++)
-        {
-            long before = memory.Bytes - (nested?.RetainedBytes ?? 0);
-            object? value;
-            try
-            {
-                value = nested is null
-                    ? evaluator.EvaluateProjection(logical.Projections[index].Expression, row, null, DocumentRowWriter.WritesBareValue(logical.Query))
-                    : await evaluator.EvaluateProjectionAsync(logical.Projections[index].Expression, row, null,
-                        DocumentRowWriter.WritesBareValue(logical.Query), nested).ConfigureAwait(false);
-            }
-            finally { memory.Release(memory.Bytes - (nested?.RetainedBytes ?? 0) - before); }
-            if (logical.Query.IsValue && value is DocumentMissing) { value = null; }
-            retained.Retain(value);
-            values[index] = value;
-        }
+        var values = await ProjectAsync(logical, row, null, evaluator, nested, retained).ConfigureAwait(false);
         OwnValues(logical, values, ReadsDocuments(logical.Query) ? row : row with { Content = default });
         return values;
     }
@@ -174,44 +135,51 @@ internal static partial class DocumentPlanExecutor
     // The statement keeps a parameter, so a blocking stage can share its items.
     private static bool ScansParameter(OqlSelectExpression query) => query.Source is OqlParameterExpression;
 
-    // Every yielded context is borrowed until the next MoveNext. Explicit enumerators
-    // let LIMIT test its window before pulling even one additional inner row.
+    // The rows that the condition accepts. Each is lent until the next one is asked for.
     private static async IAsyncEnumerable<DocumentEvaluationContext> SourceMatchesAsync(DocumentDatabase database,
+        DocumentOperation operation, DocumentStatementPlan plan, DocumentExpressionEvaluator evaluator,
+        IReadOnlyDictionary<string, object?>? parameters, DocumentNestedExecutionContext? nested, bool keepsRows,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var query = SourceLogical(plan).Query;
+        // A caller that keeps its rows keeps a document once, and the items of an UNNEST are parts of it.
+        bool copies = keepsRows && query.Bindings.Count > 0 && plan is DocumentPlan;
+        await foreach (var source in SourceInputAsync(database, operation, plan, evaluator, parameters, nested, cancellationToken).ConfigureAwait(false))
+        {
+            if (query.Bindings.Count == 0)
+            {
+                if (await MatchesAsync(query.Predicate, source, null, evaluator, nested).ConfigureAwait(false)) { yield return source; }
+                continue;
+            }
+            var input = copies ? source with { Content = source.Content.Clone() } : source;
+            await foreach (var row in ExpandSourceAsync(query, input, evaluator, operation, nested, plan as DocumentJoinPlan, cancellationToken).ConfigureAwait(false))
+            {
+                if (await MatchesAsync(query.Predicate, row, null, evaluator, nested).ConfigureAwait(false)) { yield return row; }
+            }
+        }
+    }
+
+    // The rows of a select whose page can be cut from its matches as they arrive.
+    private static async IAsyncEnumerable<DocumentEvaluationContext> SourcePageAsync(DocumentDatabase database,
         DocumentOperation operation, DocumentStatementPlan plan, DocumentExpressionEvaluator evaluator,
         IReadOnlyDictionary<string, object?>? parameters, DocumentNestedExecutionContext? nested,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var logical = SourceLogical(plan);
-        bool paged = Streams(logical);
-        long seen = 0, emitted = 0;
-        await using var input = SourceInputAsync(database, operation, plan, evaluator, parameters, nested, cancellationToken)
-            .GetAsyncEnumerator(cancellationToken);
-        while ((!paged || logical.Limit is null || emitted < logical.Limit) && await input.MoveNextAsync().ConfigureAwait(false))
+        long matched = 0;
+        await foreach (var row in SourceMatchesAsync(database, operation, plan, evaluator, parameters, nested, keepsRows: false, cancellationToken).ConfigureAwait(false))
         {
-            await using var expanded = ExpandSourceAsync(logical.Query, input.Current, evaluator, operation, cancellationToken, nested, plan as DocumentJoinPlan)
-                .GetAsyncEnumerator(cancellationToken);
-            while ((!paged || logical.Limit is null || emitted < logical.Limit) && await expanded.MoveNextAsync().ConfigureAwait(false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                operation.EnsureActive();
-                long before = evaluator.Memory.Bytes - (nested?.RetainedBytes ?? 0);
-                bool matches;
-                try { matches = nested is null ? evaluator.Matches(logical.Query.Predicate, expanded.Current)
-                    : await evaluator.MatchesAsync(logical.Query.Predicate, expanded.Current, null, nested).ConfigureAwait(false); }
-                finally { evaluator.Memory.Release(evaluator.Memory.Bytes - (nested?.RetainedBytes ?? 0) - before); }
-                if (!matches || paged && seen++ < logical.Offset) { continue; }
-                emitted++;
-                yield return expanded.Current;
-            }
+            if (matched++ < logical.Offset) { continue; }
+            yield return row;
+            if (logical.Limit is long limit && matched - logical.Offset >= limit) { yield break; }
         }
     }
 
-    private static async IAsyncEnumerable<DocumentEvaluationContext> ExpandSourceAsync(OqlSelectExpression query,
+    // Internal so tests can cancel from reads of borrowed JSON during expansion without a timer.
+    internal static async IAsyncEnumerable<DocumentEvaluationContext> ExpandSourceAsync(OqlSelectExpression query,
         DocumentEvaluationContext source, DocumentExpressionEvaluator evaluator, DocumentOperation operation,
-        [EnumeratorCancellation] CancellationToken cancellationToken, DocumentNestedExecutionContext? nested, DocumentJoinPlan? plan = null)
+        DocumentNestedExecutionContext? nested, DocumentJoinPlan? plan, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (query.Bindings.Count == 0)
-        { cancellationToken.ThrowIfCancellationRequested(); operation.EnsureActive(); yield return source; yield break; }
         using var retained = evaluator.Memory.Reserve();
         var pending = new Stack<(DocumentEvaluationContext Row, int Next, JsonElement.ArrayEnumerator Items, long Start, long Active)>();
         var row = source;
@@ -325,7 +293,11 @@ internal static partial class DocumentPlanExecutor
             if (value is JsonElement { ValueKind: JsonValueKind.Array } array)
             {
                 foreach (var item in array.EnumerateArray())
-                { cancellationToken.ThrowIfCancellationRequested(); yield return new DocumentEvaluationContext(item); }
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    operation.EnsureActive();
+                    yield return new DocumentEvaluationContext(item);
+                }
             }
             else
             {
@@ -348,23 +320,11 @@ internal static partial class DocumentPlanExecutor
         }
         var select = (DocumentPlan)plan;
         if (select.Access is DocumentDeferredPath deferred) { select = await nested!.ChooseAccessAsync(select, deferred, cancellationToken).ConfigureAwait(false); }
-        var access = select.Access is DocumentOrderingPath ordering ? ordering.Input : select.Access;
-        var candidates = await ReadCandidatesAsync(database, operation, select.Collection, access, cancellationToken, nested, evaluator).ConfigureAwait(false);
-        using var candidatesMemory = evaluator.Memory.Reserve();
-        candidatesMemory.Charge(128L + candidates.Count * 128L);
-        foreach (var entry in candidates) { candidatesMemory.Retain(entry.Id); }
-        foreach (var entry in candidates.OrderBy(entry => entry.Id, StringComparer.Ordinal))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            operation.EnsureActive();
-            operation.Session.LastQueryDocumentsRead++;
-            var document = database.ReadDocument(entry);
-            using var rowMemory = evaluator.Memory.Reserve();
-            rowMemory.Charge(128L + document.Content.Length);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-            rowMemory.Retain(json.RootElement);
-            yield return new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version);
-        }
+        bool descending = select.Logical.OrdersByIdentity && select.Logical.Query.OrderBy[0].Descending;
+        bool keepsBytes = ReturnsWholeDocument(select.Logical.Query) && select.Logical.Query.Bindings.Count == 0;
+        using var listed = evaluator.Memory.Reserve();
+        var entries = await ReadEntriesAsync(database, operation, select.Collection, select.Access, descending, listed, evaluator, nested, cancellationToken).ConfigureAwait(false);
+        foreach (var row in ReadDocuments(database, operation, entries, keepsBytes, evaluator, cancellationToken)) { yield return row; }
     }
 
     private static async IAsyncEnumerable<JsonElement> StreamSourceRowsAsync(DocumentDatabase database, DocumentOperation operation,
@@ -396,7 +356,7 @@ internal static partial class DocumentPlanExecutor
             }
             yield break;
         }
-        await foreach (var row in SourceMatchesAsync(database, operation, plan, evaluator, parameters, nested, cancellationToken).ConfigureAwait(false))
+        await foreach (var row in SourcePageAsync(database, operation, plan, evaluator, parameters, nested, cancellationToken).ConfigureAwait(false))
         {
             using var retained = evaluator.Memory.Reserve();
             var values = await SourceProjectionAsync(logical, row, evaluator, nested, retained).ConfigureAwait(false);

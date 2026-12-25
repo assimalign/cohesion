@@ -129,11 +129,13 @@ InMemory and TCP tests execute every ASC/DESC NULLS combination over mixed value
 including aliases, multiple keys and paging. INCLUDE MISSING catalog rendering and EXPLAIN
 eligibility, consumed=True and sort=elided travel in existing rows. Ordered cursor pages match
 the forced-sort control across complete duplicate prefixes and residual rejections on both
-transports; dynamic projections preserve full-result type inference. The NativeAOT sample checks
-selected consumption and LIMIT/OFFSET execution. No client API, capability, codec or frame changes.
+transports. A dynamic column has the type of the values on its page, so two pages of one query can
+have different types (#2323). The NativeAOT sample checks selected consumption and LIMIT/OFFSET
+execution. No client API, capability, codec or frame changes.
 
-The 16 KiB tie-bucket refusal fixture seeds its index under the normal build grant, then
-reopens the same file set at 16 KiB before testing query refusal and explicit rollback (#1808).
+One fixture runs with a statement budget of 16 KiB, which does not hold the 128 documents of its one
+sort key. A page then comes from a sort that keeps only its rows. A query for all rows is refused,
+and the transaction has to be rolled back (#1808, #2323).
 
 ## Contract-only dependencies
 

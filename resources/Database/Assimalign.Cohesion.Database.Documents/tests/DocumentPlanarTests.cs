@@ -144,8 +144,8 @@ public sealed class DocumentPlanarTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Nearest pages infer types over every matching row, including the opposite NULL partition")]
-    public async Task Execute_DynamicProjection_ShouldPreserveColumnTypes()
+    [Fact(DisplayName = "Cohesion Test [Documents] - Nearest pages have the column types of their own rows")]
+    public async Task Execute_DynamicProjection_ShouldHaveTheTypesOfThePage()
     {
         await using var engine = DocumentDatabaseEngine.Create("types", new());
         var database = await engine.CreateDatabaseAsync("db");
@@ -160,9 +160,9 @@ public sealed class DocumentPlanarTests
             {
                 await using var result = (DatabaseResultSet)await session.ExecuteAsync(
                     "SELECT d.label,d.extra,d.other FROM items d" + distance + placement + " LIMIT 1");
-                result.Columns[0].Type.ShouldBe(DatabaseType.Null);
-                result.Columns[1].Type.ShouldBe(DatabaseType.String);
-                result.Columns[2].Type.ShouldBe(DatabaseType.Boolean);
+                // Without NULLS LAST the document without a point comes first.
+                result.Columns.Select(column => column.Type).ShouldBe(placement.Length == 0
+                    ? [DatabaseType.Null, DatabaseType.Null, DatabaseType.Boolean] : [DatabaseType.Decimal, DatabaseType.Null, DatabaseType.Null]);
                 (session.LastQueryIndexEntriesRead > 0).ShouldBe(phase == 1);
             }
         }

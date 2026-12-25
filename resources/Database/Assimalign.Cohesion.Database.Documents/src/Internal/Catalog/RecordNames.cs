@@ -22,6 +22,9 @@ internal sealed class RecordNames<TRecord>
 {
     private const int blockSize = 256;
 
+    // The blocks of a larger range are not counted one after the other.
+    private const int countedBlocks = 16;
+
     private readonly ConcurrentDictionary<string, RecordHistory<TRecord>> _table = new(concurrencyLevel: 1, capacity: 16, StringComparer.Ordinal);
 
     // No block is empty, and every name of a block is above the names of the blocks before it.
@@ -86,32 +89,59 @@ internal sealed class RecordNames<TRecord>
     }
 
     /// <summary>
-    /// Copies names in ordinal order, from a name on or from the name after it.
+    /// Copies the first names of a range in ordinal order, or its last names in the reverse order.
+    /// Without a range these are the first or the last of all names.
     /// </summary>
     /// <returns>The number of names copied. It is below the length of the portion only at the end.</returns>
-    public int CopyTo(Span<RecordHistory<TRecord>> portion, string from, bool including)
+    public int CopyTo(Span<RecordHistory<TRecord>> portion, RecordNameRange? range, bool descending)
     {
-        var (at, index) = Seek(from);
-        if (!including && at < _blocks.Count && _blocks[at][index].Name == from) { index++; }
+        var (start, end) = Seek(range);
         int count = 0;
-        for (; at < _blocks.Count && count < portion.Length; at++, index = 0)
+        for (int i = start.Block; i <= end.Block && count < portion.Length; i++)
         {
-            var names = CollectionsMarshal.AsSpan(_blocks[at])[index..];
-            names = names[..Math.Min(names.Length, portion.Length - count)];
-            names.CopyTo(portion[count..]);
-            count += names.Length;
+            int at = descending ? end.Block - (i - start.Block) : i;
+            int first = at == start.Block ? start.Index : 0;
+            int last = at == end.Block ? end.Index : _blocks[at].Count;
+            int taken = Math.Min(last - first, portion.Length - count);
+            if (taken <= 0) { continue; }
+            var names = portion.Slice(count, taken);
+            CollectionsMarshal.AsSpan(_blocks[at]).Slice(descending ? last - taken : first, taken).CopyTo(names);
+            if (descending) { names.Reverse(); }
+            count += taken;
         }
         return count;
     }
 
-    // The block and the place in it of the first name that is not below the given one.
-    private (int Block, int Index) Seek(string name)
+    /// <summary>
+    /// Counts the names of a range. Over many blocks the count comes from their average length and is
+    /// not exact.
+    /// </summary>
+    public (int Count, bool IsExact) GetCount(RecordNameRange range)
     {
+        var (start, end) = Seek(range);
+        int blocks = end.Block - start.Block;
+        if (blocks < 0) { return (0, true); }
+        int count = end.Index - start.Index;
+        if (blocks > countedBlocks) { return (count + (int)((long)blocks * Count / _blocks.Count), false); }
+        for (int at = start.Block; at < end.Block; at++) { count += _blocks[at].Count; }
+        return (Math.Max(count, 0), true);
+    }
+
+    // The place of the first name of a range, and that of the first name after the range.
+    private ((int Block, int Index) Start, (int Block, int Index) End) Seek(RecordNameRange? range)
+        => (range?.Lower is { } lower ? Seek(lower, above: !range.IncludesLower) : (0, 0),
+            range?.Upper is { } upper ? Seek(upper, above: range.IncludesUpper) : (_blocks.Count, 0));
+
+    // The block and the place in it of the first name that is not below the given one, or that is above it.
+    private (int Block, int Index) Seek(string name, bool above = false)
+    {
+        // A name before that place compares below the limit.
+        int limit = above ? 1 : 0;
         int low = 0, high = _blocks.Count;
         // Most new names are above all others, and then the first comparison answers.
         for (int middle = high - 1; low < high; middle = (low + high) / 2)
         {
-            if (string.CompareOrdinal(_blocks[middle][^1].Name, name) < 0) { low = middle + 1; }
+            if (string.CompareOrdinal(_blocks[middle][^1].Name, name) < limit) { low = middle + 1; }
             else { high = middle; }
         }
         if (low == _blocks.Count) { return (low, 0); }
@@ -120,7 +150,7 @@ internal sealed class RecordNames<TRecord>
         while (first < end)
         {
             int middle = (first + end) / 2;
-            if (string.CompareOrdinal(block[middle].Name, name) < 0) { first = middle + 1; }
+            if (string.CompareOrdinal(block[middle].Name, name) < limit) { first = middle + 1; }
             else { end = middle; }
         }
         return (low, first);

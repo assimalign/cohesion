@@ -237,8 +237,8 @@ public sealed partial class DocumentQueryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Aggregates: array reservations accumulate across fresh groups")]
-    [InlineData(3971L, true)]
-    [InlineData(3972L, false)]
+    [InlineData(3855L, true)]
+    [InlineData(3856L, false)]
     public async Task Execute_GroupedArrayBudget_ShouldShareStatementCounterAsync(long budget, bool fails)
     {
         // Arrange
@@ -247,7 +247,7 @@ public sealed partial class DocumentQueryTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.CreateCollectionAsync("items", CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('a',{v:1}),('b',{v:2})", cancellationToken: CancellationToken.None);
-        // Act / Assert: source and groups reserve 2518; two output rows 1166; sort keys 288.
+        // Act / Assert: source and groups reserve 2402; two output rows 1166; sort keys 288.
         const string query = "SELECT v, ARRAY_AGG(v) AS a FROM items GROUP BY v ORDER BY v";
         if (fails)
         {

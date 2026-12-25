@@ -150,7 +150,8 @@ public sealed class DocumentCorrelatedSubqueryTests
         await using var engine = builder.Build();
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        using var input = JsonDocument.Parse("[" + string.Join(",", Enumerable.Range(0, count).Select(n => $"{{\"k\":\"id{n}\",\"n\":{n}}}")) + "]");
+        // Every document has the same length, because the statement pays for the one it reads.
+        using var input = JsonDocument.Parse("[" + string.Join(",", Enumerable.Range(10_000, count).Select(n => $"{{\"k\":\"id{n}\",\"n\":{n}}}")) + "]");
         await session.CreateCollectionAsync("items", CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO items (KEY k, VALUE v) SELECT n.k AS k, {n:n.n} AS v FROM @input AS n",
             new Dictionary<string, object?> { ["input"] = input.RootElement }, CancellationToken.None);

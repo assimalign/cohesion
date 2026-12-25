@@ -40,19 +40,21 @@ public sealed class DocumentOrderingWireTests
         var fallback = await connection.QueryAsync("EXPLAIN SELECT META().id FROM items ORDER BY v NULLS LAST", cancellationToken: harness.Token);
         fallback.Documents.ShouldContain(document => document.GetProperty("operator").GetString() == "IndexOrderCandidate" &&
             document.GetProperty("detail").GetString()!.Contains("order_reason=null_placement_mismatch", System.StringComparison.Ordinal));
-        var dynamicPage = await connection.QueryAsync("SELECT v FROM items ORDER BY v LIMIT 1", cancellationToken: harness.Token);
-        dynamicPage.Count.ShouldBe(1);
-        dynamicPage.Single().IsMissing(0).ShouldBeTrue();
-        dynamicPage.Columns.Single().Type.ShouldBe(Types.DatabaseType.Decimal);
+        var missingPage = await connection.QueryAsync("SELECT v FROM items ORDER BY v LIMIT 1", cancellationToken: harness.Token);
+        missingPage.Single().IsMissing(0).ShouldBeTrue();
+        missingPage.Columns.Single().Type.ShouldBe(Types.DatabaseType.Null);
+        var valuePage = await connection.QueryAsync("SELECT v FROM items ORDER BY v LIMIT 1 OFFSET 4", cancellationToken: harness.Token);
+        valuePage.Single().GetValue(0).ShouldBe(0m);
+        valuePage.Columns.Single().Type.ShouldBe(Types.DatabaseType.Decimal);
         var valuePlan = await connection.QueryAsync("EXPLAIN SELECT VALUE v FROM items ORDER BY v", cancellationToken: harness.Token);
         valuePlan.Documents.ShouldContain(document => document.GetProperty("operator").GetString() == "IndexOrderCandidate" &&
             document.GetProperty("detail").GetString()!.Contains("order_reason=value_missing_becomes_null", System.StringComparison.Ordinal));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Ordered tie-bucket budget failure preserves CD05018 and explicit transaction recovery (#1632)")]
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Ordered result beyond the budget preserves CD05018 and explicit transaction recovery (#1632)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task QueryAsync_OrderedBucketBudget_ShouldFailAndReuseConnectionAsync(bool tcp)
+    public async Task QueryAsync_OrderedResultBudget_ShouldFailAndReuseConnectionAsync(bool tcp)
     {
         // Arrange
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp,
@@ -64,11 +66,13 @@ public sealed class DocumentOrderingWireTests
         await connection.ExecuteAsync("CREATE INDEX ix ON items (v INCLUDE MISSING)", cancellationToken: harness.Token);
         await connection.ExecuteAsync("BEGIN", cancellationToken: harness.Token);
 
-        // Act
+        // Act: neither the documents of the one key nor all rows fit in the budget. A page fits.
+        var page = await connection.QueryAsync("SELECT META().id FROM items ORDER BY v LIMIT 1", cancellationToken: harness.Token);
         var failure = await Should.ThrowAsync<DocumentClientException>(async () =>
-            await connection.QueryAsync("SELECT META().id FROM items ORDER BY v LIMIT 1", cancellationToken: harness.Token));
+            await connection.QueryAsync("SELECT META().id FROM items ORDER BY v", cancellationToken: harness.Token));
 
         // Assert
+        page.Single().GetValue(0).ShouldBe("000");
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05018");
         var faulted = await Should.ThrowAsync<DocumentClientException>(async () =>
             await connection.QueryAsync("SELECT 1 FROM items", cancellationToken: harness.Token));

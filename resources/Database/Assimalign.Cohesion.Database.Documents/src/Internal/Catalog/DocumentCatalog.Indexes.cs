@@ -298,10 +298,11 @@ internal sealed partial class DocumentCatalog
     /// <remarks>
     /// A list repeats the seek for each of its values and returns a document once, whichever of them find it.
     /// </remarks>
+    /// <returns>The documents, or null when the search went beyond its limits.</returns>
     /// <exception cref="ArgumentException">The bounds are not scalar or exceed the index's key count.</exception>
-    public async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SearchIndexAsync(Guid collectionId, string indexName,
+    public async ValueTask<IReadOnlyList<DocumentCatalogEntry>?> SearchIndexAsync(Guid collectionId, string indexName,
         IReadOnlyList<object> equalityPrefix, DocumentIndexList? list, object? lower, bool includeLower, object? upper, bool includeUpper,
-        TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
+        DocumentSearchLimits limits, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(indexName);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -309,29 +310,60 @@ internal sealed partial class DocumentCatalog
         var definition = _indexDefinitions.Find(collectionId, indexName, snapshot)?.Record
             ?? throw new DocumentCatalogException("CD01025", string.Format(CultureInfo.CurrentCulture, ErrorMessages.SearchIndexAsyncDocumentCatalog, indexName));
         var index = ResolveIndex(definition);
-        var result = new Dictionary<string, DocumentCatalogEntry>(StringComparer.Ordinal);
-        if (list is null)
+        var found = new Dictionary<string, DocumentCatalogEntry>(StringComparer.Ordinal);
+        long entries = 0;
+        long bytes = 0;
+        foreach (var range in SeekRanges(index, definition, equalityPrefix, list, lower, includeLower, upper, includeUpper, snapshot, cancellationToken))
         {
-            await ReadRangeAsync(index, SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper),
-                collectionId, snapshot, result, cancellationToken).ConfigureAwait(false);
-        }
-        else if (ListSpan(index, definition, equalityPrefix, list, snapshot, cancellationToken) is { } span)
-        {
-            await ReadRangeAsync(index, span, collectionId, snapshot, result, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            // The values are in key order, so one seek after the other visits neighboring leaves.
-            var prefix = equalityPrefix.ToList();
-            prefix.Insert(list.Position, list.Values[0]);
-            foreach (var value in list.Values)
+            Interlocked.Increment(ref _indexRangesRead);
+            await using var cursor = index.OpenCursor(snapshot, range, cancellationToken: cancellationToken);
+            while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
             {
-                prefix[list.Position] = value;
-                await ReadRangeAsync(index, SeekRange(definition, prefix, lower, includeLower, upper, includeUpper),
-                    collectionId, snapshot, result, cancellationToken).ConfigureAwait(false);
+                if (++entries > limits.Entries) { return null; }
+                var (page, slot) = DocumentStorage.UnpackLocation(cursor.CurrentEntryReference);
+
+                // An entry whose catalog record was reclaimed beneath it (a deleted or reverted slot, an
+                // owner-zero page freed or reallocated) is stale, as in Find; a page that fails its
+                // checksum or cannot be read fails the search (#1342). The identity and stamp checks
+                // below reject a slot that now holds another record.
+                if (!_storage.TryReadRecord(page, slot, 0, out var record)) { continue; }
+                var (writer, deleter) = RecordVersionStamp.ReadStamps(record.Span);
+                if (DocumentCatalogCodec.Decode(record.Span, page, slot).Document is not { } document ||
+                    document.CollectionId != collectionId || !snapshot.IsVisible(writer) ||
+                    deleter != TransactionSequence.None && snapshot.IsVisible(deleter)) { continue; }
+                if (limits.Ids?.Contains(document.Id) == false || !found.TryAdd(document.Id, document)) { continue; }
+                bytes += document.SearchBytes;
+                if (bytes > limits.Bytes) { return null; }
             }
         }
-        return result.Values.OrderBy(document => document.Id, StringComparer.Ordinal).ToArray();
+        return found.Values.OrderBy(document => document.Id, StringComparer.Ordinal).ToArray();
+    }
+
+    // The key ranges that a search reads: one without a list, and else one for each of its values or
+    // one for all of them.
+    private static IEnumerable<IndexKeyRange> SeekRanges(BTreeIndex index, DocumentIndexMetadata definition,
+        IReadOnlyList<object> equalityPrefix, DocumentIndexList? list, object? lower, bool includeLower, object? upper, bool includeUpper,
+        TransactionSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        if (list is null)
+        {
+            yield return SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper);
+            yield break;
+        }
+        if (ListSpan(index, definition, equalityPrefix, list, snapshot, cancellationToken) is { } span)
+        {
+            yield return span;
+            yield break;
+        }
+
+        // The values are in key order, so one seek after the other visits neighboring leaves.
+        var prefix = equalityPrefix.ToList();
+        prefix.Insert(list.Position, list.Values[0]);
+        foreach (var value in list.Values)
+        {
+            prefix[list.Position] = value;
+            yield return SeekRange(definition, prefix, lower, includeLower, upper, includeUpper);
+        }
     }
 
     // The entries from the first value of a long list to its last one, when they are fewer than its
@@ -344,34 +376,6 @@ internal sealed partial class DocumentCatalog
         var span = SeekRange(definition, equalityPrefix.Take(list.Position).ToArray(), list.Values[0], true, list.Values[^1], true);
         var count = index.CountRange(snapshot, span, entryLimit: values, pageLimit: probePages + values / 32, cancellationToken: cancellationToken);
         return count.IsComplete ? span : null;
-    }
-
-    private async ValueTask ReadRangeAsync(BTreeIndex index, IndexKeyRange range, Guid collectionId, TransactionSnapshot snapshot,
-        Dictionary<string, DocumentCatalogEntry> result, CancellationToken cancellationToken)
-    {
-        Interlocked.Increment(ref _indexRangesRead);
-        await using var cursor = index.OpenCursor(snapshot, range, cancellationToken: cancellationToken);
-        while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
-        {
-            var (page, slot) = DocumentStorage.UnpackLocation(cursor.CurrentEntryReference);
-
-            // An entry whose catalog record was reclaimed beneath it (a deleted or reverted slot, an
-            // owner-zero page freed or reallocated) is stale, as in Find; a page that fails its
-            // checksum or cannot be read fails the search (#1342). The identity and stamp checks
-            // below reject a slot that now holds another record.
-            if (!_storage.TryReadRecord(page, slot, 0, out var bytes))
-            {
-                continue;
-            }
-
-            var record = DocumentCatalogCodec.Decode(bytes.Span, page, slot);
-            var (writer, deleter) = RecordVersionStamp.ReadStamps(bytes.Span);
-            if (record.Document is { } document && document.CollectionId == collectionId
-                && snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter)))
-            {
-                result[document.Id] = document;
-            }
-        }
     }
 
     private long _indexRangesCounted;

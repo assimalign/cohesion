@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Language;
-using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Types.Spatial;
@@ -18,8 +18,9 @@ internal static partial class DocumentPlanExecutor
     private static IndexKeyRange CellRange(SpatialKeyRange range) =>
         new(IndexKey.FromUInt64(range.Start), IndexKey.FromUInt64(range.End), true, true);
 
-    private static async ValueTask<IReadOnlyList<DocumentCatalogEntry>> SpatialCandidatesAsync(DocumentDatabase database,
-        DocumentOperation operation, DocumentSpatialRangePath path, DocumentExpressionEvaluator evaluator, CancellationToken token)
+    private static async ValueTask<IReadOnlyList<DocumentCatalogEntry>?> SpatialCandidatesAsync(DocumentDatabase database,
+        DocumentOperation operation, DocumentSpatialRangePath path, DocumentSearchLimits limits, DocumentExpressionEvaluator evaluator,
+        CancellationToken token)
     {
         using var workspace = evaluator.Memory.Reserve();
         // Covering queue, up to 31 ranges per cell with ancestors, cursor batch
@@ -42,6 +43,9 @@ internal static partial class DocumentPlanExecutor
         var tree = database.Catalog.ResolveIndex(path.Index);
         var snapshot = operation.Context.Snapshot;
         var candidates = new List<DocumentCatalogEntry>();
+        long entries = 0;
+        long bytes = 0;
+        long allowed = Math.Min(limits.Bytes, evaluator.Memory.Remaining);
         // Disjoint ranges can still reach several cells of a single geography.
         // A packed catalog reference identifies one version at this snapshot.
         foreach (var range in ranges)
@@ -51,18 +55,22 @@ internal static partial class DocumentPlanExecutor
             while (await cursor.MoveNextAsync(token).ConfigureAwait(false))
             {
                 operation.Session.LastQueryIndexEntriesRead++;
+                if (++entries > limits.Entries) { return null; }
                 ulong reference = cursor.CurrentEntryReference;
+                long needed = 0;
                 if (seen is not null)
                 {
-                    if (seen.Contains(reference)) { continue; }
-                    workspace.Charge(96);
-                    seen.Add(reference);
+                    if (!seen.Add(reference)) { continue; }
+                    needed = 96;
                 }
-                if (database.Catalog.PostingDocument(path.Index.CollectionId, reference, snapshot) is { } entry)
+                if (database.Catalog.PostingDocument(path.Index.CollectionId, reference, snapshot) is { } entry && limits.Ids?.Contains(entry.Id) != false)
                 {
-                    workspace.Charge(224L + 2L * entry.Id.Length);
+                    needed += entry.SearchBytes;
                     candidates.Add(entry);
                 }
+                bytes += needed;
+                if (bytes > allowed) { return null; }
+                workspace.Charge(needed);
             }
         }
         return candidates;
@@ -84,8 +92,10 @@ internal static partial class DocumentPlanExecutor
         return cells.Ranges(cells.Cover(envelope, shape.Radius, token));
     }
 
-    private static async ValueTask<DatabaseResult?> TrySpatialPageAsync(DocumentDatabase database, DocumentOperation operation,
-        DocumentPlan plan, DocumentSpatialNearestPath path, DocumentExpressionEvaluator evaluator, CancellationToken token)
+    // Adds the documents of the page. False when the nearest search stopped at its bound.
+    private static async ValueTask<bool> TrySpatialPageAsync(DocumentDatabase database, DocumentOperation operation,
+        DocumentPlan plan, DocumentSpatialNearestPath path, DocumentExpressionEvaluator evaluator, SelectedRows rows,
+        CancellationToken token)
     {
         var query = plan.Logical.Query;
         var geo = path.Index.IsGeo ? evaluator.GeoShape(path.Distance) : null;
@@ -103,55 +113,23 @@ internal static partial class DocumentPlanExecutor
         // identity cannot beat the improving cutoff on a later cell.
         HashSet<string>? retained = geo is null ? null : new(StringComparer.Ordinal);
         var winners = new PriorityQueue<DocumentCatalogEntry, SpatialRank>(path.Count);
-        // Column types describe the unsliced result. A path may vary across
-        // all matching rows. For a star, every indexed root is JSON,
-        // so one such row and the full NULL partition suffice.
-        HashSet<DatabaseType>?[]? observed = null;
-        bool allShapes = false;
-        if (path.InferTypes)
-        {
-            workspace.Charge(64L + 512L * plan.Logical.Projections.Count);
-            observed = new HashSet<DatabaseType>?[plan.Logical.Projections.Count];
-            for (int i = 0; i < observed.Length; i++)
-            {
-                var projection = plan.Logical.Projections[i];
-                if (!DocumentSpatialNearestPath.NeedsInference(projection)) { continue; }
-                observed[i] = [];
-                allShapes |= projection.Expression is not OqlStarExpression;
-            }
-        }
         double distance = 0;
         if (!last) { await ReadNullsAsync().ConfigureAwait(false); }
-        if (winners.Count < path.Count || path.InferTypes)
+        if (winners.Count < path.Count)
         {
             var nearest = await cells.NearestAsync(origin, cells.Srid, Math.Max(1, path.Count - winners.Count),
                 int.MaxValue, ScanAsync, ScoreAsync, token).ConfigureAwait(false);
-            if (nearest.LimitReached) { return null; }
+            if (nearest.LimitReached) { return false; }
         }
-        if (last && (winners.Count < path.Count || path.InferTypes)) { await ReadNullsAsync().ConfigureAwait(false); }
+        if (last && winners.Count < path.Count) { await ReadNullsAsync().ConfigureAwait(false); }
 
-        // Only the winners need retained content. Restore baseline identity
-        // order before the normal projection, ordering and OFFSET stages.
-        using var sources = evaluator.Memory.Reserve();
-        sources.Charge(128L + 256L * winners.Count);
-        var matches = new List<DocumentEvaluationContext>(winners.Count);
-        while (winners.TryDequeue(out var entry, out _))
-        {
-            token.ThrowIfCancellationRequested();
-            operation.EnsureActive();
-            using var scratch = evaluator.Memory.Reserve();
-            scratch.Charge(128L + entry.Length);
-            var document = database.ReadDocument(entry);
-            operation.Session.LastQueryDocumentsRead++;
-            DocumentIndexKeys.ReserveDom(document.Content, 0, token, scratch.Charge);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-            var row = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version,
-                query.Projections.Count == 1 && query.Projections[0].Expression is OqlStarExpression ? document.Content : default);
-            RetainSource(row, sources, evaluator.Memory);
-            matches.Add(row with { Content = json.RootElement.Clone() });
-        }
-        matches.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
-        return ExecuteRows(plan.Logical, matches, evaluator, token, observedTypes: observed);
+        // Rows with equal distances arrive in the order of their ids.
+        using var listed = evaluator.Memory.Reserve();
+        listed.Charge(128L + 128L * winners.Count);
+        var entries = SortById(winners.UnorderedItems.Select(winner => winner.Element));
+        foreach (var row in ReadDocuments(database, operation, entries, ReturnsWholeDocument(query), evaluator, token))
+        { await rows.AddAsync(row).ConfigureAwait(false); }
+        return true;
 
         async ValueTask ReadNullsAsync()
         {
@@ -176,7 +154,7 @@ internal static partial class DocumentPlanExecutor
                 var suffix = cursor.CurrentKey.Encoded[1..];
                 if (!boundary.IsEmpty && !suffix.Span.SequenceEqual(boundary.Span)) { break; }
                 Consider(cursor.CurrentEntryReference, true);
-                if (!path.InferTypes && winners.Count == path.Count)
+                if (winners.Count == path.Count)
                 {
                     // Only a truncated ID can tie another visible posting.
                     // Finish just that group using the full catalog IDs.
@@ -202,9 +180,7 @@ internal static partial class DocumentPlanExecutor
             {
                 operation.Session.LastQueryIndexEntriesRead++;
                 ulong reference = cursor.CurrentEntryReference;
-                // With data-dependent projections no distance can certify
-                // the header. Drain the rings without offering a cutoff.
-                if (Consider(reference, false) && !allShapes) { yield return reference; }
+                if (Consider(reference, false)) { yield return reference; }
             }
         }
 
@@ -220,8 +196,8 @@ internal static partial class DocumentPlanExecutor
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
             if (database.Catalog.PostingDocument(path.Index.CollectionId, reference, snapshot) is not { } entry ||
-                retained?.Contains(entry.Id) == true) { return false; }
-            if (withoutCell && query.Predicate is null && observed is null)
+                path.IdentityRange?.Contains(entry.Id) == false || retained?.Contains(entry.Id) == true) { return false; }
+            if (withoutCell && query.Predicate is null)
             {
                 return Rank(entry, true, 0);
             }
@@ -239,23 +215,6 @@ internal static partial class DocumentPlanExecutor
                 if (stored is null || stored.Geometry.IsEmpty) { return false; }
             }
             if (!evaluator.Matches(query.Predicate, row)) { return false; }
-            if (observed is not null)
-            {
-                for (int i = 0; i < observed.Length; i++)
-                {
-                    if (observed[i] is not { } types) { continue; }
-                    long before = evaluator.Memory.Bytes;
-                    try
-                    {
-                        var value = evaluator.EvaluateProjection(plan.Logical.Projections[i].Expression, row, null,
-                            DocumentRowWriter.WritesBareValue(query));
-                        var type = GetType(value);
-                        if (type != DatabaseType.Null) { types.Add(type); }
-                    }
-                    finally { evaluator.Memory.Release(evaluator.Memory.Bytes - before); }
-                }
-            }
-
             distance = withoutCell ? 0 : geo is not null ? geo.Measure(stored!, token)!.Value
                 : shape.Measure(DocumentPlanarOptions.Point(evaluator.Evaluate(path.Distance.Arguments[0], row))!.Value, token);
             return Rank(entry, withoutCell, distance);

@@ -59,17 +59,10 @@ internal sealed partial class DocumentPlanner
             { topK = (int)(limit + logical.Offset); }
         }
 
-        var access = new DocumentSearchPath(inputs, scores, rankOrdered, topK, memory.Bytes);
+        var access = new DocumentSearchPath(inputs, scores, rankOrdered, topK, memory.Bytes) { IdentityRange = IdentityRange(predicate, source) };
         DocumentStatementPlan result = input switch
         {
-            // An ordering supplied by a discarded scalar index no longer
-            // permits stopping at LIMIT before evaluating the sort keys.
-            DocumentPlan stored => stored with
-            {
-                Access = access,
-                Logical = (stored.Access is DocumentDeferredPath deferred ? deferred.Input : stored.Access) is DocumentOrderingPath { Consumed: not null }
-                    ? stored.Logical with { CanStopEarly = false } : stored.Logical,
-            },
+            DocumentPlan stored => stored with { Access = access },
             DocumentUpdatePlan update => update with { Access = access },
             DocumentDeletePlan delete => delete with { Access = access },
             _ => throw new DocumentPlanningException("CD01059", ErrorMessages.SearchReceiver, statement.Location),

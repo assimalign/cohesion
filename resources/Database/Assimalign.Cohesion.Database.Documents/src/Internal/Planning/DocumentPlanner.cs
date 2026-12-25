@@ -126,19 +126,15 @@ internal sealed partial class DocumentPlanner
         var original = logical;
         var indexes = _catalog.GetIndexes(collection.Id, _snapshot);
         var nonSourceNames = NonSourceNames(logical.UnnestVariables, outerNames);
-        var access = ChooseAccess(query.Predicate, DocumentSourceName.Of(query), indexes, out var accessCandidates, out var lists, nonSourceNames, query.Unnest, outerNames);
+        var access = ChooseAccess(collection.Id, query.Predicate, DocumentSourceName.Of(query), indexes, out var accessCandidates, out var lists, nonSourceNames, query.Unnest, outerNames);
         var fallback = access as DocumentExactSpatialPath;
         access = fallback?.Input ?? access;
-        if (access is not DocumentSpatialRangePath &&
+        if (access is not DocumentSpatialRangePath && !logical.OrdersByIdentity &&
             !HasWindows(logical.Query) && logical.Query.OrderBy.Count > 0 && (_estimateSinglePath || indexes.Count > 0 &&
             access is not DocumentIntersectionPath && !logical.IsGrouped && !query.IsDistinct && query.Bindings.Count == 0 &&
             logical.Query.OrderBy.All(order => order.Expression is OqlPathExpression)))
         {
             access = AnalyzeOrdering(logical, access, indexes, accessCandidates, nonSourceNames);
-            if (access is DocumentOrderingPath { Consumed: not null })
-            {
-                logical = logical with { CanStopEarly = StopsEarly(logical) };
-            }
         }
         if (fallback is not null) { access = fallback with { Input = access }; }
         for (int position = 0; position < logical.Query.OrderBy.Count; position++)
@@ -379,30 +375,29 @@ internal sealed partial class DocumentPlanner
             if (grouped) { ValidateGrouped(order.Expression, query, unnestVariables, scopes!, functions, groupScope, outerNames); }
             if (query.GroupAs is not null) { ValidateGroupArrayInput(order.Expression, query, scopes!, functions); }
         }
-        bool canStopEarly = !HasWindows(query) && !grouped && !query.IsDistinct && (query.OrderBy.Count == 0 ||
-            query.OrderBy.Count == 1 && query.OrderBy[0].Expression is OqlMetaExpression { Member: "id" } identity &&
-                IsLocalMetadata(identity, DocumentSourceName.Of(query))) &&
-            projections.All(projection => (projection.Expression is not OqlStarExpression || query.Unnest.Count > 0) &&
-                (projection.Type != DatabaseType.Null || projection.Expression is
-                    OqlLiteralExpression { Value: null or JsonElement { ValueKind: JsonValueKind.Null } } or OqlMissingExpression));
+        bool ordersByIdentity = !HasWindows(query) && !grouped && !query.IsDistinct &&
+            query.OrderBy is [{ Expression: OqlMetaExpression { Member: "id" } identity }] &&
+            IsLocalMetadata(identity, DocumentSourceName.Of(query));
         var projectedOrdering = query.IsValue ? query.OrderBy.Select(order =>
             EquivalentGroupedExpression(query.Projections[0].Expression, order.Expression, query, unnestVariables, scopes!)).ToArray() : [];
-        return new DocumentLogicalPlan(query, projections, grouped, limit, offset, unnestVariables, canStopEarly, projectedOrdering);
+        return new DocumentLogicalPlan(query, projections, grouped, limit, offset, unnestVariables, ordersByIdentity, projectedOrdering);
     }
 
-    private DocumentAccessPath ChooseAccess(OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
+    private DocumentAccessPath ChooseAccess(Guid collectionId, OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
         out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed, out List<OqlInExpression>? lists,
         IReadOnlySet<string>? variables = null, IReadOnlyList<OqlUnnestExpression>? unnest = null, IReadOnlySet<string>? outerNames = null)
     {
         string? reason = null;
+        var ids = IdentityRange(predicate, alias);
         if (outerNames is null && unnest is not { Count: > 0 } &&
             SpatialRange(predicate, alias, indexes, ref reason) is { } spatial)
         {
             analyzed = [];
             lists = null;
-            return spatial;
+            return ids is null ? spatial : spatial with { IdentityRange = ids };
         }
-        var input = ChooseScalarAccess(predicate, alias, indexes, out analyzed, out lists, variables, unnest, outerNames);
+        var input = ChooseScalarAccess(collectionId, predicate, alias, ids, indexes, out analyzed, out lists, variables, unnest, outerNames);
+        if (ids is not null) { input = input with { IdentityRange = ids }; }
         // Reading a few known documents costs less than choosing again.
         if (Expected(input) < fewDocuments) { lists = null; }
         if (!_estimateSinglePath) { return input; }
@@ -411,16 +406,20 @@ internal sealed partial class DocumentPlanner
             ? new DocumentExactSpatialPath(input, reason ?? "mandatory_conjunct_required") { Geo = geo } : input;
     }
 
-    private DocumentAccessPath ChooseScalarAccess(OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
+    private DocumentAccessPath ChooseScalarAccess(Guid collectionId, OqlExpression? predicate, string? alias, RecordNameRange? ids,
+        IReadOnlyList<DocumentIndexMetadata> indexes,
         out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed, out List<OqlInExpression>? lists,
         IReadOnlySet<string>? variables, IReadOnlyList<OqlUnnestExpression>? unnest, IReadOnlySet<string>? outerNames)
     {
         var candidates = new List<(DocumentIndexPath Path, int Prefix, bool Range)>();
         analyzed = candidates;
         lists = null;
-        // No index reads less than one named document.
+        // A range leaves out the named documents outside it. No index reads less than one named document.
         var identities = Identities(predicate, alias);
+        if (ids is not null) { identities = identities?.Where(ids.Contains).ToArray(); }
         if (identities is { Count: < 2 }) { return new DocumentIdentityPath(identities); }
+        var limited = identities is null && ids is not null
+            ? new DocumentScanPath { Estimate = _catalog.CountDocuments(collectionId, ids) } : null;
         // The value of an IN term is the array of the list's scalars.
         var predicates = new List<(string Path, string Operator, object Value)>();
         if (predicate is not null) { Collect(predicate); }
@@ -499,8 +498,8 @@ internal sealed partial class DocumentPlanner
             candidates.Add((candidate, list is null ? prefix.Count : prefix.Count + 1, range));
         }
         if (_queries is not null) { lists = DeferredLists(predicate, alias, indexes, variables, predicates); }
-        if (candidates.Count == 0) { return identities is null ? new DocumentScanPath() : new DocumentIdentityPath(identities); }
-        if (candidates.Count == 1 && !_estimateSinglePath && identities is null && lists is null) { return candidates[0].Path; }
+        if (candidates.Count == 0) { return identities is null ? limited ?? new DocumentScanPath() : new DocumentIdentityPath(identities); }
+        if (candidates.Count == 1 && !_estimateSinglePath && identities is null && limited is null && lists is null) { return candidates[0].Path; }
         var probed = new List<DocumentIndexPath>(candidates.Count);
         for (int i = 0; i < candidates.Count; i++)
         {
@@ -521,6 +520,7 @@ internal sealed partial class DocumentPlanner
         }
         // A named document costs what the document of one index entry costs.
         if (identities is not null && identities.Count <= bestCost) { return new DocumentIdentityPath(identities); }
+        if (limited is not null && Expected(limited) <= bestCost) { return limited; }
         // Exact, comparable inputs bound the extra index work. Tiny selective inputs
         // are cheaper to filter directly; incomplete probes retain a single driver.
         var selected = best!;
@@ -631,6 +631,7 @@ internal sealed partial class DocumentPlanner
     private static long? Expected(DocumentAccessPath access) => access switch
     {
         DocumentIdentityPath identity => identity.Ids.Count,
+        DocumentScanPath { Estimate: { } range } => range.Count,
         DocumentIndexPath { Estimate: { } estimate } path when estimate.IsComplete || path.IsSampled => estimate.Count,
         _ => null,
     };

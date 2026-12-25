@@ -21,18 +21,14 @@ internal static partial class DocumentPlanExecutor
     {
         if (plan.Access is DocumentDeferredPath deferred) { plan = await nested!.ChooseAccessAsync(plan, deferred, cancellationToken).ConfigureAwait(false); }
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasPreparedInputs && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
+        using var listed = operation.GetStatementMemory(cancellationToken).Reserve();
+        var entries = await ReadEntriesAsync(database, operation, plan.Collection, plan.Access, false, listed, evaluator, nested, cancellationToken).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
-        if (plan.Access is DocumentSearchPath or DocumentSpatialRangePath)
-        {
-            pendingMemory.Charge(128L + candidates.Count * 128L);
-            foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }
-        }
         var pending = new List<(DocumentId Id, byte[] Content)>();
         // Freeze membership and every RHS against the statement snapshot before writing.
         // An indexed field may move across the seek range without revisiting its document.
-        foreach (var entry in candidates.OrderBy(entry => entry.Id, StringComparer.Ordinal))
+        foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
@@ -78,18 +74,14 @@ internal static partial class DocumentPlanExecutor
     {
         if (plan.Access is DocumentDeferredPath deferred) { plan = await nested!.ChooseAccessAsync(plan, deferred, cancellationToken).ConfigureAwait(false); }
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasPreparedInputs && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
+        using var listed = operation.GetStatementMemory(cancellationToken).Reserve();
+        var entries = await ReadEntriesAsync(database, operation, plan.Collection, plan.Access, false, listed, evaluator, nested, cancellationToken).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
-        if (plan.Access is DocumentSearchPath or DocumentSpatialRangePath)
-        {
-            pendingMemory.Charge(128L + candidates.Count * 128L);
-            foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }
-        }
         var pending = new List<DocumentId>();
         // Finish reading and evaluating the statement snapshot before changing any content
         // or index entry. A seek supplies candidates; the complete predicate decides membership.
-        foreach (var entry in candidates.OrderBy(entry => entry.Id, StringComparer.Ordinal))
+        foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
@@ -132,8 +124,7 @@ internal static partial class DocumentPlanExecutor
         {
             await using var result = (DatabaseResultSet)(nested is not null ? await ExecuteNestedQueryAsync(database, operation, sourcePlan.Source, parameters, cancellationToken, nested, verb).ConfigureAwait(false) : sourcePlan.Source switch
             {
-                DocumentPlan source => await ExecuteSelectAsync(database, operation, source, parameters, cancellationToken, writeVerb: verb).ConfigureAwait(false),
-                DocumentSystemCollectionPlan source => ExecuteSystemCollection(database, operation, source, parameters, cancellationToken, writeVerb: verb),
+                DocumentPlan or DocumentSystemCollectionPlan => await ExecuteSelectAsync(database, operation, sourcePlan.Source, parameters, cancellationToken, writeVerb: verb).ConfigureAwait(false),
                 _ => throw new DocumentPlanningException("CD05001", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteValuesContext, verb), statement.Location),
             });
             await foreach (var row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
