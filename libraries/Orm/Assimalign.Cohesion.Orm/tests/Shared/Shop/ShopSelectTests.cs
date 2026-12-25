@@ -129,6 +129,12 @@ public abstract class ShopSelectTests
 
         error.Message.ShouldBe("entity.Customer.Id.Value has no value in a result, and its type does not allow null. Select it as a type that does.");
         (await shop.Orders.OrderBy(o => o.Id).Select(o => o.Customer == null ? 0 : o.Customer.Id.Value).ToListAsync()).ShouldBe([1, 1, 2, 0, 4, 4]);
+
+        // The value is known to be missing before the query is sent, and only a result makes that an error.
+        int? none = null;
+        IOrmQuery<int> missing = shop.Orders.Where(o => o.Note == "No customer").Select(o => (o.Id == none ? o.Id : none)!.Value);
+        (await Should.ThrowAsync<InvalidOperationException>(async () => await missing.ToListAsync())).Message.ShouldContain("has no value in a result");
+        (await shop.Orders.Where(o => o.Id < 0).Select(o => (o.Id == none ? o.Id : none)!.Value).ToListAsync()).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should point to Include for a collection")]
