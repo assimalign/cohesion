@@ -93,21 +93,30 @@ SET replaces the complete type; ADD requires new names; ALTER replaces complete 
 and cannot introduce element names; unmentioned types survive. DROP selects identifying names,
 using `(:Label =>)` or `()-[:TYPE =>]->()`, with optional declaration aliases. Partial and full
 DROP bodies refuse with CK00001; unlike Neo4j, no full-declaration equivalence form is accepted.
-An endpoint accepts an optional variable and one optional label; `=>` and `IMPLIES` at an endpoint are CG00002.
-Endpoints must reference declared node types of the resulting type. Unlike Neo4j, `()` endpoints
-refuse with CK00001 and plain or implied labels that are not node types refuse with CG03011.
-Dangling endpoint references also refuse with CG03011.
+An endpoint has the four forms of Cypher 25 graph types. `()` matches any node. `(:Label)`
+matches a node that carries the label, and the label need not name a node type. `(:Label =>)`,
+`(:Label IMPLIES)` and the variable of a node declaration in the same body, `(p)`, name a node
+type that the resulting graph type must declare, or the command refuses with CG03011. A variable
+with a label, `(p:Label)`, is the label form. An endpoint cannot declare implied labels or
+properties, and a marker needs a label (CG00002). A variable that names no node declaration in the
+body is CG03011. The catalog keeps only the label, so SHOW CURRENT GRAPH TYPE renders a node type
+endpoint as `(:Label)`. A node type cannot be dropped while a remaining edge type names its label
+at an endpoint, whatever form declared it (CG03011).
 Empty ADD, ALTER and DROP preserve the declarations. SET {} sets an empty type. Every successful
 text graph-type command reports affected count 1. An absent type differs from an empty set type.
 
 Nodes with an identifying label require each implied label and declared scalar property rules.
-Declared edges require source and target identifying labels and declared property rules on
-INSERT and the MERGE create branch. Relationship property SET/REMOVE checks properties; matching
+Declared edges require the labels their endpoints name and declared property rules on
+INSERT and the MERGE create branch. An any-node endpoint matches every node.
+Relationship property SET/REMOVE checks properties; matching
 MERGE rows validate only their writes. Label additions do no edge work. A label removal that breaks an incident declared edge
-refuses with CG03013. Missing node implied labels use CG03012; property violations retain CG03003.
+refuses with CG03013; only an endpoint that names the label can break.
+Missing node implied labels use CG03012; property violations retain CG03003.
 In OPEN mode other labels, relationship types and properties remain writable. MERGE ON CREATE
 can complete required labels and properties before final validation. In OPEN mode SET/ADD/ALTER validates only new or
-strengthened members through owner postings under CG05004/CG05020; violations use CG03010 and leave
+strengthened members through owner postings under CG05004/CG05020. An endpoint strengthens when
+it changes from any node to a label or to another label; a change to any node checks nothing;
+violations use CG03010 and leave
 the previous type available. Independent constraints must agree with declared scalar types (CG03009)
 and cannot be altered through a graph-type command. Unlike Neo4j, SET replaces element types while
 keeping independent constraints, and DEFINITION omits those constraints. Rules are checked per write
@@ -125,8 +134,9 @@ in CALL and either writing branch of MERGE, the following rules apply.
    of its matching node types. Every matching type still requires its implied labels (CG03012).
 3. Each node property is declared by at least one matching node type. All matching declarations
    still enforce their own scalar types and NOT NULL requirements (CG03003).
-4. Each relationship has a declared edge type. Its source and target must carry the identifying
-   labels required for their respective direction (CG03013).
+4. Each relationship has a declared edge type. Its source and target must carry the labels its
+   endpoints name (CG03013). An edge type with two any-node endpoints allows its type between
+   any nodes.
 5. Each relationship property is declared by its edge type and satisfies its scalar type and
    NOT NULL requirements (CG03003).
 6. Data writes cannot discover a label, relationship type or property key. Unknown tokens refuse

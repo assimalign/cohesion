@@ -178,7 +178,9 @@ identifier forms only, including optional declaration aliases; any partial or fu
 An explicit scalar-name table admits only unquoted supported names in both graph types and
 standalone constraints. Missing, empty delimited or non-name type tokens report CG00002;
 empty delimited names retain "An identifier cannot be empty." Unsupported names retain CK00001.
-An edge endpoint accepts an optional variable and one optional label; implication markers are CG00002.
+An edge endpoint is `()`, a variable, a label, or a label with an implication marker. A variable
+or a marker becomes the node type kind of `GqlGraphEndpointKind`; an endpoint with implied labels,
+properties or a marker without a label is CG00002.
 Duplicate names and variables point at the offending name. The profile advertises
 ALTER CURRENT GRAPH TYPE for declaration operations and separate ALTER CURRENT GRAPH TYPE CLOSED
 and ALTER CURRENT GRAPH TYPE OPEN capabilities for mode changes. Other ALTER positions retain
@@ -433,7 +435,7 @@ graph-type-mode := CLOSED | OPEN
 graph-type-elements := graph-type-element (',' graph-type-element)*
 graph-type-element := '(' [variable] ':' label ('=>' | IMPLIES) [':' label ('&' label)*] [type-properties] ')'
               | type-endpoint '-[' [variable] ':' label ('=>' | IMPLIES) [type-properties] ']->' type-endpoint
-type-endpoint := '(' [variable] [':' label] ')'
+type-endpoint := '(' [variable] [':' label [('=>' | IMPLIES)]] ')'
 type-properties := '{' [type-property (',' type-property)*] '}'
 type-property := property [('::' | TYPED)] schema-type [NOT NULL]
 schema-type  := BOOLEAN | BOOL | INT8 | INT16 | INT32 | INT64 | INTEGER | INT

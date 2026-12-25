@@ -48,7 +48,7 @@ internal static class GraphCatalogIntrospection
                     IsClosed = declaration.IsClosed ? true : null,
                     Nodes = declaration.NodeTypes.Select(node => new GqlGraphNodeType(node.IdentifyingLabel, node.ImpliedLabels,
                         node.Properties.Select(Property).ToArray())).ToArray(),
-                    Edges = declaration.EdgeTypes.Select(edge => new GqlGraphEdgeType(edge.RelationshipType, edge.SourceNodeType, edge.TargetNodeType,
+                    Edges = declaration.EdgeTypes.Select(edge => new GqlGraphEdgeType(edge.RelationshipType, edge.SourceLabel, edge.TargetLabel,
                         edge.Properties.Select(Property).ToArray())).ToArray(),
                 };
                 rows.Add([name, declaration.IsClosed ? "CLOSED" : "OPEN", command.ToString()]);

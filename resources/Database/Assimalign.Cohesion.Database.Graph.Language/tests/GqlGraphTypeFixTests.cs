@@ -60,7 +60,6 @@ public sealed class GqlGraphTypeFixTests
     [InlineData("SET {(:N => {p :: STRING,p :: INT})}", "p", true)]
     [InlineData("SET {(:N => :I & I)}", "I", true)]
     [InlineData("SET {(missing)-[:R =>]->(:B)}", "missing", false)]
-    [InlineData("SET {(:B)-[:R =>]->()}", "()", true)]
     public void Parse_InvalidName_ShouldLocateName(string body, string name, bool last)
     {
         // Arrange / Act
@@ -77,6 +76,8 @@ public sealed class GqlGraphTypeFixTests
     [InlineData("ALTER CURRENT GRAPH TYPE DROP {(:Pet => {})}")]
     [InlineData("ALTER CURRENT GRAPH TYPE DROP {(:A)-[:R => {p :: STRING}]->(:B)}")]
     [InlineData("ALTER CURRENT GRAPH TYPE DROP {(:A)-[:R =>]->(:B)}")]
+    [InlineData("ALTER CURRENT GRAPH TYPE DROP {(:A =>)-[:R =>]->()}")]
+    [InlineData("ALTER CURRENT GRAPH TYPE DROP {()-[:R =>]->(:B IMPLIES)}")]
     [InlineData("SHOW CURRENT USER")]
     [InlineData("SHOW CURRENT GRAPH TYPE AS GRAPH")]
     [InlineData("SHOW CURRENT GRAPH TYPE YIELD specification")]
@@ -117,14 +118,14 @@ public sealed class GqlGraphTypeFixTests
         if (text.Contains("\"\"", StringComparison.Ordinal)) { diagnostic.Message.ShouldBe("An identifier cannot be empty."); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Edge endpoints: implication markers are syntax errors (#1806)")]
-    [InlineData("SET", "(:A =>)-[:R =>]->(:B)")]
-    [InlineData("SET", "(:A)-[:R =>]->(:B =>)")]
-    [InlineData("SET", "(a:A IMPLIES)-[:R =>]->(b:B)")]
-    [InlineData("SET", "(a:A)-[:R =>]->(b:B IMPLIES)")]
-    [InlineData("DROP", "(:A =>)-[:R =>]->()")]
-    [InlineData("DROP", "()-[:R =>]->(:B IMPLIES)")]
-    public void Parse_EndpointImplication_ShouldReportSyntaxError(string operation, string edge)
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Edge endpoints: a marker without a label or an inline declaration is a syntax error (#1878)")]
+    [InlineData("SET", "(a =>)-[:R =>]->(:B)")]
+    [InlineData("SET", "(:A)-[:R =>]->(b IMPLIES)")]
+    [InlineData("SET", "(:A => :I)-[:R =>]->(:B)")]
+    [InlineData("SET", "(:A)-[:R =>]->(:B => {p :: INT})")]
+    [InlineData("SET", "(:A {p :: INT})-[:R =>]->(:B)")]
+    [InlineData("DROP", "(a =>)-[:R =>]->()")]
+    public void Parse_EndpointDeclaration_ShouldReportSyntaxError(string operation, string edge)
     {
         // Arrange / Act
         var result = new GqlQueryParser().Parse("ALTER CURRENT GRAPH TYPE " + operation + " {(:A =>),(:B =>)," + edge + "}");

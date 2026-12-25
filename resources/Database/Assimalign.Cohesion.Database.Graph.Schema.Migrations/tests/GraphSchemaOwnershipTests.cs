@@ -120,7 +120,7 @@ public sealed class GraphSchemaOwnershipTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - The engine explains which local rule prevents startup")]
-    [InlineData("ALTER CURRENT GRAPH TYPE ADD {(:Person)-[:LOCAL =>]->(:Person)}", "CG03011", "Edge type 'LOCAL' references an absent node type.")]
+    [InlineData("ALTER CURRENT GRAPH TYPE ADD {(:Person)-[:LOCAL =>]->(:Person)}", "CG03011", "Node type 'Person' cannot be dropped while edge type 'LOCAL' names its label at an endpoint.")]
     [InlineData("ALTER CURRENT GRAPH TYPE ADD {(:Other => :Person)}", "CG03011", "Label 'Person' is both an identifying and an implied label.")]
     [InlineData("CREATE CONSTRAINT numeric FOR (n:Person) REQUIRE n.Email IS :: INT32", "CG03009", "incompatible type")]
     public async Task Schema_LocalRuleBlocksChange_ShouldReportTheCauseAndKeepTheGraph(string rule, string code, string reason)
