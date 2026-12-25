@@ -242,13 +242,13 @@ Structured diagnostics keep their code outside the message. Compiler diagnostic 
 standard .NET argument guards retain their own contracts.
 
 
-## Reusable conflict throw member (#1470)
+## Write conflicts (#1470)
 
-Catalog conflict callers use the internal static extension member
-`DatabaseTransactionAbortedException.ThrowBlobConflict()`. The root Database assembly owns the
-exception; Blob retains its existing resource and failure translation. This placement preserves
-exception identity and text, with no public API, diagnostic code, wire, storage-format, event or
-counter change. Existing snapshot-conflict and transaction-failure tests cover the behavior.
+A write that finds a change another transaction committed after the write's own snapshot is refused
+with `DatabaseTransactionAbortedException` and `CB04002`. The message names what changed: the blob,
+the container or its blobs. Run the transaction again, after a rollback when it is explicit: the new
+attempt reads the new state. [DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses
+which write.
 
 
 ## Shared validation message completion (#1470)

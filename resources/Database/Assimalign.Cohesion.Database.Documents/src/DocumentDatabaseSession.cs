@@ -166,7 +166,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
     /// statements (<c>CD04101</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The document catalog changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">Another transaction created, dropped or changed the collection after the transaction's snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit statement's commit record could not be confirmed durable.</exception>
     public ValueTask<DocumentCollection> CreateCollectionAsync(string name, CancellationToken cancellationToken = default)
         => _database.CreateCollectionAsync(name, this, cancellationToken);

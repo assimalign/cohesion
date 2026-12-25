@@ -187,6 +187,7 @@ public sealed class DocumentCollectionDdlTests
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04102");
+        failure.Message.ShouldStartWith("Collection 'x' changed after this transaction's snapshot", Case.Sensitive);
         old.CurrentTransaction.ShouldBeNull();
         (await CollectionsAsync(old)).ShouldBe(["x:Adhoc"]);
         Success(await old.ExecuteAsync("CREATE COLLECTION IF NOT EXISTS x", cancellationToken: timeout.Token));

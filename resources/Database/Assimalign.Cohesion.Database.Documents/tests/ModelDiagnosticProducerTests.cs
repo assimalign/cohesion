@@ -80,7 +80,7 @@ public sealed class ModelDiagnosticProducerTests
         var error = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () =>
             await collection.PutAsync(session, "one", "{}"u8.ToArray(), cancellationToken: CancellationToken.None));
         error.ShouldBeOfType<DatabaseTransactionAbortedException>();
-        Diagnostic(error, "CD04102", "The document catalog changed since this transaction's snapshot. Retry the transaction.");
+        Diagnostic(error, "CD04102", "Collection 'items' changed after this transaction's snapshot: another transaction created, dropped or changed it. Retry the transaction.");
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Diagnostics: a conditional version mismatch retains its refusal")]

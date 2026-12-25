@@ -551,17 +551,20 @@ internal static partial class DocumentPlanExecutor
         await database.LockWriterAsync(operation.Context, cancellationToken).ConfigureAwait(false);
         if (collection != database.Catalog.FindCollection(collection.Name, database.LatestSnapshot(operation.Context)))
         {
-            DatabaseTransactionAbortedException.ThrowDocumentConflict();
+            DatabaseTransactionAbortedException.ThrowCollectionChanged(collection.Name);
         }
         if (collection.Owner == DatabaseObjectOwner.Schema &&
             (absentNoOp is null || database.Catalog.GetIndexes(collection.Id, operation.Context.Snapshot).Any(index => index.Name == absentNoOp)))
         { throw new DatabaseObjectLockedException(collection.Name, collection.OwningSchema!, operationName); }
         if (!database.Catalog.GetDocuments(collection.Id, null, operation.Context.Snapshot)
-                .SequenceEqual(database.Catalog.GetDocuments(collection.Id, null, database.LatestSnapshot(operation.Context))) ||
-            !database.Catalog.GetIndexes(collection.Id, operation.Context.Snapshot)
+                .SequenceEqual(database.Catalog.GetDocuments(collection.Id, null, database.LatestSnapshot(operation.Context))))
+        {
+            DatabaseTransactionAbortedException.ThrowDocumentsChanged(collection.Name);
+        }
+        if (!database.Catalog.GetIndexes(collection.Id, operation.Context.Snapshot)
                 .SequenceEqual(database.Catalog.GetIndexes(collection.Id, database.LatestSnapshot(operation.Context))))
         {
-            DatabaseTransactionAbortedException.ThrowDocumentConflict();
+            DatabaseTransactionAbortedException.ThrowIndexesChanged(collection.Name);
         }
     }
 

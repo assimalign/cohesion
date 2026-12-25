@@ -296,7 +296,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         var previous = Catalog.FindCollection(name, operation.Context.Snapshot);
         if (previous != Catalog.FindCollection(name, LatestSnapshot(operation.Context)))
         {
-            DatabaseTransactionAbortedException.ThrowDocumentConflict();
+            DatabaseTransactionAbortedException.ThrowCollectionChanged(name);
         }
 
         if (previous is not null)
@@ -338,7 +338,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         var previous = Catalog.FindCollection(name, operation.Context.Snapshot);
         if (previous != Catalog.FindCollection(name, LatestSnapshot(operation.Context)))
         {
-            DatabaseTransactionAbortedException.ThrowDocumentConflict();
+            DatabaseTransactionAbortedException.ThrowCollectionChanged(name);
         }
         if (previous is not { } collection)
         {
@@ -354,11 +354,14 @@ public sealed class DocumentDatabase : DatabaseInstance
         }
 
         var visible = Catalog.GetDocuments(collection.Id, null, operation.Context.Snapshot);
-        if (!visible.SequenceEqual(Catalog.GetDocuments(collection.Id, null, LatestSnapshot(operation.Context))) ||
-            !Catalog.GetIndexes(collection.Id, operation.Context.Snapshot)
+        if (!visible.SequenceEqual(Catalog.GetDocuments(collection.Id, null, LatestSnapshot(operation.Context))))
+        {
+            DatabaseTransactionAbortedException.ThrowDocumentsChanged(name);
+        }
+        if (!Catalog.GetIndexes(collection.Id, operation.Context.Snapshot)
                 .SequenceEqual(Catalog.GetIndexes(collection.Id, LatestSnapshot(operation.Context))))
         {
-            DatabaseTransactionAbortedException.ThrowDocumentConflict();
+            DatabaseTransactionAbortedException.ThrowIndexesChanged(name);
         }
 
         foreach (var document in visible)

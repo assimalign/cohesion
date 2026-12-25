@@ -87,7 +87,7 @@ public sealed class BlobContainer
     /// transaction refuses operations (<c>CB04001</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The blob catalog changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">Another transaction changed the blob or its container after the transaction's snapshot (retryable).</exception>
     public ValueTask<Stream> OpenWriteAsync(string name, BlobWriteOptions? options = null, CancellationToken cancellationToken = default)
         => OpenWriteCoreAsync(name, options, null, cancellationToken);
 
@@ -109,7 +109,7 @@ public sealed class BlobContainer
             var previous = _database.Catalog.FindBlob(_container.Id, name, operation.Context.Snapshot);
             if (previous != _database.Catalog.FindBlob(_container.Id, name, _database.LatestSnapshot(operation.Context)))
             {
-                DatabaseTransactionAbortedException.ThrowBlobConflict();
+                DatabaseTransactionAbortedException.ThrowBlobConflict(Name, name);
             }
 
             if (previous is not null && !overwrite)
@@ -249,7 +249,7 @@ public sealed class BlobContainer
     /// closed, another operation holds it, or its transaction refuses operations (<c>CB04001</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The blob catalog changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">Another transaction changed the blob or its container after the transaction's snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public ValueTask<bool> DeleteAsync(string name, CancellationToken cancellationToken = default)
     {
@@ -261,7 +261,7 @@ public sealed class BlobContainer
             var entry = _database.Catalog.FindBlob(_container.Id, name, operation.Context.Snapshot);
             if (entry != _database.Catalog.FindBlob(_container.Id, name, _database.LatestSnapshot(operation.Context)))
             {
-                DatabaseTransactionAbortedException.ThrowBlobConflict();
+                DatabaseTransactionAbortedException.ThrowBlobConflict(Name, name);
             }
 
             if (entry is null)
@@ -354,7 +354,7 @@ public sealed class BlobContainer
 
         if (writing && current != _database.Catalog.FindContainer(Name, _database.LatestSnapshot(context)))
         {
-            DatabaseTransactionAbortedException.ThrowBlobConflict();
+            DatabaseTransactionAbortedException.ThrowContainerChanged(Name);
         }
     }
 

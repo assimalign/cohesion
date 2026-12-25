@@ -89,8 +89,36 @@ public sealed class DocumentIndexConcurrencyTests
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04102");
+        failure.Message.ShouldStartWith(changeIndex ? "The indexes of collection 'items' changed" : "The documents of collection 'items' changed", Case.Sensitive);
         session.CurrentTransaction.ShouldBeNull();
         (await session.ExecuteAsync(statement, cancellationToken: timeout.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Index statements: Should name the collection that was replaced while they waited")]
+    [InlineData("CREATE INDEX ix ON items (a)")]
+    [InlineData("DROP INDEX IF EXISTS ix ON items")]
+    public async Task ExecuteAsync_CollectionReplacedWhileWaiting_ShouldNameTheCollectionAsync(string statement)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var engine = DocumentDatabaseEngine.Create("index-replaced-collection", new());
+        var database = await engine.CreateDatabaseAsync("test", timeout.Token);
+        await using var session = await database.CreateSessionAsync(timeout.Token);
+        await using var writer = await database.CreateSessionAsync(timeout.Token);
+        await session.CreateCollectionAsync("items", timeout.Token);
+        await using var transaction = await writer.BeginTransactionAsync(timeout.Token);
+        await writer.DropCollectionAsync("items", timeout.Token);
+        await writer.CreateCollectionAsync("items", timeout.Token);
+        var pending = session.ExecuteAsync(statement, cancellationToken: timeout.Token).AsTask();
+        pending.IsCompleted.ShouldBeFalse();
+
+        // Act
+        await transaction.CommitAsync(timeout.Token);
+        var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending.WaitAsync(timeout.Token));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04102");
+        failure.Message.ShouldStartWith("Collection 'items' changed after this transaction's snapshot", Case.Sensitive);
     }
 
     private static async Task ChangeIndexOrDocumentAsync(DocumentDatabase database, DocumentDatabaseSession writer,
