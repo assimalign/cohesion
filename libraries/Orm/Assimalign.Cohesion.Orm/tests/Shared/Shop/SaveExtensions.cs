@@ -11,8 +11,9 @@ internal static class SaveExtensions
 
         public IOrmQuerySet<BadgeEntity> Badges => context.Query<BadgeEntity>();
 
-        public IOrmQuerySet<PersonEntity> People => context.Query<PersonEntity>();
+        // Every database has these.
+        public IOrmEntitySet<PersonEntity> People => context.Set<PersonEntity>();
 
-        public IOrmQuerySet<SampleEntity> Samples => context.Query<SampleEntity>();
+        public IOrmEntitySet<SampleEntity> Samples => context.Set<SampleEntity>();
     }
 }

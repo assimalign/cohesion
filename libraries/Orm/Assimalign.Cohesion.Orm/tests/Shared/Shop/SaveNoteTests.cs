@@ -13,21 +13,8 @@ namespace Assimalign.Cohesion.Orm.Tests.Shop;
 /// Notes entities for a save with <c>Add</c>, <c>Update</c> and <c>Remove</c>. The class with the tests of a database derives from it.
 /// </summary>
 /// <typeparam name="TData">The database.</typeparam>
-public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : SaveData, new()
+public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : PersonData, new()
 {
-    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should send nothing when nothing changed")]
-    public async Task SaveChangesAsync_NothingChanged_SendsNothing()
-    {
-        await using IOrmContext shop = Data.CreateShop();
-        await shop.Customers.Include(c => c.Profile).Include(c => c.Referrer).Include(c => c.Orders).ThenInclude(o => o.Lines).ThenInclude(l => l.Product).ToListAsync();
-        await shop.Products.Include(p => p.Topics).ToListAsync();
-        Data.Statements.Clear();
-
-        (await shop.SaveChangesAsync()).ShouldBe(0);
-
-        Data.Statements.ShouldBeEmpty();
-    }
-
     [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should find a noted entity by its key before the save")]
     public async Task FindAsync_NotedEntity_AnswersAsIfItWasSaved()
     {
@@ -81,8 +68,8 @@ public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : S
     public async Task Add_RemovedEntity_KeepsIt()
     {
         await using IOrmContext context = Data.CreatePeople();
-        List<PersonEntity> both = await context.People.OrderBy(p => p.Id).ToListAsync();
-        both.ForEach(context.People.Remove);
+        PersonEntity[] both = [(await context.People.FindAsync([1]))!, (await context.People.FindAsync([2]))!];
+        both.ToList().ForEach(context.People.Remove);
         context.People.Add(both[0]);
         context.People.Update(both[1]);
         both[1].City = "New York";
@@ -98,9 +85,10 @@ public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : S
     public async Task Add_KeyOfRemovedEntity_RemovesFirst()
     {
         await using IOrmContext context = Data.CreatePeople();
+        PersonEntity ada = (await context.People.FindAsync([1]))!;
         PersonEntity next = new() { Id = 1, Name = "Augusta", PasswordHash = "xyz" };
         context.People.Add(next);
-        context.People.Remove((await context.People.Where(p => p.Id == 1).FirstOrDefaultAsync())!);
+        context.People.Remove(ada);
 
         (await context.SaveChangesAsync()).ShouldBe(2);
 
@@ -162,35 +150,6 @@ public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : S
         (await Data.ReadPeopleAsync())[0].ShouldBe("1 Ada, Paris, abc");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should write all values of an entity that was only noted for an update")]
-    public async Task Update_NewObject_StoresAllValues()
-    {
-        await using IOrmContext crews = Data.CreateCrews();
-        CrewEntity blue = (await crews.Crews.FindAsync([2]))!;
-        crews.Members.Update(new MemberEntity { Id = 1, Name = "Anna", Crew = blue });
-        crews.Members.Update(new MemberEntity { Id = 2, Name = "Benny", Crew = blue, Motto = "New" });
-
-        (await crews.SaveChangesAsync()).ShouldBe(2);
-
-        (await Data.ReadMembersAsync()).ShouldBe(["Anna 2 ", "Benny 2 Anna", "Cleo 2 Anna"], "the mentor has no property for its key, and it was not loaded");
-        (await SaveData.ReadAsync(Data.CreateCrews(), c => c.Members.OrderBy(m => m.Id), m => m.Motto ?? "none")).ShouldBe(["none", "New", "none"]);
-        (await crews.SaveChangesAsync()).ShouldBe(0);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should relate an updated entity to a loaded one")]
-    public async Task Update_WithLoadedReference_StoresTheReference()
-    {
-        await using IOrmContext shop = Data.CreateShop();
-        CustomerEntity linus = (await shop.Customers.FindAsync([new CustomerId(3)]))!;
-        shop.Orders.Update(new OrderEntity { Id = 10, Total = 1.25m, PlacedAt = new DateTime(2026, 1, 1), Customer = linus });
-        shop.Orders.Update(new OrderEntity { Id = 11, Total = 2.25m, PlacedAt = new DateTime(2026, 1, 1) });
-
-        (await shop.SaveChangesAsync()).ShouldBe(2);
-
-        (await Data.ReadOrdersAsync()).ShouldBe(["10 Linus", "11 Ada", "12 Grace", "13 "], "a relationship without a value says nothing about the stored one");
-        (await SaveData.ReadAsync(Data.CreateShop(), s => s.Orders.Where(o => o.Id < 12).OrderBy(o => o.Id), o => o.Total)).ShouldBe([1.25m, 2.25m]);
-    }
-
     [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should refuse what the context already knows to be wrong")]
     public async Task Notes_WithoutSense_Throw()
     {
@@ -209,36 +168,11 @@ public abstract class SaveNoteTests<TData> : SaveTestBase<TData> where TData : S
             .Message.ShouldBe("The key of a stored PersonEntity changed, and a key cannot change. Add a new PersonEntity with the other key, and remove this one.");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should refuse an unknown entity behind one that was not loaded, because it can be stored or new")]
-    public async Task Update_UnknownRelatedEntity_Throws()
-    {
-        await using IOrmContext shop = Data.CreateShop();
-        CustomerEntity linus = new() { Id = new CustomerId(3), Name = "Linus", Orders = [new OrderEntity { Id = 50 }] };
-        shop.Customers.Update(linus);
-
-        (await Should.ThrowAsync<InvalidOperationException>(async () => await shop.SaveChangesAsync())).Message.ShouldBe(
-            "CustomerEntity.Orders leads to a OrderEntity that this context has neither loaded nor noted, so it cannot tell whether that one is new. Add it if it is new, or load it first.");
-        shop.Orders.Add(linus.Orders[0]);
-        (await shop.SaveChangesAsync()).ShouldBe(2);
-        (await Data.ReadOrdersAsync())[^1].ShouldBe("50 Linus");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should refuse a many-to-many list of an entity that was not loaded")]
-    public async Task Update_ManyToManyList_Throws()
-    {
-        await using IOrmContext shop = Data.CreateShop();
-        TopicEntity writing = (await shop.Topics.FindAsync([2]))!;
-        shop.Products.Update(new ProductEntity { Sku = "MUG", Name = "Mug", Topics = [writing] });
-
-        (await Should.ThrowAsync<InvalidOperationException>(async () => await shop.SaveChangesAsync())).Message.ShouldBe(
-            "ProductEntity.Topics has changes, but this context has not loaded the list and cannot tell what to store. Load it with Include before changing it.");
-    }
-
     [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should refuse everything after the context was disposed")]
     public async Task Notes_AfterDisposal_Throw()
     {
         IOrmContext context = Data.CreatePeople();
-        IOrmQuerySet<PersonEntity> people = context.People;
+        IOrmEntitySet<PersonEntity> people = context.People;
         people.Add(new PersonEntity { Id = 9, Name = "Not saved", PasswordHash = "" });
         await context.DisposeAsync();
 

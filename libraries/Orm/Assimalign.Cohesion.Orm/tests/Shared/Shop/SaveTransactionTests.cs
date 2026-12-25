@@ -46,7 +46,7 @@ public abstract class SaveTransactionTests<TData> : SaveTestBase<TData> where TD
     public async Task SaveChangesAsync_Conflicts_TriesTenTimes(int conflicts)
     {
         await using IOrmContext context = Data.CreatePeople();
-        List<PersonEntity> both = await context.People.OrderBy(p => p.Id).ToListAsync();
+        PersonEntity[] both = [(await context.People.FindAsync([1]))!, (await context.People.FindAsync([2]))!];
         both[0].City = "Paris";
         both[1].City = "Rome";
         int attempts = 0;

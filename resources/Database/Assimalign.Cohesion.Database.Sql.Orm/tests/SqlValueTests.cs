@@ -27,7 +27,7 @@ public sealed class SqlValueTests : SaveValueTests<SaveFixture>
 
         await context.SaveChangesAsync();
 
-        (await ReadAsync()).Select(s => (s.Single, s.Double)).ShouldBe(numbers);
+        (await Data.ReadSamplesAsync()).Select(s => (s.Single, s.Double)).ShouldBe(numbers);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Values: Should refuse to find a value in an array that has it in another form")]
@@ -67,7 +67,7 @@ public sealed class SqlValueTests : SaveValueTests<SaveFixture>
         {
             await Data.Database.ExecuteAsync("ALTER TABLE \"Sample\" ALTER COLUMN \"Text\" DROP NOT NULL");
             await Data.Database.ExecuteAsync($"UPDATE \"Sample\" SET {values}");
-            return (await Should.ThrowAsync<InvalidOperationException>(ReadAsync)).Message;
+            return (await Should.ThrowAsync<InvalidOperationException>(Data.ReadSamplesAsync)).Message;
         }
     }
 
