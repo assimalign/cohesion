@@ -274,6 +274,8 @@ ordering on the same inputs and a bounded LIMIT can stream the core's
 FindTopK result directly. Its verifier certifies the match. A stopped
 top-k falls back to ordinary evaluation and ordering. The dialect lists
 the exclusions, query limits, analyzer differences and rank tolerance.
+A volatile projection is one exclusion; it is found by the check the
+ordered index read uses, which resolves calls over the statement's columns.
 EXPLAIN identifies both physical paths and names the selected index.
 
 ## Index registration storage
@@ -2054,6 +2056,11 @@ and index-backed text/CHAR codecs have the same order as the SQL comparer. JSON 
 on the existing sorter. Queries with scalar subqueries, volatile projections, recursive demand,
 joins, groups or windows retain their existing sorting operators. Plain DISTINCT can omit sorting but
 still consumes all candidates before duplicate elimination and pagination.
+A projection is volatile when it calls a volatile overload, nextval or a REGCLASS cast. The check
+resolves each call with the evaluator that bound the statement, so a call over columns resolves to
+the overload binding chose. Resolved without the columns, `ABS(COALESCE(b, a))` found no overload
+and lost the ordered read, and a nested COALESCE failed the statement with CS02080. The ranked
+top-k read and seek bounds use the same check.
 
 ORDER BY keeps its existing defaults, ASC NULLS FIRST and DESC NULLS LAST. Index DDL now
 uses these same defaults (#1787). A default nullable index serves both default scan directions;

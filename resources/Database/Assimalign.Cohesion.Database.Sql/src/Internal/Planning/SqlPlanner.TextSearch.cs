@@ -10,7 +10,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanner
 {
     private SqlFullTextPath? SelectTextAccess(SqlCatalogTable table, SqlSelectExpression select,
-        IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering, SqlBoundExpression? where)
+        IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering, SqlBoundExpression? where,
+        SqlExpressionEvaluator evaluator)
     {
         if (where is not (SqlBoundSpecialForm { Name: "@@" } or SqlBoundLogical { IsOr: false }) ||
             HasOuterAccessScope || ViewDefinitionBinding is not null || _queryScopes?.DeferQueryEvaluation == true)
@@ -36,12 +37,23 @@ internal sealed partial class SqlPlanner
                     density = key is SqlBoundSpecialForm { Name: "TS_RANK_CD" };
                     top = key is SqlBoundSpecialForm { Name: "TS_RANK" or "TS_RANK_CD", Arguments: [SqlBoundSpecialForm ranked, var rankedQuery] } &&
                         IndexedColumn(ranked, index, table, out _) && SameQuery(query, rankedQuery) &&
-                        !select.Columns.Any(item => RequiresRuntimeEvaluation(item.Expression));
+                        !AnyRequiresRuntimeEvaluation(select.Columns, evaluator);
                 }
                 return new SqlFullTextPath(index, column, query, top, density);
             }
         }
         return null;
+    }
+
+    // A loop, not a lambda: a lambda over the evaluator parameter allocates its closure on every
+    // call of the method, also when no text index applies.
+    private bool AnyRequiresRuntimeEvaluation(IReadOnlyList<SqlSelectColumn> columns, SqlExpressionEvaluator evaluator)
+    {
+        for (int i = 0; i < columns.Count; i++)
+        {
+            if (RequiresRuntimeEvaluation(columns[i].Expression, evaluator)) { return true; }
+        }
+        return false;
     }
 
     private static bool IndexedColumn(SqlBoundSpecialForm vector, SqlCatalogIndex index, SqlCatalogTable table, out int column)
