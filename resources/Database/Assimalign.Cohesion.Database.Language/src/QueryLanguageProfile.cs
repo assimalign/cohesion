@@ -14,6 +14,7 @@ public sealed class QueryLanguageProfile
 {
     private readonly string[] _keywords;
     private readonly string[] _functions;
+    private readonly Dictionary<string, TokenType>.AlternateLookup<ReadOnlySpan<char>> _words;
     private readonly IReadOnlyCollection<string> _clauses;
     private readonly HashSet<string> _supportedClauses;
 
@@ -28,7 +29,7 @@ public sealed class QueryLanguageProfile
     /// Whether keyword, function, and clause matching is case-sensitive.
     /// </param>
     /// <param name="recognizeLeftArrow">Whether the lexer recognizes the GQL left arrow; defaults to false.</param>
-    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    /// <exception cref="ArgumentNullException">A required argument, a keyword or a function name is null.</exception>
     public QueryLanguageProfile(
         string language,
         string[] keywords,
@@ -46,14 +47,14 @@ public sealed class QueryLanguageProfile
         IsCaseSensitive = isCaseSensitive;
         RecognizeLeftArrow = recognizeLeftArrow;
 
+        var comparer = isCaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         _keywords = (string[])keywords.Clone();
         _functions = (string[])functions.Clone();
+        _words = CreateWords(_keywords, _functions, comparer);
 
         var clauseValues = (string[])clauses.Clone();
         _clauses = Array.AsReadOnly(clauseValues);
-        _supportedClauses = new HashSet<string>(
-            clauseValues,
-            isCaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        _supportedClauses = new HashSet<string>(clauseValues, comparer);
     }
 
     /// <summary>The language this profile describes — "SQL", "OQL", or "GQL".</summary>
@@ -92,7 +93,34 @@ public sealed class QueryLanguageProfile
         Functions = _functions,
         IsCaseSensitive = IsCaseSensitive,
         RecognizeLeftArrow = RecognizeLeftArrow,
+        // Last, because setting the words or the case policy drops the profile.
+        Profile = this,
     };
+
+    // Returns the token type of a name that is not quoted.
+    internal TokenType Classify(ReadOnlySpan<char> name)
+    {
+        return _words.TryGetValue(name, out TokenType type) ? type : TokenType.Identifier;
+    }
+
+    private static Dictionary<string, TokenType>.AlternateLookup<ReadOnlySpan<char>> CreateWords(
+        string[] keywords, string[] functions, StringComparer comparer)
+    {
+        var words = new Dictionary<string, TokenType>(comparer);
+
+        foreach (string function in functions)
+        {
+            words[function] = TokenType.Function;
+        }
+
+        // A name in both lists is a keyword.
+        foreach (string keyword in keywords)
+        {
+            words[keyword] = TokenType.Keyword;
+        }
+
+        return words.GetAlternateLookup<ReadOnlySpan<char>>();
+    }
 
     private sealed class DebugView
     {

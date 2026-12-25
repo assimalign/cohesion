@@ -4508,7 +4508,7 @@ than eager callbacks.
 
 `DocumentFunctionName` is a generated identifier value with implicit string conversion and
 ordinal case-insensitive equality. Its validity rule follows the shared lexer's letter/underscore,
-then letter/digit/underscore grammar (`Database.Language/src/Lexer/TokenLexer.cs:113,331`).
+then letter/digit/underscore grammar (`TokenLexer.ScanIdentifier` in `Database.Language`).
 Function constructors and catalog name boundaries refuse default. Collection registration
 refuses all native names, grammar forms, keywords and reserved nonexecuting function names.
 Application overloads require disjoint arity ranges and one scalar/aggregate kind per name.

@@ -24,6 +24,7 @@ public ref struct TokenLexer
     private readonly ReadOnlySpan<char> _source;
     private readonly ReadOnlySpan<string> _keywords;
     private readonly ReadOnlySpan<string> _functions;
+    private readonly QueryLanguageProfile? _profile;
     private readonly bool _caseSensitive;
     private readonly bool _recognizeLeftArrow;
 
@@ -38,6 +39,7 @@ public ref struct TokenLexer
         _source = statement;
         _keywords = options.Keywords;
         _functions = options.Functions;
+        _profile = options.Profile;
         _caseSensitive = options.IsCaseSensitive;
         _recognizeLeftArrow = options.RecognizeLeftArrow;
         _pos = 0;
@@ -336,27 +338,33 @@ public ref struct TokenLexer
         }
 
         var value = _source[start.._pos];
+        return new Token(_profile is null ? FindWord(value) : _profile.Classify(value), value, start);
+    }
+
+    // Options that do not come from a profile have no lookup, only their lists.
+    private readonly TokenType FindWord(ReadOnlySpan<char> name)
+    {
         var comparison = _caseSensitive
             ? StringComparison.Ordinal
             : StringComparison.OrdinalIgnoreCase;
 
-        for (int i = 0; i < _keywords.Length; i++)
+        foreach (string keyword in _keywords)
         {
-            if (value.Equals(_keywords[i], comparison))
+            if (name.Equals(keyword, comparison))
             {
-                return new Token(TokenType.Keyword, value, start);
+                return TokenType.Keyword;
             }
         }
 
-        for (int i = 0; i < _functions.Length; i++)
+        foreach (string function in _functions)
         {
-            if (value.Equals(_functions[i], comparison))
+            if (name.Equals(function, comparison))
             {
-                return new Token(TokenType.Function, value, start);
+                return TokenType.Function;
             }
         }
 
-        return new Token(TokenType.Identifier, value, start);
+        return TokenType.Identifier;
     }
 
     // ── Parameters ─────────────────────────────────────────────────────
