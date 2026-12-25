@@ -296,27 +296,27 @@ A missing required value is `ValueMissing`, and it is found before anything is s
 
 ## What it costs
 
-Measured on 2026-12-25 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
+Measured on 2026-12-26 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
 
 | Work | With the client | With a context |
 | --- | --- | --- |
-| Find a document by its key | 0.02 ms with `GetAsync`, 0.08 ms in OQL | 0.11 ms |
-| Insert a document | 0.05 ms with `PutAsync`, 0.08 ms in OQL | 0.16 ms |
-| Find a document, change a field and save | | 0.37 ms |
-| A page of 20 out of 3,000, with three conditions, a join and an order | 14 ms | 15 ms |
-| Read 1,000 documents | 4.3 ms | 8.9 ms |
-| Read 10,000 documents of three collections | 39 ms in three queries | 128 ms in one |
+| Find a document by its key | 0.03 ms with `GetAsync`, 0.10 ms in OQL | 0.15 ms |
+| Insert a document | 0.07 ms with `PutAsync`, 0.10 ms in OQL | 0.21 ms |
+| Find a document, change a field and save | | 0.47 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 15 ms | 16 ms |
+| Read 1,000 documents | 5.4 ms | 11 ms |
+| Read 10,000 documents of three collections | 48 ms in three queries | 280 ms in one |
 
 What a query with related entities costs depends on the indexes. These are for 5,000 customers with 15,000 orders:
 
 | Query | No index | An index on the references | And one on the order of the page |
 | --- | --- | --- | --- |
-| One customer, with the number of its orders | 30 ms | 0.4 ms | |
-| A page of 20 customers by name, with the number of their orders | 63 ms | 32 ms | 1.2 ms |
-| A page of 20 customers by name, with their orders and the lines of these | 223 ms | 62 ms | 3.5 ms |
-| A page of 20 orders by total and id, with the name of the customer | 57 ms | 58 ms | 0.6 ms |
-| All customers, with the number of their orders | 170 ms | 170 ms | |
-| All customers by a condition that each of them meets, with the number of their orders | 240 ms | 260 ms | |
+| One customer, with the number of its orders | 31 ms | 0.5 ms | |
+| A page of 20 customers by name, with the number of their orders | 63 ms | 29 ms | 1.5 ms |
+| A page of 20 customers by name, with their orders and the lines of these | 180 ms | 47 ms | 4.8 ms |
+| A page of 20 orders by total and id, with the name of the customer | 41 ms | 42 ms | 0.8 ms |
+| All customers, with the number of their orders | 220 ms | 220 ms | |
+| All customers by a condition that each of them meets, with the number of their orders | 260 ms | 290 ms | |
 
 - **The field of every reference should have an index**, and a discriminator too. The context creates no index.
 - **A page needs an index that serves its order**, and that one has to contain every document. Without `INCLUDE MISSING`
@@ -328,13 +328,14 @@ What a query with related entities costs depends on the indexes. These are for 5
   CREATE UNIQUE INDEX byTotal ON orders (total INCLUDE MISSING, id)
   ```
 
-- **A query without an index fails on a large collection.** The engine counts every document that it reads against the
-  64 MiB of a statement (`StatementMemoryBudget`), and answers with `CD05018`. With documents of 55 bytes, a condition
-  worked for 240,000 of them and failed for 300,000. An order failed from 50,000 on, also with `Take(1)`. With an index
-  the first page of 300,000 took 0.8 ms. [#2323](https://github.com/assimalign/cohesion/issues/2323) is about the limit.
+- **A result has to fit into the memory of a statement.** That is 64 MiB (`StatementMemoryBudget`), and the engine
+  answers a larger one with `CD05018`. With documents of 55 bytes, a query for all of them worked for 100,000 and failed
+  for 200,000. All customers with the number of their orders worked for 50,000 customers with 150,000 orders, and failed
+  for twice as many. A page keeps only its own documents, so it works for any number of them. The first 20 of 600,000
+  took 1 s without an index, and 0.9 ms with one.
 - **A condition that keeps every document is the expensive one**, as in the last line. The query finds the ids first,
-  and then they exclude nothing. It takes about twice as long as without this step.
-- **A save compares about 1,000 entities in a millisecond.** With 10,000 loaded entities a single change takes 10 ms, so
+  and then they exclude nothing. It can take twice as long as without this step.
+- **A save compares about 1,000 entities in a millisecond.** With 10,000 loaded entities a single change takes 12 ms, so
   a long job should create a new context now and then.
 
 ## AOT posture
@@ -352,6 +353,9 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
   so a save could compare it.
 - **An enum that is stored by its name.** It is a number, and the builder has no verb for anything else.
 - **A condition on the class**, as in `Where(n => n is EmailNotificationEntity)`.
+- **The count of a list behind a reference, for thousands of documents**, as in `o.Customer!.Orders!.Count`. The engine
+  compares each order with each group. 2,850 orders worked, and 7,350 failed with `CD05020`. It is the same for `Sum` and
+  the other functions with a value. `Any` and `All` do not compare, and a page has few documents.
 - A key of several values that the class keeps itself. The reference is always one field, `pupilId`. A `PupilSchool` and
   a `PupilNumber` beside `Pupil` are stored next to it, so the document holds the key twice. A value object `PupilId` is
   refused, because it would be the same field, unless `HasField` gives the reference another name. Leave them out of the

@@ -348,16 +348,16 @@ row without a pause, about every fortieth save fails after five attempts. After 
 
 ## What it costs
 
-Measured on 2026-12-25 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
+Measured on 2026-12-26 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
 
 | Work | With the client | With a context |
 | --- | --- | --- |
-| Find a row by its key | 0.07 ms | 0.10 ms |
-| Insert a row | 0.05 ms | 0.11 ms |
-| Find a row, change a column and save | | 0.33 ms |
-| A page of 20 out of 3,000, with three conditions, a join and an order | 8.2 ms | 8.3 ms |
-| Read 1,000 rows | 4.0 ms | 5.3 ms |
-| Read 10,000 rows of three tables | 24 ms in three queries | 139 ms in one |
+| Find a row by its key | 0.09 ms | 0.14 ms |
+| Insert a row | 0.08 ms | 0.15 ms |
+| Find a row, change a column and save | | 0.41 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 9.7 ms | 9.7 ms |
+| Read 1,000 rows | 4.7 ms | 6.3 ms |
+| Read 10,000 rows of three tables | 36 ms in three queries | 125 ms in one |
 
 A context adds less than 0.1 ms to a small query, and that includes the translation. So translated queries are not kept.
 
@@ -365,12 +365,12 @@ What a query with related entities costs depends on the indexes. These are for 5
 
 | Query | No index | An index on the foreign keys | And one on the order of the page |
 | --- | --- | --- | --- |
-| One customer, with the number of its orders | 6.7 ms | 0.4 ms | |
-| A page of 20 customers by name, with the number of their orders | 13 ms | 6.8 ms | 0.7 ms |
-| A page of 20 customers by name, with their orders and the lines of these | 17 ms | 11 ms | 2.5 ms |
-| A page of 20 orders by total and id, with the name of the customer | 7.8 ms | 7.7 ms | 0.5 ms |
-| All customers, with the number of their orders | 30 ms | 30 ms | |
-| All customers by a condition that each of them meets, with the number of their orders | 44 ms | 54 ms | |
+| One customer, with the number of its orders | 7.6 ms | 0.6 ms | |
+| A page of 20 customers by name, with the number of their orders | 15 ms | 7.8 ms | 0.8 ms |
+| A page of 20 customers by name, with their orders and the lines of these | 21 ms | 13 ms | 3.2 ms |
+| A page of 20 orders by total and id, with the name of the customer | 9.2 ms | 8.7 ms | 0.5 ms |
+| All customers, with the number of their orders | 38 ms | 39 ms | |
+| All customers by a condition that each of them meets, with the number of their orders | 55 ms | 69 ms | |
 
 - **The schema should have an index on every foreign key**, and on the second column of a join table. The removal of a
   row needs it as well, because the engine looks for rows that refer to it.
@@ -381,7 +381,7 @@ What a query with related entities costs depends on the indexes. These are for 5
   list has a condition of its own that few rows meet.
 - **A statement has 64 MiB of memory**, which is the option `StatementMemoryBudget` of the engine. An `Include` that
   loads 20,000 customers with their 60,000 orders needs more, and the query fails. Pages of them do not.
-- **A save compares about 1,000 entities in a millisecond.** With 10,000 loaded entities a single change takes 9 ms, so
+- **A save compares about 1,000 entities in a millisecond.** With 10,000 loaded entities a single change takes 11 ms, so
   a long job should create a new context now and then.
 
 ## AOT posture

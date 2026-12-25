@@ -60,8 +60,8 @@ A user and a notification are stored like this:
 The id of a document is the key of its entity. The key is a field as well, so that other programs and statements of
 your own can use it.
 
-**Every field with a reference needs an index.** Without one, loading the notifications of one user reads those of all
-users, and when these are very many [the query fails](./DESIGN.md#what-it-costs):
+**Every field with a reference needs an index.** Without one, loading the notifications of one user reads
+[those of all users](./DESIGN.md#what-it-costs):
 
 ```sql
 CREATE INDEX byUser ON userNotifications (userId)
