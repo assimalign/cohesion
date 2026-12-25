@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Types.Internal;
+
 using static Assimalign.Cohesion.Database.Documents.Internal.DocumentExpressionEvaluator;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -96,7 +98,7 @@ internal readonly ref struct DocumentBuiltinCall
         {
             "ABS" => decimal.Abs(x), "FLOOR" => decimal.Floor(x), "CEIL" => decimal.Ceiling(x),
             "ROUND" => Round(x, y, false), "TRUNC" => Round(x, y, true),
-            "SQRT" => x < 0 ? throw Domain() : DecimalFromDouble(Math.Sqrt((double)x)),
+            "SQRT" => x < 0 ? throw Domain() : ApproximateNumber.ToDecimal(Math.Sqrt((double)x)),
             "POWER" => Power(x, y),
             _ => throw new DocumentPlanningException("CD05001", ErrorMessages.FunctionArgumentsInvalid),
         };
@@ -311,7 +313,7 @@ internal readonly ref struct DocumentBuiltinCall
     private static decimal Power(decimal value, decimal exponent)
     {
         if (value == 0 && exponent < 0 || value < 0 && exponent != decimal.Truncate(exponent)) { throw Domain(); }
-        if (exponent != decimal.Truncate(exponent)) { return DecimalFromDouble(Math.Pow((double)value, (double)exponent)); }
+        if (exponent != decimal.Truncate(exponent)) { return ApproximateNumber.ToDecimal(Math.Pow((double)value, (double)exponent)); }
         if (exponent < 0) { value = 1 / value; exponent = -exponent; }
         decimal result = 1;
         while (exponent > 0)
@@ -321,12 +323,6 @@ internal readonly ref struct DocumentBuiltinCall
             if (exponent != 0) { value *= value; }
         }
         return result;
-    }
-
-    private static decimal DecimalFromDouble(double value)
-    {
-        if (!double.IsFinite(value)) { throw new OverflowException(); }
-        return decimal.Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
     }
 
     private static string DateString(DateTimeOffset value)

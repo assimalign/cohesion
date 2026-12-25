@@ -12,5 +12,6 @@
 	</ItemGroup>
 	<ItemGroup>
         <CohesionSharedSource Include="Assimalign.Cohesion.Database.Client" Module="Diagnostics" />
+        <CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="Numbers" />
 	</ItemGroup>
 </Project>

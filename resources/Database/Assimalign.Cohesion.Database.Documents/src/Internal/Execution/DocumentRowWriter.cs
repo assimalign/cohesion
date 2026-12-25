@@ -6,6 +6,7 @@ using System.Text.Json;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
@@ -86,8 +87,8 @@ internal sealed class DocumentRowWriter : IDisposable
                 json.WriteTo(writer); break;
             case byte or sbyte or short or ushort or int or uint or long or ulong or decimal:
                 writer.WriteNumberValue(Convert.ToDecimal(value, CultureInfo.InvariantCulture)); break;
-            case float number when float.IsFinite(number): writer.WriteNumberValue(Convert.ToDecimal(number)); break;
-            case double number when double.IsFinite(number): writer.WriteNumberValue(Convert.ToDecimal(number)); break;
+            case float number when float.IsFinite(number): writer.WriteNumberValue(ApproximateNumber.ToDecimal(number)); break;
+            case double number when double.IsFinite(number): writer.WriteNumberValue(ApproximateNumber.ToDecimal(number)); break;
             default: throw new ArgumentException(ErrorMessages.JsonScalarInvalid, nameof(value));
         }
     }

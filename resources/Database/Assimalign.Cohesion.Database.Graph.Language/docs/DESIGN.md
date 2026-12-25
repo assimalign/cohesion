@@ -1553,7 +1553,9 @@ input order and duplicates unless DISTINCT is specified; its result is an object
 | COLLECT_LIST, collect | List encoded with GraphValueCodec | Empty list |
 
 These numeric types implement the owner's default. Decimal arithmetic converts any mixed
-floating values to Decimal; an unrepresentable conversion fails. Integral/Decimal totals
+floating values to Decimal by the digits they print
+([Doubles that become decimals](../../Assimalign.Cohesion.Database.Types/docs/DESIGN.md#doubles-that-become-decimals)),
+so a `0.1` adds `0.1` with scale 1; an unrepresentable conversion fails. Integral/Decimal totals
 are retained exactly until final promotion. Mixed integer/floating SUM converts the exact
 integer quotient to Double once before adding floating values. Exact Decimal SUM retains the
 largest input scale (integral inputs have scale zero); only Decimal averages round once, ties to even,

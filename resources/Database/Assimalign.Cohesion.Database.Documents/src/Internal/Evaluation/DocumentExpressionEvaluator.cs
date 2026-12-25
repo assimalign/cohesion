@@ -9,6 +9,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Execution.Internal;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
@@ -466,8 +467,8 @@ internal sealed partial class DocumentExpressionEvaluator
         DocumentMissing => value,
         JsonElement json => NormalizeJson(json),
         byte or sbyte or short or ushort or int or uint or long or ulong or decimal => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
-        float number when float.IsFinite(number) => Convert.ToDecimal(number, CultureInfo.InvariantCulture),
-        double number when double.IsFinite(number) => Convert.ToDecimal(number, CultureInfo.InvariantCulture),
+        float number when float.IsFinite(number) => ApproximateNumber.ToDecimal(number),
+        double number when double.IsFinite(number) => ApproximateNumber.ToDecimal(number),
         bool or string => value,
         _ => throw new DocumentPlanningException("CD02008", ErrorMessages.EvaluatorNormalizeCoreFailure),
     };

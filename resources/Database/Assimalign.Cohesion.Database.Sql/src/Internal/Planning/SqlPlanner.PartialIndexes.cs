@@ -110,7 +110,7 @@ internal sealed partial class SqlPlanner
                 if (op != SqlBinaryOperator.Equal && !IsRangeSargable(metadata.Type.Type)) { continue; }
                 try
                 {
-                    var stored = SqlPlanExecutor.CoerceForColumn(value, metadata);
+                    var stored = SqlPlanExecutor.CoerceComparand(value, metadata);
                     if (stored is null || SqlExpressionEvaluator.Compare(value, stored) != 0) { continue; }
                     // Integer/decimal zero can become floating zero during conversion too.
                     if (stored is double number && number == 0d || stored is float single && single == 0f) { continue; }

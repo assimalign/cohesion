@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Threading;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -124,7 +125,7 @@ internal sealed class GraphBuiltinAggregateState
             // The Double boundary rounds Decimal.MaxValue up to 2^96. Check it before
             // conversion so large floating-only aggregates never throw per input row.
             if (number >= (double)decimal.MaxValue || number <= (double)decimal.MinValue) { _outsideDecimal = true; }
-            else { _floatingDecimalSum += Scaled(Convert.ToDecimal(value, CultureInfo.InvariantCulture)); }
+            else { _floatingDecimalSum += Scaled(value is float single ? ApproximateNumber.ToDecimal(single) : ApproximateNumber.ToDecimal(number)); }
         }
         else
         {

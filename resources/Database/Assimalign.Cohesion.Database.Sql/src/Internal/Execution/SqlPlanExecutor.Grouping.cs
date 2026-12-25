@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -1025,7 +1026,12 @@ internal sealed partial class SqlPlanExecutor
                 DatabaseType.Int64 => Convert.ToInt64(value, CultureInfo.InvariantCulture),
                 DatabaseType.Float32 => Convert.ToSingle(value, CultureInfo.InvariantCulture),
                 DatabaseType.Float64 => Convert.ToDouble(value, CultureInfo.InvariantCulture),
-                DatabaseType.Decimal => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                DatabaseType.Decimal => value switch
+                {
+                    float number => ApproximateNumber.ToDecimal(number),
+                    double number => ApproximateNumber.ToDecimal(number),
+                    _ => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                },
                 _ => value,
             };
         }

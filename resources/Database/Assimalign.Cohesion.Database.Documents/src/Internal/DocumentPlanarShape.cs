@@ -4,6 +4,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Types.Internal;
 using Assimalign.Cohesion.Database.Types.Spatial;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -109,7 +110,7 @@ internal readonly record struct DocumentPlanarShape(DatabaseGeometry Geometry, d
 
     internal static decimal DecimalDistance(double distance)
     {
-        try { return (decimal)distance; }
+        try { return ApproximateNumber.ToDecimal(distance); }
         catch (OverflowException error)
         { throw new DocumentPlanningException("CD02007", ErrorMessages.ExpressionEvaluatorEvaluateFailure2, innerException: error); }
     }

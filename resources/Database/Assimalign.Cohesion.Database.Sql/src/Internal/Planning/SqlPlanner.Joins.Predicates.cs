@@ -158,7 +158,7 @@ internal sealed partial class SqlPlanner
             object? stored;
             try
             {
-                stored = SqlPlanExecutor.CoerceForColumn(value, column);
+                stored = SqlPlanExecutor.CoerceComparand(value, column);
                 if (stored is null || SqlExpressionEvaluator.Compare(value, stored) != 0) { return false; }
             }
             catch (DatabaseException) { return false; }

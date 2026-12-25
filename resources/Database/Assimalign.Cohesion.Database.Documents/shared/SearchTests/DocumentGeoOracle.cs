@@ -138,7 +138,7 @@ internal static class DocumentGeoOracle
             {
                 points.Add(id, Haversine(stored.Geometry.Coordinates[0], query.Geometry.Coordinates[0]));
             }
-            rows.Add((id, (decimal?)exact, SphericalGeography.Covers(query, stored),
+            rows.Add((id, exact is { } number ? DocumentNumberOracle.Printed(number) : null, SphericalGeography.Covers(query, stored),
                 SphericalGeography.Intersects(stored, query), close));
         }
 
