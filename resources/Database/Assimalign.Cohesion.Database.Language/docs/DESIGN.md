@@ -160,6 +160,16 @@ therefore cannot silently inherit a flat, database-wide grammar.
 - **One parser declaration, not parallel options.** `QueryParser.Profile` replaces the former
   lexer-options member. Lexer construction projects that profile through `ToLexerOptions()`, so
   lexical behavior and parser capabilities cannot be configured independently by accident.
+- **One lookup per name, not a walk over the word lists.** A profile puts its keywords and function
+  names into one dictionary when it is constructed, and `ToLexerOptions()` passes the profile on to
+  the lexer, which asks it once for each unquoted name. A name in both lists is a keyword. The lexer
+  used to compare a name with one word after the other, up to 261 of them in SQL. The SQL parser
+  reads a statement about three times, so this was more than 80 % of the time a `SELECT` of eight
+  columns took to parse. The dictionary is a plain one: a `FrozenDictionary` answered no faster for
+  these words and took milliseconds longer to build at the start of a program. Options without a
+  profile, and options whose words or case policy were changed after `ToLexerOptions()`, have only
+  their lists, and the lexer compares the name with each word. `TokenLexerWordTests` pins that both
+  ways give the same tokens.
 - **Defensive profile snapshots.** Constructor arrays are copied and clauses are exposed through a
   read-only view. Registration code can safely reuse its source arrays without mutating a running
   parser's grammar surface.
