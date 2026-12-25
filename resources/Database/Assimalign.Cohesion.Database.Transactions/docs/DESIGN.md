@@ -160,7 +160,7 @@ Physical statement failure restores its bracket and runs the suffix callbacks.
 Savepoint rollback truncates each successfully undone suffix in reverse order.
 Truncation drops side objects and adapter identities introduced in that suffix,
 returns whole unused chunks and retains the full charge for a shared last chunk.
-Writer commit extracts prune candidates, then clears and returns every chunk.
+Writer commit appends tombstones to the prune queue, then clears and returns every ledger chunk.
 Full rollback returns them after successful undo. Failed undo retains its stream
 for retry. Coordinator disposal releases any remaining rentals. Crash recovery
 scans stamped records and indexes independently of this volatile stream. There
@@ -1305,7 +1305,7 @@ work items under #862). The integration kept this package exactly as shaped:
 - The engine's version-purge worker drives the reclamation duties on its own
   timer (#910): it retries the undo of rolled-back writers whose inline undo
   failed, releasing each writer once its undo completes (#1226, "Ending a
-  transaction" above), and `PruneAsync` below the safe snapshot bound — the minimum
+  transaction" above), and prunes below the safe snapshot bound — the minimum
   snapshot floor across active transactions, not `OldestActive` alone, which
   can trail a live snapshot's view (see the Sql DESIGN.md for the recorded
   bound decision). With that, all four §3.8 steps are implemented.
@@ -1350,27 +1350,40 @@ rejects a missing slot or a freed, repurposed or differently owned page before
 copying a record. Even at a matching owner, logical rollback deletes a creation
 or clears a tombstone only when its current stamp matches the recorded writer.
 A failed physical statement discards its suffix.
-Committed tombstones enter the prunable set. Only committed writers enter it, so a
-rollback searches the set for the writer's tombstones only when the writer has a
-ledger: a transaction that wrote nothing, such as a read-committed statement's
-snapshot pin, ends without a scan of every tombstone the purge has not reclaimed
-yet, which cost each pin's end time in proportion to that backlog (#1363 review).
-Pruning requires
-`deleter < safeBound` and rechecks the current deleter before deleting. Index
-undo stays in recorded order, including its original accounting semantics.
+Only committed tombstones enter `PrunableVersions`. Rollback never searches that queue
+(#1363 review). Pruning requires `deleter < safeBound` and rechecks the owner and current
+deleter before deleting the record. Index undo stays in recorded order.
 
-A version page the store cannot read is not a reclaimed location (#1342): the
-undo or the prune throws the storage error (`StorageCorruptionException` for a
-page that fails its checksum or is malformed, `StorageIOException`, or the
-device's `IOException`). A failed undo requeues the writer for the purge worker,
-which keeps it in flight and its versions hidden until a retry completes. A prune
-keeps the candidate it cannot read, reclaims every other candidate and commits
-their batches, and then throws the first such failure; `RunVersionPurgePass`
-likewise attempts every queued writer and runs the prune before it rethrows a
-failed undo. One unreadable page therefore costs one tombstone or one writer, not
-the whole record space's reclamation: a prune that stopped at the page would roll
-back the batch beside it and never reach the ones after it, on every pass. The
-failure still reaches the purge worker, which reports it and retries with backoff.
+### Old row rounds (#1543)
+
+The queue holds chunks of 512 locations in commit order. Each chunk remembers its oldest
+deleter. The bound can exclude the whole chunk without a visit to each location. There is no
+copy of the backlog. Opening the store adds the surviving tombstones during the recovery scan.
+
+`RunVersionPurgePass` starts a round with the current queue length. Each of those locations
+gets one turn. Late arrivals and entries put back wait for the next round. The first visit
+and each `ContinueVersionPurge` visit process at most 65,536 candidates below the bound.
+`HasVersionPurgeWork` tells the worker whether another visit is due. The worker returns
+after 25 ms while a round remains open. A failed continuation owes a full pass after
+`FailureBackoff`. It counts toward the same offline window. A busy page is retried
+without an offline strike.
+
+One hold of the apply gate removes at most 64 versions per storage bracket. An uncontended
+hold ends after one bracket. A writer can build a backlog while purge waits for the gate.
+After a wait, purge can start more brackets for up to the time it waited, capped at 100 ms.
+Each bracket commits without waiting for durability. After releasing the gate the store
+confirms pending commits at 16 MiB. A checkpoint pause ends the visit and preserves the round.
+A direct `PruneAsync` runs the round without the worker's visit limit.
+
+A version page the store cannot read stays pending (#1342). The error can be a
+`StorageCorruptionException`, `StorageIOException` or the device's `IOException`. A failed
+undo requeues the writer and keeps its versions hidden. Pruning puts back just the unreadable
+record, commits the other removals and throws the first read failure once at round end.
+A failed write or commit puts the entire bracket at the back and ends the visit. The
+next pass reaches the records behind it first. The full pass also tries independent pruning
+before rethrowing a queued undo failure. One unreadable page therefore costs one tombstone or
+one writer, not the whole record space's reclamation. The failure still reaches the purge
+worker, which reports it and retries with backoff.
 PostgreSQL's `VACUUM` errors out of the relation instead: its heap pass reads each
 block through the buffer manager (`src/backend/access/heap/vacuumlazy.c:1401`),
 which raises `ERRCODE_DATA_CORRUPTED` for an invalid page
@@ -1862,7 +1875,8 @@ stamp needs no action. The scrub queues locations and stamps, releases the pin,
 then drains full batches and carries any remainder to the next page. At most one
 page of candidates plus an incomplete batch waits for undo. Each bracket reads
 the record again against the saved owner and both stamps before mutating it.
-The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
+The transaction limit bounds the volatile ledger. Only the prune queue holds all committed
+candidates. Its visits use one fixed batch buffer.
 
 The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
 and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured
@@ -2016,7 +2030,7 @@ events check `EventKeywords.None`.
 | 15 | `CheckpointDeferred` | Verbose | Checkpoints | `database` | `TransactionCoordinator.TryCheckpoint`, when a statement held the apply gate (owner decision 23) |
 | 16 | `DeferredCheckpointSkipped` | Verbose | Checkpoints | `database`, `reason` (`BracketOpen`: the request stays; `StorageOffline`: it is dropped) | the deferred checkpoint a statement runs as it ends |
 | 17 | `DeferredCheckpointFailed` | Warning | — | `database`, `exceptionType`, `exceptionMessage` | the same, when it failed; the next `TryCheckpoint` throws the failure and its worker reports it (root event 1) |
-| 18 | `VersionPurgePass` | Verbose | Purge | `database`, `versionsPurged`, `durationMilliseconds` | `TransactionCoordinator.RunVersionPurgePass`, when the pass ran to its end (a retry failure it rethrows included) |
+| 18 | `VersionPurgePass` | Verbose | Purge | `database`, `versionsPurged`, `versionsWaiting`, `durationMilliseconds` | `TransactionCoordinator.RunVersionPurgePass` and `ContinueVersionPurge`, when the pass or visit ran to its end (a failure it then rethrows included) |
 | 19 | `LockWaitBlocked` | Warning | — | `database`, `transactionSequence`, `resource`, `mode`, `durationMilliseconds`, `blockers` | `LockManager`, once per wait still queued when the slow-lock-wait threshold passes, from a one-shot timer the wait arms only while a listener takes warnings (#1390). `blockers` names each transaction the request waits for: a holder as `<sequence>:<modes held>` (modes joined by `+`), the owner of a conflicting request queued ahead of it as `<sequence>:queued <mode>`. Each is followed by what that transaction has queued itself: `" waiting for <mode> on <resource> (<its blockers>)"`, one level deep, so a cycle of two shows in one report and each waiter of a longer chain reports its own step. Bounded (#1390 review): 16 blockers, 4 queued requests of each and 4 blockers of each of those, the rest counted as `... (+N more)` and ` and N more requests` |
 | 20 | `TransactionIsolationChanged` | Verbose | Transactions | `database`, `transactionSequence`, `isolationLevel` | successful `ReplaceIsolationLevel`, only when the effective level changes; no rate or gauge transition |
 | 21 | `CheckpointBlocked` | Verbose | Checkpoints | `database`, `bracketClass`, `owner` | each deferred checkpoint, attributed to the gate holder or the next admitted handoff |
@@ -2120,7 +2134,8 @@ the closure captured a parameter; the callback is static now, and the queued wai
 engine mode). A Debug build also allocates the async state machine, which the compiler emits as a
 class there, so the test checks the bound only in an optimized build; CI tests Release. A wait
 arms the `LockWaitBlocked` timer only while a listener takes the source's warnings.
-`RunVersionPurgePass` takes its timestamp only while a listener takes event 18.
+Only a listener taking event 18 enables visit timing. `versionsWaiting` counts queued row
+versions, including pinned ones and arrivals for the next round.
 
 ## Non-goals
 
@@ -2148,31 +2163,22 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 
 ## Index pruning in the version-purge pass (#1195)
 
-The existing three-argument coordinator constructor remains. The new overload is
-`TransactionCoordinator(Storage storage, StorageJournal journal, TransactionRecordSpace records,
-Func<TransactionSequence, CancellationToken, ValueTask<long>> indexPruner)`. It retains the
-non-null callback for the database lifetime. `TransactionSequence PruneBound { get; }` exposes
-the existing conservative bound, including manager snapshot minima, the recovered floor and
-open coordinator contexts, for Indexing's opportunistic unique-insert walk. Computing it visits
-open contexts under the coordinator lock rather than allocating a context-array copy; the manager
-lock never waits for coordinator apply/log gates, preserving the existing lock order.
+The four-argument `TransactionCoordinator` constructor retains an index callback for the lifetime
+of the database. `PruneBound` combines manager snapshot minima, the recovered floor and open
+coordinator contexts. The coordinator visits these contexts under its lock. The manager lock
+never waits for coordinator apply or log gates.
 
-`RunVersionPurgePass` first retries aborted undo and prunes records, then takes the apply gate
-and invokes the index callback with that same safe bound and cancellation token. A bounded
-Indexing callback visits at most 64 leaf pages. SQL, KeyValuePair, Documents and Graph all bind
-their current manager; catalog/store reattachment after a failed DDL does not leave a stale
-captured manager. Blob has no B-tree manager. Scheduling stays on the existing version-purge
-worker; no model owns a second vacuum or reaches into tree pages.
+`RunVersionPurgePass` retries undo and makes the first row visit. It then takes the apply gate
+and calls the index pruner with the safe bound and cancellation token. SQL, KeyValuePair,
+Documents and Graph bind their current manager, including after catalog reattachment.
+The sweep looks at up to 64 leaves. Blob has no B+Tree manager. `ContinueVersionPurge`
+works on rows alone. The index maintenance worker processes queued leaves separately.
 
-The returned count and existing VersionPurgePass event's reclaimed total now include physical
-index entries. No new event/counter, interface or format is added. A recoverable record-prune
-failure still allows independent index work; the first deferred failure is rethrown unchanged
-after the pass. Cancellation, disposal and out-of-memory failures escape immediately. The apply
-gate is released for every callback outcome, including asynchronous ValueTask failure. Providers
-must perform only bounded index maintenance and must not request a checkpoint inside this gate.
-Tests prove gate exclusion, exact exception/cancellation identity, release after failure, old
-snapshot preservation and the four real model bindings. Existing statement rollback semantics
-are unchanged, as approved in #1393.
+The full pass includes removed index entries in the returned count and event 18. A recoverable
+row failure allows independent index work before the pass rethrows the first deferred failure.
+Cancellation, disposal and out-of-memory failures escape immediately. The gate is released even
+when an asynchronous callback fails. The callback must bound its work and must not request a
+checkpoint under the gate. Statement rollback follows the approved #1393 design.
 
 ## Confirmed record decoding (D1, #1372)
 

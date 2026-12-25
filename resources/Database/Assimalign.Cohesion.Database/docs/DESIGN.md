@@ -789,10 +789,10 @@ ordinary storage transaction contention is retried as busy.
   (`community/kernel/src/main/java/org/neo4j/kernel/database/Database.java:1155-1157`,
   `community/kernel/src/main/java/org/neo4j/wal/checkpoint/CheckPointScheduler.java:51-84`),
   and PostgreSQL from one checkpointer per cluster and WAL
-  (`src/backend/postmaster/checkpointer.c:5`). Page write-back, WAL flush, purge and the SQL/Key-Value index stubs now use these
-  same typed lanes (#1279), admitting 64 non-stuck operations per engine and worker kind
-  under a hard ceiling of 128 dedicated threads. Excess work reports an observational failure;
-  idle runners retire after 30 seconds. The worker pump alone
+  (`src/backend/postmaster/checkpointer.c:5`). Page write-back, WAL flush, purge and index
+  maintenance now use these same typed lanes (#1279), admitting 64 non-stuck operations per engine
+  and worker kind under a hard ceiling of 128 dedicated threads. Excess work reports an
+  observational failure; idle runners retire after 30 seconds. The worker pump alone
   collects and settles outcomes. Provisional SQL/Key-Value file sets also flush on lanes.
   Purge retry/refusal state is pump-owned and full passes becoming due during a running
   lane remain owed and wake the pump promptly after collection. Collected WAL flushes recheck
@@ -1356,8 +1356,9 @@ A detached checkpoint is collected on the first visit after it finishes. The thr
 uses elapsed time, so there is no fixed count of passes before slots become available.
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
-and owed full purge passes on the pump. They allocate nothing and dispatch no lane. SQL/Key-Value
-index stubs dispatch only through their internal test hook until a real maintenance body exists.
+owed purge work and waiting index leaves on the pump. They allocate nothing and dispatch no lane.
+The purge worker revisits a database with an open row round after 25 ms. A failed continuation
+owes a full pass after the worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -1372,11 +1373,9 @@ I/O or closes its storage. The defaults (64 slots, 128 threads, 30-second idle r
 
 Fast devices generally reuse about one runner per active kind. Slow devices need min(N, 64)
 runners per kind before recovery, so 1/10/100 databases use up to 1/10/64 runners for each kind.
-The original capped implementation dispatched all 22 built-in lane kinds (five each for
-SQL/Key-Value, four each for Documents/Graph/Blob), so 100 slow databases could use 1,408 dedicated
-threads, plus pumps. Skipping the two empty index stubs leaves 20 active production kinds:
-1,280 runners before replacement, with a hard budget of 2,560. Implementing both index bodies
-would restore the 22-kind budgets of 1,408 and 2,816 respectively. Operations arriving more often
+The engines have 24 built-in lane kinds (five each for SQL, Key-Value, Documents and Graph, four
+for Blob), so 100 slow databases can use 1,536 runners before replacement, plus pumps, with a hard
+budget of 3,072. Operations arriving more often
 than the 30-second retirement timeout keep their runners alive. These are OS threads, not
 thread-pool jobs; stack reservations and scheduling cost are material. The cap limits the uncapped checkpointer's former thread growth while the recovery
 budget keeps the 70-hung/30-healthy case progressing. Review the defaults before deployment.

@@ -48,8 +48,8 @@ public sealed class DocumentEngineCompositionTests
         // Assert
         started.ShouldBeTrue();
         secondSawFirst.ShouldBeTrue();
-        engine.Workers.Count.ShouldBe(6);
-        engine.Workers.Skip(4).ShouldBe(new DatabaseEngineWorker[] { first, second.ShouldNotBeNull() });
+        engine.Workers.Count.ShouldBe(7);
+        engine.Workers.Skip(5).ShouldBe(new DatabaseEngineWorker[] { first, second.ShouldNotBeNull() });
         engine.Servers.ShouldHaveSingleItem().ShouldBeSameAs(server);
         server.ShouldNotBeNull().Engine.ShouldBeSameAs(engine);
         server.Starts.ShouldBe(0);
@@ -87,12 +87,13 @@ public sealed class DocumentEngineCompositionTests
         first.Kind.ShouldBe(second!.Kind);
         first.ThreadName.ShouldBe("pumps/first");
         second.ThreadName.ShouldBe("pumps/second");
-        engine.Workers.Take(4).Select(worker => worker.Name).ShouldBe(new[]
+        engine.Workers.Take(5).Select(worker => worker.Name).ShouldBe(new[]
         {
             "pumps/wal-flush",
             "pumps/page-writeback",
             "pumps/checkpoint",
             "pumps/version-purge",
+            "pumps/index-maintenance",
         });
     }
 
@@ -147,7 +148,7 @@ public sealed class DocumentEngineCompositionTests
 
         // Assert
         refusal.Message.ShouldStartWith("Engine composition is frozen", Case.Sensitive);
-        engine.Workers.Count.ShouldBe(4);
+        engine.Workers.Count.ShouldBe(5);
         engine.Workers.ShouldNotContain(worker);
     }
 

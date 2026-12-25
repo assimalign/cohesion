@@ -56,6 +56,11 @@ public sealed class BTreeIndexManagerOptions
     public Func<TransactionSequence>? PruneBound { get; init; }
 
     /// <summary>
+    /// Gets or sets the database's queue for leaves with many dead entries.
+    /// </summary>
+    public BTreePruneQueue? PruneQueue { get; init; }
+
+    /// <summary>
     /// Gets or sets the registrations of indexes that already exist in storage
     /// (exported by the catalog at its last persistence point).
     /// </summary>

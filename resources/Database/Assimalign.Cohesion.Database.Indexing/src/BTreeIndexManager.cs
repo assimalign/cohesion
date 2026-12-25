@@ -66,7 +66,7 @@ public sealed class BTreeIndexManager
                     options.LockManager,
                     registration.ObjectId,
                     registration.Definition,
-                    registration.RootPageId, options.PruneBound);
+                    registration.RootPageId, options.PruneBound, pruneQueue: options.PruneQueue);
             }
         }
         foreach (var pair in _indexes) { AddMaintenanceIndex(pair.Key.ObjectId, pair.Value); }
@@ -156,7 +156,8 @@ public sealed class BTreeIndexManager
 
             long rootPageId = BTreeIndex.CreateRoot(_options.Storage, storageTransaction, objectId);
             index = new BTreeIndex(
-                _options.Storage, _options.TransactionSource, _options.LockManager, objectId, definition, rootPageId, _options.PruneBound);
+                _options.Storage, _options.TransactionSource, _options.LockManager, objectId, definition, rootPageId, _options.PruneBound,
+                pruneQueue: _options.PruneQueue);
             _indexes[key] = index;
             AddMaintenanceIndex(objectId, index);
         }
@@ -276,7 +277,8 @@ public sealed class BTreeIndexManager
     /// Processes at most 64 leaf pages across all trees per call, resuming on the next call.
     /// Each modified page has its own committed storage bracket and a bounded write-latch hold.
     /// Call under the owning coordinator's apply gate, or otherwise serialize catalog changes.
-    /// Empty leaves and their valid separator bounds remain allocated.
+    /// A bracket unlinks an empty leaf and frees it with any ancestors left without a child.
+    /// The last leaf and the root remain allocated.
     /// </remarks>
     public ValueTask<long> PruneAsync(TransactionSequence pruneBound, CancellationToken cancellationToken = default)
     {

@@ -19,16 +19,18 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents;
 
-/// <summary>Manages logical document databases and their four maintenance workers.</summary>
+/// <summary>
+/// Manages logical document databases and their five maintenance workers.
+/// </summary>
 /// <remarks>
 /// <para>
-/// The engine is a data machine: <see cref="Create"/> returns it operational, its four built-in
-/// workers (write-ahead-log group-commit flusher, page write-back, checkpointer and version purge)
-/// already pumping, and disposal is its one lifecycle transition, which closes every database
-/// according to its storage durability. Each database's files live in a directory of its own under
-/// <see cref="DocumentDatabaseEngineOptions.RootPath"/>, or in memory when no root is set; the
-/// engine keeps an in-memory database's files for its own lifetime, so a closed in-memory database
-/// reopens with its data (#1272).
+/// The engine is a data machine: <see cref="Create"/> returns it operational, its five built-in
+/// workers (write-ahead-log group-commit flusher, page write-back, checkpointer, version purge
+/// and index maintenance) already pumping, and disposal is its one lifecycle transition, which
+/// closes every database according to its storage durability. Each database's files live in a
+/// directory of its own under <see cref="DocumentDatabaseEngineOptions.RootPath"/>, or in memory
+/// when no root is set; the engine keeps an in-memory database's files for its own lifetime, so a
+/// closed in-memory database reopens with its data (#1272).
 /// </para>
 /// <para>
 /// <b>Names and files (#1392).</b> Database names compare ignoring case, and every spelling of a
@@ -91,6 +93,7 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     // deferred an undo, so the checkpoint and version-purge workers act at once (#1254, #1226).
     private readonly ManualResetEventSlim _checkpointNeeded = new();
     private readonly ManualResetEventSlim _undoDeferred = new();
+    private readonly ManualResetEventSlim _indexMaintenance = new();
     private readonly string? _rootPath;
 
     // The files of the engine's in-memory databases (no strategy and no root), kept for the
@@ -122,6 +125,7 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
         AttachWorker(new DocumentPageWriteBackWorker(this));
         AttachWorker(new DocumentCheckpointWorker(this));
         AttachWorker(new DocumentVersionPurgeWorker(this));
+        AttachWorker(new DocumentIndexMaintenanceWorker(this));
     }
 
     /// <inheritdoc />
@@ -171,6 +175,11 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     /// worker waits on it so the first retry runs about 100 ms later, not a maintenance interval.
     /// </summary>
     internal ManualResetEventSlim UndoDeferredSignal => _undoDeferred;
+
+    /// <summary>
+    /// Gets the signal that wakes index maintenance when the first leaf arrives.
+    /// </summary>
+    internal ManualResetEventSlim IndexMaintenanceSignal => _indexMaintenance;
 
     /// <summary>
     /// Reports whether <paramref name="database"/> is still one of the engine's open databases:
@@ -568,6 +577,7 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
         _commitPending.Dispose();
         _checkpointNeeded.Dispose();
         _undoDeferred.Dispose();
+        _indexMaintenance.Dispose();
 
         // An in-memory engine's files go with it: nothing opens them again (#1272).
         _memory?.Clear();
@@ -815,6 +825,9 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     private void RebuildSnapshot()
     {
         Volatile.Write(ref _instances, [.. _databases.Values]);
+
+        // An opened database may already hold index leaves to prune.
+        _indexMaintenance.Set();
     }
 
     private sealed class DebugView

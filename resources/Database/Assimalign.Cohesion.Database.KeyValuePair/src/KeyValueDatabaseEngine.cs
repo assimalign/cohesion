@@ -25,7 +25,7 @@ using Assimalign.Cohesion.Database.Storage;
 /// The engine is a data machine: <see cref="Create"/> returns it fully operational —
 /// the storage strategy is resolved and the engine-owned background workers
 /// (write-ahead-log group-commit flusher, page write-back, checkpointer, version
-/// purge, and the index-maintenance stub) are already pumping on dedicated threads
+/// purge, and index maintenance) are already pumping on dedicated threads
 /// the engine spawned — and disposal is its one lifecycle transition: quiesce the
 /// workers, flush each database according to its backing's durability policy and
 /// close it. Each database is backed by one storage. The strategy is file-based when
@@ -87,6 +87,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     // deferred an undo, so the checkpoint and version-purge workers act at once (#1254, #1226).
     private readonly ManualResetEventSlim _checkpointNeededSignal = new();
     private readonly ManualResetEventSlim _undoDeferredSignal = new();
+    private readonly ManualResetEventSlim _indexMaintenanceSignal = new();
     private readonly int _bufferPoolPages;
 
     private KeyValueStorage[] _storageSnapshot = [];
@@ -191,6 +192,11 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// worker waits on it so the first retry runs about 100 ms later, not a maintenance interval.
     /// </summary>
     internal ManualResetEventSlim UndoDeferredSignal => _undoDeferredSignal;
+
+    /// <summary>
+    /// Gets the signal that wakes index maintenance when the first leaf arrives.
+    /// </summary>
+    internal ManualResetEventSlim IndexMaintenanceSignal => _indexMaintenanceSignal;
 
     /// <summary>
     /// Reports whether <paramref name="database"/> is still one of the engine's open databases:
@@ -749,6 +755,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
         _commitPendingSignal.Dispose();
         _checkpointNeededSignal.Dispose();
         _undoDeferredSignal.Dispose();
+        _indexMaintenanceSignal.Dispose();
 
         // An in-memory engine's files go with it: nothing opens them again (#1272).
         (_strategy as InMemoryKeyValueStorageStrategy)?.Release();
@@ -829,6 +836,9 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
 
         Volatile.Write(ref _storageSnapshot, storages);
         Volatile.Write(ref _instanceSnapshot, instances);
+
+        // An opened database may already hold index leaves to prune.
+        _indexMaintenanceSignal.Set();
     }
 
     // The databases as one typed sequence, which GetDatabasesAsync hands out without a per-item

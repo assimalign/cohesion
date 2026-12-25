@@ -6,8 +6,8 @@ namespace Assimalign.Cohesion.Database.Indexing.Internal;
 
 /// <summary>
 /// The B+Tree index's diagnostics: index DDL, the page-format and corruption failures that refuse
-/// an index, the split invariants that fail an insert, the splits themselves, and the open-time
-/// purge of unproven writers.
+/// an index, the split invariants that fail an insert, the splits themselves, the open-time
+/// purge of unproven writers, and the leaves maintenance prunes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,13 +34,18 @@ internal sealed class IndexEventSource : EventSource
     }
 
     /// <summary>
-    /// The keyword of the per-split <see cref="EventLevel.Verbose"/> events, so a tool can take them
-    /// without the rest.
+    /// The keywords of the frequent <see cref="EventLevel.Verbose"/> events, so a tool can take each
+    /// group without the rest.
     /// </summary>
     public static class Keywords
     {
         /// <summary>Page splits and root growth.</summary>
         public const EventKeywords Splits = (EventKeywords)0x1;
+
+        /// <summary>
+        /// Visits of leaves that wait with dead entries.
+        /// </summary>
+        public const EventKeywords Pruning = (EventKeywords)0x2;
     }
 
     /// <summary>Writes that an index was created on an object.</summary>
@@ -136,6 +141,24 @@ internal sealed class IndexEventSource : EventSource
         }
     }
 
+    /// <summary>
+    /// Writes one run over the leaves that waited with dead entries.
+    /// </summary>
+    /// <param name="storage">The storage holding the trees.</param>
+    /// <param name="leavesVisited">The leaves the run visited.</param>
+    /// <param name="entriesRemoved">The dead entries it removed.</param>
+    /// <param name="pagesFreed">The pages it gave back to the storage.</param>
+    /// <param name="leavesWaiting">The leaves that still wait.</param>
+    /// <param name="startTimestamp">The <see cref="Stopwatch.GetTimestamp"/> taken when the run began.</param>
+    [NonEvent]
+    public void LeavesPruned(Storage.Storage storage, int leavesVisited, long entriesRemoved, int pagesFreed, int leavesWaiting, long startTimestamp)
+    {
+        if (IsEnabled(EventLevel.Verbose, Keywords.Pruning))
+        {
+            LeavesPruned(storage.Name, leavesVisited, entriesRemoved, pagesFreed, leavesWaiting, Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds);
+        }
+    }
+
     [Event(1, Level = EventLevel.Verbose, Message = "Database '{0}' created {3} index '{2}' on object {1}.")]
     private void IndexCreated(string database, long objectId, string index, string kind)
         => WriteEvent(1, database, objectId, index, kind);
@@ -167,4 +190,8 @@ internal sealed class IndexEventSource : EventSource
     [Event(8, Level = EventLevel.Informational, Message = "Database '{0}' purged {1} unproven writers from its indexes: {2} entries removed or restored in {3} ms.")]
     private void WritersPurged(string database, int writers, long entriesRemoved, double durationMilliseconds)
         => WriteEvent(8, database, writers, entriesRemoved, durationMilliseconds);
+
+    [Event(9, Level = EventLevel.Verbose, Keywords = Keywords.Pruning, Message = "Database '{0}' pruned {1} index leaves in {5} ms: {2} entries removed, {3} pages freed, {4} leaves wait.")]
+    private void LeavesPruned(string database, int leavesVisited, long entriesRemoved, int pagesFreed, int leavesWaiting, double durationMilliseconds)
+        => WriteEvent(9, database, leavesVisited, entriesRemoved, pagesFreed, leavesWaiting, durationMilliseconds);
 }

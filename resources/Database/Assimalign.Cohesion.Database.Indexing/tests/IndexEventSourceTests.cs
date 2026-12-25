@@ -30,6 +30,30 @@ public sealed class IndexEventSourceTests
 {
     private const ulong objectId = 9;
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - LeavesPruned reports work and remaining leaves")]
+    public async Task LeavesPruned_OneRange_ShouldReportVisitedRemovedFreedAndWaiting()
+    {
+        // Arrange
+        string database = UniqueName();
+        await using var harness = new IndexTestHarness(name: database, pruneBound: () => new(ulong.MaxValue), queue: true);
+        var index = await BTreePruneQueueTests.CreateAsync(harness, 24);
+        var before = BTreePruneQueueTests.Shape(harness, index);
+        await BTreePruneQueueTests.DeleteAsync(harness, index, Enumerable.Range(0, 24));
+        using var recorder = new IndexEventRecorder(EventLevel.Verbose);
+
+        // Act
+        int visited = harness.Queue!.Run();
+
+        // Assert
+        recorder.ShouldHaveNoInstrumentationError();
+        var item = recorder.For(database).Single(e => e.EventId == 9);
+        item.Level.ShouldBe(EventLevel.Verbose);
+        (item.Keywords & IndexEventSource.Keywords.Pruning).ShouldBe(IndexEventSource.Keywords.Pruning);
+        item.PayloadNames.ShouldBe(["database", "leavesVisited", "entriesRemoved", "pagesFreed", "leavesWaiting", "durationMilliseconds"]);
+        item.Payload!.Take(5).ShouldBe([database, visited, 24L, before.PageCount - before.Height, 0]);
+        ((double)item.Payload![5]!).ShouldBeGreaterThanOrEqualTo(0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Posting events: DDL, aborted-writer purge and damaged posting leaf carry only their declared fields (#1626)")]
     public async Task MoveNextAsync_DamagedPostingLeaf_ShouldReportCorruptionAndBoundedEventPayloads()
     {
@@ -144,6 +168,7 @@ public sealed class IndexEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database.Indexing", Case.Sensitive);
+        manifest.ShouldContain("LeavesPruned", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - IndexEventSource: Should report an index created and dropped once each")]

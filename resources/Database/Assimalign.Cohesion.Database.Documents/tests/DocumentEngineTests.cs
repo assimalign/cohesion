@@ -220,7 +220,7 @@ public sealed class DocumentEngineTests
         {
             var engine = DocumentDatabaseEngine.Create("document-engine", new() { RootPath = root, Durability = StorageCommitDurability.Grouped });
             engine.State.ShouldBe(EngineState.Running);
-            engine.Workers.Select(worker => worker.Kind).Distinct().Count().ShouldBe(4);
+            engine.Workers.Select(worker => worker.Kind).Distinct().Count().ShouldBe(5);
             var database = await engine.CreateDatabaseAsync("saved");
             var bytes = Encoding.UTF8.GetBytes("{\"large\":\"" + new string('x', 50000) + "\"}");
             await using (var session = await database.CreateSessionAsync())

@@ -20,12 +20,17 @@ namespace Assimalign.Cohesion.Database;
 internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintenanceWorker<TDatabase, DatabasePurgeResult>
     where TDatabase : class
 {
+    private const int busyPassLimit = 3;
+
     private readonly TimeProvider _clock;
     private long _lastFullPass;
     private long _epoch;
     private readonly Dictionary<TDatabase, State> _states = new(ReferenceEqualityComparer.Instance);
     private long _nextFullPassRetry = long.MaxValue;
-    private const int busyPassLimit = 3;
+    private bool _hasLeftover;
+
+    // The pause between two visits to a database whose last one left versions or pages over.
+    private static readonly TimeSpan _leftoverPause = TimeSpan.FromMilliseconds(25);
 
     protected DatabaseVersionPurgeWorker(string engineName, TimeSpan interval, TimeProvider clock)
         : base(engineName + "/version-purge", DatabaseEngineWorkerKind.VersionPurge, interval)
@@ -59,13 +64,10 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
                 var until = _clock.GetElapsedTime(_clock.GetTimestamp(), retry);
                 if (until < wait) { wait = until; }
             }
+            if (Volatile.Read(ref _hasLeftover) && wait > _leftoverPause) { wait = _leftoverPause; }
             foreach (var database in GetDatabases())
             {
                 if (IsClosed(database) || IsOffline(database) || Lanes.IsRunning(database)) { continue; }
-                if (ReclamationReady && HasReclamation(database) && wait > TimeSpan.FromMilliseconds(25))
-                {
-                    wait = TimeSpan.FromMilliseconds(25);
-                }
                 if (GetCoordinator(database).NextDeferredUndoRetry is { } undo && undo < wait) { wait = undo; }
             }
             return wait <= TimeSpan.Zero ? TimeSpan.Zero : wait > TimeSpan.FromMilliseconds(int.MaxValue)
@@ -106,8 +108,17 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
         return BeforeDeferredUndoRetry is not null || state.OwedEpoch > state.AttemptedEpoch
             || (state.RetryAt is { } retry && _clock.GetTimestamp() >= retry)
             || GetCoordinator(database).NextDeferredUndoRetry is { } undo && undo <= TimeSpan.Zero
-            || ReclamationReady && HasReclamation(database);
+            || HasLeftover(database, state);
     }
+
+    // A failed pass waits for its retry. Only a busy page of an index release, which is part of
+    // the full pass in some models, is tried again on the short pause.
+    private bool CanReclaim(State state)
+        => !state.RetryAt.HasValue || (ReclaimsDuringPurge && state.FullPassPending);
+
+    private bool HasLeftover(TDatabase database, State state)
+        => (!state.RetryAt.HasValue && GetCoordinator(database).HasVersionPurgeWork)
+            || (CanReclaim(state) && ReclamationReady && HasReclamation(database));
 
     protected sealed override Func<DatabasePurgeResult> CreateWork(TDatabase database, CancellationToken cancellationToken)
     {
@@ -115,14 +126,14 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
         bool full = state.OwedEpoch > state.AttemptedEpoch || (state.RetryAt is { } retry && _clock.GetTimestamp() >= retry);
         state.InFlightFull = full;
         state.InFlightEpoch = state.OwedEpoch;
-        // Index pruning already ran the first batch. A busy page there still owes a
-        // full pass, but the page can be retried on the short reclamation interval.
-        bool reclaim = full ? !ReclaimsDuringPurge
-            : !state.RetryAt.HasValue || (ReclaimsDuringPurge && state.FullPassPending);
-        return () => Execute(database, full, reclaim, cancellationToken);
+        // A full pass already made the first visit to the old versions, and in some models to
+        // the pages of dropped indexes too.
+        bool purge = !full && !state.RetryAt.HasValue;
+        bool reclaim = full ? !ReclaimsDuringPurge : CanReclaim(state);
+        return () => Execute(database, full, purge, reclaim, cancellationToken);
     }
 
-    private DatabasePurgeResult Execute(TDatabase database, bool full, bool reclaim, CancellationToken cancellationToken)
+    private DatabasePurgeResult Execute(TDatabase database, bool full, bool purge, bool reclaim, CancellationToken cancellationToken)
     {
         var result = new DatabasePurgeResult();
         try
@@ -131,7 +142,9 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
             {
                 BeforeFullPass?.Invoke(database);
                 RequestReclamation(database);
+                result.PurgePending = true;
                 Purge(database, cancellationToken);
+                result.PurgePending = false;
                 result.FullCompleted = true;
             }
             else
@@ -139,9 +152,16 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
                 BeforeDeferredUndoRetry?.Invoke(database);
                 result.UndoRetried = true;
                 GetCoordinator(database).RetryDeferredUndo(cancellationToken);
+                if (purge && GetCoordinator(database).HasVersionPurgeWork)
+                {
+                    result.PurgePending = true;
+                    GetCoordinator(database).ContinueVersionPurge(cancellationToken);
+                    result.PurgePending = false;
+                }
             }
             if (reclaim && HasReclamation(database)) { Reclaim(database, cancellationToken); }
             result.UndoPending = GetCoordinator(database).NextDeferredUndoRetry is not null;
+            result.VersionsPending = GetCoordinator(database).HasVersionPurgeWork;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -171,7 +191,8 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
             visit.UndoRetried = result.UndoRetried;
             visit.UndoPending = result.UndoPending;
         }
-        bool fullPending = full && !result.FullCompleted;
+        // A visit that goes on with old versions does the work of the full pass that began them.
+        bool fullPending = result.PurgePending || (full && !result.FullCompleted);
         if (full) { state.AttemptedEpoch = state.InFlightEpoch; }
         if (result.FullCompleted)
         {
@@ -207,12 +228,12 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
         {
             ClearBusy(state);
             ReportFailure(GetName(database), failure, TimeSpan.Zero);
-            if (full || result.ReclamationPending) { ScheduleRetry(state); }
+            if (full || result.PurgePending || result.ReclamationPending) { ScheduleRetry(state); }
             if (visit is not null) { visit.Reason = DatabaseWorkerPass.VisitReason.Failed; }
             return;
         }
         if (full || (!result.UndoPending && (state.Writer != 0 || (HasReclamationSupport && !state.FullPassPending)))) { ClearBusy(state); }
-        bool unfinished = result.UndoPending || state.RetryAt.HasValue || state.Refusal is not null;
+        bool unfinished = result.UndoPending || result.VersionsPending || state.RetryAt.HasValue || state.Refusal is not null;
         if (unfinished) { ReportUnfinished(GetName(database)); }
         if (visit is not null) { visit.Reason = unfinished ? DatabaseWorkerPass.VisitReason.Deferred : DatabaseWorkerPass.VisitReason.Completed; }
     }
@@ -220,13 +241,16 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
     protected sealed override void FinishPass(CancellationToken cancellationToken, DatabaseWorkerPass? pass)
     {
         long next = long.MaxValue;
+        bool leftover = false;
         foreach (var (database, state) in _states)
         {
             if (IsClosed(database) || IsOffline(database) || !IsOpen(database) || Lanes.IsRunning(database)) { continue; }
             if (state.OwedEpoch > state.AttemptedEpoch) { next = _clock.GetTimestamp(); }
             else if (state.RetryAt is { } retry && retry < next) { next = retry; }
+            leftover |= HasLeftover(database, state);
         }
         Volatile.Write(ref _nextFullPassRetry, next);
+        Volatile.Write(ref _hasLeftover, leftover);
     }
 
     private void ReportBusy(TDatabase database, State state, StorageTransactionException exception, ulong writer, bool fullPending)

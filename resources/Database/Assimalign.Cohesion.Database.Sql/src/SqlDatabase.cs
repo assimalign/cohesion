@@ -58,6 +58,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     internal SqlDdlInterlock DdlInterlock { get; } = new();
     internal SqlTableMaintenance Maintenance { get; }
     internal SqlTableReclamation TableReclamation { get; }
+    internal BTreePruneQueue IndexPruning { get; }
     internal void ReportProvisioning(DatabaseProvisioningProgress? progress) => SetProvisioningProgress(progress);
     private readonly SqlBoundTableCache _definitions;
     private readonly SqlDatabaseEngine _engine;
@@ -114,10 +115,13 @@ public sealed partial class SqlDatabase : DatabaseInstance
         // Re-attach the persisted secondary indexes before recovery: the
         // open-time scrub must be able to purge unproven writers' entries out of
         // every tree. Storage recovery has already replayed the tree pages.
+        IndexPruning = BTreePruneQueue.Create(storage, () => _coordinator.PruneBound, (owner, _) => _indexManager!.FindTree(owner));
+        IndexPruning.Filled = engine.IndexMaintenanceSignal.Set;
         try
         {
             _indexManager = SqlIndexManager.Create(new BTreeIndexManagerOptions
             {
+                PruneQueue = IndexPruning,
                 Storage = storage,
                 TransactionSource = context => ResolveStatementBracket(_coordinator, context),
                 PruneBound = () => _coordinator.PruneBound,

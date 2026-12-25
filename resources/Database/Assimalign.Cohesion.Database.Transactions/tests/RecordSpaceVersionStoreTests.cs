@@ -19,7 +19,7 @@ using Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
 /// Exercises record-space undo through real storage brackets and the shared
 /// composition, including stale locations and retries after partial logical undo.
 /// </summary>
-public class RecordSpaceVersionStoreTests
+public partial class RecordSpaceVersionStoreTests
 {
     /// <summary>
     /// Verifies that a rejected owner leaves the writer free to register the correct location.

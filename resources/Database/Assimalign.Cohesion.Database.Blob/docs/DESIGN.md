@@ -205,9 +205,10 @@ these reports never take a database offline or replace an unresolved operational
 Warnings repeat at most once per second per database. At the hard ceiling progress waits for a
 runner to return, with an explicit health signal rather than silent loss of maintenance.
 
-Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
-and owed full purge passes on the pump. They allocate nothing and dispatch no lane. SQL/Key-Value
-index stubs dispatch only through their internal test hook until a real maintenance body exists.
+Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo
+and owed purge work. They allocate nothing and dispatch no lane. The purge
+worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
+pass after the worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -247,9 +248,9 @@ committer self-help or a statement's
 checkpoint as worker progress. Cancellation, completion, failed thread start, capacity and disposal
 are exercised in the non-parallel lane stress tests. Each runner starts without caller ExecutionContext and restores a clean context after each job,
 preventing apply-gate reentrancy or other AsyncLocal state from crossing databases.
-SQL/Key-Value index compaction remains a stub: the test hook performs counted page write-back
-on its lane and pairs the result with collection. Grouped-commit resilience uses worker flush
-and self-help events; hung-checkpoint progress uses a 30-second hang guard instead of a short
+The index maintenance lane processes queued B+Tree leaves in SQL, Key-Value, Documents and
+Graph. Blob has no B+Tree lane. Grouped-commit resilience uses worker flush and self-help
+events. Hung-checkpoint progress uses a 30-second hang guard instead of a short
 throughput window. Slow-cadence, producer and observer regressions cover runner pauses.
 No public type, visibility grant, project reference or storage format changed. Storage exposes
 its pending-commit and dirty-page scheduling hints without exposing buffer-pool frames.

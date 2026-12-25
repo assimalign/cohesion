@@ -26,7 +26,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// The engine is a data machine: <see cref="Create"/> returns it fully operational —
 /// the storage strategy is resolved and the engine-owned background workers
 /// (write-ahead-log group-commit flusher, page write-back, checkpointer, version purge,
-/// and the index-maintenance stub) are already pumping on dedicated threads the engine
+/// and index maintenance) are already pumping on dedicated threads the engine
 /// spawned — and disposal is its one lifecycle transition: quiesce the workers, flush each
 /// database according to its backing's durability policy and close it. Each database is
 /// backed by a storage strategy managing its three files. The
@@ -88,6 +88,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     // deferred an undo, so the checkpoint and version-purge workers act at once (#1254, #1226).
     private readonly ManualResetEventSlim _checkpointNeededSignal = new();
     private readonly ManualResetEventSlim _undoDeferredSignal = new();
+    private readonly ManualResetEventSlim _indexMaintenanceSignal = new();
     private readonly SqlProvisioningWorker _provisioningWorker;
     private readonly int _bufferPoolPages;
     private readonly SqlStorageStrategy _strategy;
@@ -256,6 +257,11 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// worker waits on it so the first retry runs about 100 ms later, not a maintenance interval.
     /// </summary>
     internal ManualResetEventSlim UndoDeferredSignal => _undoDeferredSignal;
+
+    /// <summary>
+    /// Gets the signal that wakes index maintenance when the first leaf arrives.
+    /// </summary>
+    internal ManualResetEventSlim IndexMaintenanceSignal => _indexMaintenanceSignal;
 
     internal void ScheduleProvisioning(SqlTableRewrite rewrite) => _provisioningWorker.Enqueue(rewrite);
     internal void UnscheduleProvisioning(SqlTableRewrite rewrite) => _provisioningWorker.Remove(rewrite);
@@ -957,6 +963,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         _commitPendingSignal.Dispose();
         _checkpointNeededSignal.Dispose();
         _undoDeferredSignal.Dispose();
+        _indexMaintenanceSignal.Dispose();
 
         try { if (TempSpace is not null) { SqlSpillLifetime.Close(this); } }
         catch (Exception failure) when (failure is not OutOfMemoryException)
@@ -1044,8 +1051,9 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
 
         Volatile.Write(ref _storageSnapshot, storages);
         Volatile.Write(ref _instanceSnapshot, instances);
-        // A reopened database may have reclamation work ready.
+        // A reopened database may have reclamation work or index leaves ready.
         _undoDeferredSignal.Set();
+        _indexMaintenanceSignal.Set();
     }
 
     // The databases as one typed sequence, which GetDatabasesAsync hands out without a per-item

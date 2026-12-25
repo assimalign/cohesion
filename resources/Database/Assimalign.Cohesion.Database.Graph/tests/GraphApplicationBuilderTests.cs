@@ -66,7 +66,7 @@ public sealed class GraphApplicationBuilderTests
         {
             worker.ShouldNotBeNull().Started.Wait(TimeSpan.FromSeconds(5)).ShouldBeTrue();
             worker.Engine.ShouldBeSameAs(engine);
-            engine.Workers.Count.ShouldBe(5);
+            engine.Workers.Count.ShouldBe(6);
             engine.Workers.ShouldContain(worker);
             engine.Servers.ShouldHaveSingleItem().ShouldBeSameAs(server);
             server.ShouldNotBeNull().Starts.ShouldBe(0);
