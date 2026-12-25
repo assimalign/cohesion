@@ -322,7 +322,7 @@ internal sealed partial class QueryTranslator
             "Sum" => (value!.Mapping.Stored.IsInteger ? Format("SumWhole", value.Text) : null) ?? $"SUM({value.Text})",
             "Min" => $"MIN({value!.Text})",
             "Max" => $"MAX({value!.Text})",
-            "Average" => $"AVG({value!.Text})",
+            "Average" => (value!.Mapping.Stored.IsInteger ? Format("AverageWhole", value.Text) : null) ?? $"AVG({value.Text})",
             _ => "COUNT(*)"
         });
         ValueNode result = new(Select.AddGroups(items.Select, keys, column), name is "Min" or "Max" ? value!.Mapping : ValueMapping.Find(whole.Type)!)

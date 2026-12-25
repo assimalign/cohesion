@@ -269,7 +269,7 @@ The tests evaluate each condition in SQL and in C#, and compare the entities tha
   would be an empty one. So it is written as `RPAD(column, 1)`, which no index serves. Only `==` with a known value and
   `Contains` on a list of known values use the column itself.
 - **Fractions are calculated with decimals**, also those of a `double`. `7 * 0.1` is `0.7` in SQL, and
-  `0.7000000000000001` in C#.
+  `0.7000000000000001` in C#. The average of whole numbers becomes a `double` at the end, as in C#.
 - **Two `byte[]` are the same when their bytes are**, for `==` and for `SequenceEqual`. With `==`, C# asks whether both
   are one array.
 
