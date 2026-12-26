@@ -2149,6 +2149,10 @@ the open.
   (`StoragePageLatchTests`). A rollback on a thread that holds an enlisted latch
   exclusively skips it; one that holds it shared would not be able to take it, and no
   caller rolls back inside a cursor.
+- **A rollback that cannot restore the pages leaves nothing to read.** The storage goes offline,
+  and the latches the bracket enlisted refuse every later hold with the storage's error
+  (`Database.Storage` DESIGN.md, "A page that cannot be restored takes the storage offline"). A
+  cursor or a text query that waited for the rollback throws `StorageOfflineException`.
 - **The root allocation is outside the latch.** `CreateRoot` runs before the tree, and
   so its latch, exists. Nothing reads the root until the tree is published, and the
   build that follows in the same bracket enlists the latch, so the rollback still holds

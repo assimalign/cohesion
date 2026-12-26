@@ -973,9 +973,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                                 throw;
                             }
 
-                            // The bracket ended: its pages are restored and its locks released,
-                            // and only its rollback record, which is advisory, was lost. The
-                            // statement's own failure is the error the caller must see.
+                            // The bracket ended and the storage is offline: either only its
+                            // rollback record, which is advisory, was lost, or its pages could not
+                            // be restored, and recovery rebuilds them. The statement's own failure
+                            // is the error the caller must see.
                         }
                     }
 

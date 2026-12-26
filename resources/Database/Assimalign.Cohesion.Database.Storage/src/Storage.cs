@@ -64,6 +64,10 @@ using Assimalign.Cohesion.Database.Storage.Units;
 // Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
 public abstract class Storage : IAsyncDisposable, IDisposable
 {
+    // A rollback repeats a failed page restore: five attempts, with 100 ms of pauses between them.
+    private const int restoreAttempts = 5;
+    private const int restorePauseMilliseconds = 10;
+
     private readonly StorageBufferPool _bufferPool;
     // Set while the pages are read as recovery is going to leave them: for the whole life of a storage
     // over a read-only file, and in an open that is checked before recovery writes.
@@ -389,8 +393,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// Gets the error that took this storage offline, or null while it is online: a durable
     /// flush of its journal or its data file failed (#1243), a write of the journal's append
     /// buffer did (#1252), a write of its file header failed after the header slot write was
-    /// issued (#1268), or its engine gave up on it because a background worker's work on it kept
-    /// failing or its journal passed the engine's cap (owner decision 25;
+    /// issued (#1268), restoring a page of a rolled-back transaction kept failing, or its engine gave
+    /// up on it because a background worker's work on it kept failing or its journal passed the
+    /// engine's cap (owner decision 25;
     /// <see cref="TakeOffline(StorageOfflineCause, string, Exception)"/>). Once set it stays set
     /// for the life of this instance, and it is the error
     /// <see cref="OnOffline"/> was raised with: when two failures race, the first is kept and the
@@ -407,8 +412,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     public StorageOfflineException? OfflineError => _journal?.OfflineError ?? Volatile.Read(ref _offline);
 
     /// <summary>
-    /// Gets whether a failed durable flush, journal write or file header write took this storage
-    /// offline (see <see cref="OfflineError"/>).
+    /// Gets whether a failure took this storage offline (see <see cref="OfflineError"/>).
     /// </summary>
     public bool IsOffline => OfflineError is not null;
 
@@ -436,8 +440,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="cause"/> is a failure of the storage's own device operations
-    /// (<see cref="StorageOfflineCause.JournalFlush"/>, <see cref="StorageOfflineCause.DataFlush"/>
-    /// or <see cref="StorageOfflineCause.HeaderWrite"/>), which only the storage reports.
+    /// (<see cref="StorageOfflineCause.JournalFlush"/>, <see cref="StorageOfflineCause.DataFlush"/>,
+    /// <see cref="StorageOfflineCause.HeaderWrite"/> or <see cref="StorageOfflineCause.PageRestore"/>),
+    /// which only the storage reports.
     /// </exception>
     /// <exception cref="ArgumentException"><paramref name="reason"/> is null, empty or white space.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="failure"/> is null.</exception>
@@ -477,7 +482,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// Raised by the call that took the storage offline, before that call returns or throws, so
     /// whoever sees the failure sees it after the hook ran. It runs outside this storage's
     /// journal and group-commit locks, but the failing call may hold the storage's header,
-    /// transaction or buffer-pool lock. A handler may end the database's lock waits through
+    /// transaction or buffer-pool lock, or the page latches of the structures a rollback
+    /// restores. A handler may end the database's lock waits through
     /// the transaction coordinator's <c>AbandonLockWaits</c>, which does no lock-table work on
     /// the calling thread. It must never call back into the storage or throw.
     /// </para>
@@ -3065,6 +3071,35 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Restores one page (<see cref="RestorePage"/>), and repeats a failure
+    /// <see cref="restoreAttempts"/> times in all with a growing pause: a device that failed once
+    /// often works again, and a pool whose frames are all pinned frees one soon.
+    /// </summary>
+    /// <param name="transaction">The physical bracket restoring the page.</param>
+    /// <param name="pageId">The page.</param>
+    /// <param name="preImage">Its pre-image.</param>
+    /// <param name="image">A scratch buffer of at least <see cref="Page.Size"/> bytes.</param>
+    private void RestorePageWithRetry(StorageTransaction transaction, long pageId, in StoragePreImage preImage, byte[] image)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (attempt > 1) { Thread.Sleep((attempt - 1) * restorePauseMilliseconds); }
+                RestorePage(transaction, pageId, preImage, image);
+                return;
+            }
+            // Any failure of the device or the pool, an interrupted pause included: a restore changes
+            // the page only once everything it needs is in memory, so repeating it is safe. An
+            // InvalidOperationException is a closed pool or a fault of the engine itself, which the
+            // consistency check reports; repeating the restore would hide it.
+            catch (Exception exception) when (attempt < restoreAttempts && !IsOffline && exception is not InvalidOperationException)
+            {
+            }
+        }
+    }
+
+    /// <summary>
     /// Refuses to journal a page change whose page no longer carries the LSN its transaction found:
     /// only the transaction's own first touch stamps a page's LSN until it completes, so another
     /// LSN means the page was changed outside the storage transaction, and a delta naming either
@@ -3125,8 +3160,19 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// a commit record. Once the pages are restored the transaction therefore ends even
     /// when the record cannot be appended: its page write locks and its place in the
     /// active count are released before the append failure propagates, so a journal
-    /// failure cannot leave the storage refusing every later checkpoint. A failure while
-    /// restoring the pages leaves the transaction active, so the caller can retry.
+    /// failure cannot leave the storage refusing every later checkpoint.
+    /// </para>
+    /// <para>
+    /// Restoring a page needs the device when the pool evicted it: the page is read back, and the
+    /// frame it takes may hold a changed page that has to be written first. A failure there is
+    /// repeated a few times (<see cref="RestorePageWithRetry"/>). When it persists the storage
+    /// goes offline (<see cref="StorageOfflineCause.PageRestore"/>) and the transaction ends: no
+    /// caller repeats a rollback, so leaving it active would keep its page write locks and refuse
+    /// every checkpoint for the life of the process, over pages that hold half of its changes.
+    /// The latches the transaction enlisted refuse every later hold
+    /// (<see cref="StoragePageLatch"/>), so a reader that waited for one gets the storage's error
+    /// and not a structure restored in part. The reopen's recovery rebuilds the pages without the
+    /// transaction.
     /// </para>
     /// <para>
     /// The pages are restored in place, and no reader sees one half restored (#1371). Each page
@@ -3143,7 +3189,10 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// appended.
     /// </para>
     /// </remarks>
-    internal unsafe void RollbackTransaction(StorageTransaction transaction)
+    /// <exception cref="StorageOfflineException">
+    /// The pages could not be restored, or the rollback record could not be appended.
+    /// </exception>
+    internal void RollbackTransaction(StorageTransaction transaction)
     {
         if (transaction.CommitRecordLsn > 0)
         {
@@ -3174,7 +3223,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     continue;
                 }
 
-                RestorePage(transaction, pageId, preImage, image);
+                RestorePageWithRetry(transaction, pageId, preImage, image);
             }
 
             if (latchedPages)
@@ -3186,7 +3235,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 {
                     if (!preImage.AllocationOwnerId.HasValue && transaction.IsLatchedPage(pageId))
                     {
-                        RestorePage(transaction, pageId, preImage, image);
+                        RestorePageWithRetry(transaction, pageId, preImage, image);
                     }
                 }
                 if (allocations)
@@ -3195,14 +3244,13 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     {
                         if (preImage.AllocationOwnerId.HasValue && transaction.IsLatchedPage(pageId))
                         {
-                            RestorePage(transaction, pageId, preImage, image);
+                            RestorePageWithRetry(transaction, pageId, preImage, image);
                         }
                     }
                 }
             }
 
-            // A failed restore can still be retried up to here. Once any id is
-            // reusable, this bracket must never restore another pre-image.
+            // Once any id is reusable, this bracket must never restore another pre-image.
             _consistency?.Abandon(transaction.Sequence);
             lock (_transactionLock)
             {
@@ -3218,6 +3266,19 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     }
                 }
             }
+        }
+        // Any failure but a closed pool, which has no page left to restore: whatever it was, the
+        // pages still hold changes of the transaction.
+        catch (Exception exception) when (exception is not ObjectDisposedException)
+        {
+            var offline = GoOffline(StorageOfflineException.PageRestoreFailed(exception));
+            foreach (var latch in transaction.Latches) { latch.Refuse(offline); }
+            lock (_transactionLock)
+            {
+                if (transaction.IsActive) { ReleasePageWriteLocks(transaction); }
+                EndBracket(transaction);
+            }
+            throw offline;
         }
         finally
         {
@@ -3325,9 +3386,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
         if (IsOffline)
         {
-            // A durable flush (#1243), a drain of the journal's append buffer (#1252) or a header
-            // slot write (#1268) failed: nothing may be written after it, and the records still in
-            // the buffer are never written. The journal on the media is what the next open's
+            // A durable flush (#1243), a drain of the journal's append buffer (#1252), a header
+            // slot write (#1268) or a page restore failed, or the engine gave up: nothing may be
+            // written after it, and the records still in the buffer are never written. The journal on the media is what the next open's
             // recovery reads; it decides every unconfirmed commit, and pages left dirty in the pool
             // are rebuilt from it or were never committed.
             StorageEventSource.Log.ShutdownFlushSkipped(this, OfflineError);

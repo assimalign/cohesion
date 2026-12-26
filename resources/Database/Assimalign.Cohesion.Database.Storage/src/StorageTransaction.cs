@@ -344,6 +344,10 @@ public sealed class StorageTransaction : IDisposable
     /// those latches shared must release it before it rolls back.
     /// </remarks>
     /// <exception cref="StorageTransactionException">The transaction is not active.</exception>
+    /// <exception cref="StorageOfflineException">
+    /// The pages could not be restored, or the rollback record could not be appended: the storage is
+    /// offline. The transaction has ended.
+    /// </exception>
     public void Rollback()
     {
         ThrowIfCompleted();
@@ -353,6 +357,7 @@ public sealed class StorageTransaction : IDisposable
     /// <summary>
     /// Rolls the transaction back if it is still active; otherwise does nothing.
     /// </summary>
+    /// <exception cref="StorageOfflineException">The rollback failed, as <see cref="Rollback"/> describes.</exception>
     public void Dispose()
     {
         if (_active)

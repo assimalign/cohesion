@@ -27,6 +27,11 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// that finish without it. The latch does not recurse: a thread that holds it shared may not roll
 /// back a transaction that enlisted it.
 /// </para>
+/// <para>
+/// A rollback that cannot restore the pages takes the storage offline and leaves the structure
+/// with a part of the change. From then on the latch refuses every hold, so that no reader takes
+/// too few or wrong entries from it for a result.
+/// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("StoragePageLatch")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Storage.StoragePageLatch.DebugView))]
@@ -35,6 +40,9 @@ public sealed class StoragePageLatch
     private static long _created;
 
     private readonly ReaderWriterLockSlim _latch = new(LockRecursionPolicy.NoRecursion);
+
+    // Set by a rollback that could not restore the pages, read under every hold.
+    private StorageOfflineException? _refusal;
 
     /// <summary>Initializes a page latch with a unique rollback acquisition order.</summary>
     public StoragePageLatch()
@@ -64,7 +72,14 @@ public sealed class StoragePageLatch
     /// <summary>
     /// Holds the latch shared, waiting while a writer or a rollback holds it.
     /// </summary>
-    public void EnterRead() => _latch.EnterReadLock();
+    /// <exception cref="StorageOfflineException">
+    /// A rollback could not restore the structure's pages; no hold is taken.
+    /// </exception>
+    public void EnterRead()
+    {
+        _latch.EnterReadLock();
+        ThrowIfRefusedShared();
+    }
 
     /// <summary>Holds the latch shared, observing cancellation while waiting for a writer.</summary>
     /// <param name="cancellationToken">Cancellation token for acquiring the shared hold.</param>
@@ -73,17 +88,21 @@ public sealed class StoragePageLatch
     /// A non-cancelable token blocks indefinitely until the shared hold is available.
     /// </remarks>
     /// <exception cref="System.OperationCanceledException">Acquisition is canceled; no hold is taken.</exception>
+    /// <exception cref="StorageOfflineException">
+    /// A rollback could not restore the structure's pages; no hold is taken.
+    /// </exception>
     /// <exception cref="LockRecursionException">The current thread already holds this non-recursive latch.</exception>
     public void EnterRead(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!cancellationToken.CanBeCanceled) { _latch.EnterReadLock(); return; }
+        if (!cancellationToken.CanBeCanceled) { EnterRead(); return; }
         while (!_latch.TryEnterReadLock(10)) { cancellationToken.ThrowIfCancellationRequested(); }
         if (cancellationToken.IsCancellationRequested)
         {
             _latch.ExitReadLock();
             cancellationToken.ThrowIfCancellationRequested();
         }
+        ThrowIfRefusedShared();
     }
 
     /// <summary>
@@ -95,13 +114,40 @@ public sealed class StoragePageLatch
     /// <summary>
     /// Holds the latch exclusively, waiting for its readers and its writer to leave.
     /// </summary>
-    public void EnterWrite() => _latch.EnterWriteLock();
+    /// <exception cref="StorageOfflineException">
+    /// A rollback could not restore the structure's pages; no hold is taken.
+    /// </exception>
+    public void EnterWrite()
+    {
+        _latch.EnterWriteLock();
+        if (_refusal is { } refusal)
+        {
+            _latch.ExitWriteLock();
+            throw StorageOfflineException.Refusal(refusal);
+        }
+    }
+
+    /// <summary>
+    /// Makes every later hold fail: the pages under this latch may hold a part of a change that
+    /// could not be taken back. A rollback calls it before it releases the latch.
+    /// </summary>
+    /// <param name="offline">The failure that took the storage offline.</param>
+    internal void Refuse(StorageOfflineException offline) => _refusal ??= offline;
 
     /// <summary>
     /// Releases an exclusive hold.
     /// </summary>
     /// <exception cref="SynchronizationLockException">The current thread does not hold the latch exclusively.</exception>
     public void ExitWrite() => _latch.ExitWriteLock();
+
+    private void ThrowIfRefusedShared()
+    {
+        if (_refusal is { } refusal)
+        {
+            _latch.ExitReadLock();
+            throw StorageOfflineException.Refusal(refusal);
+        }
+    }
 
     private sealed class DebugView
     {

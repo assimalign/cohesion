@@ -72,8 +72,9 @@ namespace Assimalign.Cohesion.Database;
 /// </para>
 /// <para>
 /// A failure the worker cannot recover from is not the worker's to report: a storage that went
-/// offline (a failed durable flush, #1243, a failed drain of its journal's append buffer, #1252, or
-/// a failed file header write, #1268) takes its database offline, the
+/// offline (a failed durable flush, #1243, a failed drain of its journal's append buffer, #1252, a
+/// failed file header write, #1268, or a rolled-back page that could not be restored) takes its
+/// database offline, the
 /// workers skip that database from then on, and the engine lists it in
 /// <see cref="DatabaseEngine.OfflineDatabases"/>. Only an <see cref="OutOfMemoryException"/>
 /// leaves the loop, and the thread with it, which ends the process: nothing ends the loop silently.

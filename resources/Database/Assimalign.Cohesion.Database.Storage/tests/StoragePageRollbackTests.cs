@@ -113,8 +113,8 @@ public sealed class StoragePageRollbackTests
         latch.IsWriteHeld.ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Rollback: a failed parent restore keeps its new child intact until retry")]
-    public void Rollback_ParentPinRefused_ShouldKeepChildUntilParentRestored()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Rollback: a parent that cannot be restored keeps its new child, and the storage goes offline before the latch is released")]
+    public void Rollback_ParentPinRefused_ShouldKeepTheChildAndGoOffline()
     {
         // Arrange the child first, then evict the parent from the only frame.
         using var storage = TornStorage.Create(poolCapacity: 1);
@@ -122,24 +122,30 @@ public sealed class StoragePageRollbackTests
         var parent = CreateParent(storage);
         using var bracket = storage.BeginTransaction();
         var child = LinkNewChild(storage, bracket, latch, parent);
+        bool latched = false;
+        storage.OnOffline = _ => latched = latch.IsWriteHeld;
 
         // Act
         using (var held = storage.PageManager.GetPage(child))
         {
-            Should.Throw<StorageIOException>(bracket.Rollback);
+            var error = Should.Throw<StorageOfflineException>(bracket.Rollback);
+
+            // Assert: a reader that enters the latch now finds the storage offline.
+            error.Cause.ShouldBe(StorageOfflineCause.PageRestore);
+            error.InnerException.ShouldBeOfType<StorageIOException>();
+            latched.ShouldBeTrue();
             latch.IsWriteHeld.ShouldBeFalse();
-            bracket.IsActive.ShouldBeTrue();
+            bracket.IsActive.ShouldBeFalse();
+            storage.HasActiveTransactions.ShouldBeFalse();
             held.Page.Type.ShouldBe(PageType.Index);
-            storage.IsPageWriteLocked(child).ShouldBeTrue();
+            storage.IsPageWriteLocked(child).ShouldBeFalse();
             storage.FreeSpaceMap.IsAllocated(child).ShouldBeTrue();
             storage.GetOwnerIndexPageCount(7).ShouldBe(2);
         }
-        bracket.Rollback();
-
-        // Assert
-        storage.GetOwnerIndexPages(7).ShouldBe(new[] { parent });
-        storage.FreeSpaceMap.IsAllocated(child).ShouldBeFalse();
-        using var restored = storage.PageManager.GetPage(parent);
+        using var reopened = TornStorage.Open(storage.CaptureLive());
+        reopened.GetOwnerIndexPages(7).ShouldBe(new[] { parent });
+        reopened.FreeSpaceMap.IsAllocated(child).ShouldBeFalse();
+        using var restored = reopened.PageManager.GetPage(parent);
         BinaryPrimitives.ReadInt64LittleEndian(restored.Page.AsBodySpan()).ShouldBe(0L);
     }
 

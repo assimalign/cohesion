@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// that was not confirmed.
 /// </para>
 /// <para>
-/// The first three causes are the storage's own: a device operation failed in a way no retry may
+/// The first four causes are the storage's own: a device operation failed in a way no retry may
 /// repair, and the cause tells an operator which one to investigate. The remaining causes are its
 /// engine's: a background worker's work on the storage kept failing past the engine's window
 /// (owner decision 42 of 2026-10-07), or the journal grew past the engine's hard cap while its
@@ -41,6 +41,14 @@ public enum StorageOfflineCause : byte
     /// without one no checkpoint can truncate the journal.
     /// </summary>
     HeaderWrite,
+
+    /// <summary>
+    /// Restoring a page that a rolled-back storage transaction changed kept failing: the page could
+    /// not be read back, the changed page in the frame it needs could not be written, or no frame
+    /// came free. The pages in memory then hold a part of the change. Recovery rebuilds them from
+    /// the journal without it.
+    /// </summary>
+    PageRestore,
 
     /// <summary>
     /// The engine's checkpoints of the storage kept failing: its checkpoint worker kept failing on
