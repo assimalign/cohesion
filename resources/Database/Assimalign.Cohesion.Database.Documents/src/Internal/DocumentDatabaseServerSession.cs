@@ -43,6 +43,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
     private readonly DocumentDatabaseServer _server;
     private readonly IDuplexConnection _connection;
     private readonly DocumentDatabaseServerOptions _options;
+    private readonly DocumentDatabaseEngine _engine;
     private readonly CancellationTokenSource _lifetimeSource;
     private readonly long _acceptedTimestamp;
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -73,6 +74,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
         _server = server;
         _connection = connection;
         _options = options;
+        _engine = engine;
         _lifetimeSource = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
         _acceptedTimestamp = DocumentDatabaseEventSource.Log.SessionTimestamp();
     }
@@ -329,6 +331,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
             ThrowIfNotPermitted(DatabaseRole.Owner);
             if (execute is not null)
             {
+                ThrowIfTooLarge(DocumentRequestMemory.Parameters, execute.Parameters.Span);
                 var shared = _databaseSession!.Database.ReadStatement(execute.Statement);
                 var statement = shared.Syntax;
                 using var parametersJson = JsonDocument.Parse(execute.Parameters, new JsonDocumentOptions { MaxDepth = 256 });
@@ -386,6 +389,17 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
             await WriteFrameAsync((ProtocolMessageType)DocumentProtocolMessageType.Failure,
                 CreateFailure(code, exception.Message, diagnostics).Encode(), cancellationToken).ConfigureAwait(false);
             return;
+        }
+    }
+
+    // The JSON is still text here. Its elements are counted before any of them is built.
+    private void ThrowIfTooLarge(Func<ReadOnlySpan<byte>, long> measure, ReadOnlySpan<byte> json)
+    {
+        long limit = DatabaseRequestMemory.Limit(_engine.EngineOptions.StatementMemoryBudget);
+        if (DatabaseRequestMemory.MayExceed(json.Length, limit) && measure(json) > limit)
+        {
+            throw new DocumentPlanningException("CD05018", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.RequestMemoryExceeded, limit));
         }
     }
 
@@ -471,6 +485,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
             case DocumentProtocolOperation.Delete:
                 if (command.Operation == DocumentProtocolOperation.Put)
                 {
+                    ThrowIfTooLarge(DocumentRequestMemory.Content, command.Content.Span);
                     // A response too large for the frame must never be discovered after a write.
                     _ = ResultFrame(DocumentProtocolMessageType.StoredDocument,
                         new DocumentProtocolStoredDocumentMessage(new Document(command.Id, new DocumentVersion(0), command.Content)).Encode());

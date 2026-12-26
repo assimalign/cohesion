@@ -17,8 +17,8 @@ namespace Assimalign.Cohesion.Database;
 /// </summary>
 /// <remarks>
 /// The handshake is a chain of steps. A step that ends the handshake has told the peer and the log
-/// why, and the later ones do not run. Nothing about a database that exists goes to a peer before
-/// <see cref="AuthenticateAsync"/> has succeeded, and only <see cref="AdmitAsync"/> decides what an
+/// why, and the later ones do not run. Before <see cref="AuthenticateAsync"/> has succeeded, a peer
+/// learns of a database only whether it exists. Only <see cref="AdmitAsync"/> decides what an
 /// authenticated caller gets. A further exchange with the client is a step between these two.
 /// </remarks>
 /// <typeparam name="TDatabase">The model's database type.</typeparam>

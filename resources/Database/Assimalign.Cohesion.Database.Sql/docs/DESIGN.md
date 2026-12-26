@@ -12986,6 +12986,9 @@ SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default
 budget is smaller, as QueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
 statement parse under a grant that execution then refuses. Parsing can refuse with CS05114
 before execution. Caller-parsed requests have already used the caller's allowance.
+The parameter values of one wire request have an allowance of this size too, checked before they are
+decoded
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 Execution has a separate grant of the same size. It bounds concurrently retained hash builds in one
 statement, including nested queries: each table reserves 104 bytes, arrays reserve both old and
 new storage during doubling, and retained rows charge their arrays and conservatively sized

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -54,6 +55,24 @@ public sealed partial class DatabaseContractTests
 
         // Assert
         refusal.ShouldBe((ProtocolErrorCode.AuthenticationFailed, null, "Authentication failed for principal 'tester'."));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - A login that waits too long for an open and then says nothing is dropped after one more timeout")]
+    public async Task Handshake_SilentAfterTheDeadline_ShouldBeDroppedAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await using var host = await SlowOpenHost.StartAsync(TimeSpan.FromSeconds(1), authenticator: null, timeout.Token);
+        await using var peer = await host.ConnectAsync("Sales", timeout.Token);
+
+        // Act
+        var challenge = await peer.Channel.Reader.ReadFrameAsync(timeout.Token);
+        var end = await peer.Channel.Reader.ReadFrameAsync(timeout.Token);
+
+        // Assert
+        challenge.ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Authenticate);
+        end.ShouldBeNull();
+        host.Opens.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - A caller without a principal hears first that the database is still being opened, and is refused when it is open")]
@@ -160,6 +179,28 @@ public sealed partial class DatabaseContractTests
         next.ShouldNotBeSameAs(first);
         (await next).Name.ToString().ShouldBe("Sales");
         host.Opens.ShouldBe(2);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - A server that stops ends a login that has its timeout once more, without waiting for that")]
+    public async Task StopAsync_LoginPastItsDeadline_ShouldEndItAtOnceAsync()
+    {
+        // Arrange: the login has six more seconds from the challenge.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await using var host = await SlowOpenHost.StartAsync(TimeSpan.FromSeconds(6), authenticator: null, timeout.Token);
+        await using var peer = await host.ConnectAsync("Sales", timeout.Token);
+        await peer.Channel.Reader.ReadFrameAsync(timeout.Token);
+        long challenged = Stopwatch.GetTimestamp();
+
+        // Act
+        var stop = host.Server.StopAsync(timeout.Token);
+        var end = await peer.Channel.Reader.ReadFrameAsync(timeout.Token);
+        var waited = Stopwatch.GetElapsedTime(challenged);
+        host.Release();
+        await stop;
+
+        // Assert
+        end.ShouldBeNull();
+        waited.ShouldBeLessThan(TimeSpan.FromSeconds(5));
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - A server that stops ends its logins at once and waits for a running open")]
