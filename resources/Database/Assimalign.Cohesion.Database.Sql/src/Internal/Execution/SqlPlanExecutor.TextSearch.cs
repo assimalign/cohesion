@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
@@ -31,7 +30,7 @@ internal sealed partial class SqlPlanExecutor
             PostingTopKResult result = posting.FindTopK(statement.Snapshot, query, count, int.MaxValue, budget,
                 coverDensity: path.CoverDensity, cancellationToken: token);
             if (result.StoppedAtBound) { return null; }
-            return FetchPostings(table, result.Matches.Select(hit => hit.EntryReference), statement, token).Select(hit => hit.Values);
+            return RowValues(FetchPostings(table, result.Matches.MapToArray(hit => hit.EntryReference), statement, token));
         }
         catch (IndexException error) when (RequiresTextScan(error)) { return null; }
     }

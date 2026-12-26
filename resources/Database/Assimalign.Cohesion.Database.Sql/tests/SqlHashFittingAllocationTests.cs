@@ -52,7 +52,8 @@ public sealed class SqlHashFittingAllocationTests
             // #1543 saves the 24-byte closure at transaction end on each of 1,000 executions.
             // #1524 saves 24 bytes per table scan.
             // #2319 drops the interlock field from the statement context, 8 bytes per boxed copy.
-            long[] originalBytes = [11064000, 10808000, 10392000, 5072000];
+            // #2272 takes LINQ and its closures off the path of a statement.
+            long[] originalBytes = [10352000, 10064000, 9712000, 4464000];
             long[] originalPeaks = [1440, 1384, 1384, 448];
             for (int index = 0; index < sql.Length; index++)
             {

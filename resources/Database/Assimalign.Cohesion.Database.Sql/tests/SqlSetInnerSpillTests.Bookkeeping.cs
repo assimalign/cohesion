@@ -84,8 +84,8 @@ public sealed partial class SqlSetInnerSpillTests
             try
             {
                 Check("SELECT id FROM t", 64, 21432000);
-                Check("SELECT o.id,t.id FROM o CROSS JOIN t", 192, 45776000);
-                Check("SELECT id FROM t UNION ALL SELECT id FROM t", 128, 64384000);
+                Check("SELECT o.id,t.id FROM o CROSS JOIN t", 192, 45136000);
+                Check("SELECT id FROM t UNION ALL SELECT id FROM t", 128, 64312000);
                 Check("SELECT id FROM t ORDER BY id DESC", 64, 26824000);
             }
             finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }

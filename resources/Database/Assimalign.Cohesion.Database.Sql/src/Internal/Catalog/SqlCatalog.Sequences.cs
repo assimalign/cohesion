@@ -27,8 +27,14 @@ internal sealed partial class SqlCatalog
     { get { lock (_sync) { ThrowIfOffline(); return VisibleSequences(); } } }
 
     private IReadOnlyList<SqlCatalogSequence> VisibleSequences()
-        => Array.AsReadOnly(_sequences.Values.Select(slot => slot.Value)
-            .Where(sequence => sequence.OwnerTableId == 0 || !_pendingReclamations.ContainsKey(sequence.OwnerTableId)).ToArray());
+    {
+        var visible = new List<SqlCatalogSequence>(_sequences.Count);
+        foreach (var slot in _sequences.Values)
+        {
+            if (slot.Value.OwnerTableId == 0 || !_pendingReclamations.ContainsKey(slot.Value.OwnerTableId)) { visible.Add(slot.Value); }
+        }
+        return visible.AsReadOnly();
+    }
 
     internal SqlCatalogSequence? FindSequence(string schema, string name)
     {

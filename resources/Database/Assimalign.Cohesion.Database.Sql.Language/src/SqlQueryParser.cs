@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -109,7 +110,7 @@ public sealed partial class SqlQueryParser : QueryParser
         bool onlyStrayCharacters = skippedStrayCharacter &&
             (IsAtEnd(ref lexer) || lexer.Current.Type == TokenType.Semicolon);
         int firstTokenPosition = lexer.Current.Position;
-        string firstToken = CurrentText(ref lexer);
+        int firstTokenEnd = CurrentTokenEnd(ref lexer);
         // Only standalone queries admit VALUES as a query operand. Other statements
         // have their own source grammar, including INSERT VALUES and FROM (VALUES ...).
         _allowValuesQuery = lexer.Current.Type == TokenType.LeftParen || IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "VALUES");
@@ -232,7 +233,7 @@ public sealed partial class SqlQueryParser : QueryParser
             Diagnostic? nestingDiagnostic = _nestingDiagnostic < 0 ? null : syntaxDiagnostics[_nestingDiagnostic];
             _parseDiagnostics.Clear();
             _checkedDiagnostics = 0;
-            RejectLexicalErrors(preflightLexer);
+            int omittedErrors = RejectLexicalErrors(preflightLexer);
             int lexicalCount = _parseDiagnostics.Count;
             bool copyQuery = expression is SqlCopyToExpression && PositionCopyQueryScan(ref preflightLexer);
             hasUnsupportedClause = !cursorLock && TryFindUnsupportedClause(preflightLexer,
@@ -256,9 +257,12 @@ public sealed partial class SqlQueryParser : QueryParser
                     _windowFunctionDiagnostics[windowDiagnostic] == index;
                 if (window) { windowDiagnostic++; }
                 if (hasUnsupportedClause && window || diagnostic.Code == "CK00001" && diagnostic.Start == preflightClauseStart) { continue; }
-                // Previously a lexical error at this position suppressed syntax recovery there.
-                bool lexicalError = false;
-                for (int i = 0; i < lexicalCount; i++)
+                // A lexical error at this position suppresses syntax recovery there, and the
+                // diagnostic that counts the omitted lexical errors suppresses it in their text.
+                bool lexicalError = omittedErrors >= 0 &&
+                    diagnostic.Start >= _parseDiagnostics[omittedErrors].Start &&
+                    diagnostic.Start < _parseDiagnostics[omittedErrors].End;
+                for (int i = 0; i < lexicalCount && !lexicalError; i++)
                 {
                     if (_parseDiagnostics[i].Severity == DiagnosticSeverity.Error && _parseDiagnostics[i].Start == diagnostic.Start)
                     {
@@ -268,7 +272,6 @@ public sealed partial class SqlQueryParser : QueryParser
                             position < _sourceText.Length && _sourceText[position] == '?')
                         { _parseDiagnostics[i] = diagnostic; }
                         lexicalError = true;
-                        break;
                     }
                 }
                 if (!lexicalError) { _parseDiagnostics.Add(diagnostic); }
@@ -330,7 +333,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
         // Check for unknown command. Text made only of stray characters has none to name.
         if (expression.CommandType == SqlQueryCommandType.Unknown && !onlyStrayCharacters && !cursorLock &&
-            (!hasUnsupportedClause || !IsUnsupportedClauseStart(firstToken)))
+            (!hasUnsupportedClause || !IsUnsupportedClauseStart(query[firstTokenPosition..firstTokenEnd])))
         {
             statement.AddDiagnostic(new Diagnostic
             {
@@ -349,7 +352,7 @@ public sealed partial class SqlQueryParser : QueryParser
             statement.AddDiagnostic(new Diagnostic
             {
                 Code = "CS00009",
-                Message = ErrorMessages.SqlQueryParserParseCoreDiagnostic3,
+                Message = _errorStatementTerminatorMissing,
                 Start = _lastTokenEnd,
                 End = _lastTokenEnd,
                 Severity = DiagnosticSeverity.Information,
@@ -362,6 +365,9 @@ public sealed partial class SqlQueryParser : QueryParser
         expression.SetStatementText(_sourceText);
         return statement;
     }
+
+    // One bad paste can hold a lexical error at every character.
+    private const int maximumLexicalErrors = 256;
 
     // ── Parser state tracked across parse methods ──────────────────────
 
@@ -553,39 +559,52 @@ public sealed partial class SqlQueryParser : QueryParser
     /// character outside the dialect, such as <c>?</c> or a zero-width space,
     /// lexes as <see cref="TokenType.Unrecognized"/>. It used to lex as a one-character
     /// identifier that the parser bound as an alias or a column (#1101). SQL consumes
-    /// the raw # and ^ tokens as expression operators.
+    /// the raw # and ^ tokens as expression operators. The first
+    /// <see cref="maximumLexicalErrors"/> errors are reported one by one, and one last diagnostic
+    /// counts the others and covers their text.
     /// </summary>
-    private void RejectLexicalErrors(TokenLexer lexer)
+    /// <returns>The index of the diagnostic that counts the others, or -1 without one.</returns>
+    private int RejectLexicalErrors(TokenLexer lexer)
     {
+        int errors = 0;
+        int omittedStart = 0;
+        int omittedEnd = 0;
         while (lexer.MoveNext())
         {
             int position = lexer.Current.Position;
             var value = lexer.Current.Value;
+            if (!IsLexicalError(lexer.Current.Type, position, value))
+            {
+                continue;
+            }
+            if (++errors > maximumLexicalErrors)
+            {
+                omittedStart = errors == maximumLexicalErrors + 1 ? position : omittedStart;
+                omittedEnd = position + value.Length;
+                _sawUnrecognizedCharacter |= lexer.Current.Type == TokenType.Unrecognized;
+                continue;
+            }
+
             switch (lexer.Current.Type)
             {
-                case TokenType.String when !IsTerminatedQuoted(value):
+                case TokenType.String:
                     AddSyntaxDiagnostic(position, position + 1,
                         ErrorMessages.SqlQueryParserRejectLexicalErrorsVoid);
                     break;
-                case TokenType.QuotedIdentifier when !IsTerminatedQuoted(value):
+                case TokenType.QuotedIdentifier:
                     AddSyntaxDiagnostic(position, position + 1,
                         ErrorMessages.SqlQueryParserRejectLexicalErrorsVoid2);
                     break;
-                case TokenType.Comment when value.StartsWith("/*", StringComparison.Ordinal) && !IsTerminatedBlockComment(value):
+                case TokenType.Comment:
                     AddSyntaxDiagnostic(position, position + 2,
                         ErrorMessages.SqlQueryParserRejectLexicalErrorsVoid3);
-                    break;
-                case TokenType.Unrecognized when value.SequenceEqual("#") || value.SequenceEqual("^"):
-                    // SQL parses these characters at their operator precedence levels.
-                    break;
-                case TokenType.Unrecognized when _jsonExistenceOperatorPositions?.Contains(position) == true:
                     break;
                 case TokenType.Unrecognized:
                     _sawUnrecognizedCharacter = true;
                     AddSyntaxDiagnostic(position, position + value.Length,
                         string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlQueryParserRejectLexicalErrorsVoid4, DescribeCharacter(value)));
                     break;
-                case TokenType.Float when value[^1] is 'e' or 'E' or '+' or '-':
+                case TokenType.Float:
                     // The lexer takes an exponent marker without digits into the literal, so
                     // SELECT 1e FROM t parsed and then failed at execution with a raw
                     // FormatException naming no code or span (#1101).
@@ -594,7 +613,28 @@ public sealed partial class SqlQueryParser : QueryParser
                     break;
             }
         }
+
+        if (errors <= maximumLexicalErrors)
+        {
+            return -1;
+        }
+
+        AddSyntaxDiagnostic(omittedStart, omittedEnd,
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.LexicalErrorsOmitted, errors - maximumLexicalErrors));
+        return _parseDiagnostics.Count - 1;
     }
+
+    private bool IsLexicalError(TokenType type, int position, ReadOnlySpan<char> value)
+        => type switch
+        {
+            TokenType.String or TokenType.QuotedIdentifier => !IsTerminatedQuoted(value),
+            TokenType.Comment => value.StartsWith("/*", StringComparison.Ordinal) && !IsTerminatedBlockComment(value),
+            // SQL parses # and ^ at their operator precedence levels.
+            TokenType.Unrecognized => !value.SequenceEqual("#") && !value.SequenceEqual("^") &&
+                _jsonExistenceOperatorPositions?.Contains(position) != true,
+            TokenType.Float => value[^1] is 'e' or 'E' or '+' or '-',
+            _ => false,
+        };
 
     /// <summary>
     /// Names a character as written, or by code point when it is invisible or is a
@@ -831,6 +871,28 @@ public sealed partial class SqlQueryParser : QueryParser
     private static string CurrentText(ref TokenLexer lexer)
     {
         return lexer.Current.Type == TokenType.Eof ? string.Empty : lexer.Current.Value.ToString();
+    }
+
+    /// <summary>
+    /// The value of the current string literal: without its quotes, and with each doubled quote
+    /// once.
+    /// </summary>
+    private static string CurrentStringValue(ref TokenLexer lexer)
+    {
+        return lexer.Current.Type == TokenType.Eof ? string.Empty : UnquoteStringLiteral(lexer.Current.Value);
+    }
+
+    /// <summary>
+    /// The digits of the current integer literal. The runtime keeps one string for each number
+    /// below 300, so a list of small keys holds no text of its own.
+    /// </summary>
+    private static string CurrentIntegerText(ref TokenLexer lexer)
+    {
+        var digits = lexer.Current.Value;
+        return digits.Length <= 3 && (digits.Length == 1 || digits[0] != '0') &&
+            uint.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out uint value)
+                ? value.ToString(CultureInfo.InvariantCulture)
+                : digits.ToString();
     }
 
     // Quoting is lexical syntax, not part of an identifier's catalog identity. Keep
@@ -1445,7 +1507,7 @@ public sealed partial class SqlQueryParser : QueryParser
     private static bool TryGetUnsupportedClause(ReadOnlySpan<char> token, out string clause)
         => SqlUnsupportedVocabulary.TryGetClause(token, out clause);
 
-    private static bool IsUnsupportedClauseStart(string token) =>
+    private static bool IsUnsupportedClauseStart(ReadOnlySpan<char> token) =>
         token.Equals(SqlClauses.Cte, StringComparison.OrdinalIgnoreCase) ||
         token.Equals(SqlClauses.All, StringComparison.OrdinalIgnoreCase) ||
         token.Equals(SqlClauses.UniqueConstraint, StringComparison.OrdinalIgnoreCase) ||
@@ -1500,14 +1562,14 @@ public sealed partial class SqlQueryParser : QueryParser
     /// Strips the surrounding quotes from a string-literal lexeme and unescapes
     /// doubled quotes, yielding the literal's value.
     /// </summary>
-    private static string UnquoteStringLiteral(string lexeme)
+    private static string UnquoteStringLiteral(ReadOnlySpan<char> lexeme)
     {
         if (lexeme.Length >= 2 && lexeme[0] == '\'' && lexeme[^1] == '\'')
         {
-            return lexeme[1..^1].Replace("''", "'");
+            return lexeme[1..^1].ToString().Replace("''", "'");
         }
 
-        return lexeme;
+        return lexeme.ToString();
     }
 
     private sealed class DebugView

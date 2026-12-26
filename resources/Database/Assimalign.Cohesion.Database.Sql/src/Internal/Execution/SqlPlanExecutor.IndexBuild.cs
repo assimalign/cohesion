@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -72,7 +71,8 @@ internal sealed partial class SqlPlanExecutor
             SqlDmlMemory? memory = null;
             await IndexBuildLoop.RunAsync(ScanVersions(table, cancellationToken), async (batch, token) =>
             {
-                var included = metadata?.Predicate is null ? batch : batch.Where(version => MatchesIndex(table, metadata, version.Values, cancellationToken: cancellationToken, record: false)).ToArray();
+                var included = metadata?.Predicate is null ? batch : Array.FindAll(batch,
+                    version => MatchesIndex(table, metadata, version.Values, cancellationToken: cancellationToken, record: false));
                 IndexBuildBoundary?.Invoke("chunk-start", batch.Length, _storage.JournalLength);
                 await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
                 {
@@ -140,8 +140,8 @@ internal sealed partial class SqlPlanExecutor
                     {
                         var values = DecodeRow(record, pageId, slotIndex, table,
                             _definitions.Get(table, cancellationToken).MissingValues, out _, out _);
-                        if (nullsDistinct && valueOrdinals.Any(ordinal => values[ordinal] is null)) { continue; }
-                        value = SafeValue(valueOrdinals.Select(ordinal => values[ordinal]).ToArray());
+                        if (nullsDistinct && valueOrdinals.Exists(ordinal => values[ordinal] is null)) { continue; }
+                        value = SafeValue(valueOrdinals.MapToArray(ordinal => values[ordinal]));
                     }
                 }
                 throw new SqlConstraintViolationException(index.Name, $"{table.Schema}.{table.Name}", "UNIQUE", value);
@@ -155,5 +155,5 @@ internal sealed partial class SqlPlanExecutor
 
     // The caller holds the affected table grants. Capture just those trees.
     private BTreeIndexRegistration[] PublishedRegistrations(IReadOnlyList<SqlCatalogIndex> added)
-        => added.Select(index => _indexManager.Registration(index.TableObjectId, index.Name)).ToArray();
+        => added.MapToArray(index => _indexManager.Registration(index.TableObjectId, index.Name));
 }

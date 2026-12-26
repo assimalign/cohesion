@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Storage;
@@ -34,7 +33,7 @@ internal sealed partial class SqlPlanExecutor
             && error.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && CanSpillMixedJoinBuild(plan, owner);
 
     private static bool IsJoinTempCleanupFailure(Exception failure)
-        => failure is AggregateException aggregate && aggregate.Flatten().InnerExceptions.All(error => error is StorageTempException);
+        => failure is AggregateException aggregate && aggregate.Flatten().InnerExceptions.TrueForAll(error => error is StorageTempException);
 
     private static void CloseJoinTemp(SqlStatementMetrics metrics, object? outcome, Location? location)
     {

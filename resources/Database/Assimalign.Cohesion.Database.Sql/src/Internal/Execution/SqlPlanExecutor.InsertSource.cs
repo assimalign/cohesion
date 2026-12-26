@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -49,7 +48,7 @@ internal sealed partial class SqlPlanExecutor
                     _ => null,
                 };
                 if (queries is null) { break; }
-                var frame = CreateSubqueryFrame(queries, queries.Any(query => query.IsDeferred));
+                var frame = CreateSubqueryFrame(queries, queries.Exists(query => query.IsDeferred));
                 (frames ??= []).Add(frame);
                 _subqueryValues = frame;
                 await FillSubqueryFrameAsync(frame, queries, statement, spills, cancellationToken).ConfigureAwait(false);

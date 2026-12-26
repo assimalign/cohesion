@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,8 +17,8 @@ internal sealed partial class SqlPlanExecutor
         Func<int, IEnumerable<object?[]>> readInput, [EnumeratorCancellation] CancellationToken token)
     {
         using var cache = _subqueryValues?.MemoryMetrics is null ? CreateLateralCache(_subqueryValues, statement) : null;
-        statement.Metrics.JoinAccessPaths = plan.Steps.Select(step => step is SqlLateralLoopStep ? "lateral-loop" :
-            step.Hash is null ? "join-scan" : "join-hash").ToArray();
+        statement.Metrics.JoinAccessPaths = plan.Steps.MapToArray(step => step is SqlLateralLoopStep ? "lateral-loop" :
+            step.Hash is null ? "join-scan" : "join-hash");
         var parent = cache?.Values ?? _subqueryValues;
         var evaluator = ExecutionEvaluator(_subqueryValues, token);
         await foreach (var row in Read(plan.Tree!, null).ConfigureAwait(false)) { yield return row; }

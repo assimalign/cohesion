@@ -290,6 +290,34 @@ public sealed class SqlUpsertExecutionTests
             "INSERT INTO t VALUES (1, 20) ON CONFLICT (id) DO UPDATE SET id = 2"));
         CheckRows(await RowsAsync(session, "SELECT * FROM t"), [[1, 10]]);
     }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Upsert: an inserted row can bring the parent key that an updated row gives up")]
+    [InlineData(20, true)]
+    [InlineData(10, false)]
+    public async Task ExecuteAsync_SeveralInsertsBesideParentRekey_ShouldCheckFinalParents(int referenced, bool refused)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("upsert", new());
+        var database = await engine.CreateDatabaseAsync("app");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, label INT UNIQUE)");
+        await session.ExecuteAsync("CREATE TABLE c (label INT REFERENCES t(label) ON UPDATE NO ACTION)");
+        await session.ExecuteAsync("INSERT INTO t VALUES (1, 10), (2, 20)");
+        await session.ExecuteAsync($"INSERT INTO c VALUES ({referenced})");
+        const string upsert = "INSERT INTO t VALUES (1, 11), (2, 21), (3, 30), (4, 10), (5, 50) ON CONFLICT (id) DO UPDATE SET label = EXCLUDED.label";
+
+        // Act / Assert: the new row 4 has the old label of row 1, no row has the one of row 2.
+        if (refused)
+        {
+            await SqlConstraintAssertions.ThrowAsync(async () => await session.ExecuteAsync(upsert));
+            CheckRows(await RowsAsync(session, "SELECT * FROM t ORDER BY id"), [[1, 10], [2, 20]]);
+            return;
+        }
+
+        (await session.ExecuteAsync(upsert)).AffectedCount.ShouldBe(5);
+        CheckRows(await RowsAsync(session, "SELECT * FROM t ORDER BY id"), [[1, 11], [2, 21], [3, 30], [4, 10], [5, 50]]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Upsert: target and EXCLUDED read original and fully defaulted proposed values")]
     public async Task ExecuteAsync_ExcludedDefaults_ShouldReturnInsertedAndUpdatedRows()
     {

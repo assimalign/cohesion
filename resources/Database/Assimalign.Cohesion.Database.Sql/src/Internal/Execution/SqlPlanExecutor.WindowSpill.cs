@@ -1,7 +1,6 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -27,19 +26,19 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static bool CanRestartWindow(SqlWindowAggregatePlan plan)
-        => plan.Groups.All(CanRestartWindowGroup)
-            && plan.Projections.All(projection => !WindowRestartSensitive(projection.Value))
-            && plan.OrderBy.All(key => !WindowRestartSensitive(key.Key));
+        => plan.Groups.TrueForAll(CanRestartWindowGroup)
+            && plan.Projections.TrueForAll(projection => !WindowRestartSensitive(projection.Value))
+            && plan.OrderBy.TrueForAll(key => !WindowRestartSensitive(key.Key));
 
     internal static bool CanRestartWindowGroup(SqlWindowGroup group)
-        => !group.HasVolatileKey && CanRestartWindowPartition(group) && group.Functions.All(function =>
+        => !group.HasVolatileKey && CanRestartWindowPartition(group) && group.Functions.TrueForAll(function =>
             function.Frame is not { } frame || !WindowRestartSensitive(frame.StartOffset) && !WindowRestartSensitive(frame.EndOffset));
 
     // Partition and order keys and frame offsets are already saved when a partition drains.
     private static bool CanRestartWindowPartition(SqlWindowGroup group)
-        => group.Functions.All(function => function.Arguments.All(argument => !WindowRestartSensitive(argument))
+        => group.Functions.TrueForAll(function => function.Arguments.TrueForAll(argument => !WindowRestartSensitive(argument))
             && (function.Aggregate is not { } aggregate || SqlStandardLibrary.Contains(aggregate.Function)
-                && !WindowRestartSensitive(aggregate.Filter) && aggregate.OrderBy.All(key => !WindowRestartSensitive(key.Key))));
+                && !WindowRestartSensitive(aggregate.Filter) && aggregate.OrderBy.TrueForAll(key => !WindowRestartSensitive(key.Key))));
 
     // Extra handoff space is fixed, independent of input/partition count. It covers
     // one writer page, encoding/decoding overlap and sort-key/record construction.
@@ -62,8 +61,8 @@ internal sealed partial class SqlPlanExecutor
         Exception? sortFailure = null;
         try
         {
-            var columns = ordering?.Select(key => new SqlTempSortKeyCodec.Column(key.IsDescending, key.NullsFirst,
-                key.Collation.Resolve(_subqueryValues))).ToArray() ?? [];
+            var columns = ordering?.MapToArray(key => new SqlTempSortKeyCodec.Column(key.IsDescending, key.NullsFirst,
+                key.Collation.Resolve(_subqueryValues))) ?? [];
             var families = new byte[columns.Length];
             // Append copies the key into the sorter. Keep its ordinal in the same
             // scratch buffer and grow only the component space, as before.

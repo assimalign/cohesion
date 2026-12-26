@@ -310,10 +310,10 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         _database.EnsureNotDisposed();
         _database.ThrowIfOffline();
         if (request.Statement.GqlExpression is not GqlQueryExpression { TransactionCommand: GqlTransactionCommand.Rollback or GqlTransactionCommand.RollbackToSavepoint }
-            || request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            || request.Statement.FirstError is not null)
         { ThrowIfPartialUndoPending(); }
         if (request.Statement.GqlExpression.TransactionCommand != GqlTransactionCommand.None &&
-            !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            request.Statement.FirstError is null)
         {
             if (request.Parameters is not null)
             {
@@ -322,14 +322,14 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
             return ExecuteTransactionControlAsync(request, cancellationToken);
         }
         if (request.Statement.GqlExpression.SchemaCommand is { } schema &&
-            !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            request.Statement.FirstError is null)
         { return ExecuteSchemaAsync(request, schema, cancellationToken); }
         return _database.RunAsync(this, operation =>
         {
             StartQueryBudget(operation, request.Limits, request.Statement.GqlExpression.Location);
             // Error-recovery trees still go through the normal diagnostic refusal path.
             if (request.Statement.GqlExpression.IsExplain &&
-                !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+                request.Statement.FirstError is null)
             {
                 operation.EnsureActive();
                 cancellationToken.ThrowIfCancellationRequested();

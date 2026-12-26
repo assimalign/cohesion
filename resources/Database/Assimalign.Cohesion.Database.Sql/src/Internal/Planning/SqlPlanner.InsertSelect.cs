@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -32,7 +31,7 @@ internal sealed partial class SqlPlanner
         var projections = InsertSourceProjections(plan);
         if (table.HasGeneratedColumns && implicitList && projections.Count < targetOrdinals.Count)
         {
-            targetOrdinals = Enumerable.Range(0, projections.Count).ToArray();
+            targetOrdinals = SqlListExtensions.Ordinals(0, projections.Count);
         }
         if (projections.Count != targetOrdinals.Count)
         {
@@ -74,9 +73,9 @@ internal sealed partial class SqlPlanner
     {
         var (projections, columns, bindings) = QueryOutput(plan);
         var evaluator = new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken);
-        return projections.Select(projection => projection.Type == DatabaseType.Null && projection.Expression is not null
+        return projections.MapToArray(projection => projection.Type == DatabaseType.Null && projection.Expression is not null
             ? projection with { Type = evaluator.ProjectionType(projection.Expression) }
-            : projection).ToArray();
+            : projection);
     }
 
     /// <summary>

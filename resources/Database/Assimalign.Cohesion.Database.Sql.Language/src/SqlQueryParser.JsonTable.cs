@@ -174,7 +174,7 @@ public sealed partial class SqlQueryParser
             AddSyntaxDiagnostic(start, CurrentTokenEnd(ref lexer), ErrorMessages.JsonTablePathLiteral, "CS01068");
             return new SqlLiteralExpression("$", SqlLiteralType.String, null);
         }
-        string text = UnquoteStringLiteral(CurrentText(ref lexer));
+        string text = CurrentStringValue(ref lexer);
         Advance(ref lexer);
         return new SqlLiteralExpression(text, SqlLiteralType.String, Location.Create(1, 1, start, _lastTokenEnd));
     }

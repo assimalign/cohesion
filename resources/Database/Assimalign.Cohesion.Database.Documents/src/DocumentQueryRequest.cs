@@ -56,7 +56,7 @@ public sealed class DocumentQueryRequest : DatabaseRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(oql);
         var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, options).Parse(oql);
-        var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         if (error is not null)
         {
             throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryRequestFromOqlDatabaseParse, error.Code, error.Message), statement.Diagnostics);

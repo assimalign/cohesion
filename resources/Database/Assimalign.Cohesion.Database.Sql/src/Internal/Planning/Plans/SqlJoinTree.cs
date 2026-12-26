@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -7,15 +8,25 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>Physical children with original column slots; RIGHT swaps as LEFT, FULL preserves both.</summary>
 internal sealed record SqlJoinTree(int Binding, SqlJoinTree? Left = null, SqlJoinTree? Right = null, SqlJoinStep? Step = null)
 {
-    internal IEnumerable<int> Leaves()
+    internal List<int> Leaves()
     {
+        var leaves = new List<int>();
         var pending = new Stack<SqlJoinTree>();
         pending.Push(this);
         while (pending.TryPop(out var node))
         {
-            if (node.Step is null) { yield return node.Binding; }
+            if (node.Step is null) { leaves.Add(node.Binding); }
             else { pending.Push(node.Right!); pending.Push(node.Left!); }
         }
+        return leaves;
+    }
+
+    internal (int Lowest, int Highest) LeafBounds()
+    {
+        var leaves = Leaves();
+        int lowest = leaves[0], highest = leaves[0];
+        foreach (int leaf in leaves) { lowest = Math.Min(lowest, leaf); highest = Math.Max(highest, leaf); }
+        return (lowest, highest);
     }
 
     internal SqlJoinTree ReplaceSteps(IReadOnlyDictionary<SqlJoinStep, SqlJoinStep> steps)

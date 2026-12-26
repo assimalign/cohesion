@@ -147,7 +147,7 @@ internal sealed class SqlResultPreparation
 
     internal static DatabaseException TranslateFailure(Exception exception)
         => exception is DatabaseException coded &&
-            coded.Diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error && !string.IsNullOrEmpty(item.Code))
+            coded.Diagnostics.Exists(item => item.Severity == DiagnosticSeverity.Error && !string.IsNullOrEmpty(item.Code))
                 ? coded : Failure(ErrorMessages.ResultDeliveryFailed, exception);
 
     private static long MeasureRow(DatabaseRow row, CancellationToken cancellationToken)
