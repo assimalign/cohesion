@@ -1886,8 +1886,9 @@ of the statement conflicts and DO NOTHING writes nothing, new arbitration grants
 visibility checks. Keeping that transaction open therefore blocks neither UPDATE of the parent nor a
 child INSERT referencing it; locks from earlier transaction work stay held.
 Upserts hold only table IX, allowing different-key defaulted upserts and plain INSERTs to
-progress independently. Reversed multi-row proposal orders can deadlock; the detected victim
-must roll back and retry its entire transaction. Consistent input row ordering reduces
+progress independently. Reversed multi-row proposal orders can deadlock. The victim begins again
+where a write conflict would begin again. At SNAPSHOT, or when a lock of an earlier statement keeps
+the cycle closed, its entire transaction must roll back and retry. Consistent row ordering reduces
 this exposure, as [PostgreSQL advises](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-DEADLOCKS)
 (doc/src/sgml/mvcc.sgml:1546-1555).
 A latest-state lookup under that key lock sees committed or own entries. **Snapshot**
@@ -4534,7 +4535,8 @@ A failed statement can consume identity and sequence values.
 
 Each batch takes up to 1,024 rows and aims for 1/64 of the statement memory budget. It can
 always take its first row. Key locks are ordered per batch and stay until the transaction ends.
-Overlapping inserts and upserts can deadlock. Roll back the victim transaction and retry.
+Overlapping inserts and upserts can deadlock. The victim begins again where a write conflict would
+begin again. When it reports `CS04065`, roll back its transaction and retry.
 ON CONFLICT works in batches too, and a row may refer to one of its own table that a later batch
 brings. Such a key, and the place of each row that DO UPDATE wrote, count against the grant until
 the statement ends. Two kinds of statement need one batch for all rows:
@@ -8042,7 +8044,7 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS04071` | SET TRANSACTION outside a transaction block | 25000 (`invalid_transaction_state`) |
 | `CS04072` | SET TRANSACTION after data or during an operation | 25001 (`active_sql_transaction`) |
 | `CS04073` | SERIALIZABLE text isolation is unsupported | 0A000 (`feature_not_supported`) |
-| `CS04065` | Hard lock deadlock; roll back the victim transaction before retrying | 40P01 (`deadlock_detected`) |
+| `CS04065` | Hard lock deadlock that the statement could not end by beginning again; roll back the victim transaction before retrying | 40P01 (`deadlock_detected`) |
 | `CS03065` | Function signature already exists | 42723 (`duplicate_function`) |
 | `CS03067` | TRUNCATE omits a required referencing table | 0A000 (`feature_not_supported`) |
 | `CS03066` | Compiled-schema ownership refuses session DDL | 42501 (`insufficient_privilege`) |
@@ -8134,7 +8136,8 @@ an offline owner or started physical apply keeps its existing lock
 ownership. The statement deadline spans all retries. Fixed snapshots and first-updater-wins
 remain enforced, so rebuilding an undone child candidate can instead expose the direct parent's
 committed-replacement conflict. Soft queue cycles may be reordered without a victim; genuine
-held-lock cycles remain retryable deadlocks. Hard deadlocks carry structured `CS04065`, mapped
+held-lock cycles make the victim begin again or remain retryable deadlocks. Hard deadlocks carry
+structured `CS04065`, mapped
 to SQLSTATE `40P01` (PostgreSQL `src/backend/utils/errcodes.txt:334`). Under statement atomicity,
 the explicit victim transaction remains active with earlier work and locks; its caller must
 roll it back before retrying so surviving waiters can progress. Auto-commit rolls back its

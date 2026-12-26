@@ -469,6 +469,66 @@ public sealed class SqlBeginAgainTests
         (await test.ValuesAsync("SELECT v FROM t WHERE id < 2 ORDER BY id")).ShouldBe([duringTheWait ? 21 : 1, 11]);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Begin again: Should give back its locks when they close a cycle, and succeed")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_OwnLocksCloseACycle_ShouldReleaseThemAndSucceedAsync(bool readCommitted)
+    {
+        // Arrange: the statement has row 0 and waits for row 1. Then somebody who has row 2 waits for row 0.
+        await using var test = await StartAsync();
+        await using var first = await test.Database.CreateSessionAsync(test.Token);
+        await using var second = await test.Database.CreateSessionAsync(test.Token);
+        await first.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token);
+        await second.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token);
+        (await test.ValuesAsync("SELECT id FROM t WHERE id = 1 FOR UPDATE", first)).ShouldBe([1]);
+        (await test.ValuesAsync("SELECT id FROM t WHERE id = 2 FOR UPDATE", second)).ShouldBe([2]);
+        await using var transaction = readCommitted ? await test.Session.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token) : null;
+        using var waits = new LockWaitListener(test.Database.Name);
+        var waiting = new TaskCompletionSource();
+        waits.Observed = written => { if (written.EventName == "LockWaitStart") { waiting.TrySetResult(); } };
+        var pending = Task.Run(() => test.Session.ExecuteAsync("UPDATE t SET v = v + 10 WHERE id < 3", cancellationToken: test.Token).AsTask());
+        await waiting.Task.WaitAsync(test.Token);
+        var wanting = Task.Run(() => test.ValuesAsync("SELECT id FROM t WHERE id = 0 FOR UPDATE", second));
+        await waits.WaitForWaitAsync(second.CurrentTransaction!.Context.Sequence, test.Token);
+
+        // Act: the statement gets row 1 and asks for row 2, which closes the cycle.
+        await first.CurrentTransaction!.CommitAsync(test.Token);
+        (await wanting.WaitAsync(test.Token)).ShouldBe([0]);
+        await second.CurrentTransaction!.CommitAsync(test.Token);
+        var result = await pending;
+        if (transaction is not null) { await transaction.CommitAsync(test.Token); }
+
+        // Assert
+        result.AffectedCount.ShouldBe(3);
+        test.Session.LastRepeats.ShouldBe(1);
+        (await test.ValuesAsync("SELECT v FROM t ORDER BY id")).ShouldBe([10, 11, 12, 3, 4]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Begin again: Should end with the second deadlock in a row when an earlier statement has the lock")]
+    public async Task ExecuteAsync_EarlierLockClosesTheFirstCycle_ShouldTryOnceMoreAsync()
+    {
+        // Arrange: the transaction has row 0 and the holder waits for it. No lock of the statement keeps that cycle closed.
+        await using var test = await StartAsync();
+        await using var holder = await test.Database.CreateSessionAsync(test.Token);
+        await holder.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token);
+        (await test.ValuesAsync("SELECT id FROM t WHERE id = 1 FOR UPDATE", holder)).ShouldBe([1]);
+        await using var transaction = await test.Session.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token);
+        await test.Session.ExecuteAsync("UPDATE t SET v = 20 WHERE id = 0", cancellationToken: test.Token);
+        using var waits = new LockWaitListener(test.Database.Name);
+        var wanting = Task.Run(() => test.ValuesAsync("SELECT id FROM t WHERE id = 0 FOR UPDATE", holder));
+        await waits.WaitForWaitAsync(holder.CurrentTransaction!.Context.Sequence, test.Token);
+
+        // Act
+        var failure = await Record.ExceptionAsync(async () => await test.Session.ExecuteAsync("UPDATE t SET v = 10 WHERE id = 1", cancellationToken: test.Token));
+
+        // Assert
+        failure.ShouldBeAssignableTo<DatabaseException>()!.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04065");
+        test.Session.LastRepeats.ShouldBe(1);
+        await transaction.RollbackAsync(test.Token);
+        (await wanting).ShouldBe([0]);
+        await holder.CurrentTransaction!.CommitAsync(test.Token);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Begin again: Should end with the deadlock when a lock of an earlier statement closes the cycle")]
     [InlineData(false)]
     [InlineData(true)]

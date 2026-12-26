@@ -7469,8 +7469,9 @@ flowchart TD
   where each statement reads a new state anyway: DML in every form, and `SELECT ... FOR UPDATE` and
   `FOR SHARE`. A transaction at SNAPSHOT, the default of `BEGIN`, has shown its caller the old state,
   so there the conflict stays an error. DDL keeps the retry of its own (`SqlDefinitionChangedException`).
-- **Which failures.** Only `SqlWriteConflictException`, which every check of a row against the snapshot
-  throws. An abort by the kernel, a constraint, a timeout and a cancellation end the statement as before.
+- **Which failures.** `SqlWriteConflictException`, which every check of a row against the snapshot
+  throws, and a deadlock (below). Another abort by the kernel, a constraint, a timeout and a
+  cancellation end the statement as before.
 - **Nothing has left the statement.** The checks run before the first row or count goes out.
 - **It keeps its place.** A single statement keeps its transaction and reads through a newer committed
   snapshot. A statement at READ COMMITTED captures a new one, as each statement does. Before the next
@@ -7483,11 +7484,17 @@ flowchart TD
   them all: with 8 clients on one row, some of them waited for seconds.
 - **The other locks go first**, because the transaction that has the row can need one of them, such as
   the key of the same row in a unique index. That would be a deadlock at every conflict.
-- **It ends.** A statement that writes many rows can lose another row in each try. After 10 tries it
-  reports the conflict as before.
-- **The row it keeps can close a cycle of locks.** The statement then gives back that row too and begins
-  again. Without such a row a deadlock ends the statement, as before. The other side of the cycle can
-  become the victim instead, where this statement used to fail by itself.
+- **It ends.** A statement that writes many rows can lose another row in each try. After 10 tries
+  that lost a row, or 10 that met a deadlock, it reports the error as before.
+- **The row it keeps can close a cycle of locks.** Statements usually lock the rows of a table in
+  the order of their places. A purge frees places, so the newest version of a row can lie behind
+  rows that another statement locks after it. Two statements that change the same rows can then
+  wait for each other.
+- **The victim of a cycle begins again too**, whichever side it is. It gives back everything the
+  statement locked, which opens the cycle. Only a lock that its transaction took in an earlier
+  statement can keep the cycle closed. So in an explicit transaction a second deadlock in a row
+  ends the statement with `CS04065`. A transaction at SNAPSHOT can still be the victim, and keeps
+  the error.
 - **When it fails in the end, it holds no lock of its own.** That includes the rows it waited for. Only an
   ordinary cancellation keeps the locks for the transaction, as it did before.
 - **It stays in its transaction.** When a rollback or a close ends the transaction during the wait, the

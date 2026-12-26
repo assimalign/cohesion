@@ -13,12 +13,15 @@ namespace Assimalign.Cohesion.Database.Sql;
 // every statement.
 public sealed partial class SqlDatabaseSession
 {
-    // Each lost try means that another statement committed. A statement that writes one row needs two tries.
+    // Each lost row means that another statement committed. A statement that writes one row needs two tries. Deadlocks
+    // have the same limit of their own, because a statement can alternate between the two.
     internal const int MaximumTries = 10;
 
     // The transaction the statement started in. Every try stays in it, also when it ended meanwhile.
     private SqlDatabaseTransaction? _statementTransaction;
     private int _tries;
+    private int _deadlocks;
+    private bool _deadlocked;
     private bool _mayBeginAgain;
     private bool _beginAgain;
     private bool _tryLost;
@@ -39,18 +42,25 @@ public sealed partial class SqlDatabaseSession
     /// </summary>
     internal Func<Task>? ConflictFound { get; set; }
 
-    // A row held from an earlier try can close a cycle of locks that this try alone would not have closed.
     private bool CanBeginAgain(Exception error, TransactionContext context)
-        => _tries < MaximumTries - 1
-            && (SqlWriteConflictException.Find(error) is not null || (_holdsRow && error is TransactionDeadlockException))
+        => (error is TransactionDeadlockException
+                ? _deadlocks < MaximumTries - 1 && OpensTheCycle
+                : _tries - _deadlocks < MaximumTries - 1 && SqlWriteConflictException.Find(error) is not null)
             && (_statementTransaction is null ? _mayBeginAgain : context.IsolationLevel == IsolationLevel.ReadCommitted)
             && context.State == TransactionState.Active && !_database.IsOffline && !TransactionCoordinator.IsPartialUndoPending(context);
+
+    // A row that a statement keeps from an earlier try can close a cycle of locks, and either side can be the victim. The
+    // cycle opens when the victim gives back what it locked. Only a lock from before the statement keeps it closed, so in
+    // an explicit transaction a second deadlock in a row is the error.
+    private bool OpensTheCycle => _holdsRow || !_deadlocked || _statementTransaction is null;
 
     // Only a statement that holds the session's admission calls this.
     private void StartTries()
     {
         _statementTransaction = CurrentTransaction;
         _tries = 0;
+        _deadlocks = 0;
+        _deadlocked = false;
         _tryLost = false;
         _holdsRow = false;
         _conflict = null;
@@ -154,8 +164,10 @@ public sealed partial class SqlDatabaseSession
             // The writes of the lost try are undone. Its locks go too: the transaction that has the row can need one of
             // them, a key for example. Only the rows that earlier tries waited for stay.
             locks.ReleaseSince(_tryMark);
+            _deadlocked = conflict is null;
             if (conflict is null)
             {
+                _deadlocks++;
                 Forget();
                 return;
             }
@@ -184,7 +196,11 @@ public sealed partial class SqlDatabaseSession
         }
         // The next try holds nothing of this statement. A lock of an earlier statement can close the cycle again. The
         // deadlock is then the error of the statement.
-        catch (TransactionDeadlockException) { Forget(); }
+        catch (TransactionDeadlockException)
+        {
+            _deadlocked = true;
+            Forget();
+        }
         // An ordinary cancellation keeps the locks of the transaction, as it does while the statement runs.
         catch (Exception exception) when (exception is TransactionLockTimeoutException
             || (_statementTimer?.IsCancellationRequested == true && !_statementCallerToken.IsCancellationRequested))
