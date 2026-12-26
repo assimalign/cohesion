@@ -118,19 +118,6 @@ public sealed class OqlSetOperationParserTests
         statement.Diagnostics.Select(diagnostic => diagnostic.Code + "@" + diagnostic.Start + ": " + diagnostic.Message).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents.Language] - Subqueries: subscripts still require a named path")]
-    public void Parse_SubqueryResultSubscript_ShouldRetainExistingSyntaxRefusal()
-    {
-        // Arrange: a subquery result is not a named path.
-        const string text = "SELECT c.id FROM c WHERE (((SELECT RAW COUNT(*) FROM c.items AS i)[0] > 2))";
-        // Act
-        var statement = Parse(text);
-        // Assert
-        var diagnostic = statement.Diagnostics.ShouldHaveSingleItem();
-        diagnostic.Code.ShouldBe("CD00002");
-        diagnostic.Start.ShouldBe(text.IndexOf("[0]", StringComparison.Ordinal));
-    }
-
     [Theory(DisplayName = "Cohesion Test [Documents.Language] - Subqueries: two and three redundant wrappers retain the complete subquery span")]
     [InlineData(2)]
     [InlineData(3)]

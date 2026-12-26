@@ -76,7 +76,7 @@ internal sealed class BlobVersionPurgeWorker : DatabaseVersionPurgeWorker<BlobDa
     protected override bool IsOpen(BlobDatabase database) => _engine.IsOpen(database);
     protected override TransactionCoordinator GetCoordinator(BlobDatabase database) => database.Coordinator;
     protected override void Purge(BlobDatabase database, CancellationToken cancellationToken)
-        => database.Catalog.RunVersionPurgePass(cancellationToken);
+        => database.Coordinator.RunVersionPurgePass(cancellationToken);
 
     private sealed class DebugView
     {

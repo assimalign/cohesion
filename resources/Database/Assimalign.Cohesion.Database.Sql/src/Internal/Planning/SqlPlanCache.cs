@@ -11,28 +11,25 @@ using Assimalign.Cohesion.Database.Types;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// One open database's statement templates. Readers take a single immutable bucket.
-/// A publisher losing a compare-exchange simply leaves the winner in place.
+/// One open database's statement templates, all of one catalog generation and function environment.
 /// </summary>
 [DebuggerDisplay("SQL plans: {Count}, weight {Weight}")]
 [DebuggerTypeProxy(typeof(SqlPlanCache.DebugView))]
 internal sealed class SqlPlanCache
 {
-    internal const int TextLimit = 40_960;
-    private const int buckets = 8;
-    private const int ways = 16;
-    private const int bucketWeight = 2 * 1024 * 1024;
-    internal const int EntryLimit = buckets * ways;
-    internal const int WeightLimit = buckets * bucketWeight;
+    internal const int TextLimit = DatabaseStatementCache<Entry>.TextLimit;
+    internal const int EntryLimit = DatabaseStatementCache<Entry>.EntryLimit;
+    internal const int WeightLimit = DatabaseStatementCache<Entry>.WeightLimit;
+    private const int bucketWeight = DatabaseStatementCache<Entry>.BucketWeightLimit;
 
     private Directory? _directory;
 
-    // Per-database test seams. No hit counter or synchronization on a hot entry.
+    // Per-database test seams. A hot entry has no hit counter and no lock; see DatabaseStatementCache.Use.
     internal bool Disabled { get; set; }
     internal Action? BeforeValidation { get; set; }
     internal Action<SqlPlan, bool>? Planned { get; set; }
-    internal int Count => Size().Count;
-    internal int Weight => Size().Weight;
+    internal int Count => Volatile.Read(ref _directory)?.Entries.Count ?? 0;
+    internal int Weight => Volatile.Read(ref _directory)?.Entries.Weight ?? 0;
     internal void Clear() => Volatile.Write(ref _directory, null);
 
     internal readonly record struct Parameter(string Name, DatabaseType Type, DatabaseType ElementType = DatabaseType.Null);
@@ -56,9 +53,14 @@ internal sealed class SqlPlanCache
         internal SqlWindowUsage WindowUsage { get; init; }
     }
 
-    internal sealed record Entry(Key Key, SqlRelationPlan? Plan, Binding? Source, string?[]? Probes, int Weight, SqlWindowTemplate? Window = null);
+    internal sealed record Entry(Key Key, SqlRelationPlan? Plan, Binding? Source, string?[]? Probes, int Weight, SqlWindowTemplate? Window = null)
+        : DatabaseStatementEntry(Key.Text, Weight)
+    {
+        internal override bool IsFor(DatabaseStatementEntry other) => Key.Matches(((Entry)other).Key);
+    }
+
     private sealed record Directory((ulong Definition, ulong Storage) Generation, SqlFunctionEnvironment Functions,
-        Entry[]?[] Buckets);
+        DatabaseStatementCache<Entry> Entries);
 
     internal bool TryKey(SqlSelectExpression select, IReadOnlyDictionary<string, object?>? parameters,
         SqlCatalog catalog, SqlFunctionEnvironment functions, SqlStatementContext statement, out Key key)
@@ -97,11 +99,12 @@ internal sealed class SqlPlanCache
         {
             directory = RefreshWindows(directory, key, catalog);
         }
-        if (directory is null || Volatile.Read(ref directory.Buckets[Bucket(key)]) is not { } entries) { return null; }
-        foreach (var entry in entries)
+        if (directory is null) { return null; }
+        foreach (var entry in directory.Entries.Read(key.Text))
         {
             if (entry.Key.Matches(key))
             {
+                directory.Entries.Use(entry);
                 BeforeValidation?.Invoke();
                 return entry;
             }
@@ -113,25 +116,14 @@ internal sealed class SqlPlanCache
     // surviving subset once, keeping both existing directory bounds intact.
     private Directory? RefreshWindows(Directory previous, in Key key, SqlCatalog catalog)
     {
-        var next = new Directory(key.Generation, key.Functions, new Entry[buckets][]);
-        for (int i = 0; i < buckets; i++)
-        {
-            if (Volatile.Read(ref previous.Buckets[i]) is not { } entries) { continue; }
-            List<Entry>? retained = null;
-            foreach (var entry in entries)
-            {
-                if (entry.Window is not { } window || !window.Matches(catalog, previous.Functions, key.Functions)) { continue; }
-                var updated = entry.Key with { Generation = key.Generation, Functions = key.Functions };
-                (retained ??= []).Add(entry with { Key = updated });
-            }
-            if (retained is not null) { next.Buckets[i] = retained.ToArray(); }
-        }
+        var (generation, functions) = (key.Generation, key.Functions);
+        var next = new Directory(generation, functions, previous.Entries.Select(entry =>
+            entry.Window is { } window && window.Matches(catalog, previous.Functions, functions)
+                ? entry with { Key = entry.Key with { Generation = generation, Functions = functions } } : null));
         if (catalog.BindingGeneration != key.Generation ||
             !ReferenceEquals(Interlocked.CompareExchange(ref _directory, next, previous), previous)) { return null; }
         return next;
     }
-
-    private static int Bucket(in Key key) => key.Text.GetHashCode(StringComparison.Ordinal) & (buckets - 1);
 
     internal void Publish(in Key key, SqlCatalog catalog, SqlSelectExpression select, SqlPlan bound, SqlPlan costed)
     {
@@ -159,38 +151,12 @@ internal sealed class SqlPlanCache
         var directory = Volatile.Read(ref _directory);
         if (directory is null || directory.Generation != key.Generation || !ReferenceEquals(directory.Functions, key.Functions))
         {
-            var fresh = new Directory(key.Generation, key.Functions, new Entry[buckets][]);
+            var fresh = new Directory(key.Generation, key.Functions, new DatabaseStatementCache<Entry>());
             if (!ReferenceEquals(Interlocked.CompareExchange(ref _directory, fresh, directory), directory)) { return; }
             directory = fresh;
         }
 
-        // Copy the newest prefix that fits both caps, replacing an old sample
-        // for this key. Even the largest admission visits at most one bucket.
-        ref var slot = ref directory.Buckets[Bucket(key)];
-        var previous = Volatile.Read(ref slot);
-        int count = 1, total = weight;
-        if (previous is not null)
-        {
-            foreach (var old in previous)
-            {
-                if (old.Key.Matches(key)) { continue; }
-                if (count == ways || total + old.Weight > bucketWeight) { break; }
-                total += old.Weight;
-                count++;
-            }
-        }
-        var next = new Entry[count];
-        next[0] = new(key, source is null ? relation : null, source, probes, weight, window);
-        if (count > 1)
-        {
-            int position = 1;
-            foreach (var old in previous!)
-            {
-                if (!old.Key.Matches(key)) { next[position++] = old; }
-                if (position == count) { break; }
-            }
-        }
-        Interlocked.CompareExchange(ref slot, next, previous);
+        directory.Entries.Add(new(key, source is null ? relation : null, source, probes, weight, window));
     }
 
     private static bool AllScans(SqlJoinPlan join)
@@ -475,24 +441,9 @@ internal sealed class SqlPlanCache
         }
     }
 
-    private (int Count, int Weight) Size()
-    {
-        int count = 0, weight = 0;
-        if (Volatile.Read(ref _directory) is { } directory)
-        {
-            for (int i = 0; i < buckets; i++)
-            {
-                if (Volatile.Read(ref directory.Buckets[i]) is not { } entries) { continue; }
-                count += entries.Length;
-                foreach (var entry in entries) { weight += entry.Weight; }
-            }
-        }
-        return (count, weight);
-    }
-
     private sealed class DebugView
     {
-        public DebugView(SqlPlanCache cache) { (Count, Weight) = cache.Size(); }
+        public DebugView(SqlPlanCache cache) { (Count, Weight) = (cache.Count, cache.Weight); }
         public int Count { get; }
         public int Weight { get; }
     }

@@ -479,7 +479,8 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             ThrowIfNotPermitted(DatabaseRole.Owner);
             if (execute is not null)
             {
-                var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, _engine.ParserOptions).Parse(execute.Statement);
+                var shared = _databaseSession!.Database.ReadStatement(execute.Statement);
+                var statement = shared.Syntax;
                 using var parametersJson = JsonDocument.Parse(execute.Parameters, new JsonDocumentOptions { MaxDepth = 256 });
                 var result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
@@ -504,7 +505,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                             }
                         }
                     }
-                    return new DocumentQueryRequest(statement, parameters);
+                    return new DocumentQueryRequest(shared, parameters);
                 }, cancellationToken).ConfigureAwait(false);
                 await WriteResultAsync(result, cancellationToken, statement.OqlExpression.Location).ConfigureAwait(false);
             }

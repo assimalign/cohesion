@@ -16,5 +16,6 @@
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottle" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Core" Module="ComponentIntegration" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Storage" Module="JournalFormat" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Transactions" Module="RecordDirectory" />
 	</ItemGroup>
 </Project>
