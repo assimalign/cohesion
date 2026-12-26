@@ -241,9 +241,9 @@ public sealed class BTreePruneQueueSweepTests
     [InlineData(true)]
     public async Task Run_HeldPage_ShouldWaitWithoutAnotherSignal(bool vector)
     {
-        // Arrange
+        // Arrange: so few entries are dead that none is left to make the index wait a second time.
         await using var state = await SweepState.CreateAsync(vector);
-        await state.DeleteAsync(0, entries / 2);
+        await state.DeleteAsync(0, (int)((state.Entries + 9) / 10));
         state.Bound = deleter + 1;
         int wakes = 0;
         state.Queue.Filled = () => wakes++;
@@ -252,11 +252,13 @@ public sealed class BTreePruneQueueSweepTests
         using (var holder = state.Harness.Storage.BeginTransaction())
         {
             using (state.Harness.Storage.OpenPageForWrite(holder, state.Root)) { }
+            state.BoundReads = 0;
             state.Queue.Run().ShouldBe(0);
             holder.Rollback();
         }
 
-        // Assert
+        // Assert: the run asks for a bound in each hold of the gate, and it took one hold.
+        state.BoundReads.ShouldBeLessThan(4);
         state.Queue.Count.ShouldBe(1);
         wakes.ShouldBe(0);
         state.RunToEnd();
@@ -351,6 +353,7 @@ public sealed class BTreePruneQueueSweepTests
     {
         private readonly PostingIndex? _postings;
         private readonly Func<TransactionContext, ValueTask> _drop;
+        // The prune bound and how often it was read.
         private ulong[] _bound = [];
 
         private SweepState(IndexTestHarness harness, PostingIndex? postings, HnswIndex? vectors, Func<TransactionContext, ValueTask> drop)
@@ -368,6 +371,7 @@ public sealed class BTreePruneQueueSweepTests
         internal IndexStructure Structure { get; }
         internal BTreePruneQueue Queue => Harness.Queue!;
         internal ulong Bound { get => _bound[0]; set => _bound[0] = value; }
+        internal ulong BoundReads { get => _bound[1]; set => _bound[1] = value; }
         internal PageId Root => (PageId)(_postings?.Registration.RootPageId ?? Vectors!.Registration.RootPageId);
         internal long Entries => _postings is null ? Vectors!.Pages.MaximumElementCount : entries;
         private ulong Owner => _postings is null ? HnswTestModel.Owner : PostingTestModel.Owner;
@@ -396,8 +400,12 @@ public sealed class BTreePruneQueueSweepTests
 
         internal static async Task<SweepState> CreateAsync(bool vector)
         {
-            ulong[] bound = [1];
-            var harness = new IndexTestHarness(pruneBound: () => new(bound[0]), queue: true);
+            ulong[] bound = [1, 0];
+            var harness = new IndexTestHarness(queue: true, pruneBound: () =>
+            {
+                bound[1]++;
+                return new(bound[0]);
+            });
             SweepState state;
             if (vector)
             {

@@ -117,6 +117,8 @@ public sealed class PostingDifferentialTests
             }
             if (step % 8 == 7)
             {
+                // A prune does not wait for the disk, so a crash could take its last commits back.
+                harness.Storage.Log.EnsureDurable(harness.Storage.Log.LastLsn);
                 await using var reopened = IndexTestHarness.Reopen(data.CaptureDurable(), journal.CaptureDurable(), []);
                 await oracle.CheckAsync(PostingTestModel.Attach(reopened, registrations), after, terms);
             }
