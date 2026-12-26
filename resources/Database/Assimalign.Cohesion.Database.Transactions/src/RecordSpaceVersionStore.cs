@@ -571,12 +571,9 @@ public sealed partial class RecordSpaceVersionStore : VersionStore
                 }
                 batch ??= new PrunableVersion[mutationBatchSize];
                 long asked = Stopwatch.GetTimestamp();
-                bool waited;
                 try
                 {
-                    var admission = _applyGate.WaitAsync(cancellationToken, "Prune", waitForAdmission: false);
-                    waited = !admission.IsCompletedSuccessfully;
-                    await admission.ConfigureAwait(false);
+                    await _applyGate.WaitAsync(cancellationToken, "Prune", waitForAdmission: false).ConfigureAwait(false);
                 }
                 catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -604,7 +601,7 @@ public sealed partial class RecordSpaceVersionStore : VersionStore
                         visited += count;
                         pruned += PruneBatch(batch.AsSpan(0, count));
                     }
-                    while (waited && visited < limit && !_applyGate.IsAdmissionPaused && Stopwatch.GetTimestamp() < until);
+                    while (visited < limit && !_applyGate.IsAdmissionPaused && Stopwatch.GetTimestamp() < until);
                 }
                 finally
                 {

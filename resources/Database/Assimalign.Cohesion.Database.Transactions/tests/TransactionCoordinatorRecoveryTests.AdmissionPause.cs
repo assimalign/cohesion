@@ -43,7 +43,7 @@ public partial class TransactionCoordinatorRecoveryTests
         finally { gate.Release(allowCheckpoint: false); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Transactions] - Offline interrupts semaphore waiters queued before a pause (#1283)")]
+    [Fact(DisplayName = "Cohesion Test [Transactions] - Offline interrupts waiters of the gate queued before a pause (#1283)")]
     public async Task WaitAsync_OfflineWhileQueuedBeforePause_ShouldWakeWithoutThePermit()
     {
         // Arrange: the writer queued while there was no pause and cannot get the permit.
@@ -616,7 +616,7 @@ public partial class TransactionCoordinatorRecoveryTests
         var admission = gate.WaitAsync(guard.Token, "Statement").AsTask();
         var lockWaiter = coordinator.LockManager.AcquireAsync(other.Sequence, resource, LockMode.Exclusive, guard.Token).AsTask();
         lockWaiter.IsCompleted.ShouldBeFalse();
-        // Act: undo must take the semaphore without waiting on checkpoint recovery.
+        // Act: undo must take the gate without waiting on checkpoint recovery.
         if (partial) { await coordinator.RollbackToUndoMarkerAsync(writer, marker!, guard.Token).AsTask().WaitAsync(guard.Token); }
         else { await coordinator.RollbackAsync(writer, guard.Token).AsTask().WaitAsync(guard.Token); }
         await lockWaiter.WaitAsync(guard.Token);

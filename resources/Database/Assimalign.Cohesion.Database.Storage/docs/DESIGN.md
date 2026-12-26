@@ -2810,7 +2810,7 @@ script receipts, renames and TRUNCATE), KeyValuePair catalog writes, and SQL tab
 reclamation. SQL and KeyValuePair catalog brackets use the same gate as statements.
 Blob chunk and catalog writes use ApplyStatementAsync and retain that
 route. Transactions event 21 attributes every event-15 deferral to its holder class and optional
-owner. A semaphore permit reserved for a descheduled waiter is attributed when that admission
+owner. A permit given to a waiter that has not run yet is attributed when that admission
 publishes its class; it is not reported as an unidentified raw bracket. Maintenance, undo and
 checkpoint holders are distinguished from statements. The catalog/reclamation stress parks both
 real bracket classes while a statement queues and proves both deferred checkpoints complete.

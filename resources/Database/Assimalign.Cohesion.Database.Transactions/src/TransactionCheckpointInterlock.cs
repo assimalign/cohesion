@@ -25,8 +25,8 @@ public sealed class TransactionCheckpointInterlock
     private static readonly ConditionalWeakTable<PhysicalStorage, TransactionCheckpointInterlock> _storages = new();
     private static long _nextPauseEpisode;
     private readonly PhysicalStorage _storage;
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    // Gate -> state monitor. The reverse lookup uses Wait(0) only, never a
+    private readonly ApplyGate _gate = new();
+    // Gate -> state monitor. The reverse lookup uses TryEnter only, never a
     // blocking gate wait under _state. State never spans checkpoint/storage/model
     // work; synchronous event observers must not reenter engine operations.
     private readonly object _state = new();
@@ -59,11 +59,12 @@ public sealed class TransactionCheckpointInterlock
     private CancellationTokenSource? _pauseCancellation;
     private CancellationTokenSource? _offlineCancellation;
     private int _closed;
-    private int _blocked;
 
     // Tests compare the same workload with and without the T3-27 backstop. The
     // size-due release checkpoint (EN-C1) is deliberately unaffected.
     internal bool AdmissionPauseEnabled { get; set; } = true;
+    internal int WaitingCount => _gate.WaitingCount;
+    internal bool IsHeld => _gate.IsHeld;
 
     /// <summary>Gets or sets the journal limit whose halfway point pauses new write admission. Zero disables the backstop.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The limit is negative.</exception>
@@ -354,7 +355,7 @@ public sealed class TransactionCheckpointInterlock
                 TransactionEventSource.Keywords.Checkpoints);
             lock (_state)
             {
-                deferred = !_gate.Wait(0);
+                deferred = !_gate.TryEnter();
                 holder = _holder;
                 owner = _owner;
                 if (deferred)
@@ -459,8 +460,8 @@ public sealed class TransactionCheckpointInterlock
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                if (drain) { if (!_gate.Wait(0)) { Block(cancellationToken); } }
-                else if (!_gate.Wait(0)) { WaitUntilAvailable(cancellationToken); }
+                if (drain) { _gate.Wait(Timeout.InfiniteTimeSpan, cancellationToken); }
+                else if (!_gate.TryEnter()) { WaitUntilAvailable(cancellationToken); }
             }
             catch (OperationCanceledException exception) when (!drain && ObservePause() is not null)
             {
@@ -492,7 +493,7 @@ public sealed class TransactionCheckpointInterlock
             ThrowIfClosed();
             if (ObservePause() is not null) { return WaitPausedAsync(cancellationToken, bracketClass, owner); }
         }
-        if (!drain && !_gate.Wait(0))
+        if (!drain && !_gate.TryEnter())
         { return CompleteWaitAsync(WaitUntilAvailableAsync(cancellationToken), bracketClass, owner, cancellationToken, drain); }
         Task waiting = drain ? _gate.WaitAsync(cancellationToken) : Task.CompletedTask;
         if (!waiting.IsCompletedSuccessfully) { return CompleteWaitAsync(waiting, bracketClass, owner, cancellationToken, drain); }
@@ -533,26 +534,8 @@ public sealed class TransactionCheckpointInterlock
     {
         CancellationToken closing = OfflineCancellation();
         using var linked = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token, closing) : null;
-        try { Block(linked?.Token ?? closing); }
+        try { _gate.Wait(Timeout.InfiniteTimeSpan, linked?.Token ?? closing); }
         catch (OperationCanceledException) { ThrowIfClosed(); token.ThrowIfCancellationRequested(); throw; }
-    }
-
-    private void Block(CancellationToken token)
-    {
-        Interlocked.Increment(ref _blocked);
-        try { _gate.Wait(token); }
-        finally { Interlocked.Decrement(ref _blocked); }
-    }
-
-    /// <summary>
-    /// Gives a blocked thread up to a millisecond to take the gate. The semaphore hands the gate to a
-    /// task that waits, but a thread has to wake up and take it, so maintenance that comes back at once
-    /// would always be first.
-    /// </summary>
-    internal void LetBlockedThreadEnter()
-    {
-        if (Volatile.Read(ref _blocked) == 0) { return; }
-        SpinWait.SpinUntil(() => _gate.CurrentCount == 0 || Volatile.Read(ref _blocked) == 0, millisecondsTimeout: 1);
     }
 
     private async Task WaitUntilAvailableAsync(CancellationToken token)
@@ -583,11 +566,11 @@ public sealed class TransactionCheckpointInterlock
         token.ThrowIfCancellationRequested();
         ThrowIfClosed();
         if (ObservePause() is not null) { RefuseAdmission(token, bracketClass, owner); }
-        if (!_gate.Wait(0))
+        if (!_gate.TryEnter())
         {
             CancellationToken pausing = PauseCancellation();
             using var linked = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token, pausing) : null;
-            try { Block(linked?.Token ?? pausing); }
+            try { _gate.Wait(Timeout.InfiniteTimeSpan, linked?.Token ?? pausing); }
             catch (OperationCanceledException)
             {
                 ThrowIfClosed();
@@ -606,7 +589,7 @@ public sealed class TransactionCheckpointInterlock
         token.ThrowIfCancellationRequested();
         ThrowIfClosed();
         if (ObservePause() is not null) { RefuseAdmission(token, bracketClass, owner); }
-        if (!_gate.Wait(0)) { return CompleteGuardedWaitAsync(token, bracketClass, owner); }
+        if (!_gate.TryEnter()) { return CompleteGuardedWaitAsync(token, bracketClass, owner); }
         if (TryAdmit(bracketClass, owner, drain: false)) { return default; }
         BackOut();
         RefuseAdmission(token, bracketClass, owner);
@@ -617,7 +600,7 @@ public sealed class TransactionCheckpointInterlock
     {
         lock (_state)
         {
-            // Created only on physical contention; every guarded semaphore wait is
+            // Created only on physical contention; every guarded wait for the gate is
             // interrupted if admission pauses or closes before the permit arrives.
             return _pause is not null || _closed != 0 ? new CancellationToken(canceled: true)
                 : (_pauseCancellation ??= new CancellationTokenSource()).Token;
@@ -693,7 +676,7 @@ public sealed class TransactionCheckpointInterlock
             TransactionEventSource.Log.AdmissionPauseOpened(_pauseStarted);
             cancellation = _pauseCancellation;
         }
-        // Semaphore cancellation runs outside _state and wakes guarded physical
+        // The cancellation runs outside _state and wakes guarded physical
         // waiters. They refuse admission and unwind their guards; only unguarded
         // callers may subsequently wait on the pause task.
         cancellation?.Cancel();
@@ -736,17 +719,17 @@ public sealed class TransactionCheckpointInterlock
     }
 
     // SQL order: model grants -> TruncateSnapshotGate when needed -> catalog
-    // writer -> admission semaphore. The image monitor is a leaf, released before
+    // writer -> admission gate. The image monitor is a leaf, released before
     // storage work (log -> transaction/header locks -> page/pool latches), except
     // that a failed publication takes its storage offline under it.
     // _state never spans storage work. A SQL waiter may retain model grants,
     // a snapshot pin, the DDL definition lease and a script's apply lease. It holds
-    // no admission semaphore, catalog writer or image monitor, TruncateSnapshotGate,
+    // no permit of the gate, catalog writer or image monitor, TruncateSnapshotGate,
     // reclamation run lock, index directory lock, open bracket or page latch.
     // A pause interrupts guarded physical acquisition so the caller can release
     // its guards before waiting for the checkpoint or yielding to the next pass.
     // A holder never waits for model grants. Undo bypasses only the pause (still
-    // takes its storage's semaphore), so it can release grants needed by waiters.
+    // takes its storage's gate), so it can release grants needed by waiters.
     // Nested raw/coordinated scopes reuse their outer admission. Checkpoints
     // bypass admission pausing; otherwise a checkpoint could wait for itself.
     private void WaitForPause(CancellationToken cancellationToken, string bracketClass, long owner, ref bool counted)
@@ -779,7 +762,7 @@ public sealed class TransactionCheckpointInterlock
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!_gate.Wait(0)) { await WaitUntilAvailableAsync(cancellationToken).ConfigureAwait(false); }
+                if (!_gate.TryEnter()) { await WaitUntilAvailableAsync(cancellationToken).ConfigureAwait(false); }
             }
             catch (OperationCanceledException exception) when (ObservePause() is not null)
             {
@@ -808,8 +791,8 @@ public sealed class TransactionCheckpointInterlock
         {
             _holder = bracketClass;
             _owner = owner;
-            // SemaphoreSlim may reserve its permit for an asynchronous waiter before
-            // that waiter is scheduled. Attribute those deferrals when its admission
+            // A release may give the permit to a waiter before that waiter is
+            // scheduled. Attribute those deferrals when its admission
             // publishes the actual bracket class, rather than inventing a raw blocker.
             deferred = _unattributed;
             _unattributed = 0;
