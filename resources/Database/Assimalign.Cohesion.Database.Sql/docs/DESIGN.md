@@ -2340,7 +2340,8 @@ these same bounds. Component-boundary workspace uses the stack through 64 column
 pooled buffer beyond that, returned even if encoding fails. Detached-plan range oracles
 exercise the cursor even when runtime costing chooses a broad table scan.
 
-The planner derives bounds from `=`, `<`, `<=`, `>`, `>=` and BETWEEN with directed indexes. LIKE remains
+The planner derives bounds from `=`, `<`, `<=`, `>`, `>=` and BETWEEN with directed indexes. BETWEEN
+SYMMETRIC gives none: only their evaluation shows which bound is the lower one. LIKE remains
 a residual filter after an equality-prefix seek; LIKE-prefix bounds are future work beside
 SQ-K3's ordered access. Matching ORDER BY can use forward or backward index scans without
 sorting (SQ-K3, below). Conservative floating predicate admission remains unchanged even though floating key equality/order now matches SQL
@@ -4306,8 +4307,8 @@ TEXT/VARCHAR values to CHAR comparands without padding or truncating to any oper
 during binding; computed values acquire it during evaluation. Each independent comparison retains
 its own coercions and collation. The common group evaluates its left operand once; the boolean-tree
 path evaluates it per comparison, as the equivalent explicit comparisons do. BETWEEN still evaluates
-its shared operand once. VARCHAR/TEXT, domain/base and differing DECIMAL-scale control probes remain
-unchanged.
+its shared operand once, with SYMMETRIC too. VARCHAR/TEXT, domain/base and differing DECIMAL-scale
+control probes remain unchanged.
 
 Historical script function signatures accept storage code 19 (Character) when recovering a dropped
 domain's signature from its receipt. A later catalog generation must not make the same declaration
@@ -7160,7 +7161,7 @@ project reference or InternalsVisibleTo change is required.
   conjuncts into per-column sargable predicates — `column op comparand` where
   the comparand is plan-time evaluable (literal/parameter, no column
   references), non-null, and coercible to the column's storage type; `BETWEEN`
-  contributes its two bounds — then binds candidate indexes by **equality
+  contributes its two bounds, `BETWEEN SYMMETRIC` none — then binds candidate indexes by **equality
   prefix** over its leading key columns (ties prefer a usable range
   bound, then uniqueness, then name — deterministic), extended by range bounds
   on the next key column. **Range sargability is a type matrix**: only types
