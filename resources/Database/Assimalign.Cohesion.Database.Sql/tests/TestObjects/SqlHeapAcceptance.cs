@@ -296,7 +296,9 @@ internal static class SqlHeapAcceptance
         [MethodImpl(MethodImplOptions.NoInlining)]
         private protected override async Task<bool> LoadAttemptAsync(Window window)
         {
-            T result = await _measure!(window.Read);
+            T result;
+            try { result = await _measure!(window.Read); }
+            finally { window.Close(); }
             Record(window);
             if (window.UnsizedTrims != 0) { return false; }
             Value = result;
@@ -308,10 +310,13 @@ internal static class SqlHeapAcceptance
     {
         private readonly HashPoolEvents _events;
         private bool _started;
-        private long _trimsBefore, _bytesBefore, _unsizedBefore;
+        private TrimLedger? _ledger;
+        private long _trimsBefore, _unsizedBefore;
         private long _trimsAfter, _bytesAfter, _unsizedAfter;
         internal long Trims => _trimsAfter - _trimsBefore;
-        internal long TrimmedBytes => _bytesAfter - _bytesBefore;
+        // The largest number of bytes of trimmed arrays without a replacement at any reading of the
+        // window, the baseline included (#2273): what a reading can miss, not the sum of every trim.
+        internal long TrimmedBytes => _bytesAfter;
         internal long UnsizedTrims => _unsizedAfter - _unsizedBefore;
         internal Window(HashPoolEvents events) { _events = events; }
 
@@ -326,15 +331,20 @@ internal static class SqlHeapAcceptance
                 // trim lowers only the readings after it, so it still counts.
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
-                _bytesBefore = Volatile.Read(ref _events.Trimmed);
+                _ledger = _events.OpenLedger();
                 _unsizedBefore = Volatile.Read(ref _events.UnsizedTrims);
                 _trimsBefore = Volatile.Read(ref _events.TrimEvents);
             }
             long live = LiveHeap.Read();
             Maximum(ref _trimsAfter, Volatile.Read(ref _events.TrimEvents));
-            Maximum(ref _bytesAfter, Volatile.Read(ref _events.Trimmed));
+            Maximum(ref _bytesAfter, _events.ReadLedger(_ledger!));
             Maximum(ref _unsizedAfter, Volatile.Read(ref _events.UnsizedTrims));
             return live;
+        }
+
+        internal void Close()
+        {
+            if (_ledger is { } ledger) { _events.CloseLedger(ledger); }
         }
 
         private static void Maximum(ref long target, long value)

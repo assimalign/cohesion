@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 using Shouldly;
@@ -22,8 +23,29 @@ internal static class SqlHeapPool
         // from directly, LINQ materialization and the runtime rent from ArrayPool<T>.Shared for many T; a trim
         // in a pool missing here is unsized and forces a remeasure.
         private static readonly Dictionary<int, int> _widths = Widths();
+        // The ledgers of the open windows. An event changes them, and a window reads its own, under
+        // this lock, so no trim on another thread falls between a change and a reading.
+        private readonly List<TrimLedger> _ledgers = [];
         internal long TrimEvents, UnsizedTrims;
         internal long Trimmed, Rented, Allocated, Dropped, Unknown;
+
+        internal TrimLedger OpenLedger()
+        {
+            var ledger = new TrimLedger();
+            lock (_ledgers) { _ledgers.Add(ledger); }
+            return ledger;
+        }
+
+        internal long ReadLedger(TrimLedger ledger)
+        {
+            lock (_ledgers) { return ledger.Read(); }
+        }
+
+        internal void CloseLedger(TrimLedger ledger)
+        {
+            lock (_ledgers) { _ledgers.Remove(ledger); }
+        }
+
         protected override void OnEventSourceCreated(EventSource source)
         {
             if (source.Name == "System.Buffers.ArrayPoolEventSource") { EnableEvents(source, EventLevel.Informational); }
@@ -47,6 +69,17 @@ internal static class SqlHeapPool
                 return;
             }
             long size = (24L + (long)length * width + 7) & ~7L;
+            if (args.EventId is 2 or 4)
+            {
+                lock (_ledgers)
+                {
+                    foreach (TrimLedger ledger in _ledgers)
+                    {
+                        if (args.EventId == 4) { ledger.Trim(pool, length, size); }
+                        else { ledger.Allocate(pool, length, size); }
+                    }
+                }
+            }
             if (args.EventId == 4) { Interlocked.Add(ref Trimmed, size); return; }
             // Rent, allocation and drop counters keep following only their original five pools.
             if (pool != _bytes && pool != _chars && pool != _objects && pool != _ints && pool != _values) { return; }
@@ -64,6 +97,9 @@ internal static class SqlHeapPool
             Add<Guid>(); Add<DateTime>(); Add<DateTimeOffset>(); Add<TimeSpan>(); Add<DateOnly>(); Add<TimeOnly>();
             Add<object>(); Add<string>(); Add<Type>(); Add<MemberInfo>(); Add<object[]>(); Add<string[]>(); Add<byte[]>();
             Add<SqlValue>(); Add<SqlValue[]>();
+            // A Shouldly string assertion inside a measured window runs Regex.Replace, which rents
+            // its segment list from this pool (#2273).
+            Add<ReadOnlyMemory<char>>();
             // Engine and test types, which LINQ materialization also pools: every non-generic type of the
             // loaded Cohesion assemblies. Reflection is fine here; test hosts are not trimmed or AOT-compiled.
             MethodInfo sizeOf = typeof(Unsafe).GetMethod(nameof(Unsafe.SizeOf))!;
@@ -85,6 +121,52 @@ internal static class SqlHeapPool
                 }
             }
             return widths;
+        }
+    }
+
+    /// <summary>
+    /// Counts, per pool and length, the arrays a pool trimmed and has not yet replaced, and keeps the
+    /// largest amount any heap reading of a window could miss (#2273).
+    /// </summary>
+    /// <remarks>
+    /// Without a trim the next rent of a length reuses the pool's array; after one the pool allocates
+    /// a replacement, which takes the trimmed array's place in every later reading. So only a trimmed
+    /// array without a replacement yet is missing from a reading, and a slot the pool empties at every
+    /// collection and refills at the next rent counts once, not once per collection. An allocation
+    /// with nothing trimmed replaces nothing. Not thread-safe: <see cref="HashPoolEvents"/> calls it
+    /// under its lock.
+    /// </remarks>
+    internal sealed class TrimLedger
+    {
+        // Allocated with room for every pool and length before the window's baseline reading, so a
+        // trim inside the window does not grow the ledger into a reading.
+        private readonly Dictionary<(int Pool, int Length), long> _missing = new(256);
+        private long _bytes;
+        private long _term;
+
+        internal void Trim(int pool, int length, long size)
+        {
+            ref long count = ref CollectionsMarshal.GetValueRefOrAddDefault(_missing, (pool, length), out _);
+            count++;
+            _bytes += size;
+        }
+
+        internal void Allocate(int pool, int length, long size)
+        {
+            ref long count = ref CollectionsMarshal.GetValueRefOrNullRef(_missing, (pool, length));
+            if (Unsafe.IsNullRef(ref count) || count == 0) { return; }
+            count--;
+            _bytes -= size;
+        }
+
+        /// <summary>
+        /// Records a heap reading.
+        /// </summary>
+        /// <returns>The largest number of bytes missing at this or any earlier reading of the window.</returns>
+        internal long Read()
+        {
+            if (_bytes > _term) { _term = _bytes; }
+            return _term;
         }
     }
 
