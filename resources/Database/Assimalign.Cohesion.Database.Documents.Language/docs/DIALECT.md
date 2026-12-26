@@ -245,9 +245,12 @@ while an ungrouped source path gives CD05001 just as a direct reference does. Th
 aggregate's row inputs may capture source fields; GROUP AS is unavailable in those inputs (CD01031).
 Inner aggregates do not restore an enclosing query's hidden fields. This follows SQL++'s
 [grouped-object visibility](https://docs.couchbase.com/server/7.6/n1ql/n1ql-language-reference/groupby.html#group-as-clause).
-Captured paths never constrain local indexes or prove local index ordering. Only local-source
-META().id / META(local_alias).id orders without a sort; ordering by captured metadata keeps
-ascending inner document identity for equal keys. Metadata equivalence includes its receiver.
+A captured path is never the key of a local index and proves no local order. Its value limits the
+ids and index entries that a run reads, see
+[Values of an outer document](#values-of-an-outer-document).
+Only local-source META().id / META(local_alias).id orders without a sort; ordering by captured
+metadata keeps ascending inner document identity for equal keys. Metadata equivalence includes its
+receiver.
 Repeated subquery group keys must also capture the same bindings; matching text alone does not
 prove grouping when a comprehension or quantifier shadows an enclosing name.
 META(outer_alias).id/version follows a captured stored source's identity. Captured expression,
@@ -1823,6 +1826,29 @@ stay filters. So does a list with an array or object on an indexed path. EXPLAIN
 a subquery supplies the list, because EXPLAIN runs no subquery. The
 [engine design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#lists-and-document-ids-2321-2322)
 describes the estimates.
+
+### Values of an outer document
+
+```sql
+SELECT u.name, (SELECT RAW o.total FROM orders AS o WHERE o.user = META(u).id) AS totals
+FROM users AS u;
+SELECT * FROM users AS u
+WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.user = META(u).id AND o.total > u.credit);
+SELECT u.name, (SELECT RAW g.name FROM teams AS g WHERE META(g).id IN u.teams) AS teams
+FROM users AS u;
+```
+
+A subquery that compares an id or an indexed path with a value of an enclosing row reads only the
+documents that this value names, for each row anew. The first two statements seek an index on `user`
+once for each user, and the third reads the teams by their ids. The comparisons are those that work
+with a constant: `=`, `<`, `<=`, `>`, `>=`, BETWEEN, IN and LIKE, also for the elements of an array
+index. NULL, MISSING and an id that is no text read no document. A value that more than a third of
+the collection has stays a filter. EXPLAIN shows `DeferredAccess` with
+`chosen=for_each_outer_document`.
+
+A condition below OR or NOT, a value that calls a function and every condition beside SEARCH stay
+filters. An error in another condition is raised only where a document that was read reaches it, and
+the indexes decide which documents these are.
 
 ### Ranges of document ids (#2323)
 

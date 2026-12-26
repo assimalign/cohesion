@@ -845,7 +845,8 @@ plans against the current operation snapshot, so CREATE/DROP INDEX cannot retain
 Captured outer paths are constant within one inner grouping invocation; grouping validation
 permits them in projection, HAVING and ordering while preserving local grouping restrictions.
 Scalar/array access constraints and ordered-index presence/domain proofs exclude resolved outer
-bindings. An outer path cannot constrain or prove ordering of the inner stored document.
+bindings: a path of an outer document is never the path of a key of the inner one. Its value limits
+what a run reads, see [Values of an outer document](#values-of-an-outer-document).
 DocumentSourceName supplies one explicit or implicit alias to evaluation, captures, metadata,
 DML targets/values, grouping, DISTINCT, ordered-index proofs, index bounds and EXPLAIN (#1767).
 Own and captured paths normalize identically: items.g in FROM items reads g. A self-named field
@@ -2012,7 +2013,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `KeyJoin`, `LeftKeyJoin`, `KeyNest`, `LeftKeyNest` | Key-equality source lookup, including left and nested-image variants |
 | `Merge` | MERGE statement. The ON KEY form reaches its target through KeyLookup, the ANSI form through KeyJoin |
 | `KeyLookup` | Documents read by id: the target of a MERGE source key, or the documents that a condition on `META().id` names (`ids=n` in Detail) |
-| `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
+| `DeferredAccess` | An access that is chosen while the statement runs. Detail counts the IN lists that subqueries supply, and says whether the choice is made once (`chosen=when_lists_are_read`) or for each run of the subquery (`chosen=for_each_outer_document`). The child is the access chosen without these values |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
 | `CollectionScan` | Candidate retrieval from the named collection |
 | `KeyRangeScan` | The documents of the named collection whose ids lie in a range. Detail names the limits of the range |
@@ -4523,8 +4524,9 @@ An error in another condition is therefore raised only where one of these docume
 | A longer list | The entries of 16 values, spread evenly over the list, are counted and scaled to all values (`estimate_kind=sampled`) | Entries plus values |
 | Document ids | The number of ids | The number of ids |
 
-The probe of a list divides its 512 entries among the counted values and allows each of them at
-least eight pages. A sampled count proves nothing, so a longer list never joins an intersection.
+The probe of a list examines 512 entries. Each value of a short list may use what the ones before it
+left, a sample divides them evenly, and each value has at least eight pages. A sampled count proves
+nothing, so a longer list never joins an intersection.
 One id, or none, is used without a probe, because no index reads less. Several ids are used when
 they are not more than the cost of the best index. AND takes the shorter of two lists of ids. A
 value that is no string names no document. A list without a value that can match reads no document
@@ -4543,7 +4545,7 @@ condition.
 These conditions choose neither access:
 
 - a list with an array or object on an indexed path, because these have no complete index key
-- a list that depends on the document
+- a list that depends on the document that the condition tests
 - NOT IN, and a condition below OR or NOT
 - a list, value or id that calls a function
 
@@ -4633,6 +4635,60 @@ These parts are not there:
 
 - a range from a condition below OR or NOT, or with a limit that calls a function or a subquery
 - a sort or a grouping that moves rows to temporary files
+
+### Values of an outer document
+
+`(SELECT RAW o.total FROM orders AS o WHERE o.user = META(u).id)` runs once for each user `u`.
+During one run every value of `u` is as fixed as a parameter. The access is therefore chosen for
+each run, by the rules above and with the values of the documents around the subquery. The value
+can come from a source, UNNEST or GROUP BY of any enclosing select and from the variable of an
+enclosing comprehension or quantifier. It limits ids, ranges of ids, keys of an index and elements
+of an array index, by the same conditions as a constant.
+
+Planning knows the shape of such a condition and no value. `DocumentPlanner.HasOuterValues` looks
+for an id, or for a key that an index can seek, that is compared with an outer value. All keys of
+the index before it need an equality or a list. The plan then holds DeferredAccess above the access
+chosen without the value, unless that one is known to read fewer than 16 documents. The plan never
+holds a value of a run. When a run begins, `DocumentNestedExecutionContext.ChooseAccessAsync` gives
+the evaluator of this run to a planner of its own, and this planner treats an outer value as a
+constant (`IsKnown`). The access that it chooses serves this run only. Lists that subqueries supply
+are read once for the statement, and each run uses them again.
+
+An access with the value replaces the one without it only where it reads less. A document that an
+index or an id names costs two to three times as much as the next one of the collection. The value
+is therefore of no use when it finds more than a third of the documents. A page in the order of the
+ids is full after `documents / entries` documents for a row on average, and the value has to find
+fewer than that takes. A run counts the entries of an index only up to this number. An index whose
+order gives the page is used in any case.
+
+| Outer value | What the run reads |
+| --- | --- |
+| NULL or MISSING, no array for IN, no text for LIKE | Nothing. The comparison is TRUE for no document |
+| A value other than a text, compared with an id | Nothing for `=` and IN. The access without the value for a range |
+| An array or object, compared with an indexed path | The access without the value, as for a constant |
+| A value that many documents have | The access without the value |
+| Two different values for one path | Nothing. No document has both |
+| A list with more values than there are documents, or without room for its table | The access without the list |
+| An expression that ends with an error | The access without the value |
+
+The complete predicate filters what a run finds. An error in it is raised only where a document
+that the run reads reaches it. An index or an id that keeps a document out also keeps out its
+error, as for a constant. Which documents a run reads depends on the indexes and on the value, so an
+error can appear or disappear with them, and a query must not count on it. The name of a source,
+UNNEST or quantifier of the subquery hides an outer name, and the value of the hidden one limits
+nothing.
+
+The choice costs 5 to 10 microseconds for each run. The documents that a run reads count against
+StatementWorkBudget through the evaluation of its predicate. The entries of an index do not, read
+or counted, as in every other statement. The table of a list is there for the choice only. The
+values that the run looks for stay charged until its end.
+
+These conditions stay filters:
+
+- a condition below OR or NOT, and NOT IN
+- a value that calls a function or a subquery, also by `||`
+- a point or a vector of an outer document in a spatial condition or in the order of a page
+- every condition of a subquery with SEARCH, whose text comes from the full-text index
 
 ### One parse for each document (#1528)
 

@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentCatalog
 {
-    // An estimate visits a few leaves at most, whatever the index holds.
+    // An estimate visits a few leaves at most, whatever the index holds, unless the caller asks for more.
     private const int probeEntries = 512;
     private const int probePages = 32;
 
@@ -389,25 +389,27 @@ internal sealed partial class DocumentCatalog
     // A completed count may still overestimate identities if catalog references are stale.
     internal BTreeRangeCount CountIndexRange(DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix,
         object? lower, bool includeLower, object? upper, bool includeUpper, TransactionSnapshot snapshot,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int entries = probeEntries)
     {
         System.Threading.Interlocked.Increment(ref _indexRangesCounted);
         return ResolveIndex(definition).CountRange(snapshot,
             SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper),
-            entryLimit: probeEntries, pageLimit: probePages, cancellationToken: cancellationToken);
+            entryLimit: entries, pageLimit: Math.Max(probePages, entries / 16), cancellationToken: cancellationToken);
     }
 
-    // Counts what the seeks of a list find. A longer list is counted from a sample that is spread
-    // evenly over its values, so its count is never complete.
+    // Counts what the seeks of a list find. Each value may use the entries that the ones before it left.
+    // A longer list is counted from a sample that is spread evenly over its values, with an equal share for
+    // each, so its count is never complete.
     internal BTreeRangeCount CountIndexSeeks(DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix, DocumentIndexList list,
         object? lower, bool includeLower, object? upper, bool includeUpper, TransactionSnapshot snapshot, out bool sampled,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int limit = probeEntries)
     {
         Interlocked.Increment(ref _indexRangesCounted);
         var index = ResolveIndex(definition);
         var prefix = equalityPrefix.ToList();
         prefix.Insert(list.Position, list.Values[0]);
         int probes = Math.Min(sampledValues, list.Values.Count);
+        bool all = probes == list.Values.Count;
         long count = 0;
         int entries = 0;
         int pages = 0;
@@ -415,15 +417,17 @@ internal sealed partial class DocumentCatalog
         for (int i = 0; i < probes; i++)
         {
             prefix[list.Position] = list.Values[(int)((long)i * list.Values.Count / probes)];
+            int room = all ? limit - entries : limit / probes;
+            if (room < 1) { complete = false; break; }
+
             // The descent alone visits a page on every level of the tree.
             var found = index.CountRange(snapshot, SeekRange(definition, prefix, lower, includeLower, upper, includeUpper),
-                entryLimit: probeEntries / probes, pageLimit: Math.Max(8, probePages / probes), cancellationToken: cancellationToken);
+                entryLimit: room, pageLimit: Math.Max(8, room / 16), cancellationToken: cancellationToken);
             count += found.Count;
             entries += found.EntriesExamined;
             pages += found.PagesVisited;
             complete &= found.IsComplete;
         }
-        bool all = probes == list.Values.Count;
         sampled = !all && complete;
         return all ? new BTreeRangeCount(count, complete, entries, pages) :
             new BTreeRangeCount((count * list.Values.Count + probes - 1) / probes, false, entries, pages);

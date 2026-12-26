@@ -59,8 +59,8 @@ internal static partial class DocumentPlanExecutor
         }
     }
 
-    // Hands a list over block by block. The memory of a block is free for the rows of the result as
-    // soon as its documents are read.
+    // Hands a list over. The memory of an entry is free for the rows of the result as soon as its document
+    // is read.
     private static IEnumerable<DocumentCatalogEntry> Consume(DocumentCatalogEntry[][] blocks, bool descending,
         DocumentAggregateMemory.Reservation listed)
     {
@@ -69,14 +69,14 @@ internal static partial class DocumentPlanExecutor
             ref var place = ref blocks[descending ? blocks.Length - 1 - read : read];
             var block = place;
             place = [];
-            long bytes = 0;
             for (int index = 0; index < block.Length; index++)
             {
-                var entry = block[descending ? block.Length - 1 - index : index];
-                bytes += entry.ListedBytes;
+                int at = descending ? block.Length - 1 - index : index;
+                var entry = block[at];
+                block[at] = default;
+                listed.Rewind(listed.Bytes - entry.ListedBytes);
                 yield return entry;
             }
-            listed.Rewind(listed.Bytes - bytes);
         }
     }
 

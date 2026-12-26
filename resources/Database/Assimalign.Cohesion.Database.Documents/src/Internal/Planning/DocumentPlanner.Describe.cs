@@ -377,7 +377,7 @@ internal sealed partial class DocumentPlanner
                 case DocumentDeferredPath deferred:
                     int deferredId = nodes.Count;
                     Add("DeferredAccess", parent, detail: "subquery_lists=" + deferred.Lists.Count.ToString(CultureInfo.InvariantCulture) +
-                        "; chosen=when_lists_are_read");
+                        "; chosen=" + (deferred.HasOuterValues ? "for_each_outer_document" : "when_lists_are_read"));
                     AddAccess(deferred.Input, deferredId);
                     break;
                 case DocumentScanPath { Estimate: { } counted } limited:
