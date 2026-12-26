@@ -35,6 +35,7 @@ public sealed class DocumentDatabaseEngineOptions
     /// preserved whole-document bytes. A lone star retains one clone and one raw image;
     /// each representation is charged once. JSON measurement allocates no text copy.
     /// Catalog identities, source row staging, group keys/membership, native accumulator state, DISTINCT sets and ARRAY_AGG additionally charge retained storage. Scratch arrays and sort keys release when their lifetimes end.
+    /// A write of a collection with an index additionally charges the document that the indexes read, as bytes and parsed, one at a time.
     /// Exhausting the execution budget rolls back the statement's writes with <c>CD05018</c>.
     /// OQL parsing has a separate allowance of this size, with a floor of 1 MiB.
     /// Exceeding the parse limit gives <c>CD05025</c>.

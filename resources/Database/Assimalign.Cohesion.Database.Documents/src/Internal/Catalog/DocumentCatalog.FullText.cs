@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal sealed partial class DocumentCatalog
 {
     // The engine supplies the analyzer. Catalog only handles encoded postings.
-    internal Func<ReadOnlyMemory<byte>, DocumentIndexMetadata, CancellationToken, Action<long>?, DocumentText>? AnalyzeText { get; set; }
+    internal Func<JsonElement, DocumentIndexMetadata, CancellationToken, Action<long>?, DocumentText>? AnalyzeText { get; set; }
 
     private static PostingIndexRegistration PostingRegistration(BTreeIndexRegistration registration)
         => new(registration.ObjectId, registration.Definition.Name, registration.RootPageId);
@@ -33,16 +33,16 @@ internal sealed partial class DocumentCatalog
         return document?.CollectionId == collection ? document : null;
     }
 
-    private DocumentText ReadText(DocumentCatalogEntry document, DocumentIndexMetadata metadata,
-        CancellationToken token, Action<long>? reserve = null)
+    // The terms of an image. The first reservation pays for the image, the second one for what the
+    // analysis needs.
+    private DocumentText ReadText(DocumentImage image, DocumentIndexMetadata metadata, Action<long>? reserveImage,
+        Action<long>? reserve, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        reserve?.Invoke(32L + document.Length);
-        var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
         try
         {
             var analyze = AnalyzeText ?? throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid);
-            return analyze(_storage.ReadContent(reference), metadata, token, reserve);
+            return analyze(image.Read(reserveImage, token), metadata, token, reserve);
         }
         catch (JsonException error)
         {
@@ -78,7 +78,8 @@ internal sealed partial class DocumentCatalog
         foreach (var (document, version) in EnumerateDocuments(metadata.CollectionId, context.Snapshot, cancellationToken: token))
         {
             using var extraction = memory.Reserve();
-            var text = ReadText(document, metadata, token, extraction.Charge);
+            using var image = OpenImage(document);
+            var text = ReadText(image, metadata, extraction.Charge, extraction.Charge, token);
             ulong reference = version.Location;
             documents.Add((reference, text.Length));
             foreach (var term in text.Terms)
