@@ -24,7 +24,7 @@ internal static class PostingCrashWorkload
     private static readonly TransactionSnapshot _latest = Snapshot(40);
     private static readonly TransactionSnapshot _physical = new(new(40), default, new(41), [new(11)]);
 
-    internal enum Operation { Mutate, Prune, Retire }
+    internal enum Operation { Mutate, Prune, Empty, Retire }
 
     internal sealed record Image(byte[] Data, byte[] Journal, IReadOnlyList<PostingIndexRegistration> Postings,
         IReadOnlyList<BTreeIndexRegistration> Receipts, int Writes, long MutationSequence, bool CommitReturned);
@@ -46,9 +46,11 @@ internal static class PostingCrashWorkload
         {
             for (int reference = 0; reference < seedCount; reference++)
             { await InsertAsync(index, seed, reference); }
-            if (operation == Operation.Prune)
+            if (IsPrune(operation))
             {
-                for (int reference = 1; reference < seedCount; reference += 2)
+                // Every second document, or every document so that the prune returns all pages.
+                bool all = operation == Operation.Empty;
+                for (int reference = all ? 0 : 1; reference < seedCount; reference += all ? 1 : 2)
                 { await index.DeleteAsync(seed, Snapshot(11), (ulong)reference, Terms(reference)); }
             }
             seed.Commit();
@@ -76,7 +78,7 @@ internal static class PostingCrashWorkload
                 change.Commit();
                 commitReturned = true;
             }
-            else if (operation == Operation.Prune)
+            else if (IsPrune(operation))
             {
                 await harness.IndexManager.PruneAsync(new(30), CancellationToken.None);
             }
@@ -124,10 +126,14 @@ internal static class PostingCrashWorkload
         bool mutated = operation == Operation.Mutate && (image.CommitReturned || records.ReadAll().Any(record =>
             record.Type == JournalRecordType.CommitTransaction && record.TransactionSequence == image.MutationSequence));
         int count = operation == Operation.Mutate && !mutated ? 2 : expandedCount;
-        var live = Enumerable.Range(0, count).Where(reference => operation == Operation.Prune
-            ? reference % 2 == 0 : !mutated || reference != 1).ToArray();
-        await VerifyContentsAsync(index, count, live, operation == Operation.Prune);
-        if (operation == Operation.Prune)
+        var live = Enumerable.Range(0, count).Where(reference => operation switch
+        {
+            Operation.Prune => reference % 2 == 0,
+            Operation.Empty => false,
+            _ => !mutated || reference != 1,
+        }).ToArray();
+        await VerifyContentsAsync(index, count, live, IsPrune(operation));
+        if (IsPrune(operation))
         {
             // One pass can commit several different leaves. Their counts agree with a recount
             // both immediately after recovery and after the remaining page brackets commit.
@@ -136,8 +142,19 @@ internal static class PostingCrashWorkload
             { await harness.IndexManager.PruneAsync(new(30), CancellationToken.None); }
             index.CompletedPrunePasses.ShouldBeGreaterThan(previous);
             await VerifyContentsAsync(index, count, live, partialPrune: false, fullyPruned: true);
+            if (operation == Operation.Empty)
+            {
+                // The metadata page and the empty dictionary. No torn write lost a page or freed one twice.
+                harness.Storage.GetOwnerIndexPageCount(postingOwner).ShouldBe(2);
+                using var refill = harness.Storage.BeginTransaction();
+                for (int reference = 0; reference < count; reference++) { await InsertAsync(index, refill, reference); }
+                refill.Commit();
+                await VerifyContentsAsync(index, count, [.. Enumerable.Range(0, count)], partialPrune: false);
+            }
         }
     }
+
+    private static bool IsPrune(Operation operation) => operation is Operation.Prune or Operation.Empty;
 
     private static async Task VerifyContentsAsync(PostingIndex index, int count, int[] live, bool partialPrune, bool fullyPruned = false)
     {
