@@ -48,6 +48,7 @@ internal sealed class SqlStatementAllocationBaseline
     {
         _session.Database.ThrowIfOffline();
         var previousMetrics = _session.LastStatementMetrics;
+        StartTries(_session);
         long readerEpoch = _session.Database.TableReclamation.EnterStatement();
         try
         {
@@ -70,7 +71,11 @@ internal sealed class SqlStatementAllocationBaseline
             }
             throw;
         }
-        finally { _session.Database.TableReclamation.ExitStatement(readerEpoch); }
+        finally
+        {
+            _session.Database.TableReclamation.ExitStatement(readerEpoch);
+            EndTries(_session);
+        }
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_parserOptions")]
@@ -78,6 +83,12 @@ internal sealed class SqlStatementAllocationBaseline
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ExecuteStatementAsync")]
     private static extern ValueTask<DatabaseResult> ExecuteStatementAsync(SqlDatabaseSession session, SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "StartTries")]
+    private static extern void StartTries(SqlDatabaseSession session);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "EndTries")]
+    private static extern void EndTries(SqlDatabaseSession session);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SelfCommitted")]
     private static extern bool SelfCommitted(SqlDatabaseSession session, SqlQueryRequest request, SqlStatementMetrics? previousMetrics);

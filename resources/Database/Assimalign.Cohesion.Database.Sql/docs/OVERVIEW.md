@@ -80,8 +80,8 @@ MERGE executes ordered actions, BY SOURCE and RETURNING/merge_action() within on
 rollback bracket. Repeated target modifications fail with CS05036. USING retains the existing
 read-source forms. FULL associations require a safe mandatory hash equality and complete ON
 safety proof (CS05070). ReadCommitted rechecks concurrently changed targets and reselects ordered
-actions; Snapshot
-refuses them with CS04064. Foreign keys validate the composed final action state (#1715).
+actions; a Snapshot transaction
+refuses them with CS04064, and a single statement begins again. Foreign keys validate the composed final action state (#1715).
 
 ## Wire contract ownership
 

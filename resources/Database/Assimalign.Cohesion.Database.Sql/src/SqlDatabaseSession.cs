@@ -321,7 +321,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         }
         var statementTimeout = StatementTimeout ?? _database.Engine.EngineOptions.StatementTimeout;
         var lockTimeout = LockTimeout ?? _database.Engine.EngineOptions.LockTimeout;
-        return request.Statement.SqlExpression is SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } || (statementTimeout == TimeSpan.Zero && lockTimeout == TimeSpan.Zero)
+        return IsTransactionControl(request) || (statementTimeout == TimeSpan.Zero && lockTimeout == TimeSpan.Zero)
             ? ExecuteUntimedRequestAsync(request, cancellationToken, scriptReceipt)
             : ExecuteTimedRequestAsync(request, statementTimeout, lockTimeout, cancellationToken, scriptReceipt);
     }
@@ -402,6 +402,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 {
                     PrepareRetry(cancellationToken);
                 }
+                // The statement lost a row and has waited for it.
+                catch when (_beginAgain && !IsTransactionControl(request)) { PrepareTry(); }
             }
         }
         catch (Exception exception) when (_database.TranslateFailure(exception, selfCommitted: SelfCommitted(request, previousMetrics)) is var translated
@@ -685,7 +687,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         // bracket also rolls back its private savepoint. The transaction keeps prior work.
         // A transaction that is ending or fenced by partial undo cannot accept a statement
         // or silently fall through to autocommit (#1225).
-        if (CurrentTransaction is { } transaction)
+        if (_statementTransaction is { } transaction)
         {
             if (request.Statement.SqlExpression is SqlCopyToExpression)
             { throw new SqlExecutionException("CS04075", ErrorMessages.CopyExplicitTransaction); }
@@ -727,7 +729,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 { return TransactionDiagnostic("CS04003", ErrorMessages.FunctionReplacementTransaction); }
 
                 TransactionContext? snapshotPin = null;
-                var lockMark = _coordinator.LockManager.MarkStatement(transaction.Context.Sequence);
+                var lockMark = StartTry(transaction.Context);
 
                 try
                 {
@@ -765,6 +767,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     }
                     // Statement atomicity retains earlier work and locks. The caller
                     // must roll the victim transaction back before retrying it.
+                    NoteLostTry(exception, transaction);
                     throw SqlExecutionException.Deadlock((TransactionDeadlockException)exception);
                 }
                 catch (Exception exception) when (exception is TransactionLockTimeoutException
@@ -778,9 +781,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     if (!_database.IsOffline) { _coordinator.LockManager.ReleaseSince(lockMark); }
                     throw;
                 }
-                catch (TransactionAbortedException exception)
+                catch (Exception exception) when (NoteLostTry(exception, transaction) || exception is TransactionAbortedException)
                 {
-                    throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, exception);
+                    if (exception is not TransactionAbortedException) { throw; }
+                    throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, (TransactionAbortedException)exception);
                 }
                 finally
                 {
@@ -788,7 +792,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     {
                         await ReleaseFailedStatementAsync(snapshotPin, transaction).ConfigureAwait(false);
                     }
-                    else { await ReleaseSnapshotPinAsync(snapshotPin).ConfigureAwait(false); }
+                    else { await EndTryAsync(snapshotPin, transaction.Context, cancellationToken).ConfigureAwait(false); }
                 }
             }
             finally
@@ -806,7 +810,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         {
             // DDL waits for the definition lease before it binds, so its transaction is read
             // committed and its statement snapshot is captured after the grant.
-            context = await _coordinator.BeginAsync(IsSelfCommitting(request) ? IsolationLevel.ReadCommitted : _isolationLevel,
+            context = TakeWaited() ?? await _coordinator.BeginAsync(IsSelfCommitting(request) ? IsolationLevel.ReadCommitted : _isolationLevel,
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (_database.TranslateFailure(exception) is var offline && !ReferenceEquals(offline, exception))
@@ -830,12 +834,17 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 }
                 definitionPin = await _coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false);
             }
+            // A statement that began again keeps its transaction, whose own snapshot is the one of the first try.
             var scope = new SqlStatementContext(context, _coordinator, _provisioningSchema,
-                _database.Name.ToString(), null, _ddlLockOwner, ProvisioningProgress, scriptReceipt, transactionStart, ResultPreparation);
+                _database.Name.ToString(), null, _ddlLockOwner, ProvisioningProgress, scriptReceipt, transactionStart, ResultPreparation,
+                _tries == 0 ? null : context.CaptureCommittedSnapshot());
             _lastStatementMetrics = scope.Metrics;
             var cache = request.IsSessionText && _provisioningSchema is null && scriptReceipt is null
                 ? _database.PlanCache : null;
+            _mayBeginAgain = !IsSelfCommitting(request);
+            StartTry(context);
             var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken, cache).ConfigureAwait(false);
+            _mayBeginAgain = false;
             if (result is SqlSpilledResultSet spilled)
             { return await CompleteSpilledStatementAsync(spilled, request, context, scriptReceipt, cancellationToken).ConfigureAwait(false); }
             if (scriptReceipt is { } receipt && !IsSelfCommitting(request) && result.Status == DatabaseResultStatus.Success)
@@ -861,20 +870,12 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             // The statement committed; only the durability of its commit record is unconfirmed.
             throw _database.CreateUnconfirmedCommit(exception);
         }
-        catch (TransactionDeadlockException exception)
+        catch (Exception exception)
         {
-            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
-            throw SqlExecutionException.Deadlock(exception);
-        }
-        catch (TransactionAbortedException exception)
-        {
-            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
-            throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, exception);
-        }
-        catch
-        {
-            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
-            throw;
+            await EndAutoCommitTryAsync(context, exception, cancellationToken).ConfigureAwait(false);
+            if (exception is TransactionDeadlockException) { throw SqlExecutionException.Deadlock((TransactionDeadlockException)exception); }
+            if (exception is not TransactionAbortedException) { throw; }
+            throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, (TransactionAbortedException)exception);
         }
         finally
         {

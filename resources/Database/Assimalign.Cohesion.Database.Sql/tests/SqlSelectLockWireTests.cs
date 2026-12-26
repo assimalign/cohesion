@@ -131,7 +131,7 @@ public sealed class SqlSelectLockWireTests
         await using var peer = await harness.DialAsync();
         await peer.HandshakeAsync();
         await peer.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute,
-            ProtocolExecuteMessage.Create("BEGIN ISOLATION LEVEL READ COMMITTED").Encode());
+            ProtocolExecuteMessage.Create(conflict ? "BEGIN" : "BEGIN ISOLATION LEVEL READ COMMITTED").Encode());
         await peer.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         var session = (SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = session.DatabaseSession!.CurrentTransaction.ShouldNotBeNull();

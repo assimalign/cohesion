@@ -357,7 +357,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS04006 | Transactions/locking — the transaction's snapshot predates a table replacement; use a new transaction |
 | CS04021 | Transactions/locking |
 | CS04044 | Transactions/locking — lock timeout, including DDL that waits for the definition lease |
-| CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
+| CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target (#1715) or locking SELECT target in a Snapshot transaction, or after ten tries of a statement outside one (40001) |
 | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
 | CS04067 | Transactions/locking — dropped or replaced sequence incarnation (40001) |

@@ -322,7 +322,7 @@ internal sealed partial class SqlPlanExecutor
                 // A visible parent deleted after this snapshot cannot authorize a
                 // new child; under the shared lock the check is also final, because
                 // no concurrent writer can tombstone the version while it is held.
-                EnsureLatestVersion(reference.Parent, reference.PageId, reference.SlotIndex, statement.Transaction.Sequence);
+                EnsureLatestVersion(reference.Parent, reference.PageId, reference.SlotIndex, statement.Transaction.Sequence, mode: LockMode.Shared);
             }
         }
     }
@@ -887,7 +887,7 @@ internal sealed partial class SqlPlanExecutor
         if (references is null)
         {
             // A visible parent deleted after this snapshot cannot authorize a new child.
-            EnsureLatestVersion(parent, location.PageId, location.SlotIndex, statement.Transaction.Sequence);
+            EnsureLatestVersion(parent, location.PageId, location.SlotIndex, statement.Transaction.Sequence, mode: LockMode.Shared);
             return;
         }
 
@@ -1144,7 +1144,7 @@ internal sealed partial class SqlPlanExecutor
         statement.Metrics.RecordRowRead();
         if (!_storage.TryReadRecord(location.PageId, location.SlotIndex, table.ObjectId, out var record))
         {
-            var conflict = new TransactionAbortedException(
+            var conflict = new SqlWriteConflictException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, updating ? _updateActionRowUnavailable : _errorEnsureSnapshotSeesCascadeRowFailure, table.Schema, table.Name, action));
             if (updating) { throw SqlExecutionException.SerializationFailure(conflict); }
             throw conflict;
@@ -1160,8 +1160,9 @@ internal sealed partial class SqlPlanExecutor
         var (writer, _) = SqlRowCodec.ReadStamps(record.Span);
         if (!statement.Snapshot.IsVisible(writer))
         {
-            var conflict = new TransactionAbortedException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, updating ? _updateActionSnapshotConflict : _errorEnsureSnapshotSeesCascadeRowFailure3, table.Schema, table.Name, action, writer));
+            var conflict = new SqlWriteConflictException(
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, updating ? _updateActionSnapshotConflict : _errorEnsureSnapshotSeesCascadeRowFailure3, table.Schema, table.Name, action, writer),
+                LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(location.PageId, location.SlotIndex)));
             if (updating) { throw SqlExecutionException.SerializationFailure(conflict); }
             throw conflict;
         }
