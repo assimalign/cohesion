@@ -34,9 +34,8 @@ internal static partial class GraphPlanExecutor
         public bool ExactLength { get; init; }
         public bool Truncated { get; set; }
         public ulong[]? FirstTruncatedPrefix { get; set; }
-        public IReadOnlyDictionary<ulong, int>? Distances { get; init; }
-        public IReadOnlyList<HashSet<ulong>>? Layers { get; init; }
-        public IReadOnlyList<ulong>? Identity { get; init; }
+        // The relationships that a path may take after that many hops, from the node that they led to. Null: any.
+        public Func<int, ulong, IEnumerable<ulong>>? Hops { get; init; }
     }
 
     private static IAsyncEnumerable<PathMatch> MatchCoreStreamAsync(
@@ -78,8 +77,7 @@ internal static partial class GraphPlanExecutor
         using var searchMemory = new GraphMemoryOwner(budget.Memory);
         searchMemory.Add(512);
         var connectivity = Connectivity(shape, operation, budget, searchMemory, token);
-        var localStep = selection.OrderByLength && !selection.CountLengthGroups
-            ? LocalStep(shape, input, searchMemory, token) : null;
+        var local = selection.OrderByLength ? LocalSearch(shape, input, searchMemory, token) : null;
         var startAnchor = plan.Anchor.NodeIndex == 0 && plan.Anchor.RelationshipTypes is null
             ? plan.Anchor : searchPlan.Anchor;
         IAsyncEnumerable<StoredGraphNode> starts;
@@ -111,25 +109,51 @@ internal static partial class GraphPlanExecutor
         await foreach (var start in starts.ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
-            // A finite topology pass eliminates disconnected pairs even for WALK.
-            // It is only a necessary condition: pattern/type/predicate and history
-            // restrictions remain in the accepting search, never a vertex-visited BFS.
             using var componentMemory = new GraphMemoryOwner(budget.Memory);
             ulong? pairEnd = sameEndpoint ? start.Id : endId;
-            var component = pairEnd == start.Id || !shape.HasUnboundedQuantifier && shape.Bound == 0
-                ? new List<ulong> { start.Id }
-                : await ConnectedEndpointsAsync(operation, start.Id, connectivity.Direction, connectivity.Types, budget, componentMemory, token).ConfigureAwait(false);
+            // Neither end needs a search when its own pattern refuses it.
+            componentMemory.Add(256 + 80L * input.Count);
+            var bindings = new Dictionary<string, object?>(input, StringComparer.Ordinal);
+            var source = GraphDatabase.Materialize(start);
+            componentMemory.RetainValue(source, token);
+            if (!MayMatch(shape.Nodes[0], source, bindings, operation, parameters)) { continue; }
+            if (pairEnd is { } known)
+            {
+                if (operation.Updates.FindNode(known) is not { } knownEnd) { continue; }
+                var last = GraphDatabase.Materialize(knownEnd);
+                componentMemory.RetainValue(last, token);
+                if (!MayMatch(shape.Nodes[^1], last, bindings, operation, parameters)) { continue; }
+            }
+            LocalPathGraph? shared = null;
+            List<ulong> component;
+            if (local is { Shared: true })
+            {
+                // Every target of this start reads its paths from one search.
+                bindings = new Dictionary<string, object?>(input, StringComparer.Ordinal);
+                foreach (var node in shape.Nodes[0]) { Accept(node.Variable, source, bindings); }
+                shared = new LocalPathGraph(local, start.Id, bindings, connectivity.Direction, connectivity.Types, componentMemory);
+                await ExploreAsync(shared, pairEnd, selection.OnePath && local.OneState, operation, budget, parameters, token).ConfigureAwait(false);
+                componentMemory.Add(16L * shared.Ends.Count);
+                component = pairEnd is not { } end ? shared.Ends.Keys.Order().ToList() : shared.Ends.ContainsKey(end) ? [end] : [];
+            }
+            else
+            {
+                // A finite topology pass eliminates disconnected pairs even for WALK.
+                // It is only a necessary condition: pattern/type/predicate and history
+                // restrictions remain in the accepting search, never a vertex-visited BFS.
+                component = await ConnectedEndpointsAsync(operation, start.Id, pairEnd, shape.HasUnboundedQuantifier ? long.MaxValue : shape.Bound,
+                    connectivity.Direction, connectivity.Types, budget, componentMemory, token).ConfigureAwait(false);
+            }
             foreach (ulong target in component)
             {
                 token.ThrowIfCancellationRequested();
                 operation.EnsureActive();
-                if (pairEnd is { } bound && target != bound) { continue; }
                 if (operation.Updates.FindNode(target) is not { } storedTarget ||
                     shape.Nodes[^1].Any(node => !GraphLabelEvaluator.Accepts(node, storedTarget.Labels))) { continue; }
                 budget.SelectorPairs++;
-                if (localStep is not null)
+                if (local is not null)
                 {
-                    await foreach (var match in SelectLocalShortestAsync(database, operation, searchPlan, input, localStep,
+                    await foreach (var match in SelectLocalShortestAsync(database, operation, searchPlan, input, local, shared,
                         start, storedTarget, connectivity.Direction, connectivity.Types, budget, parameters, token).ConfigureAwait(false))
                     { yield return match; }
                     continue;
@@ -215,6 +239,25 @@ internal static partial class GraphPlanExecutor
         }
     }
 
+    // Binds the node. False only when the patterns certainly refuse it: a value that needs another binding, or an
+    // expression that fails, is left to the matcher, which meets the error when it walks a path over the node.
+    private static bool MayMatch(IReadOnlyList<GqlNodePattern> patterns, GraphNode node, Dictionary<string, object?> bindings,
+        GraphOperation operation, IReadOnlyDictionary<string, object?>? parameters)
+    {
+        if (!patterns.All(pattern => GraphLabelEvaluator.Accepts(pattern, node.Labels) && Accept(pattern.Variable, node, bindings))) { return false; }
+        try
+        {
+            return patterns.All(pattern => PropertiesMatch(pattern.Properties, node.Properties, bindings, operation.EvaluationContext, parameters, deferUnbound: true) &&
+                (pattern.Predicate is null || GraphValueExpressions.ReferencesUnbound(pattern.Predicate, bindings) ||
+                PredicateMatches(pattern.Predicate, bindings, operation, parameters)));
+        }
+        catch (GraphPlanningException error) when (IsExpressionFailure(error)) { return true; }
+    }
+
+    // A failure of the statement's own expression, never a refusal of its work or memory.
+    private static bool IsExpressionFailure(GraphPlanningException error)
+        => error.Diagnostics[0].Code is not ("CG05004" or "CG05020");
+
     private static (GraphIncidentDirection Direction, IReadOnlyCollection<Guid>? Types) Connectivity(
         GraphPathShape shape, GraphOperation operation, ExpansionBudget budget, GraphMemoryOwner memory, CancellationToken token)
     {
@@ -251,31 +294,33 @@ internal static partial class GraphPlanExecutor
         return (outgoing && incoming ? GraphIncidentDirection.Both : incoming ? GraphIncidentDirection.Incoming : GraphIncidentDirection.Outgoing, types);
     }
 
-    private static async ValueTask<List<ulong>> ConnectedEndpointsAsync(GraphOperation operation, ulong start,
+    // The nodes within the pattern's hops of the start, or only the end where it is known.
+    private static async ValueTask<List<ulong>> ConnectedEndpointsAsync(GraphOperation operation, ulong start, ulong? end, long maximum,
         GraphIncidentDirection direction, IReadOnlyCollection<Guid>? types, ExpansionBudget budget, GraphMemoryOwner memory, CancellationToken token)
     {
         var found = new HashSet<ulong>();
-        var pending = new Queue<ulong>();
+        var pending = new Queue<(ulong Node, long Distance)>();
         var ordered = new List<ulong>();
-        Add(start);
-        while (pending.TryDequeue(out ulong current))
+        Add(start, 0);
+        while (pending.TryDequeue(out var current) && current.Distance < maximum && !(end is { } sought && found.Contains(sought)))
         {
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            await foreach (var edge in operation.Updates.StreamIncidentAsync(current, direction,
+            await foreach (var edge in operation.Updates.StreamIncidentAsync(current.Node, direction,
                 types, token, budget).ConfigureAwait(false))
-            { Add(edge.SourceId == current ? edge.TargetId : edge.SourceId); }
+            { Add(edge.SourceId == current.Node ? edge.TargetId : edge.SourceId, current.Distance + 1); }
         }
+        if (end is { } bound) { return found.Contains(bound) ? [bound] : []; }
         ordered.Sort();
         return ordered;
 
-        void Add(ulong identity)
+        void Add(ulong identity, long distance)
         {
             if (found.Contains(identity)) { return; }
             budget.Consume();
-            memory.Add(192); // Set growth, queue capacity and ordered endpoint storage.
+            memory.Add(208); // Set growth, queue capacity and ordered endpoint storage.
             found.Add(identity);
-            pending.Enqueue(identity);
+            pending.Enqueue((identity, distance));
             ordered.Add(identity);
         }
     }

@@ -2765,31 +2765,62 @@ use CG05020 under the existing configurable statement ceilings (defaults: 1,000,
 is retained. No claim of memory independent of path histories or output is made.
 
 SP3 executes selectors and inline WHERE in scalar and path requests, including source-free
-ASTs, empty input and LIMIT 0. Selected searches anchor at the source boundary and run per
-ordered endpoint pair and incoming row. A budgeted finite topology pass, using a safe union of the pattern's directions/types, excludes
-disconnected pairs; it never substitutes vertex-visited state for accepting path histories.
-ANY SHORTEST and counted SHORTEST use reverse breadth-first distances for element-local
-searches (types, directions, node/edge properties and predicates, plus incoming/end bindings).
-The filtered transition graph retains vertices and edges, rather than predecessor histories.
-A homogeneous repeated hop has exact distances; unions of position-specific steps provide a
-safe lower bound, with the matcher enforcing the original pattern. On the shortest-path DAG,
-ordered DFS lazily chooses the smallest relationship identity, then node identity, that can
-still reach the target in the remaining hops. A shortest path between distinct vertices has
-no repeated node, so every mode admits it. No accepting tie buffer is built for a path quota.
-Fixed chains and a single fixed-body repetition have unique decompositions. Adjacent quantifiers
-instead enumerate physical identities in that same order and validate only the first accepting
-source-ordered decomposition, preserving group bindings without counting duplicates.
+ASTs, empty input and LIMIT 0. Selected searches anchor at the source boundary and select
+per ordered endpoint pair and incoming row. The start and a known end are first checked against
+their own labels, properties and WHERE, so a node that no path can use costs no search.
 
-If k exceeds the number of shortest paths, exact-length reachability layers prune subsequent
-lengths and output stops at k. Lengths beyond the graph distance, including unsatisfied pattern
-or quantifier minimums, retain the accounted matcher history for TRAIL, SIMPLE and ACYCLIC;
-vertex reachability alone cannot prove their admissibility. Graph state costs O(V+E), and layers
-for longer lengths cost O(L*V) retained state and O(L*E) work, with L at most 64, in addition to
-the mode history and selected output. Path predicates and correlations outside the current
-hop/endpoints retain iterative deepening and identity sorting. ALL SHORTEST and counted length
-groups also retain exhaustive tie handling: combinatorial output can still refuse cleanly.
-Directed n-by-n grid regressions bound one witness by 5E+128 work units and three witnesses
-at n=20 by 6E+128 (E=2*n*(n-1)); ALL SHORTEST on that grid still refuses with CG05004.
+**One search for every end of a start.** A shortest selector (ANY SHORTEST, ALL SHORTEST, SHORTEST k
+and SHORTEST k GROUPS) judges a hop alone where the pattern allows it. The pattern becomes states,
+the positions between its hops. A single repetition has one state for each hop of its body, and any
+other pattern has one for each hop of each iteration. One breadth-first search runs from the start
+over pairs of a node and a state:
+
+```mermaid
+flowchart TD
+    Start["Start node, first state"] --> Search["Breadth-first search over (node, state)"]
+    Search --> Ends["Ends: nodes in an accepting state"]
+    Ends --> Back["Per end: read the hops of its shortest paths back"]
+    Back --> Matcher["Matcher walks those hops: mode, predicates, bindings"]
+    Matcher -->|"count not reached"| Longer["Next length: exact-length layers"]
+    Longer --> Matcher
+```
+
+- **The search keeps nodes and accepted hops**, never path histories. Its cost is the relationships
+  of the nodes it reaches, once for each state. The ends share it. A hop that reads a variable of
+  the end is the exception: each pair then has its own search, after a topology pass that excludes
+  disconnected pairs.
+- **It stops early**: at the last hop that the pattern allows, and at a known end once every
+  shortest path to it is known. One path needs only the first arrival.
+- **The matcher decides.** It walks the hops that lead to the end with the original pattern, so
+  modes, predicates and group bindings have one implementation. It takes relationships in ascending
+  order, so paths of one length arrive in identity order and nothing is buffered, not even for ALL
+  SHORTEST.
+- **A sequence of relationships counts once.** A pattern of several quantifiers can split one
+  sequence in more than one way. The engine then lists the sequences first, each once, and the
+  matcher takes the first split in source order for the bindings.
+- **An expression that fails does not fail the search.** The search keeps the hop, and the statement
+  reports the error only when a path takes it.
+
+A path predicate, or a hop that reads a variable of another hop, needs the whole path. Those
+patterns keep iterative deepening for each pair, with a buffer that is sorted by identity.
+
+A shortest path between distinct vertices has no repeated node when the pattern has one state, so
+every mode admits it. If the shortest length does not fill the count, exact-length reachability
+layers prune each longer length. Those lengths, including unsatisfied quantifier minimums, keep the
+history that TRAIL, SIMPLE and ACYCLIC need, because reachability alone cannot prove them. A walk
+can go on where such a mode cannot: the search ends at the number of nodes or relationships that
+lead to the end, or earlier when no path of the mode has the next length.
+
+An unbounded pattern can reach 64 relationships before its count, or the shortest walk can be longer
+than that. The engine then reads further lengths, without the matcher, until one of them has a path,
+which is CG05004, or none can have one, which ends the search. Length 65 alone does not tell: in a
+cycle of two nodes every second length has no path. The mode counts too: a walk that must repeat a
+relationship is no path of TRAIL.
+
+With S states the graph costs O(S*(V+E)), and the layers cost O(L*S*V) retained state and O(L*S*E)
+work for a longest length L. Directed n-by-n grid regressions bound one witness by 5E+128 work units
+and three witnesses at n=20 by 6E+128 (E=2*n*(n-1)). ALL SHORTEST on that grid has more than 10^10
+paths and still refuses with CG05004.
 The independent bounded oracle covers 3,240 selector/mode/pattern/graph cases, checking both
 bags and order, including longer paths, cycles, filters, bound endpoints and decompositions.
 ALL enumerates the pattern's

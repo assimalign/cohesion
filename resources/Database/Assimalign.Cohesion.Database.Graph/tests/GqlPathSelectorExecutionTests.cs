@@ -169,7 +169,7 @@ public sealed class GqlPathSelectorExecutionTests
         (await Rows(session, "RETURN 42")).ShouldHaveSingleItem()[0].ShouldBe(42L);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - All-shortest output is charged while accepting candidates are retained (#1734)")]
+    [Fact(DisplayName = "Cohesion Test [Graph] - The output of ALL is charged while accepting candidates are retained (#1734)")]
     public async Task ExecuteAsync_OutputMemory_ShouldRefuseAfterRetainingCandidatesAsync()
     {
         // Arrange
@@ -184,7 +184,7 @@ public sealed class GqlPathSelectorExecutionTests
         await database.RunAsync(session, async operation =>
         {
             var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(GraphQueryRequest.FromGql(
-                "MATCH p = ALL SHORTEST (:Start)-[:T]->(:End) RETURN p").Statement.GqlExpression, paths: true);
+                "MATCH p = ALL (:Start)-[:T]->(:End) RETURN p").Statement.GqlExpression, paths: true);
             var error = await Should.ThrowAsync<GraphPlanningException>(async () => await GraphPlanExecutor.MatchAsync(database,
                 operation, plan.MatchClauses[0].Paths[0], new(StringComparer.Ordinal), [], budget, null, CancellationToken.None));
             // Assert: refusal occurs after accepting multiple paths, not during connectivity setup.
