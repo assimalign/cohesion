@@ -231,8 +231,8 @@ inserts at most 64 qualifying versions per admitted storage transaction. One own
 receipt covers all those transactions. No reader can resolve that generation yet.
 
 Publication changes the signed root to positive and writes the physical definition
-in one bracket. OpenIndexes attaches positive vector registrations to the same
-maintenance directory as the other indexes. A snapshot predating the definition
+in one bracket. The next use of a tree attaches the positive vector registration to
+the maintenance directory of the other indexes. A snapshot predating the definition
 gets CG01026. Failed or cancelled builds retire committed owners. Storage can retain
 pages allocated in an aborted bracket under their original owner. Graph makes no
 allocation repairs.
@@ -570,9 +570,21 @@ writes.
 A membership set prevents duplicate work. The two queues preserve arrival order across rounds. The
 registry lock covers root reads, registration replacement and manager reconstruction. Detaching
 trees requires one rebuild at the end of the batch, even on failure. The lock order is apply gate,
-registry, then directory. Failure rebuilds never wait for apply admission under the registry lock. A
+registry, then directory. A rebuild never waits for apply admission under the registry lock. A
 full pass finishes independent index pruning and relationship-type counts before reporting a release
 failure.
+
+A failed statement can have made trees whose pages its rollback freed, and a full-text or vector
+build publishes a tree that the set in memory does not have. `GraphStore` marks its trees as
+unread then, under the apply gate, so no other writer uses them before that. The next use of a
+tree, by a reader, a writer, an undo or a purge, first reads every registration and root again.
+The failed statement itself reads nothing and reports its own error.
+
+That read can fail, for example when the page cache cannot write out a page to make room. The
+trees then stay unread: each use repeats the read and fails with its error until it succeeds, for
+healthy indexes too, and a rollback waits for the version purge to repeat its undo. Nothing saves
+a registration from an unread set, because it would write every registration a second time and
+the database would not open again.
 
 Tree ids exclude data owners 0, 1 and 2. At open, bounded reads of Storage's recovered index-owner
 directory find owners without a definition or registration. These receive receipts and follow the
