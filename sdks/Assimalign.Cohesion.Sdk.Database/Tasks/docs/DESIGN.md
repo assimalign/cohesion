@@ -298,8 +298,8 @@ dependencies. A type rewrite drops an old default before TYPE, then applies the 
 and nullability. Compatible facets can use a full column definition.
 
 The desired schema must opt into destructive changes, including required column additions,
-default changes and adding a primary key to an existing table. A required addition also needs
-a non-null literal default. Primary key removal or replacement, same-name domain redefinition,
+default changes, adding a primary key to an existing table and removing or replacing one. A
+required addition also needs a non-null literal default. Same-name domain redefinition,
 principals and grants fail script planning even with opt-in. Existing columns keep their
 physical positions. New columns append in declaration order. A pure reorder produces an empty
 plan (`COHDBSDK204`) and leaves both files unwritten.

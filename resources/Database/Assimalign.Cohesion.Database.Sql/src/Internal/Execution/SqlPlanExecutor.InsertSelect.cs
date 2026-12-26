@@ -231,7 +231,10 @@ internal sealed partial class SqlPlanExecutor
             return await ExecuteUpsertRowsAsync(table, indexes, generated, onConflict, returning, statement,
                 orderedDefaults, sourceRows as SqlInsertBatch, cancellationToken).ConfigureAwait(false);
         }
-        foreach (var values in generated) { rows.Add((SqlRowCodec.Encode(table, values, statement.Transaction.Sequence), values)); }
+        foreach (var values in generated)
+        {
+            rows.Add((ReserveStagedRow(statement, SqlRowCodec.Encode(table, values, statement.Transaction.Sequence), sourceRows as SqlInsertBatch), values));
+        }
 
         IEnumerable<object?[]> BuildRows()
         {
@@ -324,8 +327,7 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var (record, values) in rows)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var (pageId, slotIndex) = _storage.InsertRow(bracket, table.ObjectId, record);
-                    statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, pageId, slotIndex);
+                    var (pageId, slotIndex) = _storage.InsertVersion(bracket, table.ObjectId, record, statement.Coordinator.VersionStore);
                     await InsertIndexEntriesAsync(statement, bracket, indexes, table, values,
                         SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
                     if (returned is not null && !HasSequenceProjection(returning))

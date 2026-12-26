@@ -34,6 +34,9 @@
   <data name="SessionSetNegotiatedVersionFailure" xml:space="preserve"><value>The session's protocol version was already negotiated.</value></data>
   <data name="SetAuthenticatedPrincipalFailure" xml:space="preserve"><value>The session's principal was already authenticated.</value></data>
   <data name="RoleInsufficient" xml:space="preserve"><value>The request needs the role {0}, and principal '{1}' has the role {2}.</value></data>
+  <data name="PrincipalNameInvalid" xml:space="preserve"><value>A principal name has at most {0} characters, contains one that is not white space, and is valid UTF-16.</value></data>
+  <data name="PrincipalOriginTextInvalid" xml:space="preserve"><value>The {0} of principal '{1}' must be valid UTF-16 with at most {2} characters.</value></data>
+  <data name="PrincipalOriginRepeated" xml:space="preserve"><value>Principal '{0}' already has an origin. A principal has exactly one.</value></data>
   <data name="SessionBeginTransactionAsyncFailure" xml:space="preserve"><value>The session's transaction core returned null.</value></data>
   <data name="DatabaseSessionDisposeAsyncDatabase" xml:space="preserve"><value>The session closed before the transaction ended.</value></data>
   <data name="DatabaseSessionDisposeAsyncAggregate" xml:space="preserve"><value>The session failed to close.</value></data>

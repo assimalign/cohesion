@@ -153,6 +153,7 @@ public sealed class DocumentGeoTests
     [InlineData(" WHERE " + within + distance + " ASC LIMIT 4095 OFFSET 1", "GeoNearest", "top_k=4096")]
     [InlineData(" WHERE " + within + " OR d.n=1", "ExactGeo", "mandatory_conjunct")]
     [InlineData(" WHERE SEARCH(d,'blue') AND " + within, "ExactGeo", "full_text_access")]
+    [InlineData(" WHERE (SEARCH(d,'blue') OR d.n=1) AND " + within, "GeoRangeScan", "recheck=exact")]
     [InlineData(" WHERE PLANAR_WITHIN_CIRCLE(d.xy,[0,0],1) AND " + within, "ExactGeo", "planar_access")]
     [InlineData(" ORDER BY GEO_DISTANCE(d.p," + polygon + ") LIMIT 1", "ExactGeo", "point_required")]
     [InlineData(" ORDER BY GEO_DISTANCE(d.p,{type:'Point',coordinates:[]}) LIMIT 1", "ExactGeo", "point_required")]
@@ -177,6 +178,7 @@ public sealed class DocumentGeoTests
         var nodes = new List<DatabaseRow>();
         await foreach (var row in plan.GetRowsAsync(CancellationToken.None)) { nodes.Add(row); }
         nodes.Single(row => row.GetString(2) == name).GetString(5)!.ShouldContain(reason, Case.Sensitive);
+        nodes.Count(row => row.GetString(2) == "ExactGeo").ShouldBe(name == "ExactGeo" ? 1 : 0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - GEO pages have the types of their own rows and the catalog reports only applicable settings")]

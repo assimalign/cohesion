@@ -15,7 +15,9 @@ public enum KeyValueClientErrorKind
     /// <summary>The server rejected the session's credentials.</summary>
     AuthenticationFailure,
 
-    /// <summary>The session principal is not authorized for the operation.</summary>
+    /// <summary>
+    /// The server knows the caller, and the database has no principal for it. The login was refused.
+    /// </summary>
     NotAuthorized,
 
     /// <summary>The command violated the key-value grammar; the connection stays usable.</summary>

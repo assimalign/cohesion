@@ -54,7 +54,7 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
         }
 
         Directory.CreateDirectory(directory);
-        DatabaseFiles.Open(databaseName, directory, DataFileSet, create: true, readOnly: false,
+        DatabaseFiles.Open(databaseName, directory, DataFileSet, create: true,
             out var data, out var journal, out var backup);
         try
         {
@@ -86,7 +86,7 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
             throw RefuseInterruptedCreation(databaseName, preserve: true);
         }
 
-        DatabaseFiles.Open(databaseName, directory, DataFileSet, create: false, readOnly: false,
+        DatabaseFiles.Open(databaseName, directory, DataFileSet, create: false,
             out var data, out var journal, out var backup);
         try
         {

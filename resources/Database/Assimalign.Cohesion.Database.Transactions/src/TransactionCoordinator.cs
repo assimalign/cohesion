@@ -58,6 +58,7 @@ using Assimalign.Cohesion.Database.Transactions.Internal;
 public sealed class TransactionCoordinator : IAsyncDisposable
 {
     private const int versionsPerVisit = 65_536;
+    private const int pagesPerVisit = 256;
 
     private readonly Storage _storage;
     private readonly StorageJournal _journal;
@@ -890,6 +891,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// undo repairs is changed here and not after this method returns. The statement stays applied
     /// when it throws.
     /// </param>
+    /// <param name="rolledBack">
+    /// Runs when the statement was not applied, before another statement can begin. State in memory
+    /// that belongs to the statement's pages is given up here. The pages are restored by then, unless
+    /// a failed commit took the storage offline. It must not throw.
+    /// </param>
     /// <returns>The apply result.</returns>
     /// <exception cref="TransactionAbortedException">
     /// The transaction has ended, or its commit, rollback or abort has begun: the
@@ -913,7 +919,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         Func<StorageTransaction, ValueTask<T>> apply,
         bool durable = false,
         CancellationToken cancellationToken = default,
-        Action<T>? committed = null)
+        Action<T>? committed = null,
+        Action? rolledBack = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(apply);
@@ -938,10 +945,12 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                     _statementBrackets[context.Sequence.Value] = bracket;
                 }
 
+                bool applied = false;
                 try
                 {
                     var result = await apply(bracket).ConfigureAwait(false);
                     bracket.Commit(awaitDurability: durable);
+                    applied = true;
                     committed?.Invoke(result);
                     return result;
                 }
@@ -984,6 +993,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 }
                 finally
                 {
+                    if (!applied) { rolledBack?.Invoke(); }
                     _versionStore.EndStatement();
                     lock (_sync)
                     {
@@ -1010,7 +1020,9 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// open-time form of <see cref="VersionStore.PurgeWriterAsync"/> — one pass
     /// instead of one scan per writer, because the in-memory ledger died with
     /// the process), seeds the prunable set with surviving committed tombstones,
-    /// and anchors the prune bound. The caller scrubs any structures of its own
+    /// and anchors the prune bound. When every writer committed, it reads no page:
+    /// the version purge searches for the tombstones while the storage is in use
+    /// (<see cref="HasVersionSearchWork"/>). The caller scrubs any structures of its own
     /// (secondary indexes) with the returned plan, then calls
     /// <see cref="CompleteRecovery"/> — the checkpoint must come last because
     /// the truncation destroys the lifecycle records classification reads.
@@ -1035,13 +1047,17 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         {
             var plan = TransactionRecovery.Analyze(_journal, _storage.CheckpointActiveTransactions, cancellationToken);
 
-            _versionStore.ScrubRecovered(plan.Aborted, cancellationToken);
+            // Only a writer that did not commit needs every page read here. The versions that
+            // committed writers deleted can wait for the purge, which searches for them.
+            bool scrub = plan.Aborted.Count != 0;
+            if (scrub) { _versionStore.ScrubRecovered(plan.Aborted, cancellationToken); }
 
             // Anchor the prune bound above every pre-restart stamp: the fresh
             // manager has assigned nothing yet, so its idle oldest-active bound
             // trails the storage's sequence namespace — a reserved sequence is a
             // proven ceiling over every stamp the record space can carry.
             _recoveredSequenceFloor = new TransactionSequence((ulong)_storage.ReserveTransactionSequence());
+            if (!scrub) { _versionStore.StartSearch(_recoveredSequenceFloor); }
 
             TransactionEventSource.Log.RecoveryAnalyzed(_storage, plan);
             return plan;
@@ -1187,6 +1203,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// Cancels the pass between writers and prune batches; a rolled-back writer's
     /// undo, once started, runs to completion.
     /// </param>
+    /// <param name="finishSearch">
+    /// Whether the search for versions deleted before the storage was opened ends in this pass. A
+    /// worker passes false: the pass then searches up to 256 pages, and
+    /// <see cref="ContinueVersionPurge"/> goes on while <see cref="HasVersionSearchWork"/> is true.
+    /// </param>
     /// <returns>The number of record versions and index entries physically reclaimed or undone.</returns>
     /// <remarks>
     /// A rollback whose undo failed ended its transaction but left the writer in
@@ -1201,9 +1222,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <see cref="HasVersionPurgeWork"/> is true, call <see cref="ContinueVersionPurge"/>
     /// to finish the round. A failed read leaves the tombstone for the next round.
     /// The last visit reports the first read failure (#1342).
+    /// The search comes before the prune, so the pass reclaims what it finds. It skips a damaged
+    /// page and throws the first one's failure at the end. An I/O error or a full page cache ends
+    /// the search of this pass, which throws it, and the next pass goes on with the same page. After
+    /// three such failures the search skips these pages too.
     /// </remarks>
     /// <exception cref="StorageTransactionException">Called inside this coordinator's statement apply.</exception>
-    public long RunVersionPurgePass(CancellationToken cancellationToken)
+    public long RunVersionPurgePass(CancellationToken cancellationToken, bool finishSearch = true)
     {
         ThrowIfInsideApply();
         // Timed only while a listener takes the pass event (event-source.md, rule 9).
@@ -1248,6 +1273,9 @@ public sealed class TransactionCoordinator : IAsyncDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        // An undo that failed does not stop the search, just as it does not stop the prune.
+        SearchVersions(finishSearch ? int.MaxValue : SearchVisitLimit, finishSearch, cancellationToken);
+
         var bound = GetSafePruneBound();
         _versionStore.StartPruneRound();
         var round = _versionStore.PruneRoundAsync(bound, VersionVisitLimit, cancellationToken);
@@ -1288,7 +1316,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             TransactionEventSource.Log.VersionPurgePass(_storage, total, _versionStore.PrunableCount, started);
         }
 
-        deferredFailure?.Throw();
+        (deferredFailure ?? _versionStore.TakeSearchFailure())?.Throw();
         return total;
     }
 
@@ -1298,10 +1326,19 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// </summary>
     public bool HasVersionPurgeWork => _versionStore.HasPruneWork;
 
+    /// <summary>
+    /// Gets a value indicating whether pages are left that nobody has searched for the versions
+    /// deleted before the storage was opened. <see cref="ContinueVersionPurge"/> goes on with them.
+    /// </summary>
+    public bool HasVersionSearchWork => _versionStore.HasSearchWork;
+
     internal int VersionVisitLimit { get; set; } = versionsPerVisit;
 
+    internal int SearchVisitLimit { get; set; } = pagesPerVisit;
+
     /// <summary>
-    /// Goes on with the old versions the last <see cref="RunVersionPurgePass"/> left.
+    /// Goes on with the old versions the last <see cref="RunVersionPurgePass"/> left. When it left
+    /// none, searches up to 256 pages for versions deleted before the open and reclaims those.
     /// </summary>
     /// <param name="cancellationToken">Cancels between two holds of the apply gate.</param>
     /// <returns>The number of versions reclaimed.</returns>
@@ -1312,6 +1349,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         ThrowIfInsideApply();
         bool timed = TransactionEventSource.Log.IsEnabled(EventLevel.Verbose, TransactionEventSource.Keywords.Purge);
         long started = timed ? Stopwatch.GetTimestamp() : 0;
+        if (!_versionStore.HasPruneWork && SearchVersions(SearchVisitLimit, finish: false, cancellationToken) != 0)
+        {
+            _versionStore.StartPruneRound();
+        }
+
         var round = _versionStore.PruneRoundAsync(GetSafePruneBound(), VersionVisitLimit, cancellationToken);
         var visit = round.IsCompletedSuccessfully ? round.Result : round.AsTask().GetAwaiter().GetResult();
         if (timed)
@@ -1319,8 +1361,15 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             TransactionEventSource.Log.VersionPurgePass(_storage, visit.Pruned, _versionStore.PrunableCount, started);
         }
 
-        visit.Failure?.Throw();
+        (visit.Failure ?? _versionStore.TakeSearchFailure())?.Throw();
         return visit.Pruned;
+    }
+
+    private int SearchVersions(int limit, bool finish, CancellationToken cancellationToken)
+    {
+        if (!_versionStore.HasSearchWork) { return 0; }
+        var search = _versionStore.SearchAsync(limit, finish, cancellationToken);
+        return search.IsCompletedSuccessfully ? search.Result : search.AsTask().GetAwaiter().GetResult();
     }
 
     /// <summary>Gets a conservative exclusive bound below which committed tombstones are no longer visible to any live or future snapshot.</summary>
@@ -1369,6 +1418,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// as aborted and scrubs its versions, exactly as after a crash. The owner closes the
     /// storage as usual, whether or not this method throws.
     /// </para>
+    /// <para>
+    /// Last, it closes the storage's <see cref="TransactionCheckpointInterlock"/>: a background
+    /// writer inside is waited for, and every later one is refused with
+    /// <see cref="ObjectDisposedException"/>. So the storage never closes under a write.
+    /// </para>
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
@@ -1411,7 +1465,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             finally
             {
                 _versionStore.ReleaseLedgers();
-                _applyGate.UnconfigureCheckpoint(this);
+                try { await _applyGate.CloseAsync(this).ConfigureAwait(false); }
+                finally { _applyGate.UnconfigureCheckpoint(this); }
             }
         }
     }

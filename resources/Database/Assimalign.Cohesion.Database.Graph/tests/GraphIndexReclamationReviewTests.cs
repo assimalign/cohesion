@@ -22,10 +22,10 @@ public sealed class GraphIndexReclamationReviewTests
     private readonly ITestOutputHelper _output;
     public GraphIndexReclamationReviewTests(ITestOutputHelper output) { _output = output; }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - Failed statement registry rebuild and retirement cannot interleave (#1644)")]
+    [Fact(DisplayName = "Cohesion Test [Graph] - The read of the index trees after a failed statement and retirement cannot interleave (#1644)")]
     public async Task Execute_FailingStatementDuringRetirement_ShouldPreserveOriginalErrorAsync()
     {
-        // Arrange: stop the failed statement just after clearing registrations, outside the apply gate.
+        // Arrange: the first use after a failed statement stops while it reads the registrations, outside the apply gate.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
         await using var engine = GraphDatabaseEngine.Create("registry-race", GraphTextIndexTests.Quiet());
@@ -40,13 +40,12 @@ public sealed class GraphIndexReclamationReviewTests
         await writer.ExecuteAsync("DROP INDEX e", cancellationToken: token);
         using var cleared = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        using var attempted = new ManualResetEventSlim();
         using var finished = new ManualResetEventSlim();
         int rebuilds = 0;
         int attempts = 0;
         database.Store.AfterIndexRegistrationsCleared = () =>
         { if (Interlocked.Increment(ref rebuilds) == 1) { cleared.Set(); release.Wait(token); } };
-        database.Store.BeforeIndexReclamation = () => { Interlocked.Increment(ref attempts); attempted.Set(); };
+        database.Store.BeforeIndexReclamation = () => Interlocked.Increment(ref attempts);
         Exception? maintenanceError = null;
         var maintenance = new Thread(() =>
         {
@@ -54,26 +53,30 @@ public sealed class GraphIndexReclamationReviewTests
             catch (Exception error) { maintenanceError = error; }
             finally { finished.Set(); }
         });
-        var write = Task.Run(async () => await Should.ThrowAsync<DatabaseException>(async () => await writer.ExecuteAsync(
-            GraphQueryRequest.FromGql("MATCH (n:N) SET n.p=$pattern", GraphTextIndexTests.Bind(new string('z', 1024)),
-                new() { WorkUnits = 1500 }), token)), token);
+        var use = Task.Run(async () =>
+        {
+            var refused = await Should.ThrowAsync<DatabaseException>(async () => await writer.ExecuteAsync(
+                GraphQueryRequest.FromGql("MATCH (n:N) SET n.p=$pattern", GraphTextIndexTests.Bind(new string('z', 1024)),
+                    new() { WorkUnits = 1500 }), token));
+            await GraphTextIndexTests.RowsAsync(writer, GraphTextIndexTests.Query("CONTAINS"), "aaa");
+            return refused;
+        }, token);
 
         // Act: the dedicated maintenance thread either waits on the registry monitor or exposes the old race.
         try
         {
             cleared.Wait(token);
             maintenance.Start();
-            attempted.Wait(token);
             SpinWait.SpinUntil(() => finished.IsSet || (maintenance.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(30)).ShouldBeTrue();
         }
         finally { release.Set(); }
-        var error = await write;
+        var error = await use;
         finished.Wait(token);
         maintenance.Join();
         database.Store.AfterIndexRegistrationsCleared = null;
         database.Store.BeforeIndexReclamation = null;
 
-        // Assert: both sides ran; rebuilding must not replace CG05004 with duplicate-key failure.
+        // Assert: both sides ran, and the statement reported its own error.
         _output.WriteLine($"registry interleaving: rebuilds={rebuilds}, retire attempts={attempts}, statement={string.Join(',', error.Diagnostics.Select(d => d.Code))}; owner pages={database.DataStorage.GetOwnerIndexPages(retired).Count}; maintenance={maintenanceError}");
         database.DataStorage.GetOwnerIndexPages(retired).ShouldBeEmpty();
         rebuilds.ShouldBeGreaterThanOrEqualTo(2);
@@ -124,13 +127,12 @@ public sealed class GraphIndexReclamationReviewTests
         await using var engine = GraphDatabaseEngine.Create("build-refusal", options);
         var database = await engine.CreateDatabaseAsync("source", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        // A short exact key permits the same extraction/insertion boundary to be tested.
-        await GraphTextIndexReviewTests.PopulateAsync(session, text ? 1 : 10, text ? GraphTextIndexTests.UniqueAscii(1024) : "abc");
+        await GraphTextIndexReviewTests.PopulateAsync(session, 10, "abc");
         var before = IndexOwners(database);
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(GraphQueryRequest.FromGql(
-            $"CREATE {(text ? "TEXT " : "")}INDEX t FOR (n:N) ON (n.p)", null, new() { WorkUnits = text ? 1500 : 15 }), CancellationToken.None));
+            $"CREATE {(text ? "TEXT " : "")}INDEX t FOR (n:N) ON (n.p)", null, new() { WorkUnits = 15 }), CancellationToken.None));
         var after = IndexOwners(database);
         var abandoned = after.Keys.Except(before.Keys).ToArray();
         _output.WriteLine($"refused {(text ? "text" : "exact")} build: {string.Join(',', abandoned.Select(id => $"owner={id}:pages={after[id]}"))}");
@@ -177,20 +179,21 @@ public sealed class GraphIndexReclamationReviewTests
     [InlineData("disk", false)] [InlineData("disk", true)]
     public async Task CreateIndexAsync_InterruptedAllocation_ShouldCollectOrphanOnOpenAsync(string fault, bool text)
     {
-        // Arrange: the hook runs after an actual entry insertion inside the physical bracket.
+        // Arrange: the hook runs inside the second batch, when the owner has a root and detached pages.
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         var options = GraphTextIndexTests.Quiet(); options.StorageStrategy = strategy;
         await using var engine = GraphDatabaseEngine.Create("build-fault", options);
         var database = await engine.CreateDatabaseAsync("source", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphTextIndexReviewTests.PopulateAsync(session, 10, "abcdefghij");
+        await GraphIndexBuildData.InsertAsync(session, text, CancellationToken.None);
         var before = IndexOwners(database).Keys.ToArray();
         ulong abandoned = 0;
+        int batches = 0;
         int injected = 0;
         using var cancellation = new CancellationTokenSource();
         database.Store.AfterTextIndexMutation = stage =>
         {
-            if (stage != "build-entry" || injected != 0) { return; }
+            if (stage != "build-chunk-admitted" || ++batches != 2) { return; }
             injected++;
             abandoned = IndexOwners(database).Keys.Except(before).Single();
             if (fault == "cancel") { cancellation.Cancel(); return; }
@@ -216,6 +219,7 @@ public sealed class GraphIndexReclamationReviewTests
         failure.ShouldNotBeNull();
         abandoned.ShouldBeGreaterThan(2UL);
         int pages = database.DataStorage.GetOwnerIndexPages(abandoned).Count;
+        pages.ShouldBeGreaterThan(8);
         _output.WriteLine($"{fault}/{text}: owner={abandoned}; pages after refusal={pages}; error={failure.GetType().Name}");
         if (fault != "disk")
         {
@@ -239,7 +243,7 @@ public sealed class GraphIndexReclamationReviewTests
                 recovered.DataStorage.GetOwnerIndexPages(abandoned).ShouldBeEmpty();
                 GraphTextIndexTests.Registrations(recovered).ShouldNotContain(entry => entry.Id == abandoned);
                 await using var reader = await recovered.CreateSessionAsync(CancellationToken.None);
-                (await GraphTextIndexTests.RowsAsync(reader, "MATCH (n:N) RETURN n.k")).Count.ShouldBe(10);
+                (await GraphTextIndexTests.RowsAsync(reader, "MATCH (n:N) RETURN n.k")).Count.ShouldBe(GraphIndexBuildData.NodeCount(text));
                 (await GraphStatements.RowsAsync(reader, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
             }
             finally { await recovered.DisposeAsync(); }

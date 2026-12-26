@@ -153,9 +153,10 @@ public sealed class GraphLabelChainWireTests
     /// language; the thread is too small for it), and the same pooled session serves the next query.
     /// </summary>
     /// <remarks>
-    /// The server parses on a thread pool thread, whose default stack is 8 MB on Linux
-    /// (RLIMIT_STACK) against 1 to 1.5 MB on Windows. Each depth is about twice or more of what
-    /// 8 MB hold of its group in a Release build, and its tokens still fit in the server's parse
+    /// The server parses on a thread pool thread, whose stack is 1.5 MB in this test project (see its
+    /// project file). One level needs least once the JIT has optimized the parser: 177 bytes for
+    /// <c>(</c> and <c>(L1|</c>, 214 for <c>!(</c> and 1,237 for the predicate, so at most 8,900
+    /// levels fit. Each depth is 5 times that or more, and its tokens still fit in the server's parse
     /// memory limit, which refuses a longer text with CG05034 before the parse can nest.
     /// </remarks>
     /// <param name="template">The statement, with the nested text at <c>{0}</c>.</param>

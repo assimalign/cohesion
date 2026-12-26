@@ -485,7 +485,7 @@ internal sealed partial class SqlPlanExecutor
             AllShared(plan.ReturningActionOrdinal + 1));
         if (HasSequenceProjection(plan.Returning))
         {
-            foreach (var write in writes) { returned!.Add(ProjectRow(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken)); }
+            foreach (var write in writes) { returned!.Add(ProjectReturning(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken)); }
         }
         try
         {
@@ -519,7 +519,7 @@ internal sealed partial class SqlPlanExecutor
                     if (deletion.Location.PageId.Value < 0) { continue; }
                     cancellationToken.ThrowIfCancellationRequested();
                     EnsureLatestVersion(deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, statement.Transaction.Sequence, codeSerialization: true);
-                    TombstoneVersion(statement, bracket, deletion.Location.PageId, deletion.Location.SlotIndex);
+                    TombstoneVersion(statement, bracket, deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, replacement: null);
                     await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(deletion.Table, statement), deletion.Table, deletion.Values,
                         SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
                 }
@@ -529,18 +529,17 @@ internal sealed partial class SqlPlanExecutor
                     if (update.Location.PageId.Value < 0) { continue; }
                     cancellationToken.ThrowIfCancellationRequested();
                     EnsureLatestVersion(update.Table, update.Location.PageId, update.Location.SlotIndex, statement.Transaction.Sequence, codeSerialization: true);
-                    TombstoneVersion(statement, bracket, update.Location.PageId, update.Location.SlotIndex);
+                    TombstoneVersion(statement, bracket, update.Table, update.Location.PageId, update.Location.SlotIndex, update.NewVersion);
                     await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
                         SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
                 }
                 foreach (var update in updates.Values)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var location = _storage.InsertRow(bracket, update.Table.ObjectId, update.NewVersion);
+                    var location = _storage.InsertVersion(bracket, update.Table.ObjectId, update.NewVersion, statement.Coordinator.VersionStore);
                     if (update.Location.PageId.Value >= 0)
                     { _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex),
                         SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence); }
-                    statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
                     try
                     {
                         await InsertIndexEntriesAsync(statement, bracket, GetLiveIndexes(update.Table, statement), update.Table, update.NewValues,
@@ -553,7 +552,7 @@ internal sealed partial class SqlPlanExecutor
                     cancellationToken.ThrowIfCancellationRequested();
                     if (returned is not null && !HasSequenceProjection(plan.Returning))
                     {
-                        returned.Add(ProjectRow(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken));
+                        returned.Add(ProjectReturning(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken));
                     }
                 }
                 return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, writes.Count)

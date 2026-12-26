@@ -275,8 +275,7 @@ public sealed class SqlRowCodecTests
         var failure = Should.Throw<DatabaseTypeException>(() => SqlRowCodec.Decode(record, table, out _, out _, out _));
 
         // Assert
-        failure.Message.ShouldStartWith("A component holds a value outside its type: ", Case.Sensitive);
-        failure.InnerException.ShouldBeOfType<ArgumentOutOfRangeException>();
+        failure.Message.ShouldBe("Malformed key: the Date component is outside the range of its type.");
     }
 
     /// <summary>The offset of the first column's type tag: the stamps, then the object-id prefix (a tag and eight bytes).</summary>

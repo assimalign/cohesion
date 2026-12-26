@@ -451,7 +451,7 @@ internal sealed partial class SqlPlanExecutor
         var values = new object?[access.OuterOrdinals.Count];
         for (int i = 0; i < values.Length; i++)
         {
-            object? original = outer[access.OuterOrdinals[i]];
+            object? original = SqlLargeValue.Read(outer[access.OuterOrdinals[i]]);
             if (original is null)
             {
                 return null;

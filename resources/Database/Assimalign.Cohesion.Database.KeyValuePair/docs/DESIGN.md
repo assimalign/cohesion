@@ -78,9 +78,8 @@ a test. Transactions DESIGN records the lock order, events and exact counters. N
 Catalog writers wait for admission without holding the catalog monitor. Bootstrap runs before
 the size trigger is armed. The checkpointer never reads the catalog or exports registrations. The
 B-tree keeps its root page id through splits, merges and purges, so the bootstrap registration stays
-right for the life of the database. A close therefore writes no registration, and a drop or the
-disposal of the engine no longer waits for the grouped flush of one under the engine's lock (#2277).
-What such a close still does under that lock is the checkpoint of the storage.
+right for the life of the database. A close therefore writes no registration and waits for no
+grouped flush of one (#2277). What it still does is the checkpoint of the storage.
 
 ## Refused opens preserve every file (#1744)
 
@@ -189,8 +188,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -538,7 +538,7 @@ a different contract from Graph, Documents and Blob, deliberately:
   `DatabaseTransactionAbortedException`, even when the kernel defers the rollback's undo and the
   transaction keeps the locks it was granted. And a request queued just after the end is checked once
   the grant arrives: the executor releases a grant made to an ended transaction and fails the
-  command, as the Graph, Documents and Blob engines do for their writer lock; while the kernel
+  command, as the Graph, Documents and Blob engines do for their writer locks; while the kernel
   still tracks the transaction (its undo deferred), the coordinator's lock manager leaves that
   release to the transaction manager, which makes it once the undo completes. A grant to a
   transaction that is still active is kept when the command then fails, because releasing all of
@@ -641,6 +641,10 @@ plus two references for the split array and bound arguments. A one-character wor
 request, a slot in two lists and an entry in the set of keys. Exceeding 64 MiB gives `CV05005`.
 Argument count has no separate limit. The decoder checks that the frame has room for both lengths
 of every parameter before reserving its dictionary.
+
+The decoded parameter values of a command have a separate allowance of the same size and give the
+same code. They are measured before the command is decoded
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 
 ## Typed execution and the wire command grammar
 
@@ -831,9 +835,11 @@ one whose construction fired the area's recorded server-core extraction trigger
 `KeyValueDatabaseServer` is a sealed leaf of the area root's
 `DatabaseServer` base fronting exactly one `KeyValueDatabaseEngine`
 (`Create(engine, options)`, options in `KeyValueDatabaseServerOptions`), and
-this package carries its **own full copy of the server machinery** — accept
+this package carries its **own copy of the server machinery** — accept
 loop, session state machine and frame pump (`Internal/`), auth/idle/session
-guardrails, two-phase drain. **Per-model duplication is the owner's decision
+guardrails, two-phase drain. The login is
+[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session)
+of the root. **Per-model duplication is the owner's decision
 (2026-07-14), made with this model's extraction evidence in hand:** the
 extraction into a shared `Database.Server` was executed and then reversed on
 review — model independence outweighs the duplication/drift cost, and
@@ -859,8 +865,10 @@ concrete-types plan's phase 4 (#1260) that lifecycle, the one this server carrie
 itself, is the base's state machine: the server supplies the bind-and-accept start
 core and the drain-and-release stop core, and its sessions are internal sealed
 leaves of `DatabaseServerSession`, which owns their identity, negotiated version and
-authenticated principal with its role. Every request needs the owner's role
+authenticated principal with its role. The role comes from the principals that the database stores,
+and every request needs the owner's role
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
+A caller that no principal stands for is refused before the server creates an engine session.
 `Sessions` and `Engine` are read on the server itself;
 the hosting layer reads `Engine` too, since phase 6 of the concrete-types plan deleted the
 server's `Context`. A connection's teardown ignores
@@ -877,9 +885,10 @@ The listener filters process-wide events by names reserved to the Key-Value work
 suite, including its failing, healthy and provisional databases, to prevent cross-test matches.
 
 The group-commit flusher serves both published databases and provisional file sets (#1275).
-It captures the storage snapshot before the instance snapshot, then flushes uncovered storages
-without taking the engine lock: create/open holds that lock while its construction commits wait
-on the durability gate. Published instances retain per-database failure/backoff handling.
+The storage snapshot lists the open databases' storages and one for each database under
+construction, several when opens run side by side. The flusher captures it before the instance
+snapshot, then flushes uncovered storages, because the commits of a construction wait on the
+durability gate. Published instances retain per-database failure/backoff handling.
 Provisional offline storages are skipped, disposed storages from failed construction are tolerated,
 and other provisional flush errors reach the constructing commit without a worker failure record.
 Only SQL and Key-Value use this provisional pass; Documents, Blob and Graph retain self-help
@@ -953,8 +962,8 @@ is retried like any other. Once offline, every operation is refused with
 `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's application reopens it
 with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a
 database already offline or closed is not counted. `KeyValueWorkerResilienceTests` pins it: a
@@ -982,26 +991,18 @@ retains offline open instances and excludes closing ones.
 **A database closed outside the engine is skipped, then forgotten** (owner decision 33 of
 2026-10-06, #1289). A database its holder disposed (directly; `session.Database` is the same
 instance) stays registered only until its close ends. The close then tells the engine
-(`KeyValueDatabaseEngine.ForgetClosedDatabaseCore`, through the root's shared
-`DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens it again
+(`KeyValueDatabaseEngine.ForgetClosedDatabaseCore`), which stops tracking it, so a later
+`OpenDatabaseAsync` opens it again
 from its files as a new instance with every committed entry. In memory,
 `InMemoryKeyValueStorageStrategy` retains the three streams in `DatabaseMemoryFiles`
 until engine disposal. Reopening copies the closed streams and runs recovery over the copies.
 While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
 and `GetDatabasesAsync` wait for the close and reopen the database. A create of its name is refused
 as existing, and a drop or the engine's disposal waits for the close, so nothing reuses the files
-under it. Before decision 33 `OpenDatabaseAsync`,
-`TryGetDatabase` and `GetDatabasesAsync` returned the closed instance, which refused a new session
-with `ObjectDisposedException`, until the database was dropped or the engine recreated. The
-forget reads the engine's lock-free instance snapshot and takes the engine's lock only through a
-bounded `Monitor.TryEnter` loop: a drop, an offline reopen and the engine's disposal dispose a
-database while holding that lock, and that disposal waits for a close a holder started, so a
-forget that blocked on the lock would deadlock with them. The engine's create, open and drop now
-also check its disposal under the lock, so none of them registers or drops a database after the
-engine's disposal has taken its snapshot. Because a drop and an offline reopen wait for a holder's
-close under that lock, a close that stalls (a fsync that does not answer) stalls the engine's
-other registry operations until it ends, and a drop's token is not observed meanwhile (root
-`DESIGN.md`, "A stalled close stalls the engine's registry").
+under it. The forget removes the instance under the lock of the registry, and only when the
+registry still holds that same instance. A holder's close that stalls (a fsync that does not
+answer) holds back the creates, opens and drops of this database and the engine's disposal, and no
+other database (root `DESIGN.md`, "A stalled close holds back its own database").
 
 For the window between the close and the forget the workers skip the database:
 `KeyValueDatabase.IsClosed` reads the base's disposed flag, `KeyValueDatabaseEngine.IsOpen` is
@@ -1135,6 +1136,7 @@ In memory, `DatabaseMemoryFiles` retains one stream triple under the storage nam
 | 0 | Data page 1, slot 0 only | Fixed statistics record with two zero stamps and two 64-bit totals |
 | 1 | Data pages for key/value versions | Fixed implicit key space |
 | `1UL << 63` | Data pages for the format marker and registrations | Reserved outside the signed storage sequence range |
+| `ulong.MaxValue - 255` | Data pages for the [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database) | Reserved in every engine |
 | Positive signed sequence above 1 | Index pages | `ReserveTransactionSequence` at primary build |
 
 ### Bootstrap and publication
@@ -1259,9 +1261,10 @@ is the contract for subsequent models. The instance's thin
 for a missing statement bracket; Indexing's `BTreeRecordVersionIndex` binds the
 primary index to the shared undo ledger without a reverse dependency.
 
-Open attaches the primary tree, analyzes the journal and scrubs records. If the aborted
-set is nonempty, the attached tree purges the same writers. An earlier checkpoint could
-discard evidence needed to classify those writers.
+Open attaches the primary tree and analyzes the journal. If the aborted set is nonempty, it
+scrubs all records and the attached tree purges the same writers. An earlier checkpoint could
+discard evidence needed to classify those writers. If the set is empty, open reads no entry
+record. A damaged data page then fails the reads of its entries with `CK06003`, not the open.
 
 On an established database, the registration, root and statistics have already passed
 validation. `CompleteRecovery` can checkpoint once both purges succeed. Open then enables
@@ -1351,9 +1354,13 @@ Application Build executes its callback. The builder has the SQL builder's engin
   RootPath` included. `Build` copies it before anything is created and checks the copy, so a
   change made after the build began never reaches the engine; the fourteen properties that
   mirrored the options on the builder are gone.
-- `AddDatabase(name)` declares a database the engine owns. The build opens it, or creates it when
+- `AddDatabase(name, configure)` declares a database the engine owns. The optional callback runs
+  once, during the call, and declares the principals of the database on a
+  `KeyValueDatabaseBuilder`. A callback that throws leaves the database undeclared. The build opens
+  the database, or creates it when
   `OpenDatabaseAsync` throws the root's `DatabaseNotFoundException`, in declaration order, after
-  the workers and servers are attached; a failure disposes the engine. A second declaration of the
+  the workers and servers are attached, and then stores its principals; a failure disposes the
+  engine. A second declaration of the
   same name (ignoring case) is refused at the call, and the built engine refuses to drop a declared
   database with `DatabaseObjectLockedException` (owner decision 56 of 2026-10-09), through the
   wording the SQL engine uses (`DatabaseDeclarations`, compiled from the root's shared source).
@@ -1523,8 +1530,8 @@ bounded peer-sent names) are in the area's
 | 15 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
@@ -1549,11 +1556,13 @@ statement event.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
-open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
+still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+database stands for. `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side

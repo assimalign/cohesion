@@ -11,8 +11,8 @@ internal static partial class DocumentPlanExecutor
     // Adds the documents of the page. False when the graph ends before the page is full, which can
     // happen without a bound: a document found late is left out to keep the order.
     private static async ValueTask<bool> TryVectorPageAsync(DocumentDatabase database, DocumentOperation operation,
-        DocumentPlan plan, DocumentVectorPath path, DocumentExpressionEvaluator evaluator, SelectedRows rows,
-        CancellationToken token)
+        DocumentPlan plan, DocumentVectorPath path, DocumentExpressionEvaluator evaluator,
+        DocumentNestedExecutionContext? nested, SelectedRows rows, CancellationToken token)
     {
         var index = path.Index;
         var query = plan.Logical.Query;
@@ -23,6 +23,7 @@ internal static partial class DocumentPlanExecutor
         if (target is null) { return false; }
 
         int matched = 0;
+        long read = 0;
         if (query.OrderBy[0].NullPlacement != OqlNullPlacement.Last)
         {
             // Retain the entire NULL tie so secondary keys and the ordinal
@@ -56,7 +57,7 @@ internal static partial class DocumentPlanExecutor
             }
             // This covers both visit exhaustion and omissions required for
             // strict incremental order. NULLS LAST may also need the tail.
-            if (matched < path.Count) { rows.Clear(); return false; }
+            if (matched < path.Count) { return false; }
         }
         return true;
 
@@ -68,11 +69,12 @@ internal static partial class DocumentPlanExecutor
             operation.Session.LastQueryIndexEntriesRead++;
             if (database.Catalog.PostingDocument(index.CollectionId, reference, snapshot) is not { } entry ||
                 path.IdentityRange?.Contains(entry.Id) == false) { return; }
+            CountRead(ref read, path.MaxDocuments);
             using var scratch = evaluator.Memory.Reserve();
             scratch.Charge(128L + entry.Length);
             using var json = operation.ReadDocument(entry, out var content, scratch.Charge, token);
             var row = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, ReturnsWholeDocument(query) ? content : default);
-            if (!evaluator.Matches(query.Predicate, row)) { return; }
+            if (!await MatchesAsync(query.Predicate, row, null, evaluator, nested).ConfigureAwait(false)) { return; }
             matched++;
             await rows.AddAsync(row).ConfigureAwait(false);
         }

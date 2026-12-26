@@ -281,6 +281,15 @@ internal static class GraphRecordCodec
         };
     }
 
+    // Whether Key takes a value, so that an exact index can hold it.
+    internal static bool IsIndexed(object? value) => value switch
+    {
+        null or bool or string => true,
+        double number => double.IsFinite(number),
+        float number => float.IsFinite(number),
+        _ => IsNumber(value),
+    };
+
     internal static int KeyLength(object? value)
     {
         if (value is not string text) { return value is null ? 1 : value is bool ? 2 : 9; }

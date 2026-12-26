@@ -61,6 +61,9 @@ internal sealed class SqlExecutionException : DatabaseException
     internal static SqlExecutionException StatementMemoryBudget(long budget)
         => new(StatementMemoryBudgetCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementMemoryBudgetExceeded, budget));
 
+    internal static SqlExecutionException RequestMemory(long limit)
+        => new(StatementMemoryBudgetCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RequestMemoryExceeded, limit));
+
     internal static SqlExecutionException SpillRowBudget(long length, long budget)
     {
         if (length <= budget && length <= SqlTempRowCodec.InitialBufferBytes) { return StatementMemoryBudget(budget); }

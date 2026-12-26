@@ -72,17 +72,23 @@ internal static class BTreeEntryOrder
     /// </remarks>
     internal static Separator BuildSeparator(in BTreeNode leaf, int lastLeft, int firstRight)
     {
-        var separator = GetLeafSeparator(leaf, lastLeft, firstRight);
-        return new Separator(separator.Key.ToArray(), separator.Tiebreaker, separator.EntryReference, separator.Writer);
+        return Separator.FromSearchKey(GetLeafSeparator(leaf, lastLeft, firstRight));
     }
 
     /// <summary>
     /// Borrows a leaf separator's key bytes for comparisons before the split copies its owned separator.
     /// </summary>
     internal static BTreeSearchKey GetLeafSeparator(in BTreeNode leaf, int lastLeft, int firstRight)
+        => GetLeafSeparator(leaf, lastLeft,
+            BTreeSearchKey.AtEntry(leaf.GetKey(firstRight), leaf.GetEntryReference(firstRight), leaf.GetWriter(firstRight)));
+
+    /// <summary>
+    /// Borrows the separator between a leaf entry and an entry after it that can be outside the leaf.
+    /// </summary>
+    internal static BTreeSearchKey GetLeafSeparator(in BTreeNode leaf, int lastLeft, BTreeSearchKey firstRight)
     {
         var leftKey = leaf.GetKey(lastLeft);
-        var rightKey = leaf.GetKey(firstRight);
+        var rightKey = firstRight.Key;
         int common = leftKey.CommonPrefixLength(rightKey);
 
         if (common < rightKey.Length && (common == leftKey.Length || leftKey[common] != rightKey[common]))
@@ -92,13 +98,12 @@ internal static class BTreeEntryOrder
             return BTreeSearchKey.AtKey(rightKey[..(common + 1)]);
         }
 
-        ulong rightReference = leaf.GetEntryReference(firstRight);
-        if (leaf.GetEntryReference(lastLeft) != rightReference)
+        if (leaf.GetEntryReference(lastLeft) != firstRight.EntryReference)
         {
-            return BTreeSearchKey.AtReference(rightKey, rightReference);
+            return BTreeSearchKey.AtReference(rightKey, firstRight.EntryReference);
         }
 
-        return BTreeSearchKey.AtEntry(rightKey, rightReference, leaf.GetWriter(firstRight));
+        return firstRight;
     }
 
     /// <summary>
@@ -120,9 +125,12 @@ internal static class BTreeEntryOrder
         /// Copies internal entry <paramref name="index"/>'s separator out of its node.
         /// </summary>
         internal static Separator FromNode(in BTreeNode node, int index)
-        {
-            var separator = node.GetSeparator(index);
-            return new Separator(separator.Key.ToArray(), separator.Tiebreaker, separator.EntryReference, separator.Writer);
-        }
+            => FromSearchKey(node.GetSeparator(index));
+
+        /// <summary>
+        /// Copies a borrowed separator.
+        /// </summary>
+        internal static Separator FromSearchKey(BTreeSearchKey separator)
+            => new(separator.Key.ToArray(), separator.Tiebreaker, separator.EntryReference, separator.Writer);
     }
 }

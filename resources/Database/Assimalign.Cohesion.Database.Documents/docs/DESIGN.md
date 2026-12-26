@@ -17,7 +17,9 @@ sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-nam
 one holding only files of an interrupted create or drop is also recognized. Those names
 use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
-recognized by name; this model has no configurable temp directory.
+recognized by name; this model has no configurable temp directory. It holds the undo of
+[large transactions](#failed-statements-in-explicit-transactions-1225) and the sorted input of
+[full-text index builds](#bulk-construction-and-recovery).
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
 A foreign entry refuses construction with DatabaseException and structured CK06007. The message
@@ -86,19 +88,20 @@ because it records no admission waits. Production cancellation and writer lockin
 
 ## Refused opens preserve every file (#1744)
 
+The strategy opens the three files once. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277): Storage
+plans the recovery, shows the recovered pages, and calls `DocumentDatabase.EnsureFormats` before it
+writes any of them. One storage serves the check and the database, so the journal is replayed once.
+A torn page is rebuilt from the journal before the check reads it. An open that has started ignores
+its cancellation token: a handshake that runs out of time must not send the next client back to the
+start of a long recovery.
+
+A refused open releases the three files and changes none of them, committed and uncommitted crash
+records included. It reports a recovery that started and did not succeed, and counts no open. The
+Storage DESIGN records the replay rules, the retained-byte bound and the inventory of the checks.
+
 DocumentCatalog.EnsureIndexFormat reads metadata kind/version headers, physical registrations and
-every registered B-tree root. The engine performs this preflight through Storage's recovered
-read-only view before acquiring writable file handles.
-A refusal preserves the data, journal and backup files byte for byte, including
-committed and uncommitted crash records. Acceptance discards the probe, opens the original files
-and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
-its journal before the gate reads it. No format version or diagnostic identity changes.
-The journal-only pre-scan stops at the first full image of an existing page above zero and delegates to the recovered probe; only the no-image path runs full analysis. When that analysis finds no applicable page records (in the data set), the engine skips the full recovered
-probe. The writable open defers checkpointing, physical recovery has no writes, and all format
-gates precede logical scrub/checkpoint. Otherwise the recovered probe remains read-only, is
-asserted read-only at the strategy boundary, and is disposed before writable handles open.
-The probe reports no Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits PageChecksumFailed (Error): the probe refuses the open, so no writable replay can double-count that corruption. Its frame codec and analysis come from Storage's JournalFormat shared-source module. The Storage DESIGN records the
-source-shared journal analysis, common replay rules, retained-byte bound and gate inventory.
+every registered B-tree root.
 
 ## Named savepoint integration (#1726, XT-4)
 
@@ -189,8 +192,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -752,7 +756,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, the document that indexes read during a write, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
 | `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
 | `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
@@ -901,7 +905,8 @@ CREATE/DROP INDEX cannot retain stale access.
 Captured outer paths are constant within one inner grouping invocation; grouping validation
 permits them in projection, HAVING and ordering while preserving local grouping restrictions.
 Scalar/array access constraints and ordered-index presence/domain proofs exclude resolved outer
-bindings. An outer path cannot constrain or prove ordering of the inner stored document.
+bindings: a path of an outer document is never the path of a key of the inner one. Its value limits
+what a run reads, see [Values of an outer document](#values-of-an-outer-document).
 DocumentSourceName supplies one explicit or implicit alias to evaluation, captures, metadata,
 DML targets/values, grouping, DISTINCT, ordered-index proofs, index bounds and EXPLAIN (#1767).
 Own and captured paths normalize identically: items.g in FROM items reads g. A self-named field
@@ -918,6 +923,11 @@ under inner aggregates and in FROM. Only group keys, group bindings and the encl
 row inputs remain visible; hidden source paths use the direct-reference CD05001 refusal. GROUP AS
 captures in that aggregate's row input retain CD01031. The visitor matches complete group keys
 before their components and preserves inner source, comprehension and projection-alias shadowing.
+A path that goes on behind a key is visible too, because the value of the key determines it. The
+grouping records the first such key and the first step behind it, and the evaluator applies the
+other steps to the value that the group keeps, so no row is needed for it. Only a subquery reads the
+part from the first row of the group, as it reads the key itself. An order key that is such a part
+gets a buffer of its own, because the group and its key are released after their turn.
 Repeated subquery group keys also compare their free receiver bindings across enclosing scopes;
 identical text cannot prove a key after a captured UNNEST/comprehension binding is shadowed.
 This follows the SQL++ rule that grouping hides original objects
@@ -1035,7 +1045,8 @@ This is a deliberate SQL++ deviation. Outer projection aliases are in ORDER BY's
 inner declarations shadow them. Qualified stars outside joined SELECT projections retain their
 CK00001 refusal.
 FROM references to explicit outer aliases use per-row expression scans. Unqualified fields
-otherwise bind to the inner source, as in Couchbase. EXISTS uses
+otherwise bind to the inner source, as in Couchbase. EXISTS
+[ends its subquery with the first row](#exists-ends-with-the-first-row). It uses
 Couchbase coll_exists.go:40-53; the array
 contract follows subqueries.adoc:26-68 at the pinned versions linked in the language DIALECT.
 PostgreSQL src/backend/optimizer/plan/subselect.c:392-410 informed the separate subplan ownership
@@ -1213,10 +1224,10 @@ match ANY. See the [dialect](../../Assimalign.Cohesion.Database.Documents.Langua
 Planner scope frames are keyed by expression and enclosing frame for both quantifiers and
 comprehensions. Group-key equivalence compares the input in the outer scope and mapping/WHEN
 in corresponding inner scopes, preventing a shadowed variable from matching an outer group key.
-Metadata and input/function walkers traverse all children; aggregates inside comprehensions retain
-the quantifier prohibition. Closed locally bound expressions qualify as VALUES constants; functions
-keep their existing nonconstant rule. CD01027 refuses an empty direct-AST variable. No interface,
-assembly reference, storage or wire contract is added.
+Metadata and input/function walkers traverse all children; comprehensions inherit aggregate
+permission, as quantifiers do. Closed locally bound expressions qualify as VALUES constants;
+functions keep their existing nonconstant rule. CD01027 refuses an empty direct-AST variable. No
+interface, assembly reference, storage or wire contract is added.
 
 Seek-bound evaluation is speculative for every constant expression, including closed comprehensions
 and quantifiers. An OQL evaluation failure discards that bound; the full residual predicate retains
@@ -1532,8 +1543,11 @@ structurally equal objects regardless of member order. MIN and MAX need no set.
 ARRAY_AGG returns independently owned JSON through the ordinary constructor writer; no input-order
 promise is made. Equal native aggregates of a select share one state. Each appearance of a
 registered aggregate in projection/HAVING/ORDER BY remains independent, as #1711 states. Quantified
-predicates inherit aggregate permission and carry the enclosing group through collection and
-SATISFIES evaluation; aggregate arguments still disable nested aggregates.
+predicates and comprehensions inherit aggregate permission and carry the enclosing group through
+their evaluation; aggregate arguments still disable nested aggregates. A group folds its rows before
+an element of the quantifier has a value, so an aggregate whose argument reads the variable of a
+quantifier or comprehension around it is refused with CD05001. Without the check the name would
+read the field of the document that has the same name.
 EXPLAIN names aggregate kinds/quantifiers on Group without calling an accumulator or reading data.
 PostgreSQL src/backend/executor/nodeAgg.c:888-906 also removes DISTINCT duplicates before the
 transition function; src/backend/utils/adt/float.c:2937-2955 explains why stable online moments
@@ -1888,7 +1902,8 @@ include every new node and every branch, even when runtime evaluation skips it.
 Positive BETWEEN on an indexed path with constant bounds supplies inclusive lower and
 upper seeks; the full predicate remains a residual filter. A positive IN seeks an index or
 names documents when no document changes its list
-([Lists and document ids](#lists-and-document-ids-2321-2322)). LIKE may scan. No catalog
+([Lists and document ids](#lists-and-document-ids-2321-2322)). A positive LIKE seeks the texts that
+begin as its pattern does ([Ranges of ids](#reading-in-portions-and-ranges-of-ids-2323)). No catalog
 format, persisted query encoding, public interface or wire shape changes.
 
 ### Collection DDL (#1130)
@@ -2096,7 +2111,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `KeyJoin`, `LeftKeyJoin`, `KeyNest`, `LeftKeyNest` | Key-equality source lookup, including left and nested-image variants |
 | `Merge` | MERGE statement. The ON KEY form reaches its target through KeyLookup, the ANSI form through KeyJoin |
 | `KeyLookup` | Documents read by id: the target of a MERGE source key, or the documents that a condition on `META().id` names (`ids=n` in Detail) |
-| `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
+| `DeferredAccess` | An access that is chosen while the statement runs. Detail counts the IN lists that subqueries supply, and says whether the choice is made once (`chosen=when_lists_are_read`) or for each run of the subquery (`chosen=for_each_outer_document`). The child is the access chosen without these values |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
 | `CollectionScan` | Candidate retrieval from the named collection. Detail ends with `content=not_read`, here and for KeyLookup and KeyRangeScan, when [the catalog alone answers the select](#selects-that-the-catalog-answers) |
 | `KeyRangeScan` | The documents of the named collection whose ids lie in a range. Detail names the limits of the range |
@@ -2321,7 +2336,9 @@ The statement grant admits JSON construction, the parsed tree and topology
 scratch before parsing, plus the covering, cell and prefix cursor buffers,
 deduplication set, ranking queues and retained results. Build and maintenance
 lease content, JSON metadata and extraction scratch per version and account
-for the retained postings separately. Exhaustion raises CD05018. A malformed
+for the retained postings separately. Exhaustion raises CD05018, with two exceptions. A statement
+without room for the workspace of a candidate range reads the collection, and a nearest search
+[gives way](#nearest-pages) to the exact order. A malformed
 query raises CD02034. Traversal and spatial operations poll cancellation.
 
 ### Planar indexes
@@ -2348,10 +2365,10 @@ prefix `0xC0` and explicit NULL, wrong kinds and malformed pairs get
 range and share the root, generation, undo binding and reclamation horizon.
 
 CREATE checks all visible points at its snapshot before creating pages.
-The bounded B-tree build then extracts one key per version and applies chunks
-of at most 64 entries using the original version stamps. It charges the
-identity list, extraction buffers, JSON metadata, path, grid arithmetic and
-retained chunk before use. Maintenance reserves both versions' key sets and
+The bounded B-tree build then extracts one key per version, sorts the keys in
+runs and applies chunks of at most 64 entries using the original version stamps.
+It charges the identity list, extraction buffers, JSON metadata, path, grid
+arithmetic and the run before use. Maintenance reserves both versions' key sets and
 undo records from the remaining statement grant and leases content and DOM
 scratch for one version at a time. Exhaustion raises CD05018. A well-formed
 pair outside the index extent raises CD02032 before posting application.
@@ -2375,7 +2392,8 @@ The envelope endpoints can be clipped to the grid for candidate selection,
 including a buffered point for circles. The full shape remains unchanged.
 `PlanarRangeScan` reads disjoint inclusive ancestor and descendant ranges
 at one snapshot. The normal WHERE stage rechecks the original predicate in
-document identity order. This applies to UPDATE and DELETE membership too.
+document identity order. This applies to UPDATE and DELETE membership too,
+and to every select of a statement.
 
 `PlanarNearest` serves a single ascending distance key through 4,096 rows
 including OFFSET. The range callback checks visibility and the entire WHERE
@@ -2398,9 +2416,42 @@ needs the content during this scan.
 The executor reloads only the winners for projection, ordering and
 paging. The range buffers, both queues, identities, candidate DOM and retained
 winners use the statement budget. Cursors and geometry operations poll cancellation.
-Candidate counter exhaustion reopens the complete input at the same snapshot.
+Candidate counter exhaustion, or a statement without the memory or the work for the
+search, reads the [access without the distance](#nearest-pages) at the same snapshot.
 Larger windows and unsupported ordering use exact evaluation. EXPLAIN records
 the access and fallback reason.
+
+#### Nearest pages
+
+`PlanarNearest`, `GeoNearest` and `HnswScan` serve a page of any select: the statement's own,
+a derived table, a subquery, an operand of a set operation and the source of a write. The
+distance has to name a path of the collection that the select reads. A path of an outer
+document is not one, even where the collection has an index of that name. The predicate and
+the projection may hold subqueries.
+
+Each of the three keeps the access that the planner chose for the predicate alone, and it
+decides twice about it:
+
+- **Before the search.** A page reads documents by their distance until LIMIT plus OFFSET of
+  them match, which takes `documents / matching` reads for a row on average. Where an index or
+  the ids name fewer documents than that, the executor reads and sorts those. EXPLAIN gives the
+  reason `few_documents`. A list from a subquery takes part once its values are known.
+- **After the search.** The executor reads the documents through that access where the search
+  ends before the page is full, and where it fails. The rows of the search are dropped, and its
+  work does not count.
+
+A search ends when it has read as many documents as the other access is expected to read, or
+as the collection holds where that is not known. Matching documents can lie far from the point,
+and a page then costs at most twice as much as without the search. A search fails when it needs
+more memory or work than the statement has left, or when the predicate is an error for a
+document that is near. The read without the distance decides about that error: it is raised only
+where that read reaches the document too.
+
+The number of documents in a spatial range is not known before they are read. In a predicate
+that also has a list of ids or an indexed condition, these go first when they name at most the
+square root of the number of documents, and EXPLAIN gives the reason `few_documents`. The range
+goes first otherwise, and a range of ids limits it. A list from a subquery decides once its
+values are known.
 
 ### Vector indexes
 
@@ -2473,12 +2524,16 @@ before the incremental scan advances its distance boundary. The executor reserve
 64 bytes per visit for up to 20,000 lifetime visits, plus query and row workspace.
 It checks the full predicate on each visible candidate before counting it toward
 demand. If a visit limit, late discovery or natural exhaustion leaves a short page,
-the executor releases the candidate workspace and evaluates the entire query exactly
-at the same snapshot. This also supplies any required NULLS LAST tail.
+the executor releases the candidate workspace and evaluates the query exactly at the
+same snapshot, through the [access without the graph](#nearest-pages). The same follows
+where the statement has no room for the search. This also supplies any required NULLS LAST
+tail.
 
 Default ascending order scans the filtered companion entries first and retains the
 whole NULL tie for secondary sort keys. The executor also reads the boundary ties
-of the graph. Each matching document goes to the ordinary projection, sort and paging
+that the graph delivers. A tie that the graph finds after it has gone on to the next document
+is left out, so among many equal distances the page can hold others than an exact read. Each
+matching document goes to the ordinary projection, sort and paging
 stages before the next one is read, and these put rows with equal keys in the order of
 their ids. Distances are recomputed on the stored vectors.
 Only membership among finite-distance candidates can be approximate.
@@ -2521,9 +2576,16 @@ Under exclusive index DDL admission, reserve the generation and validate the enc
 before building. A detached posting manager creates the empty index. The same durable bracket
 writes a negative-root registration for its owner. The owner stays pinned while construction
 is active. Stage visible references and lengths in unsigned reference order and postings
-in bytewise term, unsigned reference order. Charge the statement grant for both sorted
-inputs, one extraction at a time and 192 KiB of core workspace. The inputs remain in
-memory, with no spill. Exceeding the grant fails with CD05018 and abandons the owner.
+in bytewise term, unsigned reference order. `DocumentPostingBuildInput` holds both inputs. It
+charges 48 bytes for a document and 192 bytes for a posting plus the bytes of its term and
+payload. Each document's extraction and 192 KiB of core workspace are charged beside it.
+
+The first refusal hands every entry to one `StorageTempSorter` in the engine's temporary space.
+The sorter takes a quarter of the grant that the entries leave, at least 64 KiB, and the rest
+stays for the extractions. When it is the extraction of a document that does not fit, the waiting
+entries go to the sorter and the document is read once more. An engine without a root path has no
+temporary space, and a sort can be refused by the space's quota or by the free space on the disk.
+These builds fail with CD05018 and abandon the owner. The files are deleted when the build ends.
 
 Advance `PostingIndex.BulkBuild` under checkpoint admission for each storage transaction
 of at most 64 input records. Checkpointing can proceed between steps. The final advance
@@ -2547,8 +2609,25 @@ selection skips FTS, vector, planar and geospatial definitions. EXPLAIN emits `F
 An execution stores visible hit sets by call identity and resolves scores by source binding.
 A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
 smallest such set, then evaluate the original predicate. Without a mandatory conjunct,
-evaluate membership over the visible source so OR, NOT, outer rows and nonmatching documents
-remain correct. UPDATE and DELETE materialize the same snapshot's targets before mutation.
+evaluate membership over the documents that the other conditions leave, so OR, NOT, outer rows and
+nonmatching documents remain correct. UPDATE and DELETE materialize the same snapshot's targets
+before mutation.
+
+`DocumentSearchPath.Input` is the access that the planner chose without the searches: an index, an
+intersection, named documents, a range of ids, or the collection. It supplies the documents when no
+search is mandatory, so `d.a = 5 AND (SEARCH(d, 'red') OR d.b = 1)` reads the documents of the index
+on `a`. The hits are loaded first all the same, because the condition and SEARCH_SCORE look them up
+by the id. A short page in the order of the ids reads the collection instead of a range with more
+than 512 entries, by the rule for [LIKE](#reading-in-portions-and-ranges-of-ids-2323).
+
+Beside a mandatory search the hits supply the documents, and Input only leaves some of them out.
+Named ids always do. An index or an intersection does where the planner expects fewer entries than
+there are hits, so it counts the entries of a single index too when a search is mandatory. The
+executor stops to read such a list when it has more entries than hits, or when it needs more than
+half of the memory that is left, and reads all hits then. A document without the words is never
+read, so a condition that would fail on it does not. EXPLAIN shows `narrowed_by=ids` or
+`narrowed_by=index_with_fewer_entries` on the search, with Input below it.
+
 Query structures, posting workspaces, retained hits and result buffers use the statement
 grant. A bound stop gives CD05018 instead of returning a partial answer. An overbroad
 prefix gives CD02030.
@@ -2579,8 +2658,8 @@ count positions and compare scores within absolute error `0.000002`.
 Index definition and physical registration records use catalog v8. Other record kinds
 retain their current versions. Startup validates metadata and tree formats before the recovery
 scrub. V1 through v7 index catalogs are refused with a recreate remedy. There is no legacy reader or upgrade.
-The engine-level preflight refusal names the database before constructing its coordinator and leaves
-clean or crashed file sets byte-identical, for both older definition and registration records.
+The refusal names the database, comes before the open creates its coordinator, and leaves clean
+or crashed file sets byte-identical, for both older definition and registration records.
 
 
 `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <index-name> ON <collection> (<path>, ...)` and
@@ -2612,6 +2691,18 @@ B+Trees during every Put/Delete and collection drop. Index creation populates ex
 in its transaction; queries never lazily build trees. Dropping an index removes its visible
 definition in the same transaction, so subsequent physical plans stop selecting it while older
 snapshots retain their defined visibility.
+
+A failed statement can have made trees whose pages its rollback freed, and a full-text or vector
+build publishes a tree that the set in memory does not have. The catalog marks its trees as
+unread then, under the apply gate, so no other writer uses them before that. The next use of a
+tree, by a query, a write, an undo or a purge, first reads every registration and root again. The
+failed statement itself reads nothing and reports its own error.
+
+That read can fail, for example when the page cache cannot write out a page to make room. The
+trees then stay unread: each use repeats the read and fails with its error until it succeeds, for
+healthy indexes too, and a rollback waits for the version purge to repeat its undo. Nothing saves
+a registration from an unread set, because it would write every registration a second time and
+the database would not open again.
 
 Conditional creation preserves an existing same-named definition regardless of its paths or
 UNIQUE flag. Conditional removal ignores an absent name. Under schema ownership, an existing
@@ -2647,8 +2738,8 @@ for composite key collation, NULL/MISSING rules, uniqueness arbitration, visibil
 not document paths and never select a content index. An equality or an IN on META(alias).id names
 the documents to read ([Lists and document ids](#lists-and-document-ids-2321-2322)). An inequality
 or BETWEEN on it limits the ids that are read ([Ranges of
-ids](#reading-in-portions-and-ranges-of-ids-2323)). Other metadata conditions stay residual filters
-over the access that another conjunct chose, or over a scan.
+ids](#reading-in-portions-and-ranges-of-ids-2323)), and so does LIKE. Other metadata conditions stay
+residual filters over the access that another conjunct chose, or over a scan.
 
 ## RETURNING results (#1727)
 
@@ -2674,6 +2765,10 @@ DocumentQueryResult stores an affected count (default -1 for reads) with the own
 SELECT's result construction also supplies RETURNING's fixed names, empty-input static types,
 Int64/Decimal promotion and bare MISSING-to-null normalization. Lone star retains original image
 bytes. EXPLAIN emits Returning or ReturningValue child nodes without evaluating projections.
+
+The parameters of one wire request, and the content of one Put, have an allowance of
+`StatementMemoryBudget`, checked before the JSON is parsed and separate from the statement's own
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 
 Documents previously had no statement memory budget. The new positive StatementMemoryBudget
 engine option defaults to SQL's existing 64 MiB convention and is snapshotted at construction.
@@ -2899,8 +2994,8 @@ operation is refused with `CD06102`, its lock waits end, nothing more is written
 engine lists it in `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's
 application reopens it with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a database already offline or closed is not counted.
 `DocumentWorkerResilienceTests` pins it: a checkpoint failure that persists takes only its
@@ -2921,8 +3016,8 @@ are aggregated after attempting every database.
 **A database closed outside the engine is skipped, then forgotten** (owner decision 33 of
 2026-10-06, #1289). A database its holder disposed, directly or through `session.Database`
 (option B, "Sessions and authority"), stays registered only until its close ends. The close then
-tells the engine (`DocumentDatabaseEngine.ForgetClosedDatabaseCore`, through the root's shared
-`DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens it again
+tells the engine (`DocumentDatabaseEngine.ForgetClosedDatabaseCore`), which stops tracking it, so a
+later `OpenDatabaseAsync` opens it again
 from its files: a new instance with every committed document. An in-memory database reopens with
 its documents too, because the engine keeps each in-memory file set's streams until its own
 disposal releases them (`DatabaseMemoryFiles`) and the open copies the closed streams' bytes and
@@ -2930,15 +3025,11 @@ runs the same recovery over them (#1272); before #1272 an in-memory reopen got e
 While the close runs, an open waits for it (the root `DatabaseEngine.OpenDatabaseAsync`),
 `TryGetDatabase` does not report
 the database, a create of its name is refused as existing, and a drop or the engine's disposal
-waits for the close, so nothing reuses the files under it. Before decision 33 the database stayed
-registered until it was dropped, and the open refused it with `ObjectDisposedException`. The
-forget reads the engine's lock-free instance snapshot and takes the engine's lock only through a
-bounded `Monitor.TryEnter` loop. A drop, an offline reopen and the engine's disposal remove a
-database from the snapshot and dispose it while holding that lock, and that disposal waits for a
-close a holder started, so a forget that blocked on the lock would deadlock with them. The same
-wait means a holder's close that stalls (a fsync that does not answer) stalls the engine's other
-registry operations until it ends, and a drop's token is not observed meanwhile (root
-`DESIGN.md`, "A stalled close stalls the engine's registry").
+waits for the close, so nothing reuses the files under it. The forget removes the instance under
+the lock of the registry, and only when the registry still holds that same instance. A holder's
+close that stalls (a fsync that does not answer) holds back the creates, opens and drops of this
+database and the engine's disposal, and no other database (root `DESIGN.md`, "A stalled close
+holds back its own database").
 
 For the window between the close and the forget the workers skip the database:
 `DocumentDatabase.IsClosed` reads the base's disposed flag, `DocumentDatabaseEngine.IsOpen` is
@@ -3000,8 +3091,8 @@ checkpoint deferred, scrubs uncommitted record writers and index changes, and th
 completes the recovery checkpoint. Before the scrub it checks every index tree's
 B-tree page format (`DocumentCatalog.EnsureIndexFormat`, #1194): a database whose
 indexes use an earlier page format is refused with "Database 'x' cannot be
-opened. CK06101: …". Clean and crashed databases are left byte-identical: gates precede all writes,
-using Storage's recovered read-only view when replay is needed (#1744). A file set in another storage
+opened. CK06101: …". Clean and crashed databases are left byte-identical: the check reads the
+recovered pages before all writes (#1744). A file set in another storage
 format (#1251) is refused by the storage before its journal is read, and the engine names
 the database: "Database 'x' cannot be opened. CK06001: …", the storage's
 `StorageFormatException` as its inner exception, the files byte-identical
@@ -3215,10 +3306,13 @@ by the composition root; an engine-built server is disposed by that engine.
 
 Each connection binds one database at the shared handshake (A5/R1). Authentication precedes
 opening its engine session. Only an authenticated peer gets `Unavailable` with the reason an
-existing database cannot open. Unknown databases, refused authentication, incompatible shared
-versions and malformed requests receive coded shared Error frames and close. Ping/Pong and
-Terminate use the shared protocol. Requests cannot select another database or model.
-Every request needs the owner's role, an OQL statement and a command alike
+existing database cannot open, or hears at its deadline that the database is still being opened
+([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
+Unknown databases, refused authentication, callers that no principal of the database stands for,
+incompatible shared versions and malformed requests receive coded shared Error frames and close.
+Ping/Pong and Terminate use the shared protocol. Requests cannot select another database or model.
+A caller's role comes from the principals that the database stores. Every request needs the
+owner's role, an OQL statement and a command alike
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
 
 The server uses the session's internal `ExecuteStatementAsync` to parse and then invoke typed
@@ -3375,9 +3469,13 @@ engine-level shape:
 - `Options` is values only. `Build` copies it before anything is created and checks the copy, so a
   change made after the build began never reaches the engine; the properties that mirrored the
   options on the builder are gone.
-- `AddDatabase(name)` declares a database the engine owns. The build opens it, or creates it when
+- `AddDatabase(name, configure)` declares a database the engine owns. The optional callback runs
+  once, during the call, and declares the principals of the database on a `DocumentDatabaseBuilder`.
+  A callback that throws leaves the database undeclared. The build opens the database, or creates it
+  when
   `OpenDatabaseAsync` throws the root's `DatabaseNotFoundException`, in declaration order, after the
-  workers and servers are attached; a failure disposes the engine. A second declaration of the same
+  workers and servers are attached, and then stores its principals; a failure disposes the engine.
+  A second declaration of the same
   name (ignoring case) is refused at the call, and the built engine refuses to drop a declared
   database with `DatabaseObjectLockedException` (owner decision 56 of 2026-10-09), worded as the
   SQL engine words it.
@@ -3547,7 +3645,7 @@ The model raises its own events through one internal event source, named for the
 | 2 | `IndexRecoveryStop` | Informational | `database`, `status` (`Success`, or `Error` for a recovery that threw), `durationMilliseconds` (written when the recovery ends, whatever ended it) |
 | 3 | `SessionAccepted` | Verbose, Sessions | engineName, sessionId, activeSessions |
 | 4 | `SessionRejected` | Warning | engineName, reason, activeSessions, maxSessions, suppressedCount |
-| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), suppressedCount |
+| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), suppressedCount |
 | 6 | `HandshakeTimedOut` | Warning | sessionId, timeoutMilliseconds, suppressedCount |
 | 7 | `SessionClosed` | Verbose, Sessions | sessionId, reason, durationMilliseconds |
 | 8 | `SessionProtocolViolation` | Warning | sessionId, exceptionMessage, suppressedCount |
@@ -3966,12 +4064,13 @@ removes the entries between the values.
 
 Index leaf entry references are packed metadata page/slot locations. Leaf entries carry writer and
 deleter stamps through the existing index API. A build walks the visible documents in the catalog's
-directory, which it never locks across a document. It computes one document's postings at a time and
-inserts them inside the physical write bracket, while the caller holds the database writer lock.
-Build staging is O(one chunk plus the largest per-document posting set), independent of the number
-of documents and the total expanded posting count; persisted tree pages and the storage/WAL bracket
-have their own memory costs. Each inserted posting preserves its source document's writer stamp. The
-new index definition is invisible to snapshots predating its creation; those snapshots use scans.
+directory, which it never locks across a document. It computes one document's postings at a time,
+while the caller holds the database writer lock, and copies them into a run. A full run is sorted by
+key and inserted, so consecutive entries go to the same leaf whatever order the keys have. A run
+takes up to half of the statement memory budget, so build staging does not grow with the number of
+documents or the total expanded posting count; persisted tree pages and the storage/WAL bracket have
+their own memory costs. Each inserted posting preserves its source document's writer stamp. The new
+index definition is invisible to snapshots predating its creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
@@ -3985,7 +4084,7 @@ from metadata/registration owners 0 and 1. Root-owner disagreement is refused.
 
 DROP's definition tombstone records the intent to retire an index. Maintenance waits until every
 retained definition version and the owner id are below the coordinator's safe prune bound. The
-registry monitor serializes failure rebuilds and reclamation. The lock order is apply gate,
+registry monitor serializes reads of the trees and reclamation. The lock order is apply gate,
 registry. The lookup of the retained definitions takes no lock. Detaching trees requires one rebuild
 at the end of the batch, even on failure. Open records receipts for allocated owners without a
 registration or retained definition after checking format and liveness.
@@ -4007,14 +4106,17 @@ has no pages left. The commits return without waiting for a flush. After a follo
 worker releases the gate before confirming pending commits at 16 MiB. A crash can lose the last
 commits. Open queues every registered tree that is not live, and maintenance repeats any lost work.
 
-Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket,
-durable chunks and one final definition publication. The logical transaction and writer reservation
-span all chunks. The documents come from the catalog's directory in the order of their ids, and they
-are validated in that order. The build retains only a bounded chunk and one document's extracted
-keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys
-without a collection-wide set. It retains the previous entry reference and resolves the two document
-IDs only on a collision. Build state shares the configured statement memory budget; direct raw
-catalogs default to 256 MiB.
+Scalar and array builds use a durable root/registration bracket, chunks of at most 64 postings and
+one final definition publication. The chunks do not wait for the disk one by one. The build waits
+when 16 MiB of journal are open, and the commit of the transaction confirms the rest. The logical
+transaction and writer reservation span all chunks. The documents come from the catalog's directory
+in the order of their ids, and they are validated in that order. The build retains only one sorted
+run (`IndexEntryRun`) and one document's extracted keys. A run is charged for its two arrays, the
+keys by their encoded sizes. When a document does not fit beside the run, the build inserts the run,
+returns its memory and reads the document again. UNIQUE validation walks adjacent built keys without
+a collection-wide set. It retains the previous entry reference and resolves the two document IDs
+only on a collision. Build state shares the configured statement memory budget; direct raw catalogs
+default to 256 MiB.
 
 A build that exceeds the retained-memory budget fails with CD05018. Events 15 and 16 identify the
 database and physical object. Event 16 includes the outcome. Event 17 reports committed page counts
@@ -4036,7 +4138,7 @@ index mutations, so logical rollback erases the writer's keys and restores old t
 caller aborts the logical operation after failure.
 
 Equal old/new values still receive distinct document-version references. Logical undo records each
-posting; physical failure rolls the whole bracket back and reattaches roots before logical undo.
+posting; physical failure rolls the whole bracket back, and logical undo reads the roots again.
 Cancellation is checked during element extraction, each cursor move and posting application,
 including after the last posting before publication. Extraction errors publish no catalog change.
 The caller continues to abort the logical operation so earlier content brackets are undone.
@@ -4054,8 +4156,8 @@ index-pruner passes and reclaimed postings after unpinning.
 Physical tree generations use reserved storage sequences and are never reused. Root registrations
 carry writer/deleter zero because they describe current physical topology, including nodes holding
 uncommitted versions. Root splits rewrite the root page in place, and a tree's creation and its
-registration share one physical bracket. A failure reattaches the manager from physically
-restored registrations. Undo adapters resolve the current
+registration share one physical bracket. After a failure the next use attaches the manager from
+physically restored registrations. Undo adapters resolve the current
 tree instead of holding a stale manager object. Current B+Tree erase/purge removes leaf entries
 without merging nodes or collapsing roots, so undo does not change the persisted root.
 
@@ -4064,7 +4166,10 @@ snapshots. Recreating the name allocates a new physical generation. Dropped and 
 
 Recovery order is physical storage redo, coordinator `AnalyzeAndScrub` over stamped records,
 catalog open (including physical registrations), `RecoverIndexesAsync` using the same abandoned
-writer set, and finally coordinator `CompleteRecovery`. Root registrations survive logical scrub
+writer set, and finally coordinator `CompleteRecovery`. The first two passes read every record only
+when a writer has to be undone. A data page that is damaged while the database is closed then stops
+the open. Without such a writer the open succeeds and the reads of that page fail with `CK06003`.
+Root registrations survive logical scrub
 so every tree can be scrubbed before the journal's proof is checkpointed away. No query-time
 repair or lazy index rebuild is used. Tests exercise split roots, committed and abandoned updates,
 logical rollback, snapshot-pinned versions, mixed shapes, and a serialized restart image.
@@ -4088,16 +4193,17 @@ recovery scrub, so `DocumentCatalog.EnsureIndexFormat(storage)` makes the same c
 reading only metadata kind/version headers, the registration records (which carry no MVCC stamps,
 so the scrub does not change them), and each root page. `Open` decodes metadata payloads once,
 after recovery; the fence does not allocate decoded collections, documents or path lists.
-The Documents engine calls it before recovery and refuses a database
-whose indexes use an earlier page format with "Database 'x' cannot be opened. CK06101: …",
-the `IndexFormatException` as its inner exception. Clean and crashed databases are left
-byte-identical: gates precede all writes, using the recovered read-only preflight when replay is needed (#1744). There is no upgrade path (owner decision
-of 2026-10-02; #1152). The fence runs one way only: engines before #1194 check neither the page
-format nor anything this catalog changed, so they cannot detect a database this engine wrote and
-must not open one (owner review of #1194). Catalog format failures, including truncated physical registrations at the pre-scrub fence, reach the caller as
-`DatabaseException` with `CD06105`. The engine reports physical corruption separately. Invalid JSON/numeric-domain input is rejected by the
-validated storage write helper before publication. Public package APIs require no reflection,
-dynamic code generation, or Microsoft.Extensions dependencies.
+The open of the storage calls it before recovery writes a page and refuses a database whose indexes
+use an earlier page format with "Database 'x' cannot be opened. CK06101: …", the
+`IndexFormatException` as its inner exception. Clean and crashed databases are left byte-identical:
+the check reads the recovered pages before all writes (#1744). There is no upgrade path (owner
+decision of 2026-10-02; #1152). The fence runs one way only: engines before #1194 check neither the
+page format nor anything this catalog changed, so they cannot detect a database this engine wrote
+and must not open one (owner review of #1194). Catalog format failures, including truncated
+physical registrations at the pre-scrub fence, reach the caller as `DatabaseException` with
+`CD06105`. The engine reports physical corruption separately. Invalid JSON/numeric-domain input is
+rejected by the validated storage write helper before publication. Public package APIs require no
+reflection, dynamic code generation, or Microsoft.Extensions dependencies.
 
 
 ## Storage component
@@ -4157,9 +4263,9 @@ content but compare equally in OQL and indexes. Signed zero compares equal to ze
 infinity are not JSON and are rejected. Timestamps and binary content have no implicit type;
 applications may encode them as ordinary strings or arrays.
 
-Validation occurs before any chunk write in `WriteContentAsync`. A malformed write creates no
-chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON bytes before
-reading property names for duplicate detection. Every backslash in parsed JSON belongs to
+`WriteContentAsync` takes a `DocumentImage`, whose content has passed the validation. A malformed
+write creates no chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON
+bytes before reading property names for duplicate detection. Every backslash in parsed JSON belongs to
 a string or name, so this check needs no decoded string allocation. `OpenWrite` takes the
 validated bytes and streams them to the chunk chain.
 `ReadContent` verifies the length, chain topology and complete checksum. It relies on the
@@ -4187,6 +4293,8 @@ and allocation are specified by Database.Storage. The writer/deleter prefix foll
 
 Collection, document, and index-definition metadata use owner-zero pages and the formats in
 [the document catalog](DESIGN.md#catalog-component).
+The database's [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+have the owner that every engine reserves for them.
 Physical tree registrations use owner-one pages, writer/deleter zero, and physical statement
 atomicity; logical metadata controls whether a tree is queryable.
 
@@ -4513,8 +4621,9 @@ An error in another condition is therefore raised only where one of these docume
 | A longer list | The entries of 16 values, spread evenly over the list, are counted and scaled to all values (`estimate_kind=sampled`) | Entries plus values |
 | Document ids | The number of ids | The number of ids |
 
-The probe of a list divides its 512 entries among the counted values and allows each of them at
-least eight pages. A sampled count proves nothing, so a longer list never joins an intersection.
+The probe of a list examines 512 entries. Each value of a short list may use what the ones before it
+left, a sample divides them evenly, and each value has at least eight pages. A sampled count proves
+nothing, so a longer list never joins an intersection.
 One id, or none, is used without a probe, because no index reads less. Several ids are used when
 they are not more than the cost of the best index. AND takes the shorter of two lists of ids. A
 value that is no string names no document. A list without a value that can match reads no document
@@ -4533,7 +4642,7 @@ condition.
 These conditions choose neither access:
 
 - a list with an array or object on an indexed path, because these have no complete index key
-- a list that depends on the document
+- a list that depends on the document that the condition tests
 - NOT IN, and a condition below OR or NOT
 - a list, value or id that calls a function
 
@@ -4572,8 +4681,8 @@ is read. Each one takes 224 bytes and its id during the search, and 80 bytes and
 finished list, which is handed over in blocks of 64. The memory of a block is free once its
 documents are read. A list that needs more than half of the memory the statement has left is given
 up, and the collection is read instead, by UPDATE and DELETE as well. An intersection leaves out an
-input that is too long. There are two exceptions. A full-text search keeps all of its hits, and a
-spatial index needs a workspace of 64 KiB.
+input that is too long. A spatial index needs a workspace of 64 KiB, and it is given up without
+one. A full-text search is the exception: it keeps all of its hits.
 
 **Ranges of ids.** `META(alias).id` compared with a text by `<`, `<=`, `>`, `>=` or BETWEEN limits
 the ids that are read. The text is a value that no document changes, as for a list of ids. AND
@@ -4586,6 +4695,33 @@ for up to 16 blocks of the directory (`estimate_kind=exact_ids`). For more it is
 average length of a block (`approximate_ids`). The complete predicate filters the documents of the
 range, so an error in another condition is raised only where one of them reaches it.
 
+**LIKE as a range.** Every text that matches `'ab%c'` begins with `ab`. `DocumentPlanner.LikeRange`
+reads the pattern up to its first `%` or `_` and makes a range of this text: from `ab` on, and
+before `ac`. A pattern without a wildcard names one text, and the condition is an equality. The
+range is used wherever a comparison with a text is: for `META(alias).id`, for a path that is the key
+of an index, behind the equal keys of an index with several paths, and for the elements of an array
+index. The condition itself filters the documents of the range, because `'ab%c'` does not match all
+of them.
+
+A beginning says little about how many texts have it, and `'a%'` can match the whole collection. A
+probe counts up to 512 entries. Beyond them a range that only LIKE limits is the last choice:
+
+- Any other index and any range of ids go first.
+- A page in the order of the ids, for `LIKE 'a%' LIMIT 10`, reads the collection until the page is
+  full. That takes `documents / entries` reads for a row on average. The index is used when its
+  entries are fewer than all these reads.
+
+The pattern and the escape are values that no document changes. An invalid one makes no range, so
+the error is raised only where a document reaches the condition. NOT LIKE, a pattern that begins
+with a wildcard and a pattern from the document stay filters.
+
+An index and the ids are in the order of UTF-16 units. The range ends before the first text that
+follows every text with this beginning, which is the beginning with its last scalar replaced by the
+next one in that order. The last scalar of two units is followed by U+E000, and U+D7FF by the first
+scalar of two units. U+FFFF has no next scalar. It is left out, and the one before it is replaced.
+Without one the range has no end. The replacement character U+FFFD ends the text, because it matches
+a broken surrogate as well, which stands elsewhere in the order.
+
 **Cost.** Documents are read in the order of their ids. A small one takes about 3 microseconds while
 its page is in the page cache. With random ids, neighbors in this order lie on different pages, so a
 collection larger than BufferPoolCapacity can need a page read for every document. A scan of
@@ -4594,9 +4730,109 @@ cache that holds the collection. With ids that grow with time it took 2.4 s with
 
 These parts are not there:
 
-- a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
-  function or a subquery
+- a range from a condition below OR or NOT, or with a limit that calls a function or a subquery
 - a sort or a grouping that moves rows to temporary files
+
+### Values of an outer document
+
+`(SELECT RAW o.total FROM orders AS o WHERE o.user = META(u).id)` runs once for each user `u`.
+During one run every value of `u` is as fixed as a parameter. The access is therefore chosen for
+each run, by the rules above and with the values of the documents around the subquery. The value
+can come from a source, UNNEST or GROUP BY of any enclosing select and from the variable of an
+enclosing comprehension or quantifier. It limits ids, ranges of ids, keys of an index and elements
+of an array index, by the same conditions as a constant.
+
+Planning knows the shape of such a condition and no value. `DocumentPlanner.HasOuterValues` looks
+for an id, or for a key that an index can seek, that is compared with an outer value. All keys of
+the index before it need an equality or a list. The plan then holds DeferredAccess above the access
+chosen without the value, unless that one is known to read fewer than 16 documents. The plan never
+holds a value of a run. When a run begins, `DocumentNestedExecutionContext.ChooseAccessAsync` gives
+the evaluator of this run to a planner of its own, and this planner treats an outer value as a
+constant (`IsKnown`). The access that it chooses serves this run only. Lists that subqueries supply
+are read once for the statement, and each run uses them again.
+
+An access with the value replaces the one without it only where it reads less. A document that an
+index or an id names costs two to three times as much as the next one of the collection. The value
+is therefore of no use when it finds more than a third of the documents. A page in the order of the
+ids is full after `documents / entries` documents for a row on average, and the value has to find
+fewer than that takes. A run counts the entries of an index only up to this number. An index whose
+order gives the page is used in any case.
+
+| Outer value | What the run reads |
+| --- | --- |
+| NULL or MISSING, no array for IN, no text for LIKE | Nothing. The comparison is TRUE for no document |
+| A value other than a text, compared with an id | Nothing for `=` and IN. The access without the value for a range |
+| An array or object, compared with an indexed path | The access without the value, as for a constant |
+| A value that many documents have | The access without the value |
+| Two different values for one path | Nothing. No document has both |
+| A list with more values than there are documents, or without room for its table | The access without the list |
+| An expression that ends with an error | The access without the value |
+
+The complete predicate filters what a run finds. An error in it is raised only where a document
+that the run reads reaches it. An index or an id that keeps a document out also keeps out its
+error, as for a constant. Which documents a run reads depends on the indexes and on the value, so an
+error can appear or disappear with them, and a query must not count on it. The name of a source,
+UNNEST or quantifier of the subquery hides an outer name, and the value of the hidden one limits
+nothing.
+
+The choice costs 5 to 10 microseconds for each run. The documents that a run reads count against
+StatementWorkBudget through the evaluation of its predicate. The entries of an index do not, read
+or counted, as in every other statement. The table of a list is there for the choice only. The
+values that the run looks for stay charged until its end.
+
+These conditions stay filters:
+
+- a condition below OR or NOT, and NOT IN
+- a value that calls a function or a subquery, also by `||`
+- a point or a vector of an outer document in a spatial condition or in the order of a page
+- every condition of a subquery with SEARCH, whose text comes from the full-text index
+
+### EXISTS ends with the first row
+
+`EXISTS (SELECT ...)` asks only whether the array of the subquery has an element. The plan of the
+select below EXISTS therefore has a LIMIT of 1 (`DocumentPlanner.PlanLogical`), and the subquery
+ends with its first row. A LIMIT 0 and an OFFSET of its own keep their meaning. With an OFFSET
+the first match in the table below is the first one after it. A row counts also
+when its projection is MISSING, because the array has null for it. The plan is that of this one
+expression. The same subquery elsewhere in the statement returns all of its rows.
+
+Any row will do, unless the select groups its input or has a window
+(`DocumentLogicalPlan.AsksForAnyRow`). Planning checks its ORDER BY and then leaves it out. A sort
+key with an error or a function call has no effect, and no index is chosen for its order. A group, a
+window and a set operation compute their rows completely, sort keys included.
+
+| Subquery | What EXISTS reads |
+| --- | --- |
+| No condition | One document |
+| A condition that no index serves | The collection up to the first match |
+| An index | One entry after the other, each with its document, up to the first match |
+| An index with an IN list, a second index, a range of ids, an OFFSET, UNNEST or a join | All entries, then documents up to the first match |
+| An index over a range of array elements, or a spatial index | The same |
+| SEARCH | All hits of the text, then documents up to the first match |
+| A source in FROM that is a subquery itself | The inner rows up to the first match, if the inner select passes its rows on as it reads them |
+| GROUP BY, an aggregate or a window | All matching documents. One row of the result is built |
+| UNION, INTERSECT, EXCEPT | Both operands completely |
+
+An index without a list is read through the cursor that also supplies an order. A document can stand
+several times in a range over an array index, once for each element in it. Its ids are listed first
+there, so that no document is tested twice, and for an OFFSET, which counts each document once. With
+a range of ids the list is given up when the range has fewer documents than the index has entries.
+
+When many documents match, the first entry of the index is usually the answer. The order of the ids
+says nothing about the first match, so the rule for a page in this order is left out. The bad case
+is an index range with most of the documents while another condition rejects all of them. An entry
+with its document costs more than a document of a plain read, and such a run takes up to twice as
+long as reading the collection.
+
+With a value of an outer document each run ends by itself. It reads one key and one document, or the
+collection up to its first match when no index serves the comparison. An outer document without a
+match costs a complete read in the second case.
+
+An error is raised only where a row that was read reaches it. A document behind the first match, a
+projection of a later row and the sort key of a select where any row will do raise none. EXPLAIN
+shows `limit=1` and `row=any` for the select, and no order.
+
+`EXISTS` over an array, a path or a parameter tests its value and has no plan of its own.
 
 ### One parse for each document (#1528)
 
@@ -4618,12 +4854,31 @@ returned. `SELECT *` returns the bytes as they were read. These still copy whole
 DELETE and MERGE give RETURNING the document that they have read. UPDATE, INSERT, UPSERT and MERGE
 parse a new image for it.
 
-Three access paths can read a document a second time. A nearest search in a spatial index reads the
-documents of its page again. A vector page that finds too few vectors, and an ordered index range
-that finds too many equal keys, give up, and the statement starts again without them.
+Three access paths of a SELECT can read a document a second time. A nearest search in a spatial
+index reads the documents of its page again. A vector page that finds too few vectors, and an
+ordered index range that finds too many equal keys, give up, and the statement starts again
+without them.
 
-**Index maintenance is not part of this.** A write reads and parses the old and the new image of a
-document again for each index of its collection (`DocumentCatalog.PrepareIndexChanges`).
+**All indexes of a collection share one parse of each image.** An image is the content of one
+version of a document (`DocumentImage`). The write takes the entries of all indexes from the same
+`JsonDocument` (`DocumentCatalog.PrepareIndexChanges`):
+
+| Image | Where it comes from |
+| --- | --- |
+| The new one | The write holds its bytes. `PutAsync` parses them to validate them, and the indexes use that parse. A statement validates all its documents before its first write, so it parses each once more for the indexes |
+| The one that is replaced or deleted | It is read from the storage and parsed once. A statement has read it before for its condition. Without an index nobody reads it again |
+
+The write reads one image after the other, and each goes back to its pool before the first index
+changes. So a write holds one parsed document at a time. The memory of its statement pays for its
+bytes and its JSON (CD05018), in addition to the contents that the statement holds. The tokens are
+counted for that only when a document of this length could be too large (`DocumentImage.MayExceed`).
+A document costs the same as the new and as the old image, so what fits into a write also fits when
+it is replaced or deleted. `PutAsync`, `DeleteAsync` and DROP COLLECTION have no such limit, unless
+the collection has a vector or a spatial index.
+
+The new image comes first. An index that refuses it reports that, even when the old image is
+damaged or does not fit in the memory. When a value of a UNIQUE index exists already, the message
+shows it, and the write reads the new document back for that.
 
 **Damage.** The checksum finds content that has changed since it was written. Content with the right
 checksum is wrong only when the engine wrote it wrong. A statement that needs the JSON reports
@@ -5032,13 +5287,22 @@ byte. This model retains no state requiring a family reset and declares no reset
 return therefore sends only a needed ROLLBACK. The exact two-byte public record/payload replaces
 the former form without a compatibility reader; see Database.Protocol DESIGN.
 
-Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. The durable apply helper handles root creation, B-tree build chunks and publication. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
-A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
+Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading
+every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash
+boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed
+live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition
+whose receipt was already deleted releases its owner-directory reference on the next pass. The
+durable apply helper handles root creation and publication. Per-checkpoint journal peaks include
+final publication metadata and must fit the configured trigger plus the largest measured chunk
+delta. A short snapshot fence advances the coordinator's idle horizon beyond each reserved build
+owner before allocation. The older logical creator pins that owner for the entire build; after a
+failed creator ends, committed chunks can retire without waiting for another user transaction.
+Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
-Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and
-extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,016/6,992
-bytes without an index and 22,000/12,936 bytes with one. Guards allow 128 bytes of runtime headroom
-and reject an injected 129-byte allocation.
+Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for extracted-key
+sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,016/6,992 bytes without an
+index and 22,000/12,936 bytes with one. Guards allow 128 bytes of runtime headroom and reject an
+injected 129-byte allocation.
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.871 s at d33f62363 and 2.732 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 

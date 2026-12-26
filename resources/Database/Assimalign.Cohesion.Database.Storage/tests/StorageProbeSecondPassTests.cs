@@ -62,35 +62,6 @@ public sealed class StorageProbeSecondPassTests
         if (pages == 1) { totalCalls.ShouldBeLessThanOrEqualTo(2 + bytes.Length / (128 * 1024)); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Pre-scan: an unclean journal stops at its first in-file full image (#1744)")]
-    public void RequiresRecovery_UncleanJournal_ShouldReadOnlyFirstImage()
-    {
-        // Arrange: count distinct frame starts actually read, including buffered read-ahead.
-        byte[] bytes = Journal(4096, 8);
-        using var medium = new CountingStream(bytes);
-        using var stream = new StorageStream(medium);
-
-        // Act.
-        bool required = StorageRecoveryJournal.RequiresRecovery(stream, 4097L * Page.Size);
-
-        // Assert.
-        _output.WriteLine($"Pre-scan: {medium.FramesRead} frames, {medium.BytesRead} bytes, {medium.ReadCalls} reads of {Frames(bytes).Count} frames.");
-        required.ShouldBeTrue();
-        medium.FramesRead.ShouldBeLessThanOrEqualTo(1);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Storage] - Pre-scan: canceled empty journals honor cancellation (#1744)")]
-    public void RequiresRecovery_CanceledEmptyJournal_ShouldThrowCancellation()
-    {
-        // Arrange.
-        using var stream = new StorageStream(new MemoryStream());
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
-
-        // Act and assert.
-        Should.Throw<OperationCanceledException>(() => StorageRecoveryJournal.RequiresRecovery(stream, Page.Size, cancellation.Token));
-    }
-
     [Fact(DisplayName = "Cohesion Test [Storage] - Probe: nearby frames coalesce without reading beyond the last frame (#1744)")]
     public void Read_NearbyPageFrames_ShouldReadOnlyTheirSpan()
     {
@@ -288,30 +259,17 @@ public sealed class StorageProbeSecondPassTests
 
     private sealed class CountingStream : MemoryStream
     {
-        private readonly List<(int Offset, int Length, long Page)> _frames;
-        private readonly HashSet<int> _framesRead = [];
-        internal CountingStream(byte[] bytes) : base(bytes, writable: false) => _frames = Frames(bytes);
+        internal CountingStream(byte[] bytes) : base(bytes, writable: false) { }
         internal long BytesRead { get; private set; }
         internal int ReadCalls { get; private set; }
         internal int LengthReads { get; private set; }
-        internal int FramesRead => _framesRead.Count;
-        internal void Reset() { BytesRead = 0; ReadCalls = 0; LengthReads = 0; _framesRead.Clear(); }
+        internal void Reset() { BytesRead = 0; ReadCalls = 0; LengthReads = 0; }
         public override long Length { get { LengthReads++; return base.Length; } }
         public override int Read(Span<byte> buffer)
         {
-            long start = Position;
             int read = base.Read(buffer);
             BytesRead += read;
             ReadCalls++;
-            // Only a scan from zero needs frame-work accounting; replay measures bytes/calls.
-            if (start == 0)
-            {
-                foreach (var frame in _frames.Where(frame => frame.Offset < start + read)) { _framesRead.Add(frame.Offset); }
-            }
-            else if (_framesRead.Count > 0)
-            {
-                foreach (var frame in _frames.Where(frame => frame.Offset >= start && frame.Offset < start + read)) { _framesRead.Add(frame.Offset); }
-            }
             return read;
         }
     }

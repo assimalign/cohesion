@@ -226,8 +226,8 @@ public sealed class BlobClientTests
         (await next.GetPropertiesAsync("files", "target", timeout.Token))!.Value.Length.ShouldBe(8L * BlobProtocol.MaxChunkLength);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Blob.Client] - Server read failure: Disposed storage produces a client error after content")]
-    public async Task DownloadAsync_StorageFailsMidTransfer_ShouldExposeServerError()
+    [Fact(DisplayName = "Cohesion Test [Blob.Client] - A database closed during a download produces a client error after content")]
+    public async Task DownloadAsync_DatabaseClosedMidTransfer_ShouldExposeServerError()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = await BlobClientTestHarness.StartAsync(timeout.Token);
@@ -249,8 +249,8 @@ public sealed class BlobClientTests
                 received += count;
             }
         });
-        exception.Message.ShouldNotBeNullOrWhiteSpace();
-        exception.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        exception.Message.ShouldEndWith("was closed or dropped. Connect again to use it.");
+        exception.Code.ShouldBe(ProtocolErrorCode.Unavailable);
         received.ShouldBeLessThan(16L * BlobProtocol.MaxChunkLength);
     }
 

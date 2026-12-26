@@ -54,35 +54,42 @@ public sealed partial class PostingIndex
         try
         {
             token.ThrowIfCancellationRequested();
-            if (!_dictionary.TryGetDictionaryKey(term, true, out term))
+            var sought = term;
+            if (!_dictionary.TryGetDictionaryKey(sought, true, out term))
             {
                 completed = true;
                 term = default;
                 position = default;
                 return 0;
             }
+            // Another handle of this structure can have removed the term between two visits.
+            // The position belongs to that term and says nothing about the next one.
+            if (term.CompareTo(sought) != 0) { position = default; }
             var key = term;
             var state = _dictionary.ReadDictionaryValue(key);
             StorageTransaction ClaimWrite()
             {
+                if (bracket is not null) { return bracket; }
                 var owner = getBracket();
                 ClaimMetadata(owner);
                 _dictionary.ClaimDictionaryLeaf(owner, key);
                 return bracket = owner;
             }
-            var value = _tree.MaintainPage(ClaimWrite, state, ref position, bound, aborted, term.Length == 0,
+            byte[]? value = _tree.MaintainPage(ClaimWrite, state, ref position, bound, aborted, term.Length == 0,
                 out long removed, out long restored, out long removedLength, out bool endOfTerm, token);
-            if (bracket is not null)
-            {
-                _dictionary.WriteDictionaryValue(bracket, key, state, value);
-                if (key.Length == 0 && removed != 0) { AdjustCounters(bracket, -removed, -removedLength); }
-            }
-            completed = false;
             if (endOfTerm)
             {
                 position = default;
-                completed = !_dictionary.TryGetDictionaryKey(term, false, out term);
+                // A purge knows no safe bound. It leaves an emptied term to the next prune.
+                if (aborted is null) { value = _tree.Settle(ClaimWrite, new(state.PageId, value), bound, out endOfTerm); }
             }
+            if (bracket is not null)
+            {
+                if (value is null) { _dictionary.RemoveDictionaryValue(bracket, key); }
+                else { _dictionary.WriteDictionaryValue(bracket, key, state, value); }
+                if (key.Length == 0 && removed != 0) { AdjustCounters(bracket, -removed, -removedLength); }
+            }
+            completed = endOfTerm && !_dictionary.TryGetDictionaryKey(key, false, out term);
             return removed + restored;
         }
         catch

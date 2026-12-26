@@ -71,7 +71,7 @@ internal sealed partial class SqlSpilledResultSet
         for (int i = 0; i < row.Length; i++)
         {
             var column = columns.Slice(i, 1);
-            if (row[i] is not SqlArray array)
+            if (SqlLargeValue.Read(row[i]) is not SqlArray array)
             {
                 if (!SqlPlanExecutor.TryWriteSortKey(row.Slice(i, 1), column, families.Slice(i, 1),
                     destination[length..], out int written, out _)) { return false; }

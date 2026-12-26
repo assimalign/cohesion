@@ -137,40 +137,6 @@ public sealed partial class DatabaseContractTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Read-only sets share with readers and exclude writers in both directions")]
-    public async Task Open_ReadOnlyFiles_ShouldShareOnlyWithReaders()
-    {
-        // Arrange
-        string root = Directory.CreateTempSubdirectory().FullName;
-        try
-        {
-            string directory = await CreateFilesAsync(root);
-            void WithFiles(bool readOnly, Action? action = null)
-            {
-                DatabaseFiles.Open("sales", directory, DataSet, create: false, readOnly,
-                    out var data, out var journal, out var backup);
-                using (data) using (journal) using (backup)
-                {
-                    data.CanWrite.ShouldBe(!readOnly);
-                    journal.CanWrite.ShouldBe(!readOnly);
-                    backup.CanWrite.ShouldBe(!readOnly);
-                    action?.Invoke();
-                }
-            }
-
-            // Act
-            DatabaseException? refusedWriter = null, refusedReader = null;
-            WithFiles(true, () => WithFiles(true, () =>
-                refusedWriter = Should.Throw<DatabaseException>(() => WithFiles(false))));
-            WithFiles(false, () => refusedReader = Should.Throw<DatabaseException>(() => WithFiles(true)));
-
-            // Assert
-            AssertBusy(refusedWriter.ShouldNotBeNull());
-            AssertBusy(refusedReader.ShouldNotBeNull());
-        }
-        finally { Directory.Delete(root, recursive: true); }
-    }
-
     public static IEnumerable<object[]> CreationStops()
     {
         yield return ["data"];

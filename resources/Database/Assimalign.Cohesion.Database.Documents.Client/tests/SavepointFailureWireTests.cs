@@ -400,7 +400,7 @@ public sealed class SavepointFailureWireTests
     [Theory(DisplayName = "Cohesion Test [Documents.Client] - Disposed database outranks an existing undo fence over both transports (#1726)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExecuteAsync_DisposedFencedDatabase_ShouldKeepTerminalDisposal(bool tcp)
+    public async Task ExecuteAsync_DisposedFencedDatabase_ShouldReportClosedDatabase(bool tcp)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -431,17 +431,22 @@ public sealed class SavepointFailureWireTests
         wire.LastCode.ShouldBe("CK04009");
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
 
-        // Act: OQL's existing disposed preflight is terminal on the wire. It must
-        // escape the recoverable CK04009 fence, whose answer would be Failure / Ready E.
+        // Act: the closed database must escape the recoverable CK04009 fence, which keeps the session.
         Interlocked.Exchange(ref Disposed(database), 1).ShouldBe(0);
         try
         {
             await channel.Writer.WriteFrameAsync(new((ProtocolMessageType)DocumentProtocolMessageType.Execute,
                 DocumentProtocolExecuteMessage.Create("ROLLBACK TO retained").Encode()), token);
             await channel.Writer.FlushAsync(token);
-            var terminal = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
-            terminal.Type.ShouldBe(ProtocolMessageType.Error);
-            ProtocolErrorMessage.Decode(terminal.Payload.Span).Code.ShouldBe(ProtocolErrorCode.Internal);
+            var diagnostics = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+            var error = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+
+            // Assert
+            diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CK07006");
+            error.Type.ShouldBe(ProtocolMessageType.Error);
+            ProtocolErrorMessage.Decode(error.Payload.Span).Code.ShouldBe(ProtocolErrorCode.Unavailable);
+            (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();
         }
         finally { Volatile.Write(ref Disposed(database), 0); }
     }

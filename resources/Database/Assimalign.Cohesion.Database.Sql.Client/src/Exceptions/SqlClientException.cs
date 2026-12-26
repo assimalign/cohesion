@@ -67,13 +67,12 @@ public sealed class SqlClientException : Exception
     /// <summary>
     /// Indicates whether the failure left the connection usable. Statement-level
     /// failures (parse, execution, transaction abort) keep the session ready;
-    /// connection, protocol, and capacity failures break it.
+    /// connection, protocol, and capacity failures break it, and a refused login gives none.
     /// An incomplete COPY exchange can be unusable even when its failure has a statement error kind.
     /// </summary>
     public bool ConnectionUsable => !_connectionUnusable && Kind is (SqlClientErrorKind.ParseFailure
         or SqlClientErrorKind.ExecutionFailure
         or SqlClientErrorKind.TransactionAborted
-        or SqlClientErrorKind.NotAuthorized
         or SqlClientErrorKind.InvalidCast);
 
     internal static SqlClientException FromStreamingException(DatabaseClientException exception)

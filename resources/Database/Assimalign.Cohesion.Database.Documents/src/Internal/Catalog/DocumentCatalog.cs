@@ -46,8 +46,9 @@ internal sealed partial class DocumentCatalog
     {
         _storage = storage;
         _coordinator = coordinator;
+        _forgetIndexes = ForgetIndexes;
         IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
-            (owner, name) => _indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
+            (owner, name) => Indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
     }
 
     /// <summary>
@@ -237,13 +238,15 @@ internal sealed partial class DocumentCatalog
     internal IEnumerable<string> GetCollectionNames() => _collections.EnumerateHistories(Guid.Empty).Select(history => history.Name);
 
     /// <summary>
-    /// Saves the chunk reference and maintains the indexes in the writer's transaction.
+    /// Saves the chunk reference and maintains the indexes in the writer's transaction. The image holds the
+    /// content behind the reference, and it is disposed before the save.
     /// Index maintenance shares the remaining statement grant (CD05018). A point outside
     /// the planar extent fails with CD02032. Text terms and vectors have separate size limits.
     /// </summary>
-    internal async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken,
-        long remainingMemory)
+    internal async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, DocumentImage image, TransactionContext context,
+        CancellationToken cancellationToken, long remainingMemory)
     {
+        ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(document.Name);
         if (document.CollectionId == Guid.Empty || document.Length <= 0 || document.Length > int.MaxValue || document.HeadLocation == 0 || document.Version == 0)
@@ -253,7 +256,8 @@ internal sealed partial class DocumentCatalog
 
         EnsureActive(context);
         var previous = _documents.Find(document.CollectionId, document.Name, context.Snapshot);
-        var changes = PrepareIndexChanges(document.CollectionId, document, previous is null ? null : Entry(document.CollectionId, document.Name, previous),
+        var changes = PrepareIndexChanges(document.CollectionId, document.Name, image,
+            previous is null ? null : Entry(document.CollectionId, document.Name, previous),
             previous?.Location ?? 0, context.Snapshot, cancellationToken, remainingMemory);
         await CheckUniqueAsync(changes, document, context, cancellationToken).ConfigureAwait(false);
         await SaveAsync(new CatalogRecord(null, document), previous, changes, context, cancellationToken).ConfigureAwait(false);
@@ -261,8 +265,8 @@ internal sealed partial class DocumentCatalog
 
     /// <summary>
     /// The caller tombstones the content chain in the same logical transaction.
-    /// Rebuilding index keys and text terms needs the existing content, and vector
-    /// and spatial maintenance use the remaining statement grant (CD05018).
+    /// The indexes need the existing content, and reading it uses the remaining statement
+    /// grant (CD05018).
     /// </summary>
     internal async ValueTask DeleteDocumentAsync(Guid collectionId, string name, TransactionContext context, CancellationToken cancellationToken,
         long remainingMemory)
@@ -272,7 +276,7 @@ internal sealed partial class DocumentCatalog
         EnsureActive(context);
         cancellationToken.ThrowIfCancellationRequested();
         if (_documents.Find(collectionId, name, context.Snapshot) is not { } previous) { return; }
-        var changes = PrepareIndexChanges(collectionId, null, Entry(collectionId, name, previous), previous.Location, context.Snapshot,
+        var changes = PrepareIndexChanges(collectionId, name, null, Entry(collectionId, name, previous), previous.Location, context.Snapshot,
             cancellationToken, remainingMemory);
         await DeleteAsync(previous, changes, context, cancellationToken).ConfigureAwait(false);
     }

@@ -112,19 +112,42 @@ internal static class CellSearch
     private static double LowerBound(SpatialCellIndex index, DatabaseCoordinate position, SpatialCell centre)
     {
         double bound;
+        var grid = CellGrid.Decode(centre);
         if (index.IsGeography)
         {
-            double angle = 2.0 / (1 << centre.Level) / 2.5;
+            double angle = FaceBound(position, grid) ?? 2.0 / (1 << grid.Level) / 2.5;
             bound = (angle - SpatialCellIndex.AngleGuard) * index.DistanceScale;
         }
         else
         {
             var x = new PlanarAxis(index.Min.X, index.Max.X);
             var y = new PlanarAxis(index.Min.Y, index.Max.Y);
-            var grid = CellGrid.Decode(centre);
             bound = Math.Min(x.Outside(position.X, grid.X, grid.Level), y.Outside(position.Y, grid.Y, grid.Level));
         }
         // Round down for floating metric comparisons, including subnormals.
         return Math.Max(0, double.BitDecrement(bound * (1 - 1e-12)));
+    }
+
+    // A neighbourhood inside one face has a smaller stretch than the whole cube, and its
+    // edges are farther away than one width. Null when it reaches another face.
+    private static double? FaceBound(DatabaseCoordinate position, CellGrid grid)
+    {
+        long size = 1L << grid.Level;
+        if (Math.Min(grid.X, grid.Y) < 1 || Math.Max(grid.X, grid.Y) + 2 > size) { return null; }
+        long width = 2 * CubeVector.Scale / size;
+        var p = CubeVector.Project(Ray.From(position)).Local(grid.Face);
+        var (gapX, farX) = Axis(p.X, grid.X);
+        var (gapY, farY) = Axis(p.Y, grid.Y);
+        // The norm of the gradient of u is sqrt((1 + u^2)(1 + u^2 + v^2)).
+        double radius = 1 + farX * farX + farY * farY;
+        return Math.Min(gapX / Math.Sqrt((1 + farX * farX) * radius), gapY / Math.Sqrt((1 + farY * farY) * radius));
+
+        // The gap to the nearer edge, less one unit of projection error, and the largest ordinate.
+        (double Gap, double Far) Axis(long value, int cell)
+        {
+            long low = (cell - 1) * width - CubeVector.Scale, high = low + 3 * width;
+            return ((Math.Min(value - low, high - value) - 1) / (double)CubeVector.Scale,
+                Math.Max(Math.Abs(low), Math.Abs(high)) / (double)CubeVector.Scale);
+        }
     }
 }

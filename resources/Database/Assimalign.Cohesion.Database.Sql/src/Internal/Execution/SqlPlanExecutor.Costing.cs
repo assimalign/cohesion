@@ -21,6 +21,13 @@ internal sealed partial class SqlPlanExecutor
     internal SqlPlan Cost(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
         bool forceHeapForCoveredReads = false)
     {
+        var costed = CostStatement(plan, statement, cancellationToken, forceHeapForCoveredReads);
+        return costed is SqlNearestSelectPlan nearest ? ChooseNearest(nearest, statement, cancellationToken) : costed;
+    }
+
+    private SqlPlan CostStatement(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
+        bool forceHeapForCoveredReads)
+    {
         if (StatementInput(plan) is SqlRelationPlan) { statement.Metrics.MeasureSelectReads(); }
         // LockRows requires heap identities and normalized join leaves. Preserve the
         // same relation objects in WITH and its readers across this boundary.
@@ -80,10 +87,14 @@ internal sealed partial class SqlPlanExecutor
         // join direction and hash selection must retain binding's path after invalidation.
         return definitionChanged ? plan : costed;
 
-        SqlPlan Rewrite(SqlPlan child) => child is SqlSelectPlan { Access: SqlScanPath } scan && !MayUseSpatial(scan.Where) ||
-            child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
-                seek.EqualityValues.Count == seek.Index.ColumnNames.Count
-                ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
+        SqlPlan Rewrite(SqlPlan child)
+        {
+            var rewritten = child is SqlSelectPlan { Access: SqlScanPath } scan && !MayUseSpatial(scan.Where) ||
+                child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
+                    seek.EqualityValues.Count == seek.Index.ColumnNames.Count
+                    ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
+            return rewritten is SqlNearestSelectPlan nearest ? ChooseNearest(nearest, statement, cancellationToken) : rewritten;
+        }
 
         SqlDerivedRelation RewriteRelation(SqlDerivedRelation relation)
         {
@@ -218,7 +229,7 @@ internal sealed partial class SqlPlanExecutor
             bool Covered(SqlBoundExpression term, SqlIndexSeekPath path)
             {
                 int? ordinal = term is SqlBoundBinary binary && !SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ? ComparisonColumn(binary)
-                    : term is SqlBoundBetween { IsNegated: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
+                    : term is SqlBoundBetween { IsNegated: false, IsSymmetric: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
                 if (ordinal is null) { return false; }
                 string name = select.Table.Columns[ordinal.Value].Name;
                 for (int key = 0; key < path.EqualityValues.Count; key++)
@@ -230,16 +241,6 @@ internal sealed partial class SqlPlanExecutor
             static int? ComparisonColumn(SqlBoundBinary binary)
                 => binary.Left is SqlBoundColumn left && binary.Right is SqlBoundConstant or SqlBoundParameter ? left.Ordinal
                     : binary.Right is SqlBoundColumn right && binary.Left is SqlBoundConstant or SqlBoundParameter ? right.Ordinal : null;
-
-            // Never execute count expressions during costing: volatile/deferred values
-            // initialize once at execution. Fixed integers and supplied parameters are safe.
-            static double CostCount(SqlRowCount? count, double absent)
-            {
-                if (count is null) { return absent; }
-                if (count.Expression is null) { return count.Count; }
-                object? value = count.Expression switch { SqlBoundConstant constant => constant.Value, SqlBoundParameter parameter => parameter.Value, _ => null };
-                return value switch { sbyte n when n >= 0 => n, short n when n >= 0 => n, int n when n >= 0 => n, long n when n >= 0 => n, _ => double.PositiveInfinity };
-            }
         }
 
         BTreeRangeCount? Probe(SqlCatalogTable table, SqlIndexSeekPath? seek)
@@ -494,6 +495,16 @@ internal sealed partial class SqlPlanExecutor
             if (observed != plan.InputEstimates![i]) { return false; }
         }
         return true;
+    }
+
+    // Never execute count expressions during costing: volatile/deferred values
+    // initialize once at execution. Fixed integers and supplied parameters are safe.
+    private static double CostCount(SqlRowCount? count, double absent)
+    {
+        if (count is null) { return absent; }
+        if (count.Expression is null) { return count.Count; }
+        object? value = count.Expression switch { SqlBoundConstant constant => constant.Value, SqlBoundParameter parameter => parameter.Value, _ => null };
+        return value switch { sbyte n when n >= 0 => n, short n when n >= 0 => n, int n when n >= 0 => n, long n when n >= 0 => n, _ => double.PositiveInfinity };
     }
 
     private static double InputRows(SqlJoinPlan plan, int index, BTreeRangeCount? count)

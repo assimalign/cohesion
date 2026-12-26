@@ -16,6 +16,20 @@ internal static partial class DocumentPlanExecutor
         CancellationToken cancellationToken)
     {
         if (access is DocumentOrderingPath ordering) { access = ordering.Input; }
+        if (access is DocumentSearchPath search)
+        {
+            // The hits are read when every row has to be one of them. The search keeps them for their scores,
+            // and what it charged for them covers the list.
+            if (await nested!.SearchAsync(search, cancellationToken).ConfigureAwait(false) is { } hits)
+            {
+                if (!search.RankOrdered)
+                {
+                    hits = await NarrowAsync(database, operation, collection, search.Input, SortById(hits), evaluator, cancellationToken).ConfigureAwait(false);
+                }
+                return descending ? hits.Reverse() : hits;
+            }
+            access = search.Input;
+        }
         if (access is DocumentIdentityPath named) { return FindDocuments(database, operation, collection, named, descending, cancellationToken); }
         var ids = access.IdentityRange;
 
@@ -23,16 +37,11 @@ internal static partial class DocumentPlanExecutor
         // of the range, so an index that has more entries is no help.
         var limits = new DocumentSearchLimits(ids, Bytes: operation.GetStatementMemory(cancellationToken).Remaining / 2,
             Entries: ids is null ? long.MaxValue : database.Catalog.CountDocuments(collection.Id, ids).Count);
-        var entries = await ReadListAsync(database, operation, collection, access, limits, evaluator, nested, cancellationToken).ConfigureAwait(false);
+        var entries = await ReadListAsync(database, operation, collection, access, limits, evaluator, cancellationToken).ConfigureAwait(false);
         if (entries is null)
         {
             return database.Catalog.EnumerateDocuments(collection.Id, operation.Context.Snapshot, ids, descending, cancellationToken)
                 .Select(document => document.Entry);
-        }
-        if (access is DocumentSearchPath)
-        {
-            // The search keeps its documents for their scores. What it charged for them covers the list.
-            return descending ? entries.Reverse() : entries;
         }
         listed.Charge(entries.Sum(entry => entry.ListedBytes));
         return Consume(entries.Chunk(64).ToArray(), descending, listed);
@@ -50,8 +59,8 @@ internal static partial class DocumentPlanExecutor
         }
     }
 
-    // Hands a list over block by block. The memory of a block is free for the rows of the result as
-    // soon as its documents are read.
+    // Hands a list over. The memory of an entry is free for the rows of the result as soon as its document
+    // is read.
     private static IEnumerable<DocumentCatalogEntry> Consume(DocumentCatalogEntry[][] blocks, bool descending,
         DocumentAggregateMemory.Reservation listed)
     {
@@ -60,21 +69,57 @@ internal static partial class DocumentPlanExecutor
             ref var place = ref blocks[descending ? blocks.Length - 1 - read : read];
             var block = place;
             place = [];
-            long bytes = 0;
             for (int index = 0; index < block.Length; index++)
             {
-                var entry = block[descending ? block.Length - 1 - index : index];
-                bytes += entry.ListedBytes;
+                int at = descending ? block.Length - 1 - index : index;
+                var entry = block[at];
+                block[at] = default;
+                listed.Rewind(listed.Bytes - entry.ListedBytes);
                 yield return entry;
             }
-            listed.Rewind(listed.Bytes - bytes);
         }
+    }
+
+    // Leaves out the hits that the other conditions do not name, so that their documents are not read. An
+    // index with more entries than there are hits is no help.
+    private static async ValueTask<IReadOnlyList<DocumentCatalogEntry>> NarrowAsync(DocumentDatabase database,
+        DocumentOperation operation, DocumentCollectionMetadata collection, DocumentAccessPath input,
+        IReadOnlyList<DocumentCatalogEntry> hits, DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
+    {
+        if (input is DocumentIdentityPath named)
+        {
+            var ids = named.Ids.ToHashSet(StringComparer.Ordinal);
+            return hits.Where(hit => ids.Contains(hit.Id)).ToArray();
+        }
+        if (!(DocumentPlanner.Expected(input) < hits.Count)) { return hits; }
+        var limits = new DocumentSearchLimits(input.IdentityRange, Bytes: operation.GetStatementMemory(cancellationToken).Remaining / 2,
+            Entries: hits.Count);
+        var others = await ReadListAsync(database, operation, collection, input, limits, evaluator, cancellationToken).ConfigureAwait(false);
+        return others is null ? hits : Common(hits, others, operation, cancellationToken);
+    }
+
+    // The entries that both lists have. Both are in the order of the ids.
+    private static List<DocumentCatalogEntry> Common(IReadOnlyList<DocumentCatalogEntry> left, IReadOnlyList<DocumentCatalogEntry> right,
+        DocumentOperation operation, CancellationToken cancellationToken)
+    {
+        var common = new List<DocumentCatalogEntry>(Math.Min(left.Count, right.Count));
+        int i = 0, j = 0;
+        while (i < left.Count && j < right.Count)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            operation.EnsureActive();
+            int comparison = string.CompareOrdinal(left[i].Id, right[j].Id);
+            if (comparison == 0) { common.Add(left[i++]); j++; }
+            else if (comparison < 0) { i++; }
+            else { j++; }
+        }
+        return common;
     }
 
     // Null when the path has no list, or none within its limits. The collection is read then.
     private static async ValueTask<IReadOnlyList<DocumentCatalogEntry>?> ReadListAsync(DocumentDatabase database,
         DocumentOperation operation, DocumentCollectionMetadata collection, DocumentAccessPath access, DocumentSearchLimits limits,
-        DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested, CancellationToken cancellationToken)
+        DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
     {
         switch (access)
         {
@@ -87,9 +132,6 @@ internal static partial class DocumentPlanExecutor
             case DocumentSpatialRangePath spatial:
                 var candidates = await SpatialCandidatesAsync(database, operation, spatial, limits, evaluator, cancellationToken).ConfigureAwait(false);
                 return candidates is null ? null : SortById(candidates);
-            case DocumentSearchPath search:
-                var found = await nested!.SearchAsync(search, cancellationToken).ConfigureAwait(false);
-                return search.RankOrdered || found is null ? found : SortById(found);
             default:
                 return null;
         }
@@ -110,21 +152,10 @@ internal static partial class DocumentPlanExecutor
         foreach (var input in intersection.Inputs)
         {
             operation.EnsureActive();
-            var candidates = await ReadListAsync(database, operation, collection, input, limits, evaluator, null, cancellationToken).ConfigureAwait(false);
+            var candidates = await ReadListAsync(database, operation, collection, input, limits, evaluator, cancellationToken).ConfigureAwait(false);
             if (candidates is null) { continue; }
             if (matches is null) { matches = candidates; continue; }
-            var merged = new List<DocumentCatalogEntry>(Math.Min(matches.Count, candidates.Count));
-            int left = 0, right = 0;
-            while (left < matches.Count && right < candidates.Count)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                operation.EnsureActive();
-                int comparison = string.CompareOrdinal(matches[left].Id, candidates[right].Id);
-                if (comparison == 0) { merged.Add(matches[left++]); right++; }
-                else if (comparison < 0) { left++; }
-                else { right++; }
-            }
-            matches = merged;
+            matches = Common(matches, candidates, operation, cancellationToken);
             if (matches.Count == 0) { break; }
         }
         return matches;

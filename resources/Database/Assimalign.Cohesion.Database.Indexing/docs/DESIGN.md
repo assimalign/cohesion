@@ -91,27 +91,72 @@ Maintenance already holds its coordinator apply gate; it must not enter that gat
 
 ## Bounded builds (#1808)
 
-The Build shared-source module supplies one IndexBuildLoop to SQL, Documents and
-Graph without a new public implementation bridge or shipped friend grant. It retains at most
-64 source entries per chunk. The model commits each physical bracket, and the loop invokes
-one publication callback after the last chunk. Source enumeration, memory charging and cancellation occur outside
-the apply gate; writer reservations and the logical creator remain held across chunks.
-The shared IndexBuildBudget meters model-owned reservations without depending on an engine.
-Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
-SQL charges chunk rows/arrays against its statement memory budget. Graph session builds retain their existing
-budgeted extraction/work preflight before root allocation. Documents charges name references and bounded metadata,
-adjacent-key validation, per-document extraction and chunk workspace against StatementMemoryBudget
-(256 MiB for a raw catalog unless the engine supplies its configured value). Existing budget
-refusals apply; no diagnostic identity is added. KeyValuePair only bootstraps an empty primary
-tree, so it has no row backfill loop.
+The Build shared-source module supplies IndexBuildLoop, IndexEntryRun and PostingBuildInput without
+a new public implementation bridge or shipped friend grant. Documents and Graph use the loop for
+their vector indexes. The B-trees of SQL and Documents use IndexEntryRun, and those of Graph the
+[sorted B-tree build](#sorted-b-tree-build). The full-text indexes of SQL and Documents stage their
+[sorted posting build](#sorted-posting-build) in a PostingBuildInput. The loop
+retains at most 64 source entries per chunk. The model commits each physical bracket, and the loop
+invokes one publication callback after the last chunk. Source enumeration, memory charging and
+cancellation occur outside the apply gate; writer reservations and the logical creator remain held
+across chunks. The shared IndexBuildBudget meters model-owned reservations without depending on an
+engine. Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
+SQL charges the arrays of a run against its statement memory budget. Graph session builds retain
+their existing budgeted extraction/work preflight before root allocation. Documents charges name
+references and bounded metadata, adjacent-key validation, per-document extraction and the arrays of
+a run against StatementMemoryBudget (256 MiB for a raw catalog unless the engine supplies its
+configured value). Existing budget refusals apply; no diagnostic identity is added. KeyValuePair
+only bootstraps an empty primary tree, so it has no row backfill loop.
+
+`IndexEntryRun` collects entries of any order for ordinary inserts. It copies each key and payload
+into one byte array and keeps a 32-byte record with the reference, the stamps and the position. The
+two arrays grow to half of the model's memory budget, in the proportion of the entries so far. A
+full run refuses the next entry. The model then sorts the run by key, reference and writer, inserts
+it in its own brackets and empties it. An empty run takes every entry that the budget allows. This
+suits an input that may exceed the memory: the tree accepts the runs one after the other, and
+within a run consecutive entries meet in one leaf. `BulkBuild` needs the whole input in order.
+
+`PostingBuildInput` brings the input of a posting build into that order. It holds documents and
+postings in memory while the model's budget admits them. The first refusal hands all of them to one
+`StorageTempSorter`, whose keys sort as the two streams require: documents first, then postings by
+term and reference. The model's subclass supplies the budget, the temporary space and the error.
 
 SQL reserves the owner with its abandonment intent before allocating the root. Its catalog
-publication confirms the preceding root and chunk records. Documents and Graph wait for
-the root and its registration together, and their B-tree builds also wait for each chunk.
-For all three models the [sorted posting build](#sorted-posting-build) uses the publication
-commit to confirm the tail. Crash images on either side of publication converge to the
-corresponding owners and registrations. Root pages stay fixed through splits. The storage size
-trigger can overshoot by the admitted chunk. Online builds and leaf merges are outside this work.
+publication confirms the preceding root and chunk records. Documents and Graph wait for the root and
+its registration together. The commit of the transaction confirms the chunks of a Documents build.
+For all three models the [sorted posting build](#sorted-posting-build) uses the publication commit
+to confirm the tail. Crash images on either side of publication converge to the corresponding owners
+and registrations. Root pages stay fixed through splits. The storage size trigger can overshoot by
+the admitted chunk. Online builds and leaf merges are outside this work.
+
+## Sorted B-tree build
+
+`BTreeIndex.BulkBuild` loads a new, empty tree from entries in ascending order of key, entry
+reference and writer. Inserts in another order spread over the whole tree: 64 of them change about
+64 leaves of a large one, and the journal records each of those pages again for every 64 entries.
+A sorted build writes every page once.
+
+`BTreeBulkWriter` fills one leaf in memory. A leaf that has reached 90% of its usable bytes, slots
+included, waits with its lower separator for its page. It keeps one unfinished node per level above.
+Each advance of the enumerator fills eight leaves and then writes them in one storage transaction,
+so the latch and the caller's admission are held for about 64 KiB of pages. The last advance, which
+returns false, writes the rest and copies the root's contents into the fixed root page. Until then
+the tree reads as empty and no page of the build can be reached from it. The nodes at the right edge
+can be underfilled. The dictionary of a [sorted posting build](#sorted-posting-build) uses the same
+writer.
+
+The caller owns what a build needs around it: it sorts the entries, detects duplicates, keeps other
+writers away and commits the creation of the index first. An entry that does not come after the one
+before it, or a key over the size limit, raises CK06108. A tree that holds entries raises CK06109,
+at the first advance and again before the installation. The source can reuse the memory of a key,
+because the writer copies it before it takes the next entry.
+
+Batches and installation commit without waiting for the disk, as the posting build does.
+`Storage.ConfirmPendingCommits` waits after a batch only while 16 MiB of the journal is not on the
+disk. The commit that publishes the index waits and covers the rest. After a crash before that
+commit, or a build that failed or stopped early, the pages belong to an object that no definition
+names, and its retirement releases them. BTreeBulkBuildCrashTests cuts the power at every write and
+finds either an empty tree or the whole one.
 
 ## Full-text posting storage (#1626)
 
@@ -124,7 +169,7 @@ shape and variable-byte reference differences. Our postings also need logical
 versions, per-document payloads, physical undo and storage-owner reclamation.
 [PostgreSQL GIN design](https://github.com/postgres/postgres/blob/master/src/backend/access/gin/README)
 
-### Format 1
+### Format 2
 
 Offsets below start at the page body after Storage’s 96-byte header. Fixed-width
 integers use little-endian order. Pages have type Index and carry the model’s
@@ -134,22 +179,23 @@ as a branch, and contraction copies its surviving child over it.
 
 | Body bytes | Metadata page |
 | --- | --- |
-| 0–3, 4, 5–7 | ASCII `POST`, version 1, reserved zero |
+| 0–3, 4, 5–7 | ASCII `POST`, version 2, reserved zero |
 | 8–15 | Signed 64-bit dictionary root page id |
 | 16–23, 24–31 | Signed 64-bit physical document-version count and sum of document lengths |
 | 32–end | Reserved |
 
 | Payload bytes | Dictionary value |
 | --- | --- |
-| 0–3, 4 | ASCII `PLST`, version 1 |
+| 0–3, 4 | ASCII `PLST`, version 2 |
 | 5, 6, 7 | Kind (0 inline, 1 tree), undo-floor-present flag (0 or 1), reserved zero |
 | 8–15 | Signed 64-bit physical posting count |
-| 16–end, inline | Ordered posting stream, then optional unsigned 64-bit undo floor. Entire payload fits in 192 bytes. |
-| 16–23, 24–31, tree | Signed 64-bit posting root and term-local free-list head. Zero means an empty free list. The optional undo floor occupies bytes 32–39. |
+| 16–end, inline | Ordered posting stream, then the optional undo floor. Entire payload fits in 192 bytes. |
+| 16–23, 24–31, tree | Signed 64-bit posting root and term-local free-list head. Zero means an empty free list. The optional undo floor occupies bytes 32–47. |
+| Last 16, optional | Undo floor: unsigned 64-bit version ordinal, then the unsigned 64-bit stamp of the newest writer whose undo raised it |
 
 | Body bytes | Posting page |
 | --- | --- |
-| 0–3, 4, 5 | ASCII `PGST`, version 1, kind (0 leaf, 1 branch, 2 free) |
+| 0–3, 4, 5 | ASCII `PGST`, version 2, kind (0 leaf, 1 branch, 2 free) |
 | 6–7, 8–9, 10–15 | Unsigned 16-bit entry count and used byte length including header, then reserved zero |
 | 16–23, 24–31 | Inclusive maximum unsigned reference and version ordinal. A free page uses bytes 16–23 for its next page id. |
 | 32–used, leaf | Ordered posting stream |
@@ -251,9 +297,12 @@ and deletion ordinal. A successful undo advances that term’s durable ordinal
 floor, including in an empty dictionary value. Erasing or clearing, redoing with
 the same writer, and replaying the first receipt cannot undo the later operation.
 Ordinals allocate no bytes on an ordinary first version. Physical rollback of an
-undo restores the floor with the posting. A receipt binds to the physical
-structure latch. Recovery after loss of the in-memory ledger scrubs aborted
-writer stamps through the directory in the caller’s recovery bracket.
+undo restores the floor with the posting. The term keeps the newest writer
+whose undo raised the floor beside it. Only that writer or an older one can
+hold a receipt that the floor guards against, so a prune whose bound lies above
+the writer drops the floor. A receipt binds to the physical structure latch.
+Recovery after loss of the in-memory ledger scrubs aborted writer stamps
+through the directory in the caller’s recovery bracket.
 
 ### Bounds, maintenance and durability
 
@@ -264,12 +313,31 @@ O(dictionary height + posting height) page visits per term, including cascading
 splits. No call materializes a term’s whole external list. Leaf splits balance
 encoded bytes. Branch splits divide child entries. Empty children are unlinked
 and chained for term-local reuse. A one-child root can collapse in place.
-Nonempty nodes retain their split headroom. An emptied term keeps its dictionary
-entry and, if promoted, its root page until the structure is dropped. The
-dictionary therefore grows with the vocabulary ever indexed. EnumerateTerms
-pays one dictionary value read for each empty term and skips it when the
-physical count is zero.
-Reclaiming emptied terms belongs to #1626.
+Nonempty nodes retain their split headroom. EnumerateTerms reads the dictionary
+value of each term and skips a term whose physical count is zero. With
+includeEmpty it returns the term, and a reader with a work limit counts it.
+
+A prune returns the pages of a term without postings to the storage, removes its
+dictionary entry, and unlinks a dictionary leaf that this empties. The
+dictionary therefore holds the words of the current documents and of the
+versions a snapshot can still read, and not every word ever indexed. The hidden
+key of the document markers follows the same rule. Four things make the removal
+safe:
+
+- The physical count includes dead versions and the postings of open writers. It
+  is zero only when no snapshot and no writer can find a posting.
+- An undo that emptied the term leaves the floor behind. The entry stays until
+  the prune bound has passed the floor's writer. Without that wait, a writer that
+  rolled back to a savepoint and indexed the word again would start at ordinal
+  zero, and the receipt of its first statement could undo the second one.
+- One bracket frees the root page and removes the entry, under one write hold of
+  the structure latch. A crash leaves both or neither.
+- A purge of aborted writers knows no safe bound. It leaves the emptied term to
+  the next prune.
+
+A large term keeps the pages of its emptied leaves in its free list until its
+last posting is gone. A visit then returns at most 16 of them. Between two
+visits the term is still in the dictionary, and a new posting can enter it.
 
 IndexException reports a duplicate physical owner, conflicting document version,
 oversize term or payload, invalid term order, excess terms or an undo receipt
@@ -286,6 +354,8 @@ page reads validate the owner,
 magic and version. The same directory dispatches aborted-writer removal and
 the shared 64-page prune grant. Each posting grant handles one inline list or
 one external leaf plus its search path, dictionary value and affected counters.
+The grant that reaches the end of a term also drops its undo floor or returns its
+pages, as described above.
 Pruning takes the write latch for every visit, including unchanged leaves.
 Readers can enter between visits. Each hold covers at most one source leaf’s
 decode and the updates it needs. An unchanged page generates no storage bracket
@@ -334,9 +404,9 @@ In this window a physical `PostingCursor` can miss postings visible at its
 snapshot. Every posting it returns still passes that snapshot’s writer and
 deleter checks. Text query reads observe the failed writer's rollback guard.
 The shared rollback latch protects the restore itself. The crash tests exercise
-insert, delete, promotion, split, prune and owner reclamation at each write with
-0, 1 and 16 durable torn sectors. They reopen both streams and compare visible
-payloads and physical counts.
+insert, delete, promotion, split, prune, the removal of emptied terms and owner
+reclamation at each write with 0, 1 and 16 durable torn sectors. They reopen
+both streams and compare visible payloads and physical counts.
 
 ### Sorted posting build
 
@@ -474,16 +544,16 @@ the wait. A competing writer refused at the metadata claim cannot replace the
 guard. This is transient state in memory.
 
 Each distinct prefix defaults to a maximum of 128 populated terms and 1,024
-dictionary seeks, including empty terms and the terminating probe. Exceeding
-either cap raises CK06103 before returning a partial expansion. The scan-wide
-visit budget charges dictionary probes, posting read batches and document marker
-reads, including passes that find no visible record. The memory budget accounts
-for query nodes, expanded keys, batch arrays, projected positions, matcher and
-rank workspace and the result heap. It is a conservative workspace charge.
-Runtime and storage caches and caller-owned input objects have separate lifetimes.
-Either scan-wide limit ends the operation with `StoppedAtBound`. Streaming then
-supplies a prefix of the ordered answer and ranked output covers only candidates
-scored before stopping.
+dictionary seeks, including terms that wait for their removal and the
+terminating probe. Exceeding either cap raises CK06103 before returning a
+partial expansion. The scan-wide visit budget charges dictionary probes,
+posting read batches and document marker reads, including passes that find no
+visible record. The memory budget accounts for query nodes, expanded keys,
+batch arrays, projected positions, matcher and rank workspace and the result
+heap. It is a conservative workspace charge. Runtime and storage caches and
+caller-owned input objects have separate lifetimes. Either scan-wide limit ends
+the operation with `StoppedAtBound`. Streaming then supplies a prefix of the
+ordered answer and ranked output covers only candidates scored before stopping.
 
 Each physical step takes the structure read latch for one dictionary probe or
 one bounded posting or document-marker pass. Continuing posting batches own
@@ -1841,7 +1911,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | SQL checks the kind-8 marker for the current format 51 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 53 and the tree roots in the recovered view, before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
@@ -1853,13 +1923,12 @@ headers before roots; Graph checks entity/registration and root formats before c
 Graph carries CK06101 in `DatabaseException.Diagnostics`. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 
-When replay can change pages, engines use Storage's recovered read-only view for format
-checks (#1744). It applies the same commit selection, page-image decoder and LSN-chain checks
-as physical recovery. Metadata, registrations and roots pass before replay writes anything.
-SQL and KeyValuePair each borrow their three streams for the probe. Refusal preserves
-every file, including a dirty journal. Acceptance discards the probe and runs normal recovery. Torn pages are
-reconstructed before checking the tree format. Each engine has process-exit refusal and
-current-format recovery tests.
+Engines use Storage's recovered view for format checks (#1744). It applies the same commit
+selection, page-image decoder and LSN-chain checks as physical recovery. Metadata, registrations and
+roots pass before replay writes anything, and the open that has checked the pages then writes them
+(#2277). Refusal preserves every file, including a dirty journal. Torn pages are reconstructed
+before checking the tree format. Each engine has process-exit refusal and current-format recovery
+tests.
 
 **The fence against older engines is the model markers.** An engine before #1194
 reads neither the page stamp nor the format-2 layout, so it can be stopped only by
@@ -2054,6 +2123,7 @@ Each reader keeps only the following state between latch holds.
 | Posting cursor and query term | A logical (reference, ordinal) position | Reads the dictionary value under the latch each batch |
 | Posting leaf continuation | The leaf id and its decoded byte prefix | The decoder state is a function of the prefix alone, so equal bytes resume correctly on any page |
 | Posting bulk build | The rightmost branch and the previous leaf, across chunk brackets | A failed chunk ends the build. It is never resumed |
+| Sorted B-tree build | The rightmost node of each level and the previous leaf's id, across batches | A failed batch ends the build. It is never resumed |
 
 A handle is a reader too. `BTreeIndex`, `PostingIndex` and `HnswIndex` keep the root
 their creating bracket allocated. When that bracket rolls back, the caller must discard

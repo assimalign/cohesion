@@ -134,8 +134,10 @@ var result = await session.ExecuteAsync("SELECT o.customer.name FROM orders o WH
 `AddDocumentsEngine(name, engine => ...)` captures engine construction on the root
 `IDatabaseApplicationBuilder` and returns that application builder. During Build,
 the callback configures the sealed `DocumentDatabaseEngineBuilder`: its `Options` (copied at
-build), the databases it declares (`AddDatabase(name)`: opened or created by the build, never
-dropped while declared), and deferred worker and server factories typed over
+build), the databases it declares (`AddDatabase(name, configure)`: opened or created by the build,
+never dropped while declared, with the
+[principals](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+that may use them through a server), and deferred worker and server factories typed over
 `DocumentDatabaseEngine`. The application owns the resulting
 engine and its nested components. The model has no Hosting dependency. Standalone Create
 remains available. All five built-in workers start with engine creation and stop when the
@@ -264,6 +266,7 @@ A SELECT reads the documents of a collection one after the other and needs memor
 not for the collection. LIMIT ends the read when the page is complete. When the rows have to be
 sorted first, all documents are read and LIMIT keeps only the rows of the page. GROUP BY and
 aggregates need memory for their groups. GROUP AS and windows keep all matching documents.
+A subquery below EXISTS ends with its first row.
 [DESIGN.md](DESIGN.md#reading-in-portions-and-ranges-of-ids-2323) lists what each statement keeps.
 A SELECT that uses only the number, the ids or the versions of its documents, such as
 `SELECT COUNT(*) FROM users`, [reads none of them](DESIGN.md#selects-that-the-catalog-answers).

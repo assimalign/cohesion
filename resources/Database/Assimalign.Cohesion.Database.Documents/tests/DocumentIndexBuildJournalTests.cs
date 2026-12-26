@@ -19,6 +19,48 @@ public sealed class DocumentIndexBuildJournalTests
     private readonly ITestOutputHelper _output;
     public DocumentIndexBuildJournalTests(ITestOutputHelper output) { _output = output; }
 
+    [Theory(DisplayName = "Cohesion Test [Documents] - Index build: Should wait for the disk once for many chunks, up to its limit of open journal")]
+    [InlineData(16L * 1024 * 1024, 0, 0)]
+    [InlineData(1L, 16, 16)]
+    public async Task CreateIndexAsync_PendingJournal_ShouldWaitAtLimit(long limit, int least, int most)
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        await using var engine = DocumentDatabaseEngine.Create("pending-chunks", new()
+        {
+            StorageStrategy = new FaultInjectingJournalStorageStrategy(durable: true),
+            CheckpointInterval = TimeSpan.FromHours(1),
+            MaintenanceInterval = TimeSpan.FromHours(1),
+        });
+        var database = await engine.CreateDatabaseAsync("test", guard.Token);
+        await using var session = await database.CreateSessionAsync(guard.Token);
+        var collection = await session.CreateCollectionAsync("items", guard.Token);
+        for (int row = 0; row < 16 * 64; row++)
+        {
+            await collection.PutAsync(session, row.ToString("D4"), "{\"v\":1}"u8.ToArray(), cancellationToken: guard.Token);
+        }
+        database.Catalog.PendingBuildByteLimit = limit;
+        bool building = false;
+        int flushes = 0;
+        database.Catalog.AfterIndexRetirementMutation = stage =>
+        {
+            if (stage == "build-root") { building = true; }
+            if (stage == "build-published") { building = false; }
+        };
+        FaultInjectingJournalStorageStrategy.BeforeCommitFlush = () => { if (building) { flushes++; } };
+
+        // Act
+        try { await session.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token); }
+        finally
+        {
+            database.Catalog.AfterIndexRetirementMutation = null;
+            FaultInjectingJournalStorageStrategy.BeforeCommitFlush = null;
+        }
+
+        // Assert
+        flushes.ShouldBeInRange(least, most);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - Every checkpoint peak fits the trigger plus one measured chunk (#1808)")]
     public async Task CreateIndexAsync_ChunkCommits_ShouldBoundEveryCheckpointPeak()
     {
@@ -35,25 +77,22 @@ public sealed class DocumentIndexBuildJournalTests
         { await collection.PutAsync(session, row.ToString("D4"), "{\"v\":1}"u8.ToArray(), cancellationToken: guard.Token); }
         database.Coordinator.Checkpoint(guard.Token);
         using var events = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Storage"), EventLevel.Informational);
-        bool inChunk = false;
-        long start = 0, committedLength = 0;
+        long start = 0;
         int chunks = 0;
         var commits = new List<long>(); var deltas = new List<long>();
         database.Catalog.AfterIndexRetirementMutation = stage =>
         {
-            if (stage == "build-chunk-start") { start = database.DataStorage.JournalLength; committedLength = start; inChunk = true; }
-            if (stage == "build-chunk") { chunks++; inChunk = false; commits.Add(committedLength); deltas.Add(committedLength - start); }
-        };
-        FaultInjectingJournalStorageStrategy.BeforeCommitFlush = () =>
-        {
-            if (!inChunk || !database.DataStorage.HasActiveTransactions) { return; }
-            long length = database.DataStorage.JournalLength;
-            committedLength = Math.Max(committedLength, length);
+            if (stage == "build-chunk-start") { start = database.DataStorage.JournalLength; }
+            if (stage != "build-chunk") { return; }
+            // The chunk is committed and has not waited for the disk.
+            chunks++;
+            commits.Add(database.DataStorage.JournalLength);
+            deltas.Add(commits[^1] - start);
         };
 
         // Act.
         try { await session.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token); }
-        finally { database.Catalog.AfterIndexRetirementMutation = null; FaultInjectingJournalStorageStrategy.BeforeCommitFlush = null; }
+        finally { database.Catalog.AfterIndexRetirementMutation = null; }
         database.Coordinator.Checkpoint(guard.Token);
 
         // Assert: includes final publication metadata and every checkpoint start.

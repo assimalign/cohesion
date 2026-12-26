@@ -108,7 +108,7 @@ public sealed class FormatProbeFixTests
             var failure = Should.Throw<InvalidOperationException>(() => KeyValueCreation.Validate("probe", writable, writable.Data, false));
 
             // Assert.
-            failure.Message.ShouldBe("The storage strategy did not return a recovered read-only probe.");
+            failure.Message.ShouldBe("A format check reads the recovered view of a storage, and this storage can write its files.");
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }

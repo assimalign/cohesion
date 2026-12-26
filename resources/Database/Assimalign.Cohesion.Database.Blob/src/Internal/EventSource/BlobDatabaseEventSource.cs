@@ -164,6 +164,11 @@ internal sealed class BlobDatabaseEventSource : EventSource
         /// <summary>The transport failed under the session.</summary>
         public const string TransportFailed = "TransportFailed";
 
+        /// <summary>
+        /// The session's database was closed or dropped beside it.
+        /// </summary>
+        public const string DatabaseClosed = "DatabaseClosed";
+
         /// <summary>An unexpected server error terminated the session.</summary>
         public const string Faulted = "Faulted";
 

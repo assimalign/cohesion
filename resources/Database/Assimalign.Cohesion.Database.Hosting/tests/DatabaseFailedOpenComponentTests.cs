@@ -19,11 +19,11 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 [Collection(DatabaseProvisioningHealthCollection.Name)]
 public sealed class DatabaseFailedOpenComponentTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Failed-open health and discovery never take the engine completion gate (#1790)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Failed-open health and discovery never take the engine's lock of failed opens (#1790)")]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
-    public async Task GetHealthAsync_WithCompletionGateHeld_ShouldReadSnapshot(int path)
+    public async Task GetHealthAsync_WithFailedOpensLockHeld_ShouldReadSnapshot(int path)
     {
         // Arrange
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -38,7 +38,7 @@ public sealed class DatabaseFailedOpenComponentTests
         await using var application = builder.Build(guard.Token);
         var holder = Task.Factory.StartNew(() =>
         {
-            lock (CompletionGate(engine)) { entered.SetResult(); release.Wait(); }
+            lock (FailedOpensLock(engine)) { entered.SetResult(); release.Wait(); }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         await entered.Task.WaitAsync(guard.Token);
 
@@ -247,6 +247,6 @@ public sealed class DatabaseFailedOpenComponentTests
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_pendingReopens")]
     private static extern ref IReadOnlyList<ReopenState> Pending(DatabaseReopenService service);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_openSync")]
-    private static extern ref object CompletionGate(DatabaseEngine engine);
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_failedOpensSync")]
+    private static extern ref object FailedOpensLock(DatabaseEngine engine);
 }

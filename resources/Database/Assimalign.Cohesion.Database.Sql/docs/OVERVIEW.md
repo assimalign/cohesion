@@ -21,21 +21,22 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 51 stores the ordered
+omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 53 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 51 stores
+CREATE INDEX supports USING FULLTEXT on character columns. Format 53 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
 for configurations, operators and limits.
 
 CREATE INDEX supports USING SPATIAL on geometry with a declared SRID and
-on geography. SQL format 51 stores the method and effective planar bounds.
+on geography. SQL format 53 stores the method and effective planar bounds.
 See [spatial indexes](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#spatial-indexes)
-for the supported predicates and exact evaluation rules.
+for the supported predicates and exact evaluation rules. The index also serves
+`ORDER BY col <-> point LIMIT k`.
 
 Partial indexes use proven local predicates for seeks, ranges, subset scans, joins and joined DML.
 Conservative implication also supports ON CONFLICT target-WHERE inference; EXPLAIN reports the
@@ -95,7 +96,9 @@ which shares the database's write-ahead log with row changes.
 
 - **Engine lifecycle** — create, open, drop and enumerate databases on disk or
   in memory. A database has one data file set (`sql.dat`, `sql.log`, `sql.bak`).
-  The catalog occupies owner 0. Tables and indexes have distinct positive owners.
+  The catalog occupies owner 0. Tables and indexes have distinct positive owners. The database's
+  [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+  have the owner that every engine reserves for them.
 - **Sessions and transactions** — explicit transactions map to storage
   transactions (durable commit, page-image rollback); statements outside a
   transaction auto-commit. The session and transaction are sealed leaves of the root
@@ -185,7 +188,7 @@ which shares the database's write-ahead log with row changes.
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
-  ownership, script receipts and table reclamation intents persist in the catalog (format 51).
+  ownership, script receipts and table reclamation intents persist in the catalog (format 53).
   Declare fixed SQL with `database.Script(name, sql)` or compute scripts from database state
   with `database.Scripts(supply)`. Build calls each supplier after opening the database and
   before running any script. Use the borrowed session for reads
@@ -198,12 +201,16 @@ which shares the database's write-ahead log with row changes.
   constant-time script-set marker. See [Supplying scripts during the engine build](DESIGN.md#supplying-scripts-during-the-engine-build).
 - **Typed rows** — rows use the shared self-describing tuple codec. Table scans
   follow the chain of pages owned by the table's object id.
+- **Values longer than a page** — a row over 8,092 bytes keeps a 36-byte pointer for each of its
+  largest TEXT, JSON, BYTEA, array and shape values, whose bytes are in pages of their own. A
+  query that does not use the column does not read them. See
+  [Values stored outside the row](DESIGN.md#values-stored-outside-the-row).
 - **The wire-protocol server** — `SqlDatabaseServer` (+ `SqlDatabaseServerOptions`)
   fronts one engine on a configured `Connections` listener that it binds at
   start and releases at stop; the session state
   machine, guardrails, and two-phase drain are implemented inside this package
   (servers are per-model and each model carries its own copy of the machinery —
-  owner decision 2026-07-14; see DESIGN.md).
+  owner decision 2026-07-14; see DESIGN.md). The login is shared source of the root.
 - **Storage operations** — a failed journal or data fsync takes the database offline.
   Every later operation, in process and over the server, is refused with
   `DatabaseOfflineException` (`CS04004`) until `OpenDatabaseAsync` reopens it and
@@ -274,6 +281,9 @@ SqlDatabase sales = await engine.OpenDatabaseAsync("sales", cancellationToken);
 
 The `Listen` helper ships in `Database.Tcp`. Omit `AddServer` for embedded
 SQL. `SqlDatabaseEngine.Create(name, options)` also remains available for standalone use.
+A server on loopback without an authenticator gives every caller full access. A server with an
+authenticator also needs the principals of the database, declared with `database.AddPrincipal`
+([example](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)).
 See [DESIGN.md](DESIGN.md) for the execution model and its decisions.
 
 `SqlDatabaseServerOptions.Listener` takes an `IDuplexConnectionListener`, including TCP and InMemory listeners. The server owns accepted duplex connections and their protocol I/O.
@@ -347,7 +357,7 @@ physical index registrations exported by `Database.Indexing`.
   `GetIndexRegistrations` returns the committed logical directory. SQL verifies
   the physical tree owners against the root headers before attaching the trees.
   Checkpoint and shutdown leave the directory unchanged.
-- **Record admission** — format 51 stores a script receipt in a header and ordered
+- **Record admission** — format 53 stores a script receipt in a header and ordered
   continuations. Unknown kinds and broken chains report CS06059. DDL generation advances in the transaction that publishes the catalog change.
 
 - **SQL definitions and scripts** — the current format retains format 10's function bodies, domains, dependencies,

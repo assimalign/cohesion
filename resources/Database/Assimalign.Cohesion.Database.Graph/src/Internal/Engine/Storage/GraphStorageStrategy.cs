@@ -36,8 +36,7 @@ internal abstract class GraphStorageStrategy
     /// <param name="databaseName">The logical database name.</param>
     /// <param name="durability">The requested commit policy, or null for the storage default.</param>
     /// <returns>The storage whose ownership transfers to the engine.</returns>
-    /// <param name="readOnly">True to open only read-only source streams for the recovered format preflight; false for normal recovery.</param>
-    public abstract GraphStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false);
+    public abstract GraphStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability);
 
     /// <summary>Drops all storage assets for a logical database.</summary>
     /// <param name="databaseName">The logical database name.</param>
@@ -51,4 +50,11 @@ internal abstract class GraphStorageStrategy
     /// <summary>Enumerates the logical databases available to reopen.</summary>
     /// <returns>The stored database names.</returns>
     public abstract IEnumerable<DatabaseName> GetDatabaseNames();
+
+    // One storage serves the check and the database, so the journal is replayed once. Indexing owns the B-tree page format (#1194).
+    // Recovery writes nothing before the check has accepted the pages: a refused database keeps its files.
+    internal static GraphStorage OpenExisting(DatabaseName name, StorageStream data, StorageStream journal, StorageStream backup,
+        StorageCommitDurability? durability)
+        => GraphStorage.Open(data, journal, backup, checkpointOnOpen: false, durability,
+            storage => GraphDatabase.EnsureFormats(DatabaseFileNames.GetOpenedName(name, storage.Name), storage));
 }

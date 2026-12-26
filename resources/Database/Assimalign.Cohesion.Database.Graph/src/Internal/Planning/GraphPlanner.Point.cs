@@ -87,32 +87,35 @@ internal sealed partial class GraphPlanner
             GraphPointAnchor? Bind(GqlExpression receiver, GqlExpression point, GqlExpression? upper, GqlExpression? radius)
             {
                 if (receiver is not GqlPropertyExpression property || property.Variable != variable ||
-                    !indexes.Contains(property.Property) || !Available(point) ||
-                    upper is not null && !Available(upper) || radius is not null && !Available(radius)) { return null; }
+                    !indexes.Contains(property.Property) || !IsAvailable(point, inputs, token) ||
+                    upper is not null && !IsAvailable(upper, inputs, token) || radius is not null && !IsAvailable(radius, inputs, token)) { return null; }
                 if (!AcceptsPointArgument(point) || upper is not null && !AcceptsPointArgument(upper)) { return null; }
                 return new(indexes[property.Property].First(), point, upper, radius);
             }
         }
 
-        bool Available(GqlExpression operand)
+    }
+
+    // Whether the row that reaches a path supplies every value that an operand reads.
+    private static bool IsAvailable(GqlExpression operand, IReadOnlySet<string> inputs, CancellationToken token)
+    {
+        var pending = new Stack<GqlExpression>();
+        pending.Push(operand);
+        while (pending.TryPop(out var item))
         {
-            var pending = new Stack<GqlExpression>();
-            pending.Push(operand);
-            while (pending.TryPop(out var item))
+            token.ThrowIfCancellationRequested();
+            switch (item)
             {
-                token.ThrowIfCancellationRequested();
-                switch (item)
-                {
-                    case GqlLiteralExpression or GqlParameterExpression: break;
-                    case GqlVariableExpression value when inputs.Contains(value.Variable): break;
-                    case GqlPropertyExpression property when inputs.Contains(property.Variable): break;
-                    case GqlMapExpression or GqlFunctionCallExpression or GqlBinaryExpression or GqlUnaryExpression or GqlCastExpression:
-                        foreach (var child in GraphValueExpressions.Children(item)) { pending.Push(child); }
-                        break;
-                    default: return false;
-                }
+                case GqlLiteralExpression or GqlParameterExpression: break;
+                case GqlVariableExpression value when inputs.Contains(value.Variable): break;
+                case GqlPropertyExpression property when inputs.Contains(property.Variable): break;
+                case GqlMapExpression or GqlFunctionCallExpression or GqlBinaryExpression or GqlUnaryExpression or GqlCastExpression
+                    or GqlMemberExpression or GqlSubscriptExpression or GqlListExpression or GqlCoalesceExpression or GqlNullIfExpression or GqlCaseExpression:
+                    foreach (var child in GraphValueExpressions.Children(item)) { pending.Push(child); }
+                    break;
+                default: return false;
             }
-            return true;
         }
+        return true;
     }
 }

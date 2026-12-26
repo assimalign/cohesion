@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json;
 
@@ -8,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal sealed partial class DocumentPlanner
 {
     private DocumentAccessPath VectorAccess(DocumentLogicalPlan logical, OqlCallExpression call, int position,
-        IReadOnlyList<DocumentIndexMetadata> indexes, DocumentAccessPath input, bool nested)
+        IReadOnlyList<DocumentIndexMetadata> indexes, DocumentAccessPath input)
     {
         var query = logical.Query;
         if (position != 0) { return Exact("preceding_sort_key"); }
@@ -16,7 +17,7 @@ internal sealed partial class DocumentPlanner
         if (query.OrderBy[0].Descending) { return Exact("descending"); }
         if (logical.Limit is not long limit) { return Exact("limit_required"); }
         if (limit > 4096 || logical.Offset > 4096 - limit) { return Exact("limit_plus_offset_exceeds_4096"); }
-        if (logical.IsGrouped || HasWindows(query) || query.IsDistinct || query.Bindings.Count != 0 || nested || HasSubquery(query, _cancellationToken))
+        if (logical.IsGrouped || HasWindows(query) || query.IsDistinct || query.Bindings.Count != 0)
         { return Exact("requires_complete_input"); }
         string alias = DocumentSourceName.Of(query);
         if (call.Arguments[0] is not OqlPathExpression { Segments.Count: > 1 } path || path.Segments[0].Name != alias)
@@ -52,10 +53,25 @@ internal sealed partial class DocumentPlanner
             if (index.Similarity != similarity) { continue; }
             sameMetric = true;
             if (index.Dimension != dimension) { continue; }
-            return new DocumentVectorPath(index, operand, (int)(limit + logical.Offset), query.Predicate is not null) { IdentityRange = input.IdentityRange };
+            var others = WithoutOrder(input);
+            if (IsFew(ref others, index.CollectionId, limit + logical.Offset, out long reads)) { return Exact("few_documents"); }
+            return new DocumentVectorPath(index, operand, (int)(limit + logical.Offset), query.Predicate is not null, others, reads)
+            { IdentityRange = input.IdentityRange };
         }
         return Exact(sameMetric ? "dimension_mismatch" : samePath ? "metric_mismatch" : "no_vector_index");
 
         DocumentAccessPath Exact(string reason) => _estimateSinglePath ? new DocumentExactDistancePath(input, reason) : input;
+    }
+
+    // Whether an access is known to read so few documents that the search in a spatial index or a graph costs
+    // more. The search for a page reads documents by their distance until enough of them match, on average
+    // total / documents for each row. The number of a range is not known, and one row stands for it.
+    private bool IsFew(ref DocumentAccessPath input, Guid collectionId, long rows, out long reads)
+    {
+        if (input is DocumentIndexPath path) { input = Estimated(path); }
+        long total = _catalog.GetDocumentCount(collectionId);
+        long? known = Expected(input);
+        reads = known ?? total;
+        return known is { } documents && (double)documents * documents <= (double)rows * total;
     }
 }

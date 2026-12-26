@@ -44,7 +44,7 @@ public sealed partial class SqlSortSpillConformanceTests
         using var owner = (IDisposable)spill;
         object?[] row = [1, new string('x', width)];
         ValidateReaderKey(spill, row);
-        SqlTempRowCodec.TryEncode(row, out var encoded).ShouldBeTrue();
+        SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var encoded).ShouldBeTrue();
         using var run = statement.CreateRun(); run.Append(encoded); run.Seal();
         var readers = new IEnumerator<object?[]>?[32];
         var rounds = new List<Sample<long>>();

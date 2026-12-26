@@ -38,7 +38,7 @@ public sealed partial class PostingIndex
     /// <summary>
     /// Gets the supported posting format.
     /// </summary>
-    public static int FormatVersion => 1;
+    public static int FormatVersion => 2;
 
     private readonly BTreeIndexManagerOptions _options;
     private readonly BTreeIndex _dictionary;

@@ -116,14 +116,21 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
 
     private static object?[] DecodeRow(ReadOnlySpan<byte> payload, int columnCount)
     {
-        var values = new List<object?>(columnCount);
-        var reader = new DatabaseKeyReader(payload);
-        while (!reader.IsAtEnd)
+        try
         {
-            if (reader.PeekType() is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
-            values.Add(DatabaseValueCodec.Read(ref reader));
+            var values = new List<object?>(columnCount);
+            var reader = new DatabaseKeyReader(payload);
+            while (!reader.IsAtEnd)
+            {
+                if (reader.PeekType() is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
+                values.Add(DatabaseValueCodec.Read(ref reader));
+            }
+            return [.. values];
         }
-        return [.. values];
+        catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException or FormatException)
+        {
+            throw new ProtocolException(ErrorMessages.ResultRowMalformed, exception);
+        }
     }
 
     private sealed class DebugView

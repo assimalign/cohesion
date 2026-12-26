@@ -21,7 +21,7 @@ internal sealed class SqlBoundConstraintKey
     internal object?[] Read(object?[] row)
     {
         var key = new object?[Ordinals.Length];
-        for (int index = 0; index < key.Length; index++) { key[index] = row[Ordinals[index]]; }
+        for (int index = 0; index < key.Length; index++) { key[index] = SqlLargeValue.Read(row[Ordinals[index]]); }
         return key;
     }
 

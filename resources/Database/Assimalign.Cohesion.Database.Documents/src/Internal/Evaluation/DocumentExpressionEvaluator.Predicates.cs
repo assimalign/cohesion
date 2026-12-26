@@ -116,6 +116,13 @@ internal sealed partial class DocumentExpressionEvaluator
         return ApplyLike(expression, operand, tokens);
     }
 
+    // The pattern of a LIKE as scalars, -1 for a percent and -2 for an underscore. Null when the pattern or
+    // the escape is no text.
+    internal int[]? LikeTokens(OqlLikeExpression expression)
+        => _likePatterns.TryGetValue(expression, out var known) ? known :
+            PrepareLike(expression, string.Empty, Evaluate(expression.Pattern, default),
+                expression.Escape is null ? "\\" : Evaluate(expression.Escape, default), out var tokens, out _) ? tokens : null;
+
     private bool PrepareLike(OqlLikeExpression expression, object? operand, object? pattern, object? escape,
         out int[] tokens, out object? result)
     {

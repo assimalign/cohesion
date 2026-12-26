@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
-using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -28,16 +27,16 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// row 11): the base owns the identity, and the negotiated version and authenticated principal,
 /// which the handshake records once each through the base's one-shot setters; the engine session
 /// is re-exposed typed by a covariant override.
+/// The handshake is <see cref="DatabaseModelServerSession{TDatabase}"/>, which every model shares.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlDatabaseServerSession")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlDatabaseServerSession.DebugView))]
-internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
+internal sealed partial class SqlDatabaseServerSession : DatabaseModelServerSession<SqlDatabase>
 {
     private readonly SqlDatabaseServer _server;
     private readonly IDuplexConnection _connection;
     private readonly SqlDatabaseServerOptions _options;
     private readonly SqlDatabaseEngine _engine;
-    private readonly DatabaseAuthenticator _authenticator;
     private readonly CancellationTokenSource _lifetimeSource;
     private readonly long _acceptedTimestamp;
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -63,12 +62,12 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         SqlDatabaseServerOptions options,
         SqlDatabaseEngine engine,
         DatabaseAuthenticator authenticator)
+        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;
         _options = options;
         _engine = engine;
-        _authenticator = authenticator;
         _lifetimeSource = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
         _acceptedTimestamp = SqlDatabaseEventSource.Log.SessionTimestamp();
     }
@@ -181,7 +180,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             _reader = _channel.Reader;
             _writer = _channel.Writer;
 
-            if (await HandshakeAsync(softStop).ConfigureAwait(false))
+            if (await HandshakeAsync(_channel, _lifetimeSource.Token, softStop).ConfigureAwait(false))
             {
                 await ReadyLoopAsync(softStop).ConfigureAwait(false);
             }
@@ -222,6 +221,14 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             // carries; nothing is reported to the peer.
             _closeReason = reason;
         }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = SqlDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The peer gets an internal error frame only; the event carries the failure.
@@ -247,153 +254,6 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             {
                 await CleanupAsync().ConfigureAwait(false);
             }
-        }
-    }
-
-    /// <summary>
-    /// Runs startup, version negotiation, database binding, and the authenticate
-    /// exchange under the authentication timeout. Returns true when the session
-    /// reached the ready state.
-    /// </summary>
-    private async Task<bool> HandshakeAsync(CancellationToken softStop)
-    {
-        using var handshakeSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop);
-        handshakeSource.CancelAfter(_options.AuthenticationTimeout);
-
-        try
-        {
-            ProtocolFrame? frame;
-
-            try
-            {
-                frame = await _reader!.ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-            {
-                // Authentication timeout: drop the unauthenticated connection.
-                ReportHandshakeTimeout();
-                return false;
-            }
-
-            if (frame is null)
-            {
-                _closeReason = SqlDatabaseEventSource.CloseReason.PeerClosed;
-                return false; // The peer closed before starting up.
-            }
-
-            if (frame.Value.Type != ProtocolMessageType.Startup)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StartupFrameExpected, frame.Value.Type), string.Empty, string.Empty).ConfigureAwait(false);
-                return false;
-            }
-
-            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiatedVersion))
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            SetNegotiatedVersion(negotiatedVersion);
-
-            var state = _engine.State;
-            if (state == EngineState.Disposed || state == EngineState.Faulted && _engine.HasEngineWideFailure)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseServerEngineUnavailable, state),
-                    startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            if (DatabaseFileNames.GetRefusalMessage(startup.Database) is { } refusal)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, refusal, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            SqlDatabase? database = null;
-            DatabaseException? openFailure = null;
-            try
-            {
-                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (DatabaseException exception)
-            {
-                // Only an authenticated peer may learn why an existing database cannot open.
-                openFailure = exception;
-            }
-
-            if (database is null && openFailure is null)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.HandshakeDatabaseMissing, startup.Database), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            // Authenticate exchange. The MVP challenge carries no payload (trust
-            // method); the client's response bytes are handed to the authenticator
-            // as opaque evidence.
-            await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, handshakeSource.Token).ConfigureAwait(false);
-
-            try
-            {
-                frame = await _reader.ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-            {
-                ReportHandshakeTimeout();
-                return false;
-            }
-
-            if (frame is null)
-            {
-                _closeReason = SqlDatabaseEventSource.CloseReason.PeerClosed;
-                return false;
-            }
-
-            if (frame.Value.Type != ProtocolMessageType.AuthenticateResponse)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AuthenticationResponseExpected, frame.Value.Type), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
-
-            if (principal is null)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.AuthenticationFailed, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PrincipalAuthenticationFailed, startup.Principal), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            if (database is null)
-            {
-                await RefuseHandshakeAsync(openFailure!, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            try
-            {
-                _databaseSession = await database.CreateSessionAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (DatabaseOfflineException exception)
-            {
-                // The database went offline after a failed durable flush (#1243): every session is
-                // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(exception, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
-
-            await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiatedVersion, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException) when (handshakeSource.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-        {
-            // The authentication timeout lapsed outside the two reads: while the database was
-            // resolved or opened, a handshake frame was written, the authenticator ran, or the
-            // session was created. The connection is dropped without an error frame, as at a
-            // read, and the pump ends the session as it did when the cancellation reached it.
-            ReportHandshakeTimeout();
-            return false;
         }
     }
 
@@ -506,9 +366,15 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         }
     }
 
+    private long RequestMemoryLimit => DatabaseRequestMemory.Limit(_engine.EngineOptions.StatementMemoryBudget);
+
     private async Task ExecuteAsync(ProtocolFrame frame, CancellationToken cancellationToken)
     {
-        ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(frame.Payload.Span);
+        // Values that need more memory than one statement may retain are left encoded.
+        bool tooLarge = DatabaseRequestMemory.Exceeds(frame.Payload.Span, RequestMemoryLimit, SqlRequestMemory.Value);
+        ProtocolExecuteMessage message = tooLarge
+            ? ProtocolExecuteMessage.Create(DatabaseRequestMemory.ReadStatement(frame.Payload.Span))
+            : ProtocolExecuteMessage.Decode(frame.Payload.Span);
         Dictionary<string, object?>? parameters = null;
 
         if (message.Parameters.Count > 0)
@@ -529,6 +395,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         {
             // Every request needs the owner: no statement says yet which lower role may send it.
             ThrowIfNotPermitted(DatabaseRole.Owner);
+            if (tooLarge) { throw SqlExecutionException.RequestMemory(RequestMemoryLimit); }
+            ThrowIfBlank(message.Statement, ErrorMessages.StatementMissing);
             result = await _databaseSession.ExecuteAsync(message.Statement, parameters, cancellationToken).ConfigureAwait(false);
         }
         catch (DatabaseParseException exception)
@@ -558,6 +426,17 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         // Writes and locking reads prepared their complete result before publication.
         // Ordinary reads encode during delivery.
         await WriteResultAsync(result, preparation, cancellationToken).ConfigureAwait(false);
+    }
+
+    // In process an empty text is the caller's mistake and an argument exception. A peer's empty
+    // text is a statement that does not parse, so the session goes on.
+    private static void ThrowIfBlank(string statement, string message)
+    {
+        if (string.IsNullOrWhiteSpace(statement))
+        {
+            throw new DatabaseParseException(message,
+                [new Diagnostic { Code = "CS00003", Message = message, Severity = DiagnosticSeverity.Error }]);
+        }
     }
 
     private Task WriteResultAsync(DatabaseResult result, SqlResultPreparation preparation, CancellationToken cancellationToken)
@@ -671,35 +550,14 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Resolves the startup-requested database on the server's one engine:
-    /// already-open databases first, then an open attempt.
-    /// </summary>
-    /// <returns>The database, or <see langword="null"/> when the engine has none by that name.</returns>
-    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
-    private async ValueTask<SqlDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
-    {
-        if (_engine.TryGetDatabase(name, out var open))
-        {
-            return open;
-        }
-
-        try
-        {
-            return await _engine.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DatabaseNotFoundException)
-        {
-            // The engine has no database by that name.
-        }
-
-        return null;
-    }
-
     private ValueTask WriteDiagnosticsAsync(byte[]? payload, CancellationToken cancellationToken)
         => payload is null ? ValueTask.CompletedTask : WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken);
 
-    private async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    protected override ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken) => _reader!.ReadFrameAsync(cancellationToken);
+
+    /// <inheritdoc />
+    protected override async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
         await _writer!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
         await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -711,7 +569,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
+    protected override async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -736,37 +594,28 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    /// <summary>
-    /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
-    /// event, and sends the coded error frame (best effort).
-    /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
-    {
-        _closeReason = SqlDatabaseEventSource.CloseReason.HandshakeRefused;
-        SqlDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
-    }
+    /// <inheritdoc />
+    protected override DatabasePrincipalStore GetPrincipals(SqlDatabase database) => database.Principals;
 
-    /// <summary>
-    /// Refuses the handshake of an authenticated peer because its database cannot be used. The event
-    /// keeps the engine's whole message; the peer gets it without the details of the server's files.
-    /// </summary>
-    private ValueTask RefuseHandshakeAsync(DatabaseException refusal, string database, string principal)
-    {
-        _closeReason = SqlDatabaseEventSource.CloseReason.HandshakeRefused;
-        SqlDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
-        string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
-        return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
-    }
+    /// <inheritdoc />
+    protected override async ValueTask CreateDatabaseSessionAsync(SqlDatabase database, CancellationToken cancellationToken)
+        => _databaseSession = await database.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
 
-    /// <summary>
-    /// Records that the handshake outlived the authentication timeout, which drops the connection
-    /// without an error frame.
-    /// </summary>
-    private void ReportHandshakeTimeout()
+    /// <inheritdoc />
+    protected override void ReportPeerClosed() => _closeReason = SqlDatabaseEventSource.CloseReason.PeerClosed;
+
+    /// <inheritdoc />
+    protected override void ReportHandshakeTimedOut()
     {
         _closeReason = SqlDatabaseEventSource.CloseReason.HandshakeTimedOut;
         SqlDatabaseEventSource.Log.HandshakeTimedOut(this, _options.AuthenticationTimeout);
+    }
+
+    /// <inheritdoc />
+    protected override void ReportHandshakeRefused(string database, string principal, ProtocolErrorCode code, string detail)
+    {
+        _closeReason = SqlDatabaseEventSource.CloseReason.HandshakeRefused;
+        SqlDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
     }
 
     /// <summary>
