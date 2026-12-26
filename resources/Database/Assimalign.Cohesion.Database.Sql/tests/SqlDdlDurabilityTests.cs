@@ -326,10 +326,14 @@ public sealed class SqlDdlDurabilityTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
         var storage = new CrashCaptureSqlStorageStrategy();
+        using var release = new ManualResetEventSlim();
         await using var engine = CreateEngine(storage);
         var database = await engine.CreateDatabaseAsync("db", token);
         await using var session = await database.CreateSessionAsync(token);
         await CreateHeapAsync(session, 512, token);
+        // The replaced heap is given back in the background once the statement ends, and that
+        // commit does not wait for the disk. It stays out of the journal until the test has read it.
+        database.TableReclamation.BeforeBatch = (_, stop) => release.Wait(stop);
         var journal = database.DataStorage.WriteAheadJournal;
         const long limit = 4096;
         database.DataStorage.PendingCommitByteLimit = limit;
@@ -399,6 +403,8 @@ public sealed class SqlDdlDurabilityTests
             SqlPlanExecutor.RewriteStage = null;
             SqlPlanExecutor.IndexBuildBoundary = null;
             SqlPlanExecutor.TableAsStage = null;
+            database.TableReclamation.BeforeBatch = null;
+            release.Set();
         }
     }
 

@@ -174,7 +174,7 @@ public sealed class DocumentResultAfterEndTests
         var failure = await Record.ExceptionAsync(async () => await session.ExecuteAsync("SELECT stop(c.v) AS v FROM c", cancellationToken: caller.Token));
 
         // Assert
-        failure.ShouldBeAssignableTo<OperationCanceledException>();
+        failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
     }
 
     private static async Task<long> CountAsync(DocumentDatabaseSession session, string sql, bool scalar, CancellationToken cancellationToken)

@@ -382,7 +382,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
             // Assert
             injected.ShouldBeTrue();
-            if (cancel) { failure.ShouldBeAssignableTo<OperationCanceledException>(); }
+            if (cancel) { failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
             else { failure.ShouldBeAssignableTo<DatabaseException>().Diagnostics[0].Code.ShouldBe("CK05005"); }
         }
         finally { SqlRowCollector.ObserveSpill = null; BeforeWrite(engine.TempSpace!, null); }

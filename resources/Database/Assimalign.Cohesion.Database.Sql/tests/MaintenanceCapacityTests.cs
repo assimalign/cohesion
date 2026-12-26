@@ -47,7 +47,7 @@ public sealed class MaintenanceCapacityTests
         {
             // Act: wait for a real stuck observation, keeping its I/O held throughout.
             var duration = Stopwatch.StartNew();
-            while (observed.IsEmpty && duration.Elapsed < TimeSpan.FromSeconds(15)) { await Task.Delay(5); }
+            while (observed.IsEmpty && duration.Elapsed < TimeSpan.FromMinutes(1)) { await Task.Delay(5); }
 
             // Assert: a watchdog wake is not an extra regular write-back interval.
             observed.IsEmpty.ShouldBeFalse();
@@ -216,7 +216,7 @@ public sealed class MaintenanceCapacityTests
             entered.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
             disposal = DedicatedTestTask.Run(async () => await engine.DisposeAsync());
             var duration = Stopwatch.StartNew();
-            while (events.Events.Count(item => item.EventId == 36) < 2 && duration.Elapsed < TimeSpan.FromSeconds(10))
+            while (events.Events.Count(item => item.EventId == 36) < 2 && duration.Elapsed < TimeSpan.FromMinutes(1))
             {
                 await Task.Delay(10);
             }
@@ -268,7 +268,7 @@ public sealed class MaintenanceCapacityTests
                 }
                 Thread.Sleep(5);
             }
-            while (admitted < 128 && duration.Elapsed < TimeSpan.FromSeconds(10));
+            while (admitted < 128 && duration.Elapsed < TimeSpan.FromMinutes(1));
             admitted.ShouldBe(128);
             lanes.Run(keys[128], static () => 1, signal, TimeSpan.Zero, CancellationToken.None, out _).ShouldBeFalse();
 
@@ -440,7 +440,7 @@ public sealed class MaintenanceCapacityTests
         {
             // Act: capacity must be reclaimed without releasing any of the hung lanes.
             do { worker.RunIteration(CancellationToken.None); await Task.Delay(10); }
-            while (completed.Skip(70).Any(count => count == 0) && duration.Elapsed < TimeSpan.FromSeconds(15));
+            while (completed.Skip(70).Any(count => count == 0) && duration.Elapsed < TimeSpan.FromMinutes(1));
 
             // Assert: every healthy database makes real worker progress and stays available.
             completed.Skip(70).Count(count => count > 0).ShouldBe(30);

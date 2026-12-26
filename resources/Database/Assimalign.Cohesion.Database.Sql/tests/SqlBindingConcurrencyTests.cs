@@ -89,7 +89,7 @@ public sealed class SqlBindingConcurrencyTests
                 var failure = await waiter.Completion.WaitAsync(TimeSpan.FromSeconds(3));
 
                 // Assert
-                failure.ShouldBeAssignableTo<OperationCanceledException>();
+                failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
                 computing.Completion.IsCompleted.ShouldBeFalse();
                 gate.Calls.ShouldBe(1);
             }
@@ -205,7 +205,7 @@ public sealed class SqlBindingConcurrencyTests
                         failure.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05004");
                     }
                 }
-                else { failure.ShouldBeAssignableTo<OperationCanceledException>(); }
+                else { failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
                 retryFailure.ShouldBeNull();
                 gate.Calls.ShouldBe(2);
             }
@@ -251,7 +251,7 @@ public sealed class SqlBindingConcurrencyTests
 
                 // Act
                 cancellation.Cancel();
-                (await waiter.Completion.WaitAsync(TimeSpan.FromSeconds(3))).ShouldBeAssignableTo<OperationCanceledException>();
+                (await waiter.Completion.WaitAsync(TimeSpan.FromSeconds(3))).ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
                 independent = new SqlBindingCaller(async () =>
                 {
                     await QueryAsync(third, "INSERT INTO warm VALUES (1)");
@@ -313,7 +313,7 @@ public sealed class SqlBindingConcurrencyTests
                 independent = new SqlBindingCaller(() => QueryAsync(session, "INSERT INTO warm VALUES (1)"));
 
                 // Assert
-                (await waiter.Completion.WaitAsync(TimeSpan.FromSeconds(3))).ShouldBeAssignableTo<OperationCanceledException>();
+                (await waiter.Completion.WaitAsync(TimeSpan.FromSeconds(3))).ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
                 (await independent.Completion.WaitAsync(TimeSpan.FromSeconds(3))).ShouldBeNull();
                 computing.Completion.IsCompleted.ShouldBeFalse();
                 gate.Calls.ShouldBe(1);

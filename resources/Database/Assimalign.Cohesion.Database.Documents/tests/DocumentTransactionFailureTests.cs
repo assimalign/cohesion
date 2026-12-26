@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -364,7 +365,7 @@ public sealed class DocumentTransactionFailureTests
 
         // Assert: a canceled task rethrows a fresh cancellation exception, so the cause matches by kind.
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04101");
-        refused.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+        refused.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         faultedState.ShouldBe(TransactionState.Faulted);
         (await IdsAsync(waiting)).ShouldBe(["blocker"]);
     }
@@ -1140,12 +1141,20 @@ public sealed class DocumentTransactionFailureTests
         }
 
         int deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
+        // The writer queues for the writer lock before the late operation runs (#2273).
+        using var waits = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+        using var queuedOrEnded = new CancellationTokenSource(_timeout);
         var waiting = otherItems.PutAsync(other, "other", "2"u8.ToArray()).AsTask();
+        var queued = waits.WaitForAsync(written => written.EventName == "LockWaitStart" && Equals(written.Payload?[0], "test"), queuedOrEnded.Token);
+        await Task.WhenAny(waiting, queued);
+        await queuedOrEnded.CancelAsync();
 
         // Act: the late operation gets the lock its transaction still holds, finds the
-        // transaction ended, and cleans up; then the purge pass completes the undo.
+        // transaction ended, and cleans up; then the purge pass completes the undo. Whether the
+        // writer still has to wait stands in the lock table (#2273): a request of the ended
+        // transaction is covered by the lock it still holds, and changes nothing.
         var late = await Should.ThrowAsync<DatabaseException>(async () => await database.LockWriterAsync(transaction.Context, CancellationToken.None));
-        await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromMilliseconds(250)));
+        bool stillHeld = database.Coordinator.LockManager.TryAcquire(transaction.Context.Sequence, LockResource.Database(), LockMode.Exclusive);
         bool otherProceededBeforeTheUndo = waiting.IsCompleted;
         database.Coordinator.Checkpoint();
         database.Coordinator.RunVersionPurgePass(CancellationToken.None);
@@ -1156,6 +1165,8 @@ public sealed class DocumentTransactionFailureTests
         deferred.ShouldBe(1);
         transaction.State.ShouldBe(TransactionState.RolledBack);
         late.Message.ShouldContain("ended while waiting for the writer lock");
+        queued.IsCompletedSuccessfully.ShouldBeTrue();
+        stillHeld.ShouldBeTrue();
         otherProceededBeforeTheUndo.ShouldBeFalse();
         (await otherItems.GetAsync(other, "rolled")).ShouldBeNull();
         (await otherItems.GetAsync(other, "other")).ShouldNotBeNull();

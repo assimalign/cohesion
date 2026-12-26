@@ -161,7 +161,7 @@ public sealed class KeyValueReadCommittedSnapshotPinTests
         openAfter.ShouldBe(canceled ? openBefore : openBefore - 1);
         if (canceled)
         {
-            failure.ShouldBeAssignableTo<OperationCanceledException>();
+            failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         }
         else
         {

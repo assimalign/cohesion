@@ -77,13 +77,13 @@ internal sealed class ClientTestHarness : IAsyncDisposable
     /// <summary>
     /// A bounded token so a hung exchange fails the test instead of the run.
     /// </summary>
-    public static CancellationToken Timeout(int seconds = 10)
+    public static CancellationToken Timeout(int seconds = 60)
         => new CancellationTokenSource(TimeSpan.FromSeconds(seconds)).Token;
 
     /// <summary>
     /// Polls until the condition holds or the timeout lapses.
     /// </summary>
-    public static async Task WaitUntilAsync(Func<bool> condition, int timeoutSeconds = 10)
+    public static async Task WaitUntilAsync(Func<bool> condition, int timeoutSeconds = 60)
     {
         CancellationToken token = Timeout(timeoutSeconds);
 

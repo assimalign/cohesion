@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -301,7 +302,7 @@ public sealed class GraphTransactionFailureTests
 
         // Assert: a canceled task rethrows a fresh cancellation exception, so the cause matches by kind.
         refused.Diagnostics[0].Code.ShouldBe("CG04007");
-        refused.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+        refused.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         faultedState.ShouldBe(TransactionState.Faulted);
         (await Rows(waiting, "SHOW LABELS")).Select(row => row.GetString(2)).ShouldBe(["Blocker"]);
     }
@@ -981,8 +982,14 @@ public sealed class GraphTransactionFailureTests
             locked = holder.Pages;
         }
         var deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
+        // The check waits until the writer queues for the writer lock, or ends (#2273): a writer
+        // that queued cannot end before the purge pass.
+        using var waits = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+        using var queuedOrEnded = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var waiting = other.ExecuteAsync("INSERT (:Other)").AsTask();
-        await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromMilliseconds(250)));
+        var queued = waits.WaitForAsync(written => written.EventName == "LockWaitStart" && Equals(written.Payload?[0], "graph"), queuedOrEnded.Token);
+        await Task.WhenAny(waiting, queued);
+        await queuedOrEnded.CancelAsync();
         bool otherProceededBeforeTheUndo = waiting.IsCompleted;
         database.Coordinator.Checkpoint();
         database.Coordinator.RunVersionPurgePass(CancellationToken.None);
@@ -993,6 +1000,7 @@ public sealed class GraphTransactionFailureTests
         deferred.ShouldBe(1);
         transaction.State.ShouldBe(TransactionState.RolledBack);
         session.CurrentTransaction.ShouldBeNull();
+        queued.IsCompletedSuccessfully.ShouldBeTrue();
         otherProceededBeforeTheUndo.ShouldBeFalse();
         database.Coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
         database.Coordinator.Checkpoint();
@@ -1020,18 +1028,28 @@ public sealed class GraphTransactionFailureTests
         {
             await transaction.RollbackAsync();
         }
+        // The writer queues for the writer lock before the late operation runs (#2273).
+        using var waits = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+        using var queuedOrEnded = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var waiting = other.ExecuteAsync("INSERT (:Other)").AsTask();
+        var queued = waits.WaitForAsync(written => written.EventName == "LockWaitStart" && Equals(written.Payload?[0], "graph"), queuedOrEnded.Token);
+        await Task.WhenAny(waiting, queued);
+        await queuedOrEnded.CancelAsync();
 
         // Act: the late operation gets the lock its transaction still holds, finds the
-        // transaction ended, and cleans up.
+        // transaction ended, and cleans up. Whether the writer still has to wait stands in the
+        // lock table (#2273): a request of the ended transaction is covered by the lock it still
+        // holds, and changes nothing.
         var late = await Should.ThrowAsync<DatabaseException>(async () => await database.LockWriterAsync(transaction.Context, CancellationToken.None));
-        await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromMilliseconds(250)));
+        bool stillHeld = database.Coordinator.LockManager.TryAcquire(transaction.Context.Sequence, LockResource.Database(), LockMode.Exclusive);
         bool otherProceededBeforeTheUndo = waiting.IsCompleted;
         database.Coordinator.RunVersionPurgePass(CancellationToken.None);
         await waiting.WaitAsync(TimeSpan.FromSeconds(10));
 
         // Assert
         late.Message.ShouldContain("ended while waiting for the writer lock");
+        queued.IsCompletedSuccessfully.ShouldBeTrue();
+        stillHeld.ShouldBeTrue();
         otherProceededBeforeTheUndo.ShouldBeFalse();
         (await Rows(session, "SHOW LABELS")).Select(row => row.GetString(2)).ShouldBe(["Other"]);
     }

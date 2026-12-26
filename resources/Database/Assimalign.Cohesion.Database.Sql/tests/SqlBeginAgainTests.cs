@@ -304,7 +304,7 @@ public sealed class SqlBeginAgainTests
         var failure = await Record.ExceptionAsync(async () => await test.Session.ExecuteAsync("UPDATE t SET v = grow(v) WHERE id < 2", cancellationToken: caller.Token));
 
         // Assert: the first run locked both rows. Only a cancelled statement of a transaction keeps them.
-        if (limit == "caller") { failure.ShouldBeAssignableTo<OperationCanceledException>(); }
+        if (limit == "caller") { failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
         else { failure.ShouldBeAssignableTo<DatabaseException>()!.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(limit == "lock" ? "CS04044" : "CS05043"); }
         if (limit != "caller" || !readCommitted)
         {
