@@ -139,7 +139,6 @@ internal sealed class BlobCatalog
             throw new ArgumentException(ErrorMessages.BlobCatalogSaveContainerAsyncArgument2, nameof(container));
         }
 
-        EnsureActive(context);
         var previous = _containers.Find(Guid.Empty, container.Name, context.Snapshot);
         await SaveAsync(new CatalogRecord(container, null), previous, context, cancellationToken).ConfigureAwait(false);
     }
@@ -150,7 +149,6 @@ internal sealed class BlobCatalog
     public async ValueTask DeleteContainerAsync(Guid containerId, TransactionContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        EnsureActive(context);
         var previous = _containers.Enumerate(Guid.Empty, context.Snapshot, cancellationToken: cancellationToken)
             .FirstOrDefault(found => found.Version.Record.Id == containerId).Version;
         await DeleteAsync(previous, context, cancellationToken).ConfigureAwait(false);
@@ -198,37 +196,55 @@ internal sealed class BlobCatalog
         return (count, bytes, lastModified);
     }
 
-    public async ValueTask SaveBlobAsync(BlobCatalogEntry blob, TransactionContext context, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Stores a version of a blob.
+    /// </summary>
+    /// <param name="blob">The version. The head that <paramref name="content"/> returns replaces its head.</param>
+    /// <param name="context">The writer.</param>
+    /// <param name="cancellationToken">Cancels the wait for the storage.</param>
+    /// <param name="content">Changes stored content in the same bracket and returns the head of this version's content.</param>
+    public async ValueTask SaveBlobAsync(BlobCatalogEntry blob, TransactionContext context, CancellationToken cancellationToken = default,
+        Func<StorageTransaction, ulong>? content = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(blob.Name);
-        if (blob.ContainerId == Guid.Empty || blob.Length < 0 || ((blob.Length == 0) != (blob.HeadLocation == 0)))
+        if (blob.ContainerId == Guid.Empty || blob.Length < 0
+            || (content is null && (blob.Length == 0) != (blob.HeadLocation == 0)))
         {
             throw new ArgumentException(ErrorMessages.BlobCatalogSaveBlobAsyncArgument, nameof(blob));
         }
 
-        EnsureActive(context);
         var previous = _blobs.Find(blob.ContainerId, blob.Name, context.Snapshot);
-        await SaveAsync(new CatalogRecord(null, blob), previous, context, cancellationToken).ConfigureAwait(false);
+        await SaveAsync(new CatalogRecord(null, blob), previous, context, cancellationToken, content).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// The caller tombstones the content chain in the same logical transaction.
+    /// Tombstones the record of a blob.
     /// </summary>
-    public async ValueTask DeleteBlobAsync(Guid containerId, string name, TransactionContext context, CancellationToken cancellationToken = default)
+    /// <param name="containerId">The container.</param>
+    /// <param name="name">The blob.</param>
+    /// <param name="context">The writer. It tombstones the content too.</param>
+    /// <param name="cancellationToken">Cancels the wait for the storage.</param>
+    /// <param name="content">Tombstones the rest of the content in the same bracket.</param>
+    public async ValueTask DeleteBlobAsync(Guid containerId, string name, TransactionContext context, CancellationToken cancellationToken = default,
+        Action<StorageTransaction>? content = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(context);
-        EnsureActive(context);
-        await DeleteAsync(_blobs.Find(containerId, name, context.Snapshot), context, cancellationToken).ConfigureAwait(false);
+        await DeleteAsync(_blobs.Find(containerId, name, context.Snapshot), context, cancellationToken, content).ConfigureAwait(false);
     }
 
     private async ValueTask SaveAsync<TRecord>(CatalogRecord record, RecordVersion<TRecord>? previous, TransactionContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Func<StorageTransaction, ulong>? content = null)
     {
-        byte[] bytes = BlobCatalogCodec.Encode(record, context.Sequence);
+        byte[]? bytes = content is null ? BlobCatalogCodec.Encode(record, context.Sequence) : null;
         await _coordinator.ApplyStatementAsync(context, bracket =>
         {
+            if (content is not null)
+            {
+                record = record with { Blob = record.Blob!.Value with { HeadLocation = content(bracket) } };
+                bytes = BlobCatalogCodec.Encode(record, context.Sequence);
+            }
             if (previous is not null) { Tombstone(bracket, previous.Location, context.Sequence); }
             var inserted = _storage.InsertEntry(bracket, bytes);
             _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
@@ -244,12 +260,14 @@ internal sealed class BlobCatalog
         }).ConfigureAwait(false);
     }
 
-    private async ValueTask DeleteAsync<TRecord>(RecordVersion<TRecord>? previous, TransactionContext context, CancellationToken cancellationToken)
+    private async ValueTask DeleteAsync<TRecord>(RecordVersion<TRecord>? previous, TransactionContext context, CancellationToken cancellationToken,
+        Action<StorageTransaction>? content = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (previous is null) { return; }
         await _coordinator.ApplyStatementAsync(context, bracket =>
         {
+            content?.Invoke(bracket);
             Tombstone(bracket, previous.Location, context.Sequence);
             return ValueTask.FromResult(true);
         }, cancellationToken: cancellationToken, committed: _ =>
@@ -299,14 +317,6 @@ internal sealed class BlobCatalog
     private static BlobCatalogEntry Entry(Guid containerId, string name, in BlobContentVersion version)
         => new(containerId, name, version.Length, version.ContentType, version.ETag, version.CreatedAt, version.ModifiedAt,
             version.Checksum, version.HeadLocation);
-
-    private static void EnsureActive(TransactionContext context)
-    {
-        if (context.State != TransactionState.Active)
-        {
-            throw new InvalidOperationException(ErrorMessages.BlobCatalogEnsureActiveFailure);
-        }
-    }
 
     private sealed class DebugView
     {

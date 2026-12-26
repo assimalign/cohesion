@@ -54,7 +54,7 @@ public sealed class BlobChunkPlacementTests
     {
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         BlobContentReference reference = default;
-        await using (var upload = storage.OpenWrite(coordinator, writer, async value =>
+        await using (var upload = storage.OpenUpload(coordinator, writer, async value =>
         {
             reference = value;
             await coordinator.CommitAsync(writer);

@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Blob.Internal;
+using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Transactions.Tests.TestObjects;
@@ -84,7 +85,7 @@ public sealed class SavepointAdapterTests
         await using var transaction = await session.BeginTransactionAsync();
         var marker = await UndoMarkerDriver.CreateAsync(database.Coordinator, transaction.Context);
         using var canceled = new CancellationTokenSource();
-        await using var stream = database.DataStorage.OpenWrite(database.Coordinator, transaction.Context,
+        await using var stream = database.DataStorage.OpenUpload(database.Coordinator, transaction.Context,
             _ => completeFailure ? ValueTask.FromException(new IOException("Injected completion failure")) : ValueTask.CompletedTask,
             static _ => ValueTask.CompletedTask, canceled.Token);
         await stream.WriteAsync(new byte[10_000]);

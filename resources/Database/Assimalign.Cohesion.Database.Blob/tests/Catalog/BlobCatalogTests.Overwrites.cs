@@ -195,7 +195,7 @@ public sealed partial class BlobCatalogTests
             {
                 var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
                 BlobContentReference content = default;
-                await using (var upload = database.Storage.OpenWrite(database.Coordinator, writer,
+                await using (var upload = database.Storage.OpenUpload(database.Coordinator, writer,
                     value => { content = value; return default; }, _ => default, CancellationToken.None))
                 {
                     payload[0] = (byte)(batch + version);
@@ -203,8 +203,8 @@ public sealed partial class BlobCatalogTests
                 }
                 if (previous is { } old)
                 {
-                    await database.Storage.TombstoneContentAsync(database.Coordinator, writer,
-                        new BlobContentReference(old.HeadLocation, old.Length, old.Checksum), CancellationToken.None);
+                    await database.Storage.TombstoneAsync(database.Coordinator, writer,
+                        new BlobContentReference(old.HeadLocation, old.Length, old.Checksum));
                 }
                 var entry = Entry(containerId, "item") with
                 {

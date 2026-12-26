@@ -59,6 +59,14 @@ internal sealed class BlobOperation
 
     internal void MarkUpload() => _isUpload = true;
 
+    /// <summary>
+    /// Gets whether the operation or its transaction has ended, also on another thread. An explicit transaction
+    /// and the disposal of the database count from their start: the kernel keeps a transaction active while it
+    /// takes back what the transaction wrote.
+    /// </summary>
+    internal bool HasEnded => _transaction is { AcceptsOperations: false } || _database.IsClosed
+        || Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0;
+
     internal void EnsureActive()
     {
         _database.EnsureNotDisposed();
@@ -67,7 +75,7 @@ internal sealed class BlobOperation
         // completion: an offline database refuses them with its coded error (#1243).
         _database.ThrowIfOffline();
         _session.ThrowIfNotOpen();
-        if (Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0)
+        if (HasEnded)
         {
             if (_isUpload) { throw _database.TranslateFailure(new BlobUploadException(ErrorMessages.UploadTransactionInactive)); }
             throw DatabaseException.CreateBlobFailure("CK04002", ErrorMessages.OperationTransactionInactive);
@@ -126,7 +134,7 @@ internal sealed class BlobOperation
                 if (_transaction is not null)
                 {
                     // Blob storage cannot undo one operation of a transaction (an upload writes a
-                    // physical bracket per chunk), so a failed operation aborts its whole explicit
+                    // physical bracket per 16 chunks), so a failed operation aborts its whole explicit
                     // transaction, which records the cause and refuses later operations until the
                     // caller rolls back (#1225).
                     await _transaction.AbortForFailedOperationAsync(cause).ConfigureAwait(false);

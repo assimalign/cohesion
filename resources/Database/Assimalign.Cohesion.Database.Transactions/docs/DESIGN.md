@@ -756,7 +756,7 @@ locks are held until then (the factory's remarks say so).
 The cost of that rule is an availability one, and it is a deliberate departure from the
 literal wording of #1226's first acceptance criterion ("always releases the context's
 locks"): while an undo keeps failing, every writer that conflicts with the rolled-back
-one waits. Graph, Documents and Blob take one database writer lock, so there that is every
+one waits. Graph and Documents take one database writer lock, so there that is every
 writer. The alternative, releasing first, trades the wait for reading rolled-back writes as
 committed, which no engine may do.
 
@@ -839,8 +839,8 @@ which covers any grant the transaction received after it ended. The lock manager
 coordinator hands to engine code (`TransactionCoordinator.LockManager`) therefore
 ignores `ReleaseAll` for a transaction the manager still tracks. Engine code calls it
 when an operation of a transaction that ended while the operation waited receives its
-grant late (the Graph, Documents and Blob writer-lock helpers, the graph store, and the
-KeyValuePair key-lock acquisition do; "Ending a transaction under a running statement",
+grant late (the Graph and Documents writer-lock helpers, the graph store, and the
+Blob and KeyValuePair lock acquisitions do; "Ending a transaction under a running statement",
 rule 3). Before that rule, such a call released a deferred writer's database writer
 lock before its undo ran, and the next writer's latest-state snapshot, built from the
 open contexts, read the rolled-back versions as committed. For a transaction the
@@ -1140,8 +1140,8 @@ else. The kernel's other waits keep to that:
   only for those readers.
 - **Page write locks** never wait: a page another storage transaction has write-locked fails
   the write (`StorageTransactionException`).
-- **The database writer lock** of the Graph, Documents and Blob engines is `LockResource.Database()`
-  in this table, so its waits are in the graph.
+- **The database writer lock** of the Graph and Documents engines is `LockResource.Database()`
+  in this table, so its waits are in the graph. So are the locks that Blob takes on names.
 - An end's drain of its own statement apply, the journal flush of a commit and a rollback's wait
   for the apply gate are bounded, because nothing they wait for waits for a lock.
 
@@ -1463,8 +1463,8 @@ The kernel now closes a context to statements when its end begins, with three ru
    so a statement parked on a lock fails at once. A rollback whose undo is deferred fails the
    pending requests the same way but keeps the grants until the undo completes. A request
    queued just after that point is granted later; the engines check the context after every
-   grant they wait for and give back a grant made to an ended transaction (Graph, Documents
-   and Blob for the database writer lock, KeyValuePair for key locks), through the
+   grant they wait for and give back a grant made to an ended transaction (Graph and
+   Documents for the database writer lock, Blob and KeyValuePair for their own locks), through the
    coordinator's lock-manager view, which leaves the release to the manager while the manager
    still tracks the transaction. Setting the state before the release is what makes that check
    sufficient: a grant made after the release always observes the end.
@@ -1685,7 +1685,7 @@ arrive out of order. Counters are maintained without listeners.
 Four-writer load asserts zero pauses during free run. Three repeated blocked episodes record
 each writer's waits and total pause time per checkpoint; enabled peaks stay at or below J with
 no further writes after all four park, and disabled peaks pass J with a progress ceiling.
-Graph, Documents and Blob serialize writers through a retained database grant; their probes
+Graph and Documents serialize writers through a retained database grant; their probes
 cancel only after each recorded wait, finish cleanup and hold that writer outside the engine
 until recovery so
 all four can reach admission. Other models retain their paused kernel waiters.
@@ -2181,10 +2181,11 @@ decides. When the snapshot sees its deleter too, the name is absent, and no olde
 This is the rule of one visible version per chain that PostgreSQL's heap-only tuples follow
 (src/backend/access/heap/README.HOT:171-176, 187-192).
 
-**What the model has to guarantee.** One transaction at a time changes the records of a database: a
-writer holds the model's lock from its first change to its end. The versions of one writer therefore
-lie side by side, and a history is in the order of the commits, even when a ReadCommitted writer
-began before the versions it replaces (#1281). When a writer replaces its own version, nobody can
+**What the model has to guarantee.** One transaction at a time changes the records of a name: a
+writer holds the model's lock from its first change to its end. That lock covers the name in Blob
+and the whole database in Documents. The versions of one writer therefore lie side by side, and a
+history is in the order of the commits, even when a ReadCommitted writer began before the versions
+it replaces (#1281). When a writer replaces its own version, nobody can
 see the old one, and it leaves the history at once. It stays while the writer has a savepoint,
 because the writer can go back to it. `TransactionRecordSpace.OnUndoScopesChangedCore` tells the
 model which writers have one.

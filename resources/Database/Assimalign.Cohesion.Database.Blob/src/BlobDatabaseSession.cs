@@ -168,6 +168,7 @@ public sealed class BlobDatabaseSession : DatabaseSession
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
     /// <exception cref="DatabaseTransactionAbortedException">Another transaction created, dropped or changed the container after the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionDeadlockException">The explicit transaction and another one waited for each other, and this one was refused (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public ValueTask<BlobContainer> CreateContainerAsync(string name, CancellationToken cancellationToken = default)
         => _database.CreateContainerAsync(name, this, cancellationToken);
@@ -206,6 +207,7 @@ public sealed class BlobDatabaseSession : DatabaseSession
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
     /// <exception cref="DatabaseTransactionAbortedException">The container or its blobs changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionDeadlockException">The explicit transaction and another one waited for each other, and this one was refused (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public ValueTask DropContainerAsync(string name, CancellationToken cancellationToken = default)
         => _database.DropContainerAsync(name, this, cancellationToken);
