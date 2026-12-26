@@ -57,7 +57,7 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 53;
+    internal const int RecordSpaceFormatVersion = 54;
 
     // What a row that moves values is brought down to, so that four of them share a page
     // (PostgreSQL's TOAST_TUPLE_TARGET, src/include/access/heaptoast.h:34-50).
@@ -401,6 +401,8 @@ internal static class SqlRowCodec
             writer.AppendBinary(SqlJsonbValue.Normalize(value).Key);
             return;
         }
+        // Equal numbers are equal keys. A row keeps the scale.
+        if (value is decimal number) { writer.AppendDecimal(number); return; }
         AppendValue(writer, type, ToKeyIdentity(value), collation);
     }
 
@@ -461,7 +463,7 @@ internal static class SqlRowCodec
             case DatabaseType.Int64: writer.AppendInt64((long)value); break;
             case DatabaseType.Float32: writer.AppendFloat32((float)value); break;
             case DatabaseType.Float64: writer.AppendFloat64((double)value); break;
-            case DatabaseType.Decimal: writer.AppendDecimal((decimal)value); break;
+            case DatabaseType.Decimal when value is decimal: DatabaseValueCodec.Append(writer, value); break;
             case DatabaseType.Character: writer.AppendString(((SqlCharacter)value).Value, collation ?? Collation.Binary); break;
             case DatabaseType.String or DatabaseType.Json: writer.AppendString((string)value, collation ?? Collation.Binary); break;
             case DatabaseType.Binary: writer.AppendBinary((byte[])value); break;
@@ -502,6 +504,7 @@ internal static class SqlRowCodec
         if (fixedWidth != 0) { return fixedWidth; }
         if (type == DatabaseType.Decimal)
         {
+            if (source[1] > 2) { return 3 + source[2]; }
             if (source[1] == 1) { return 2; }
             return 4 + source[3..].IndexOf(source[1] == 0 ? (byte)255 : (byte)0);
         }

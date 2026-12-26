@@ -1620,7 +1620,7 @@ Model statement, parameter-name and result-header strings use that same shared s
 
 ## Shared startup negotiation (#1105)
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication.
 A coded command error arrives as Diagnostics followed by Error. The client exposes

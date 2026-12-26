@@ -14,7 +14,8 @@ namespace Assimalign.Cohesion.Database.Types;
 /// protocol's parameters and result rows, where the server decodes what a client
 /// encoded without either side holding a schema. Strings encode under
 /// <see cref="Collation.Binary"/> (exact round-trip; ordering is irrelevant at
-/// these boundaries). Supported runtime types: <c>bool</c>, <c>sbyte</c>,
+/// these boundaries). A decimal keeps its scale, so the bytes of equal numbers can
+/// differ and are no key. Supported runtime types: <c>bool</c>, <c>sbyte</c>,
 /// <c>short</c>, <c>int</c>, <c>long</c>, <c>float</c>, <c>double</c>,
 /// <c>decimal</c>, <c>string</c>, <c>byte[]</c>, <c>DateOnly</c>, <c>TimeOnly</c>,
 /// <c>DateTime</c>, <c>DateTimeOffset</c>, <c>TimeSpan</c>, <c>Guid</c>, <see cref="DatabaseVector"/>, <see cref="DatabaseGeometry"/>,
@@ -44,7 +45,10 @@ public static class DatabaseValueCodec
             case long typed: writer.AppendInt64(typed); break;
             case float typed: writer.AppendFloat32(typed); break;
             case double typed: writer.AppendFloat64(typed); break;
-            case decimal typed: writer.AppendDecimal(typed); break;
+            case decimal typed:
+                writer.WriteByte((byte)DatabaseType.Decimal);
+                DecimalValueEncoding.Write(writer, typed);
+                break;
             case string typed: writer.AppendString(typed, Collation.Binary); break;
             case byte[] typed when ArrayElements.IsBinaryScalar(typed): writer.AppendBinary(typed); break;
             case DateOnly typed: writer.AppendDate(typed); break;

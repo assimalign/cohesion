@@ -78,12 +78,13 @@ public class ProtocolFamilyTests
     [InlineData(2, 0, false)]
     [InlineData(2, 1, false)]
     [InlineData(2, 99, false)]
-    [InlineData(3, 0, true)]
-    [InlineData(3, 99, true)]
-    [InlineData(4, 0, false)]
+    [InlineData(3, 0, false)]
+    [InlineData(4, 0, true)]
+    [InlineData(4, 99, true)]
+    [InlineData(5, 0, false)]
     public void TryNegotiate_PeerVersion_ShouldEnforceMajor(ushort major, ushort minor, bool accepted)
     {
         ProtocolVersion.TryNegotiate(new ProtocolVersion(major, minor), out var negotiated).ShouldBe(accepted);
-        negotiated.ShouldBe(accepted ? new ProtocolVersion(3, 0) : default);
+        negotiated.ShouldBe(accepted ? new ProtocolVersion(4, 0) : default);
     }
 }

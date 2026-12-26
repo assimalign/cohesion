@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -206,6 +207,36 @@ public sealed class GraphClientFailureTests
             (await ReadAsync(channel, timeout.Token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
             await WriteAsync(channel, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, timeout.Token);
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Scalar columns: a decimal keeps its scale beside other values")]
+    public async Task QueryAsync_ScalarDecimalColumns_ShouldReadEachValue()
+    {
+        // Arrange: a server can mark a column as scalar. Its values then follow one another without a length.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var listener = new InMemoryConnectionListener();
+        await using var client = CreateClient(listener);
+        object[] values = [1.50m, 7L, 0.00m, -79228162514264337593543950335m, "x"];
+        Task server = ServeAsync(listener, async channel =>
+        {
+            (await ReadAsync(channel, timeout.Token)).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.Execute);
+            await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ResultHeader,
+                new GraphProtocolResultHeaderMessage([.. values.Select((value, i) => ($"c{i}", (byte)DatabaseValueCodec.EncodeComponent(value)[0]))]).Encode(), timeout.Token);
+            await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ResultRow,
+                values.SelectMany(DatabaseValueCodec.EncodeComponent).ToArray(), timeout.Token);
+            await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ResultComplete,
+                new GraphProtocolResultCompleteMessage(0).Encode(), timeout.Token);
+            await WriteAsync(channel, ProtocolMessageType.Ready, new byte[] { (byte)'I', 0 }, timeout.Token);
+        }, timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
+
+        // Act
+        var rows = await connection.QueryAsync("RETURN 1", cancellationToken: timeout.Token);
+
+        // Assert
+        rows.ShouldHaveSingleItem().Select(value => Convert.ToString(value, CultureInfo.InvariantCulture))
+            .ShouldBe(["1.50", "7", "0.00", "-79228162514264337593543950335", "x"]);
+        await server.WaitAsync(timeout.Token);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Initial non-statement and malformed errors discard the path connection")]

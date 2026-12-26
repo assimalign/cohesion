@@ -138,6 +138,31 @@ public sealed class SqlCastWireTests
         row["fraction"].ShouldBeOfType<decimal>().ShouldBe(0.12m);
     }
 
+    /// <summary>
+    /// Stored, bound and nested decimals keep the zeros at their end.
+    /// </summary>
+    /// <returns>The asynchronous test operation.</returns>
+    [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - CAST: decimals keep their scale in columns, parameters and arrays")]
+    public async Task QueryAsync_DecimalScale_ShouldSurviveTheWire()
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync();
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        await connection.ExecuteAsync("CREATE TABLE amounts (d DECIMAL(20), e DECIMAL(10, 2), n NUMERIC, a NUMERIC(6, 1)[])",
+            cancellationToken: SqlClientTestHarness.Timeout());
+        await connection.ExecuteAsync(new SqlCommand("INSERT INTO amounts VALUES (@d, @e, @n, ARRAY[1, 2.25])")
+            .WithParameter("@d", 7m).WithParameter("@e", 0.5m).WithParameter("@n", 1.500m), SqlClientTestHarness.Timeout());
+
+        // Act
+        SqlResultSet result = await connection.QueryAsync(new SqlCommand("SELECT d, e, n, @p AS p, a FROM amounts").WithParameter("@p", 0.00m),
+            SqlClientTestHarness.Timeout());
+
+        // Assert
+        SqlRow row = result.ShouldHaveSingleItem();
+        string.Join('|', new[] { row["d"], row["e"], row["n"], row["p"] }.Concat(row["a"].ShouldBeAssignableTo<Array>()!.Cast<object?>())
+            .Select(value => value.ShouldBeOfType<decimal>().ToString(CultureInfo.InvariantCulture))).ShouldBe("7|0.50|1.500|0.00|1.0|2.3");
+    }
+
     /// <summary>Converted booleans control filtering and converted integers participate in numeric comparisons.</summary>
     /// <returns>The asynchronous test operation.</returns>
     [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - CAST: converted values control WHERE predicates")]

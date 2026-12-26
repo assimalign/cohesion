@@ -267,13 +267,20 @@ references makes cross-model ordering a compile-time fact rather than a conventi
   with `CK02016`. An encoded U+FFFD is valid. `Skip` checks each run between escaped
   zeros in place, since U+0000 can only occur between complete scalars. Binary
   components and bytewise index bounds have no UTF-8 requirement.
-- **Decimal as normalized scientific notation** (sign byte, biased base-10 exponent,
+- **A decimal key is normalized scientific notation** (sign byte, biased base-10 exponent,
   significant digits `+1`, terminator; negatives stored complemented) rather than
   scaled-integer bit tricks. `System.Decimal`'s 96-bit mantissa + scale
   representation is not order-preserving under any fixed-width bit fold without
   rescaling overflow hazards; digit-string scientific form is trivially correct,
   round-trips exactly (trailing zeros normalize away), and its cost is acceptable
   for key encoding.
+- **A decimal value keeps its scale.** `DatabaseValueCodec` writes the decimals of rows,
+  arrays and messages in a second form, so `1.50` comes back as `1.50`. After the type tag
+  come one byte for the sign and the scale, one for the length, and the 96-bit coefficient
+  with its lowest byte first and without high zero bytes. `1234.56` takes 6 bytes instead
+  of the key's 10, and writing and reading it allocates nothing. One value has one form, but
+  equal numbers of different scale differ, so these bytes are never a key. The first byte is
+  0x20 or more, and a key's is 0, 1 or 2: `DatabaseKeyReader` reads and skips both forms.
 - **IEEE-754 total-order fold for floats**, with NaN canonicalized to the *positive*
   quiet NaN — .NET's `double.NaN` constant carries the sign bit and would otherwise
   order below negative infinity. Resulting order: −∞ < finite < −0.0 < +0.0 < +∞ < NaN.
@@ -308,8 +315,9 @@ references makes cross-model ordering a compile-time fact rather than a conventi
 - **The reader skips a component without materializing it (`Skip`).** Components
   are self-delimiting, so a caller that does not need one walks past it by its
   tag and its own delimiting: a fixed width, the escaped payload's terminator, or
-  the decimal digits' terminator. No string, byte array or digit text is built,
-  and the component is checked as strictly as its typed read would check it. The
+  a decimal's length or terminator. No string, byte array or digit text is built,
+  and the component is checked as strictly as its typed read would check it, except
+  that a decimal key outside the range of a decimal passes. The
   SQL engine's rows use it for the component a dropped column left behind: DROP
   COLUMN marks the column dropped and rewrites no row (#1241), so every later read
   of a version written before the drop walks past that component, and a skip that

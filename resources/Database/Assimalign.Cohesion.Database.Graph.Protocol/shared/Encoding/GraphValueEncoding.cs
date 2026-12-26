@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Numerics;
 using System.Text;
 
 using Assimalign.Cohesion.Database.Protocol;
@@ -196,19 +197,13 @@ internal static class GraphValueEncoding
         return (int)size;
     }
 
-    // Database.Types/Internal/KeyComponentEncoding.cs:238-278,347-376: sign, exponent,
-    // significant decimal digits and terminator; measure without allocating an encoded value.
+    // Tag, sign and scale, length, and the coefficient without its high zero bytes (DatabaseValueCodec).
     private static int DecimalLength(decimal value)
     {
-        if (value == 0m) { return 2; }
-        Span<char> text = stackalloc char[64];
-        Math.Abs(value).TryFormat(text, out int written, provider: System.Globalization.CultureInfo.InvariantCulture);
-        int first = 0, last = written - 1;
-        while (text[first] is '0' or '.') { first++; }
-        while (text[last] is '0' or '.') { last--; }
-        int digits = last - first + 1;
-        for (int i = first; i <= last; i++) { if (text[i] == '.') { digits--; } }
-        return 4 + digits;
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(value, bits);
+        int high = bits[2] != 0 ? 2 : bits[1] != 0 ? 1 : 0;
+        return 3 + 4 * high + (39 - BitOperations.LeadingZeroCount((uint)bits[high])) / 8;
     }
 
     private static int ZeroCount(string text) { int count = 0; foreach (char c in text) { if (c == 0) { count++; } } return count; }

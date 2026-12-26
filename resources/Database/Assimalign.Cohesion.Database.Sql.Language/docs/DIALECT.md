@@ -755,7 +755,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 53 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 54 stores each key’s effective order in B-tree index extension 4.
 Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -841,11 +841,12 @@ A top-level SELECT can read one index without fetching the table when all these 
 - The physical tree matches the bound table and index. Its key, included-column and predicate
   inputs must be independent of a non-NULL missing-value literal for historical rows.
 
-Reversible keys include BOOLEAN, signed integers of all four widths, DECIMAL/NUMERIC,
-binary strings, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also qualify with
-binary collation. Folded text, CHAR, floating-point values and both timestamp types need an
-included value to return their full representation. A JSONB comparison key also discards numeric
-display scale. Returning a JSONB key column requires its heap value. An index on a different
+Reversible keys include BOOLEAN, signed integers of all four widths, DECIMAL/NUMERIC with
+a declared scale, binary strings, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also
+qualify with binary collation. Folded text, CHAR, floating-point values and both timestamp types need an
+included value to return their full representation. The key of a JSONB value and of a DECIMAL
+without a declared scale omits [trailing zeros](#digits-after-the-decimal-point). Returning
+such a key column requires its heap value. An index on a different
 column can carry the full JSONB value in INCLUDE. INCLUDE cannot repeat a key of the same
 index. All supported stored types can be supplied by an included column.
 
@@ -941,7 +942,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 53 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 54 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -1019,7 +1020,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 53 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 54 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -1035,7 +1036,9 @@ Actions match child keys after the statement's own assignments. A directly assig
 still matches the old parent receives the action; a key assigned elsewhere keeps that value.
 A later proposal from the same parent row and constraint replaces that origin's earlier proposal.
 Different action origins proposing different values for one column report CS05085, independent
-of traversal order. An unchanged cell adds no proposal; conflicts compare completed values after
+of traversal order. The same number with other [digits](#digits-after-the-decimal-point) is no
+conflict, and the column gets the digits of one of them. An unchanged cell adds no proposal;
+conflicts compare completed values after
 same-origin revisions converge. First-pass ON DELETE SET writes participate with their origins:
 different DELETE/UPDATE replacements raise CS05085, while equal replacements converge. This mixed
 action rule is explicit rather than depending on PostgreSQL trigger order.
@@ -2985,7 +2988,7 @@ A single ALTER COLUMN TYPE publishes its replacement atomically. A script with s
 such statements can stop between them. The schema add-on uses the same statement
 boundaries. It can drop and re-add a foreign key around a change to both sides.
 
-Current format 53 stores multi-record script receipts in kind 12 and one
+Current format 54 stores multi-record script receipts in kind 12 and one
 registration per index in kind 3. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
@@ -3727,7 +3730,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog payload can hold **8,076 encoded bytes**. The following limits
-apply in SQL storage format 53. Name lengths, quoting, expressions and other
+apply in SQL storage format 54. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3862,7 +3865,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 53 with an error that names
+open a database on any format except 54 with an error that names
 the database, the format it found and the format it supports. The engine checks
 the catalog marker and index roots in Storage's recovered view before it writes
 to the database. A format refusal leaves all three files byte-identical. B-tree
@@ -3871,7 +3874,7 @@ unsupported tree format is refused with CK06101. An established database
 requires its format marker. Only a declaration can finish an interrupted creation.
 Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE
 default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use
-format 53, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
+format 54, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
 owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling;
 earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse
 its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C#
@@ -5611,7 +5614,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 53 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 54 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5833,7 +5836,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 53
+in the search value. The structural key cannot reconstruct display scale. SQL format 54
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -6306,8 +6309,7 @@ finite dates and timestamps only. The INTERVAL type stores one duration. For exa
 `24:00:00` and `1 day` both format as `1 day`. PostgreSQL preserves a separate
 clock field, calendar months and years, and can change its text with IntervalStyle. SQL NUMERIC arguments use the engine's finite Decimal domain. Its 96-bit
 coefficient and 28-place scale can retain fewer trailing zeros than PostgreSQL's
-unconstrained numeric, including for pre-existing values whose input scale was
-discarded. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
+unconstrained numeric. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
 uses the same JSON representation. TIME WITH TIME ZONE and vector values
 are outside the constructor surface. Existing Cohesion JSON depth, Unicode
 and JSONB numeric admission rules apply. The legacy text routines
@@ -7190,7 +7192,8 @@ lengths can compare equal under the index's collation.
   and a leading `+` or `-` are accepted; exponent notation such as `'1.5e2'`,
   grouping, and a decimal point without digits on both sides are rejected.
   Unquoted SQL numeric literals retain their separate lexical rules.
-  Declared scale does not promise display padding or arbitrary precision.
+  The stored value has exactly the declared number of
+  [digits after the decimal point](#digits-after-the-decimal-point).
   Scale 28 needs no rounding of a value Decimal can hold. Declaration validation
   rejects precision outside 1..28 or scale outside 0..precision.
 
@@ -7201,6 +7204,43 @@ client's `SqlClientException` retains `ConnectionUsable = true`. Earlier success
 statements of an explicit transaction remain available to commit or roll back.
 The shared rule corrects the earlier CAST, DEFAULT and domain behavior too: CAST
 now truncates character values, and all four paths round NUMERIC to its scale.
+
+## Digits after the decimal point
+
+A NUMERIC value has a number of digits after its decimal point, its scale. `7`, `7.0` and `7.00`
+are the same number with different digits. A result shows the digits of the value, in process,
+in messages to a client and as text.
+
+- A column, an array element or a CAST with a declared scale has exactly that many digits.
+  NUMERIC(10,2) returns `0.50` for `0.5`, and NUMERIC(20) returns `7`.
+- A column without a declared scale returns the digits that were written: `7.0` stays `7.0`.
+- Comparisons ignore the digits. `1.5` and `1.50` are equal in WHERE, joins, GROUP BY, DISTINCT,
+  primary and unique keys, foreign keys and index lookups. GROUP BY and DISTINCT return the digits
+  of one of the equal values.
+- An UPDATE that changes only the digits of a referenced key runs the ON UPDATE action. CASCADE
+  writes the new digits to the referencing rows, and RESTRICT refuses the statement.
+
+These rules are PostgreSQL's. The digits of a calculated NUMERIC value:
+
+| Expression | Digits after the decimal point | PostgreSQL 16 |
+| --- | --- | --- |
+| A literal, or CAST of text to NUMERIC | As written | Same |
+| `a + b`, `a - b`, `a % b`, MOD | The larger number of the two operands | Same |
+| `a * b` | The sum of both operands | Same |
+| `-a`, ABS, MIN, MAX, GREATEST, LEAST, COALESCE, CASE | Those of the returned value | Same |
+| SUM | The largest number of all inputs | Same |
+| ROUND(a), CEIL, FLOOR | None | Same |
+| ROUND(a, s) with s from 0 | s, at most 28 | s |
+| `a / b`, AVG | As many as the exact quotient needs, up to 28: `1.00 / 4` is `0.25` | At least 16 significant digits: `0.25000000000000000000` |
+| POWER with an integer exponent | Those of the repeated product: `POWER(1.50, 2)` is `2.2500` | At least 16 significant digits: `2.2500000000000000` |
+| VAR_POP, VAR_SAMP, STDDEV_POP, STDDEV_SAMP | As many as fit, up to 28 | At least 16 significant digits |
+| EXTRACT of SECOND or EPOCH | As many as the value needs, up to 7: `30` | 6: `30.000000` |
+
+A quotient keeps at least the difference between the digits of `a` and `b`, so `7.00 / 7` is
+`1.00`. PostgreSQL rounds `n / 3` for 7 to `2.3333333333333333`, and Cohesion returns
+`2.3333333333333333333333333333`. A result with more than 28 digits after the decimal point, or
+more digits than [NUMERIC](#declared-bounds-on-writes-1418) holds, is rounded to those that fit.
+SQRT, EXP and LN return DOUBLE PRECISION.
 
 ## Explicit conversion (`CAST`, #1022, E3)
 
@@ -7349,7 +7389,7 @@ supply a floating operand, cast text to REAL or DOUBLE first.
   Decimal's own precision limit. If the rounded text still cannot fit Decimal
   exactly, or unscaled text cannot fit it exactly, conversion fails with the same
   `CS02002` code.
-  The output does not promise padding to the declared scale.
+  The result has exactly s digits after the decimal point.
 - **Strings:** CHAR/CHARACTER and VARCHAR/TEXT permit an optional length
   n from 1 through 10485760; bare CHAR is CHAR(1), while bare VARCHAR/TEXT have no CAST length limit.
   Length counts Unicode scalar values. Longer results truncate at a character boundary; CHAR pads shorter results. The
@@ -7447,7 +7487,7 @@ use ordinal Unicode scalar matching.
 | RPAD(text, integer [, fill]) | TEXT | Strict | I | PG; nonpositive length gives empty text; default space |
 | REVERSE(text) | TEXT | Strict | I | PG; reverses Unicode scalars |
 | ABS(TINYINT), ABS(SMALLINT), ABS(INTEGER), ABS(BIGINT), ABS(REAL), ABS(DOUBLE), ABS(NUMERIC) | Input type | Strict | I | A signed integer minimum raises CS02002 |
-| ROUND(numeric); ROUND(exact_numeric, integer_scale) | Numeric result | Strict | I | ISO / PG; exact halves away from zero, approximate halves to even; negative exact scale decides once from the exact discarded remainder, without division rounding (#1661) |
+| ROUND(numeric); ROUND(exact_numeric, integer_scale) | Numeric result | Strict | I | ISO / PG; exact halves away from zero, approximate halves to even; a nonnegative integer_scale is the number of digits after the decimal point, at most 28; negative exact scale decides once from the exact discarded remainder, without division rounding (#1661) |
 | FLOOR(numeric) | Numeric result | Strict | I | ISO / PG |
 | CEILING(numeric) | Numeric result | Strict | I | ISO / PG |
 | CEIL(numeric) | Numeric result | Strict | I | PG alias of CEILING |
@@ -7958,7 +7998,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 53, with no compatibility reader.
+The current record-space format is 54, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -8153,7 +8193,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 53 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 54 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

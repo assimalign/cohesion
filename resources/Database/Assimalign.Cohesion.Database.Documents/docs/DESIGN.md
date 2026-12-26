@@ -3741,7 +3741,7 @@ conversion overflow outside expression evaluation. No message embeds its code.
 
 ## Shared startup negotiation (#1105)
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication.
 Execute (64) and Command (68) end in Complete (66) or Failure (71) followed by

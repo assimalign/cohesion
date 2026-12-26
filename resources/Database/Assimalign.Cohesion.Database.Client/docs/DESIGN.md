@@ -377,7 +377,7 @@ typed `IDuplexConnectionFactory` options, composed statically. Typed endpoints a
 support in-memory transports. The endpoint selects the model; startup carries no
 model discriminator.
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication. Direct SQL callers import `Database.Sql.Client` and bind
 `SqlProtocol.Family`, or use the existing typed client. `DatabaseClientResult`

@@ -101,7 +101,7 @@ public sealed partial class SqlFunctionPublicationTests
         await using var reader = await restored.CreateSessionAsync(CancellationToken.None);
 
         // Assert
-        restored.Catalog.RecordSpaceFormatVersion.ShouldBe(53);
+        restored.Catalog.RecordSpaceFormatVersion.ShouldBe(54);
         (await RowsAsync(reader, "SELECT * FROM choose_row(3)")).ShouldBe([[3, "new"]]);
         (await RowsAsync(reader, "SELECT * FROM read_rows(3)")).ShouldBe([[3L, "old"]]);
         (await RowsAsync(reader, """SELECT "a,b", "Q""uote" FROM picked""")).ShouldBe([[3L, "old"]]);

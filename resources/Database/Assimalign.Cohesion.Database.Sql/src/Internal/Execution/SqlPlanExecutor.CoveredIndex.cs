@@ -81,7 +81,7 @@ internal sealed partial class SqlPlanExecutor
             for (int i = 0; i < index.ColumnNames.Count; i++)
             {
                 if (string.Equals(column.Name, index.ColumnNames[i], StringComparison.OrdinalIgnoreCase))
-                { return SqlIndexKeyEncoding.CanReconstruct(column.Type.Type, column.Collation ?? _catalog.DefaultCollation); }
+                { return SqlIndexKeyEncoding.CanReconstruct(column.Type, column.Collation ?? _catalog.DefaultCollation); }
             }
             return false;
         }
