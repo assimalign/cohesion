@@ -347,7 +347,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
                 return ValueTask.FromResult<DatabaseResult>(planner.Describe(plan, operation.QueryBudget));
             }
             return GraphPlanExecutor.ExecuteAsync(_database, operation, request.Statement,
-                request.Parameters, cancellationToken, paths: request.Paths, scalarsOnly: request.ScalarsOnly);
+                request.Parameters, cancellationToken, paths: request.Paths, scalarsOnly: request.ScalarsOnly, shared: request.Shared);
         }, cancellationToken);
     }
 
@@ -498,14 +498,18 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
 
     /// <inheritdoc />
     /// <remarks>
-    /// The graph session's text seam: the statement is parsed as GQL
-    /// (<see cref="GraphQueryRequest.FromGql"/>) into the request the typed member takes, and a
+    /// The graph session's text seam: the text becomes the request that the typed member takes. It is
+    /// parsed as GQL, unless the database kept the statement of an earlier execution. A
     /// statement that fails to parse aborts an explicit transaction as an execution failure does.
-    /// The wire server parses its statements itself and runs them through
+    /// The wire server takes its statements from the same place and runs them through
     /// <see cref="ExecuteStatementAsync"/>.
     /// </remarks>
     protected override ValueTask<DatabaseResult> ExecuteCoreAsync(string statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => ExecuteStatementAsync(() => GraphQueryRequest.FromGql(_database.Engine.ParserOptions, statement, parameters), cancellationToken);
+        => ExecuteStatementAsync(() =>
+        {
+            var shared = _database.ReadStatement(statement);
+            return new GraphQueryRequest(shared.Syntax, parameters) { Shared = shared };
+        }, cancellationToken);
 
     /// <inheritdoc />
     /// <remarks>
