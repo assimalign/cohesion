@@ -1,0 +1,149 @@
+using System;
+
+using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.Indexing;
+
+public sealed partial class BTreeIndex
+{
+    // A full node has twice the entries of one that was just split, so one sample is not enough.
+    private const int estimateSamples = 8;
+
+    /// <summary>
+    /// Finds the entry of one key that a snapshot sees, without the cost of a cursor.
+    /// </summary>
+    /// <remarks>
+    /// The lookup is one descent. It then reads the entries of the key from the last to the
+    /// first, because a later version usually has the larger entry reference. When the snapshot
+    /// sees several entries of the key, it returns the one with the largest reference.
+    /// The caller retains the snapshot pin, as for a cursor.
+    /// </remarks>
+    /// <param name="snapshot">The visibility snapshot entries filter through.</param>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entryReference">The entry reference, or zero when no entry is visible.</param>
+    /// <returns>True when the snapshot sees an entry of the key.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public bool TryFindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out ulong entryReference)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var end = BTreeSearchKey.AfterKey(key);
+        _latch.EnterRead();
+        try
+        {
+            DescentStarted?.Invoke();
+            long page = RootPageId;
+            bool firstLeaf = true;
+            while (page >= 0)
+            {
+                using var handle = _storage.PageManager.GetPage((PageId)page);
+                var node = OpenNode(handle.Page.AsBodySpan(), page);
+                if (!node.IsLeaf) { page = node.GetChildAt(node.FindChildSlot(end)); continue; }
+                for (int index = (firstLeaf ? node.FindLowerBound(end) : node.EntryCount) - 1; index >= 0; index--)
+                {
+                    if (!node.GetKey(index).SequenceEqual(key)) { entryReference = 0; return false; }
+                    if (IsEntryVisible(node, index, snapshot)) { entryReference = node.GetEntryReference(index); return true; }
+                }
+                firstLeaf = false;
+                page = node.PrevLeaf; // The leaf is empty, or the entries of the key start on the leaf before.
+            }
+            entryReference = 0;
+            return false;
+        }
+        finally { _latch.ExitRead(); }
+    }
+
+    /// <summary>
+    /// Estimates the physical entries of a range from at most ten pages on each level of the tree,
+    /// whatever the size of the range.
+    /// </summary>
+    /// <remarks>
+    /// The descents to the two bounds count what lies beside their paths. Up to eight nodes, evenly
+    /// spread between them, sample how full a node of the level is. Dead entries count. Use
+    /// <see cref="CountRange"/> where the number must be exact or must leave them out.
+    /// </remarks>
+    /// <param name="range">Key bounds.</param>
+    /// <returns>An estimate, exact when at most eight nodes of each level lie between the two paths.</returns>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public long EstimateRange(IndexKeyRange range)
+    {
+        var low = range.Start is { } start
+            ? range.IsStartInclusive ? BTreeSearchKey.AtKey(start.Encoded.Span) : BTreeSearchKey.AfterKey(start.Encoded.Span)
+            : BTreeSearchKey.AtKey(default);
+        var high = range.End is { } end
+            ? range.IsEndInclusive ? BTreeSearchKey.AfterKey(end.Encoded.Span) : BTreeSearchKey.AtKey(end.Encoded.Span)
+            : BTreeSearchKey.AtKey(default);
+        Span<long> samples = stackalloc long[estimateSamples];
+        Span<long> children = stackalloc long[estimateSamples];
+        _latch.EnterRead();
+        try
+        {
+            long first = RootPageId, last = RootPageId;
+            double between = 0; // Nodes of the current level strictly between the two paths.
+            int sampled = 0;
+            while (true)
+            {
+                using var firstHandle = _storage.PageManager.GetPage((PageId)first);
+                using var lastHandle = _storage.PageManager.GetPage((PageId)last);
+                var firstNode = OpenNode(firstHandle.Page.AsBodySpan(), first);
+                var lastNode = OpenNode(lastHandle.Page.AsBodySpan(), last);
+                bool leaf = firstNode.IsLeaf;
+                int from = Position(firstNode, low, range.Start.HasValue, first: true);
+                int to = Position(lastNode, high, range.End.HasValue, first: false);
+                if (first == last && (leaf || to < from)) { return Math.Max(0, to - from); }
+
+                // Beside the first path everything after it belongs to the range, beside the last one
+                // everything before it.
+                int after = first == last ? to - from - 1 : firstNode.EntryCount - from;
+                int before = first == last ? 0 : to;
+                double total = 0;
+                for (int i = 0; i < sampled; i++) { total += Count(samples[i]); }
+                double middle = sampled == 0 ? 0 : between * total / sampled;
+                double inside = after + middle + before;
+                if (leaf) { return (long)Math.Round(inside); }
+
+                int chosen = (int)Math.Clamp(inside, 0, estimateSamples);
+                for (int i = 0; i < chosen; i++)
+                {
+                    double position = (i + 0.5) * inside / chosen;
+                    if (position < after) { children[i] = firstNode.GetChildAt(from + (int)position); }
+                    else if (position >= after + middle) { children[i] = lastNode.GetChildAt(Math.Min((int)(position - after - middle), to - 1) - 1); }
+                    else
+                    {
+                        double share = (position - after) / middle * sampled;
+                        int sample = Math.Min((int)share, sampled - 1);
+                        children[i] = Child(samples[sample], share - sample);
+                    }
+                }
+                children.CopyTo(samples);
+                sampled = chosen;
+                between = inside;
+                first = firstNode.GetChildAt(from - 1);
+                last = lastNode.GetChildAt(to - 1);
+            }
+        }
+        finally { _latch.ExitRead(); }
+
+        // The ordinal of the child a bound descends into, or of the first entry at or after it on a leaf.
+        static int Position(in BTreeNode node, in BTreeSearchKey bound, bool bounded, bool first)
+            => node.IsLeaf ? bounded ? node.FindLowerBound(bound) : first ? 0 : node.EntryCount
+                : bounded ? node.FindChildSlot(bound) + 1 : first ? 0 : node.EntryCount;
+
+        // The entries of a leaf or the children of an interior node.
+        int Count(long page)
+        {
+            using var handle = _storage.PageManager.GetPage((PageId)page);
+            var node = OpenNode(handle.Page.AsBodySpan(), page);
+            return node.EntryCount + (node.IsLeaf ? 0 : 1);
+        }
+
+        long Child(long page, double share)
+        {
+            using var handle = _storage.PageManager.GetPage((PageId)page);
+            var node = OpenNode(handle.Page.AsBodySpan(), page);
+            return node.GetChildAt(Math.Min((int)(share * (node.EntryCount + 1)), node.EntryCount) - 1);
+        }
+    }
+}

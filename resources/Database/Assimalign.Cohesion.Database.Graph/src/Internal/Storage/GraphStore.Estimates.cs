@@ -12,14 +12,8 @@ internal sealed partial class GraphStore
 {
     internal Action? OnIndexDefinitionRead { get; set; }
 
-    // The live postings of a relationship type, as EstimateLabelCount counts those of a label.
     internal long EstimateRelationshipTypeCount(string type)
-    {
-        lock (_sync)
-        {
-            return _relationshipTypeTokens.TryGetValue(type, out var tokens) ? _relationshipTypePostings.Sum(tokens) : 0;
-        }
-    }
+        => EstimatePostings(_relationshipTypeTokens, type, _relationshipTypePostings);
 
     internal IReadOnlyList<(string Label, string Property, ulong Id, bool Text)> GetIndexIdentities(TransactionSnapshot snapshot)
     {

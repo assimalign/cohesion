@@ -24,8 +24,7 @@ internal sealed partial class GraphStore
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
         context = mutation.RefreshSnapshot(context);
         var snapshot = Latest(context);
-        ulong id;
-        do { id = (ulong)_storage.ReserveTransactionSequence(); } while (id <= 2);
+        ulong id = ReserveIndexId();
         var definition = new GraphRecord(3, id, Label: name, PropertyKey: "", Revision: 4);
         byte[] bytes = await EncodeAsync(definition, context.Sequence).ConfigureAwait(false);
         reserve(4096L + bytes.Length);

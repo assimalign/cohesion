@@ -53,7 +53,7 @@ public sealed class SqlTempSpaceRegressionTests : IDisposable
 
             // Assert
             error.Code.ShouldBe("CK05005"); error.InnerException.ShouldNotBeNull();
-            error.Message.ShouldContain("TempDirectory", Case.Sensitive);
+            error.Message.ShouldContain("temporary directory", Case.Sensitive);
             events.Warnings.Count.ShouldBeGreaterThanOrEqualTo(2);
             engine.OfflineDatabases.ShouldBeEmpty();
         }
@@ -79,7 +79,7 @@ public sealed class SqlTempSpaceRegressionTests : IDisposable
         using var retry = secondStatement.CreateRun(); retry.Append([2]); retry.Seal();
 
         // Assert
-        error.Code.ShouldBe("CK05005"); error.Message.ShouldContain("TempDirectory", Case.Sensitive);
+        error.Code.ShouldBe("CK05005"); error.Message.ShouldContain("temporary directory", Case.Sensitive);
         second.OfflineDatabases.ShouldBeEmpty();
     }
 

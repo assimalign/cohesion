@@ -42,7 +42,7 @@ public sealed class GraphFunctionCollection : IReadOnlyCollection<GraphFunction>
         // Probe only grammar admission, never a callback or an engine: recognized unsupported
         // words outside the lexical keyword table must not become uncallable registrations.
         var admission = new GqlQueryParser(allowCustomFunctions: true).Parse("RETURN " + function.Name + "()");
-        if (admission.Diagnostics.Any(diagnostic => diagnostic.Severity == Assimalign.Cohesion.Database.Types.DiagnosticSeverity.Error) ||
+        if (admission.FirstError is not null ||
             _names.Contains(function.Name.ToString()))
         { throw new ArgumentException(ErrorMessages.FunctionNameReserved, nameof(function)); }
         _functions.Add(function);

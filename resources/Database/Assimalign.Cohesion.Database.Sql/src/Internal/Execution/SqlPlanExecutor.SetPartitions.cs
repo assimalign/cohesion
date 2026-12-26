@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -42,7 +41,7 @@ internal sealed partial class SqlPlanExecutor
             _executor = executor; _plan = plan; _metrics = context.Metrics;
             _budget = executor._definitions.StatementMemoryBudget; _refusal = refusal;
             SqlOperatorSpillRefusal.Record(_metrics, refusal);
-            var collations = plan.Projections.Select(projection => projection.Collation.Resolve(executor._subqueryValues)).ToArray();
+            var collations = plan.Projections.MapToArray(projection => projection.Collation.Resolve(executor._subqueryValues));
             _comparer = new GroupKeyComparer(collations); _families = new byte[collations.Length];
             _partitionHash = HashSpillPartitionHash;
             _unionSeen = union && !plan.IsAll ? unionSeen : null;

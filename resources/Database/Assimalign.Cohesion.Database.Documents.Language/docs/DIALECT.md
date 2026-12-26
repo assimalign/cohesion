@@ -1878,6 +1878,20 @@ condition below OR or NOT, and a limit with a function call or a subquery stay f
 design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#reading-in-portions-and-ranges-of-ids-2323)
 says what a statement keeps in memory while it reads.
 
+### Selects that read no document
+
+```sql
+SELECT COUNT(*) FROM notes;
+SELECT META(n).id FROM notes AS n WHERE META(n).id LIKE '%-draft';
+SELECT COUNT(*) FROM users AS u WHERE META(u).id NOT IN (SELECT RAW n.userId FROM notes AS n);
+```
+
+The number of the documents, their ids and their versions are known without their content. A select
+that uses nothing else, in any clause, reads no document, and EXPLAIN shows `content=not_read`. The
+last statement reads `notes` and not `users`. One path of a document in any clause, `SELECT *`,
+UNNEST, a join or GROUP AS brings the reads back. The exact rule is in the
+[engine design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#selects-that-the-catalog-answers).
+
 ### INCLUDE MISSING and ordered index execution (#1632)
 
 `CREATE INDEX ix ON items (score INCLUDE MISSING, category)` includes leading-MISSING

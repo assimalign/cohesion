@@ -186,7 +186,7 @@ declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row 
 InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Dropping the last element leaves a declared empty type. The catalog stores the mode in
-format 12 and refuses other formats with CG06019 before any write. Graph entities use format 7.
+format 12 and refuses other formats with CG06019 before any write. Graph entities use format 8.
 
 Standalone commands run on the session's database:
 
@@ -828,8 +828,11 @@ or `$name`/`@name` parameters. Invalid literal forms are CG00002 and overflow is
 Parameters must hold non-negative integral values in the signed 64-bit range; invalid
 graph values, including NULL and floating types, fail CG02013 before reads or writes. Non-finite and unsupported CLR values fail CG03003 during binding.
 
-Paging never reduces mutation inputs. For reads, LIMIT without ORDER BY can stop upstream work,
-while ordered finite pages retain a top set bounded by OFFSET + LIMIT. Grouping consumes its
+Paging after a write never reduces what the write changes. LIMIT without ORDER BY can stop
+upstream work, also ahead of a write in the same statement:
+`MATCH (n:Person) WITH n LIMIT 10 SET n.seen = TRUE` reads ten nodes, and an error that only a
+later node would raise is not raised. Ordered finite pages retain a top set bounded by
+OFFSET + LIMIT. Grouping consumes its
 input incrementally. Final rows and paths remain materialized within the statement memory budget;
 the default 256 MiB grant preserves the former 100,000-row envelope for one-property SET,
 FOR/INSERT, entity RETURN and QueryPaths, except for text-index posting maintenance described below. Capacity depends on row width and retained intermediate

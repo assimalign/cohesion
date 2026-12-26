@@ -18,10 +18,10 @@ internal static class GraphCompositeEncoding
     internal static void AppendScalar(DatabaseKeyWriter writer, object? value)
         => GraphValueEncoding.AppendScalar<GraphEncodingMessages>(writer, value);
 
-    internal static int Measure(object? value, bool entities = false)
+    internal static int Measure(object? value, bool entities = false, GraphQueryMemory? memory = null)
     {
-        int bytes = GraphValueEncoding.Measure<GraphEncodingMessages>(value, entities);
-        // A successful measurement visits every descendant of this root in the shared codec.
+        int bytes = GraphValueEncoding.Measure<GraphEncodingMessages>(value, entities, memory);
+        // A successful measurement visits every descendant of this root that the statement does not know.
         if (value is not null) { GraphQueryMemory.CallContainerTestHook?.Invoke(value, "measure"); }
         return bytes;
     }

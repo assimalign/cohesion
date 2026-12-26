@@ -103,7 +103,6 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     }
 
     private readonly Dictionary<ulong, StorageTransaction> _statementBrackets = new();
-    private readonly Dictionary<ulong, TransactionContext> _openContexts = new();
     private readonly object _sync = new();
     private TransactionSequence _recoveredSequenceFloor;
 
@@ -125,19 +124,29 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     {
     }
 
-    /// <summary>Creates the composition with index maintenance run under its apply gate.</summary>
+    /// <summary>
+    /// Creates the composition with index maintenance run under its apply gate, and with temporary
+    /// files for the undo of large transactions.
+    /// </summary>
     /// <param name="storage">The storage owning physical brackets and sequence allocation.</param>
     /// <param name="journal">The same storage's journal.</param>
     /// <param name="records">The model's stamped record access.</param>
-    /// <param name="indexPruner">Prunes a bounded index batch below the supplied safe horizon.</param>
-    /// <param name="undoLedgerLimit">Maximum undo bytes per transaction. A null limit uses 64 MiB.</param>
-    /// <exception cref="ArgumentOutOfRangeException">The supplied limit is not positive.</exception>
+    /// <param name="indexPruner">Prunes a bounded index batch below the supplied safe horizon, or null for a
+    /// model without such indexes.</param>
+    /// <param name="undoSpace">The engine's temporary space, or null to keep every undo ledger in memory. The
+    /// engine disposes it after this coordinator.</param>
+    /// <param name="undoLedgerLimit">Maximum undo bytes per transaction, in memory and in temporary files. Null
+    /// leaves the limit to the quota and the free-space floor of <paramref name="undoSpace"/>, or without a space
+    /// to a quarter of the available memory, at least 64 MiB and at most 10 GiB.</param>
+    /// <param name="undoMemoryLimit">Undo bytes per transaction that stay in memory when there is a temporary
+    /// space. Null uses 64 MiB.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A supplied limit is not positive.</exception>
     /// <exception cref="ArgumentNullException">A required dependency is null.</exception>
     /// <exception cref="InvalidOperationException">Another live coordinator is bound to the storage.</exception>
     public TransactionCoordinator(Storage storage, StorageJournal journal, TransactionRecordSpace records,
-        Func<TransactionSequence, CancellationToken, ValueTask<long>> indexPruner,
-        int? undoLedgerLimit = null)
-        : this(storage, journal, records, TimeProvider.System, indexPruner ?? throw new ArgumentNullException(nameof(indexPruner)), undoLedgerLimit)
+        Func<TransactionSequence, CancellationToken, ValueTask<long>>? indexPruner,
+        StorageTempSpace? undoSpace = null, long? undoLedgerLimit = null, int? undoMemoryLimit = null)
+        : this(storage, journal, records, TimeProvider.System, indexPruner, undoSpace, undoLedgerLimit, undoMemoryLimit)
     {
     }
 
@@ -151,12 +160,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
 
     private TransactionCoordinator(Storage storage, StorageJournal journal, TransactionRecordSpace records, TimeProvider time,
         Func<TransactionSequence, CancellationToken, ValueTask<long>>? indexPruner,
-        int? undoLedgerLimit = null)
+        StorageTempSpace? undoSpace = null, long? undoLedgerLimit = null, int? undoMemoryLimit = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(journal);
         ArgumentNullException.ThrowIfNull(records);
         if (undoLedgerLimit is <= 0) { throw new ArgumentOutOfRangeException(nameof(undoLedgerLimit)); }
+        if (undoMemoryLimit is <= 0) { throw new ArgumentOutOfRangeException(nameof(undoMemoryLimit)); }
         _storage = storage;
         _journal = journal;
         _records = records;
@@ -167,7 +177,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         var locks = new Transactions.LockManager();
         _applyGate = TransactionCheckpointInterlock.ForStorage(storage);
         _versionStore = new RecordSpaceVersionStore(storage, records, _applyGate,
-            undoLedgerLimit ?? UndoLedger.DefaultLimit);
+            new UndoLedgerBudget(undoSpace, undoLedgerLimit, undoMemoryLimit));
         _log = new GatedJournalLog(this);
 
         // The manager over the gated journal log: the statement apply admits a bracket
@@ -184,7 +194,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             _versionStore,
             ReserveSequence,
             time,
-            database);
+            database,
+            coordinated: true);
         locks.EnterEngineMode(_manager.IsTracked, () => IsApplying, database);
         _lockManager = locks;
         // Publish callbacks only after every field they can observe is initialized.
@@ -215,10 +226,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     internal Action? SequenceReserved { get; set; }
 
     /// <summary>
-    /// Test hook: awaited after manager registration, before coordinator tracking, with neither
-    /// lock held. Null unless this assembly's tests pause a begin across coordinator disposal.
+    /// Test hook: awaited after the manager registered a transaction and before its begin returns,
+    /// with no lock held. Null unless this assembly's tests pause a begin across disposal.
     /// </summary>
-    internal Func<TransactionContext, ValueTask>? BeforeContextTrackedAsync { get; set; }
+    internal Func<TransactionContext, ValueTask>? BeforeBeginReturnsAsync { get; set; }
 
     /// <summary>
     /// Test hook: invoked with a transaction's sequence just before its abort record is
@@ -391,16 +402,9 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     }
 
     /// <summary>
-    /// Gets the currently open transaction contexts (for the maintenance
-    /// workers' safe prune bound).
+    /// Gets the currently open transaction contexts, snapshot pins included.
     /// </summary>
-    public IReadOnlyList<TransactionContext> GetOpenContexts()
-    {
-        lock (_sync)
-        {
-            return [.. _openContexts.Values];
-        }
-    }
+    public IReadOnlyList<TransactionContext> GetOpenContexts() => _manager.GetOpenContexts();
 
     /// <summary>
     /// Resolves the context's current statement bracket for model index and catalog mutations.
@@ -433,7 +437,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>The transaction context.</returns>
     public ValueTask<TransactionContext> BeginAsync(IsolationLevel isolationLevel, CancellationToken cancellationToken = default) =>
-        BeginAsync(isolationLevel, isSnapshotPin: false, cancellationToken);
+        BeginAsync(isolationLevel, TransactionContextKind.Transaction, cancellationToken);
 
     /// <summary>Replaces an unused transaction's isolation context, preserving its identity and begin snapshot.</summary>
     /// <param name="context">The current context, with no statement applies running.</param>
@@ -449,8 +453,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// pin while READ COMMITTED remains configurable. The manager enforces that a pin registered
     /// before the transaction still protects its begin floor when selecting fixed visibility. It protects historical versions if the
     /// caller subsequently selects Snapshot. Release it after configuration or at transaction end.
-    /// No engine locks are acquired. Manager registration precedes coordinator tracking, with no
-    /// nested locks; the manager protects the new horizon before the coordinator publishes it.
+    /// No engine locks are acquired.
     /// </remarks>
     public TransactionContext ReplaceIsolationLevel(TransactionContext context, IsolationLevel isolationLevel)
     {
@@ -458,12 +461,6 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         if (isolationLevel is not (IsolationLevel.Snapshot or IsolationLevel.ReadCommitted or IsolationLevel.Serializable))
         { throw new ArgumentOutOfRangeException(nameof(isolationLevel)); }
         var replacement = _manager.ReplaceIsolationLevel(context, isolationLevel);
-        lock (_sync)
-        {
-            // Disposal may already have untracked the shared lifecycle. Never re-enroll it.
-            if (_openContexts.ContainsKey(context.Sequence.Value))
-            { _openContexts[context.Sequence.Value] = replacement; }
-        }
         if (context.IsolationLevel != isolationLevel)
         { TransactionEventSource.Log.TransactionIsolationChanged(_storage, replacement); }
         return replacement;
@@ -483,37 +480,38 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <exception cref="ObjectDisposedException">The transaction manager or storage was disposed.</exception>
     /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
     public ValueTask<TransactionContext> BeginSnapshotPinAsync(CancellationToken cancellationToken = default) =>
-        BeginAsync(IsolationLevel.Snapshot, isSnapshotPin: true, cancellationToken);
+        BeginAsync(IsolationLevel.Snapshot, TransactionContextKind.SnapshotPin, cancellationToken);
+
+    /// <summary>
+    /// Begins a snapshot pin whose sequence marks a moment for the visibility checks of other
+    /// sessions: a snapshot captured before the marker ended does not see its sequence, and one
+    /// captured afterwards does.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>The marker's context, to release through <see cref="RollbackAsync"/>.</returns>
+    /// <remarks>
+    /// Publish a change under the marker's sequence, then end the marker. A session decides with
+    /// <see cref="TransactionSnapshot.IsVisible"/> whether its snapshot predates the change. The
+    /// sequence of a pin from <see cref="BeginSnapshotPinAsync"/> answers no such question, because
+    /// snapshots do not record that the pin was active. In all else the marker is a snapshot pin.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The transaction manager or storage was disposed.</exception>
+    /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+    public ValueTask<TransactionContext> BeginVisibilityMarkerAsync(CancellationToken cancellationToken = default) =>
+        BeginAsync(IsolationLevel.Snapshot, TransactionContextKind.VisibilityMarker, cancellationToken);
 
     private async ValueTask<TransactionContext> BeginAsync(
-        IsolationLevel isolationLevel, bool isSnapshotPin, CancellationToken cancellationToken)
+        IsolationLevel isolationLevel, TransactionContextKind kind, CancellationToken cancellationToken)
     {
-        // Manager registration (including the immutable pin kind) finishes under its lock
-        // before this coordinator takes _sync. Neither lock is held while acquiring the
-        // other or while waiting on apply/checkpoint/log gates. Disposal therefore sees
-        // the kind before it can end a pin, with the same horizon protection as any snapshot.
-        var context = isSnapshotPin
-            ? await _manager.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false)
-            : await _manager.BeginAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
+        // The manager registers the transaction (its immutable kind included), lists it as open
+        // and counts it in one step under its lock, which waits on no apply, checkpoint or log gate.
+        // Disposal therefore sees the kind before it can end a pin.
+        var context = await _manager.BeginListedAsync(isolationLevel, kind, cancellationToken).ConfigureAwait(false);
 
-        if (BeforeContextTrackedAsync is { } beforeTracking)
+        if (BeforeBeginReturnsAsync is { } beforeReturning)
         {
-            await beforeTracking(context).ConfigureAwait(false);
+            await beforeReturning(context).ConfigureAwait(false);
         }
-
-        lock (_sync)
-        {
-            _openContexts[context.Sequence.Value] = context;
-            TransactionEventSource.Log.TransactionTracked(context);
-        }
-
-        // Only the manager's disposal can have ended the context by now (it aborts every active
-        // one), and that abort completes before this coordinator's disposal clears the table. If
-        // the clearing already ran, the context was added after it and nothing would untrack it,
-        // so it leaves the current-transactions gauge here (UntrackEnded does nothing for an
-        // active context); if the clearing runs later, it counts the context and UntrackEnded's
-        // Remove finds nothing.
-        UntrackEnded(context);
 
         TransactionEventSource.Log.TransactionBegun(_storage, context);
         return context;
@@ -545,7 +543,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         try
         {
             await _manager.CommitAsync(context, cancellationToken).ConfigureAwait(false);
-            _versionStore.OnCommitted(context.Sequence);
+
+            // Without an admitted apply or a savepoint the version store has no ledger to complete.
+            if (context.HadEffects)
+            {
+                _versionStore.OnCommitted(context.Sequence);
+            }
+
             TransactionEventSource.Log.TransactionCommitted(_storage, context);
         }
         catch (TransactionCommitUnconfirmedException exception)
@@ -1294,7 +1298,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     }
 
     /// <summary>Gets a conservative exclusive bound below which committed tombstones are no longer visible to any live or future snapshot.</summary>
-    /// <remarks>Includes snapshots still pinned by a statement whose manager transaction ended.</remarks>
+    /// <remarks>Includes the snapshot of an ended transaction until this coordinator finished its end.</remarks>
     public TransactionSequence PruneBound => GetSafePruneBound();
 
     /// <summary>
@@ -1309,34 +1313,10 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// otherwise free.
     /// </summary>
     /// <remarks>
-    /// The open transactions this coordinator tracks are not enough on their own: one
-    /// joins them only after the manager began it, and a pass in between would prune
-    /// below its snapshot's minimum (#1342 review). They are still folded in, which
-    /// covers one the manager already ended while its statement still reads.
+    /// After a reopen the fresh manager's idle bound trails the storage's sequence
+    /// namespace; the recovered floor is a proven ceiling over every pre-restart stamp.
     /// </remarks>
-    private TransactionSequence GetSafePruneBound()
-    {
-        var bound = _manager.PruneBound;
-
-        // After a reopen the fresh manager's idle bound trails the storage's
-        // sequence namespace; the recovered floor is a proven ceiling over
-        // every pre-restart stamp.
-        if (_recoveredSequenceFloor > bound)
-        {
-            bound = _recoveredSequenceFloor;
-        }
-
-        lock (_sync)
-        {
-            foreach (var context in _openContexts.Values)
-            {
-                var minimum = context.Snapshot.Minimum;
-                if (minimum < bound) { bound = minimum; }
-            }
-        }
-
-        return bound;
-    }
+    private TransactionSequence GetSafePruneBound() => _manager.GetPruneBound(_recoveredSequenceFloor);
 
     /// <summary>
     /// Disposes the coordinator: the manager aborts every still-active
@@ -1388,17 +1368,15 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             lock (_sync)
             {
                 _statementBrackets.Clear();
-
-                // Each context still tracked leaves the current-transactions gauge here, once:
-                // a commit or rollback that untracks it later finds it gone.
-                foreach (var context in _openContexts.Values)
-                {
-                    TransactionEventSource.Log.TransactionUntracked(context);
-                    if (context.HadUndoMarkers) { (markedEnds ??= new()).Add(context); }
-                }
-
-                _openContexts.Clear();
             }
+
+            // Each context still listed leaves the current-transactions gauge here, once: a commit
+            // or rollback that finishes later finds it gone.
+            foreach (var context in _manager.UnlistAll())
+            {
+                if (context.HadUndoMarkers) { (markedEnds ??= new()).Add(context); }
+            }
+
             try
             {
                 if (markedEnds is not null)
@@ -1422,29 +1400,24 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         }
     }
 
-    // A commit or rollback refused before it started (a canceled token, or another end
-    // already running) leaves the context active: it stays tracked, so its snapshot
-    // keeps bounding the prune and its statement bracket stays resolvable.
+    // A commit or rollback refused before it started (a canceled token, or another end already
+    // running) leaves the context active: it stays listed, so its snapshot keeps bounding the prune.
     private void UntrackEnded(TransactionContext context)
     {
         // A rejected foreign end may have the same sequence as a local writer. Only
         // this manager's contexts can drive tracking or model-ledger cleanup. Preserve
         // the manager's argument failure too when a public end receives null.
         if (context is null || !ReferenceEquals(context.Manager, _manager)) { return; }
-        if (context.State != TransactionState.Active && context.HadUndoMarkers) { _records.TransactionEnded(context); }
         if (context.State == TransactionState.Active)
         {
             return;
         }
 
-        lock (_sync)
-        {
-            _statementBrackets.Remove(context.Sequence.Value);
-            if (_openContexts.Remove(context.Sequence.Value))
-            {
-                TransactionEventSource.Log.TransactionUntracked(context);
-            }
-        }
+        if (context.HadUndoMarkers) { _records.TransactionEnded(context); }
+
+        // Its statement brackets are gone: every end drains the applies, and an apply takes its
+        // bracket off before it exits.
+        _manager.Unlist(context);
     }
 
     /// <summary>

@@ -112,7 +112,8 @@ internal sealed class SqlCatalogTable
 
     // The table's stable object identity — the value data rows, index
     // registrations, and lock resources are keyed by.
-    // TRUNCATE and table rewrite replace this owner identity atomically; older snapshots retain this description.
+    // TRUNCATE and table rewrite replace this owner identity atomically. Older snapshots keep reading
+    // this owner, shown under the names a statement binds (SqlCatalog.ShowRetiredOwners).
     public ulong ObjectId { get; }
 
     internal bool HasGeneratedColumns { get; }

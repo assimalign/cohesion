@@ -217,7 +217,7 @@ public sealed partial class SqlQueryParser
         }
         if (!IsIdentifierOrKeyword(ref lexer) && lexer.Current.Type is not (TokenType.String or TokenType.Integer or TokenType.Float or TokenType.Asterisk))
         { AddExpectedDiagnostic(ref lexer, "an option value"); return ""; }
-        string result = lexer.Current.Type == TokenType.QuotedIdentifier ? CurrentIdentifierText(ref lexer) : UnquoteStringLiteral(CurrentText(ref lexer));
+        string result = lexer.Current.Type == TokenType.QuotedIdentifier ? CurrentIdentifierText(ref lexer) : CurrentStringValue(ref lexer);
         if (lexer.Current.Type is TokenType.Identifier or TokenType.Keyword or TokenType.Function) { result = result.ToLowerInvariant(); }
         if (lexer.Current.Type == TokenType.Integer && int.TryParse(sign + result, System.Globalization.NumberStyles.Integer,
             System.Globalization.CultureInfo.InvariantCulture, out int number))

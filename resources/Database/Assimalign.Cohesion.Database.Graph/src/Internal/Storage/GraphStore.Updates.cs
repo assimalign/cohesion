@@ -43,8 +43,9 @@ internal sealed partial class GraphStore
         bool published = false;
         ulong inserted = await ApplyAsync(context, async bracket =>
         {
-            if (record.LabelIds!.Length != 0) { await EnsureLabelsAsync(context, cancellationToken).ConfigureAwait(false); }
             var location = Insert(bracket, bytes, context, prior.Reference);
+            await DeleteLocationAsync(prior.Record, prior.Reference.Location, context, cancellationToken).ConfigureAwait(false);
+            await InsertLocationAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await DeleteLabelsAsync(prior.Record, prior.Reference.Location, context, cancellationToken).ConfigureAwait(false);
             await InsertLabelsAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             foreach (var definition in definitions)
@@ -88,6 +89,7 @@ internal sealed partial class GraphStore
         {
             var location = Insert(bracket, bytes, context, prior.Reference);
             await RemoveRelationshipAsync(prior, bracket, context, cancellationToken, visit, reserve, location).ConfigureAwait(false);
+            await InsertLocationAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertAdjacencyAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertRelationshipTypeAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await ChangeSearchIndexesAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);

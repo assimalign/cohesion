@@ -1002,8 +1002,11 @@ common-typed merged expressions and modifier clearing for USING. Qualified SELEC
   Before parsing, `ParseCore` scans the tokens for lexical errors the shared lexer
   passes through as ordinary tokens: an unterminated string, quoted identifier or
   block comment (each would swallow the rest of the statement), and a character
-  outside the dialect. A `--` comment cannot swallow the next line: it ends at the
-  first line terminator (LF, CR, NEL, LS or PS), not only at LF, because a clause
+  outside the dialect. It reports the first 256 errors one by one. One last diagnostic counts the
+  others and covers their text, so the scan of a pasted binary file does not make an object per
+  character (#2272). A syntax error that the grammar finds inside that text is dropped, as one at
+  the position of a reported lexical error is. A `--` comment cannot swallow the next line: it
+  ends at the first line terminator (LF, CR, NEL, LS or PS), not only at LF, because a clause
   hidden inside the comment token is invisible to the leftover check (#1150). A
   rejected `ALTER TABLE` action yields a bare `Alter` expression, not a
   placeholder action. `SqlStatementCompletenessTests` enforces

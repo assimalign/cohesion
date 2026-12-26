@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -79,7 +78,7 @@ internal sealed class SqlSequenceExecution : IDisposable
         SqlSequenceSessionState session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null)
     {
         // Identity/default binding pins an object id. One immutable incarnation needs no
-        // temporary directory, LINQ ordering buffers or copied singleton collection.
+        // temporary directory, ordering buffer or copied singleton collection.
         if (usage is { DynamicNames: false } && usage.TrySingleIdentity(out ulong id))
         {
             var sequence = catalog.FindSequence(id);
@@ -92,11 +91,13 @@ internal sealed class SqlSequenceExecution : IDisposable
             }
             return new SqlSequenceExecution(catalog, session, sequence?.Singleton ?? Array.Empty<SqlCatalogSequence>(), cancellationToken);
         }
-        var captured = (usage is null || usage.DynamicNames ? catalog.Sequences : ResolveNames(catalog, session, usage))
-            .DistinctBy(sequence => sequence.ObjectId).OrderBy(sequence => sequence.ObjectId).ToArray();
-        var current = new List<SqlCatalogSequence>(captured.Length);
-        foreach (var sequence in captured)
+        var captured = new List<SqlCatalogSequence>(usage is null || usage.DynamicNames ? catalog.Sequences : ResolveNames(catalog, session, usage));
+        captured.Sort(static (left, right) => left.ObjectId.CompareTo(right.ObjectId));
+        var current = new List<SqlCatalogSequence>(captured.Count);
+        for (int i = 0; i < captured.Count; i++)
         {
+            var sequence = captured[i];
+            if (i > 0 && captured[i - 1].ObjectId == sequence.ObjectId) { continue; }
             await statement.Coordinator.LockManager.AcquireAsync(statement.DdlLockOwner,
                 LockResource.Object(sequence.ObjectId), LockMode.Shared, cancellationToken).ConfigureAwait(false);
             CheckGrant(statement, statement.DdlLockOwner);
@@ -162,7 +163,7 @@ internal sealed class SqlSequenceExecution : IDisposable
         if (name is SqlCharacter character) { name = character.Text; }
         if (operation == "LASTVAL")
         {
-            if (_session.Last == 0 || !_sequences.Any(s => s.ObjectId == _session.Last))
+            if (_session.Last == 0 || !_sequences.Exists(s => s.ObjectId == _session.Last))
             { throw new SqlPlanningException("CS04069", ErrorMessages.SequenceLastUndefined); }
             return _session.Values[_session.Last];
         }
@@ -228,11 +229,11 @@ internal sealed class SqlSequenceExecution : IDisposable
         if (name is sbyte or byte or short or ushort or int or uint or long or ulong)
         {
             ulong id = name is ulong unsigned ? unsigned : unchecked((ulong)Convert.ToInt64(name, CultureInfo.InvariantCulture));
-            return _sequences.FirstOrDefault(s => s.ObjectId == id) ?? throw new SqlPlanningException("CS03073", ErrorMessages.SequenceMissing);
+            return _sequences.Find(s => s.ObjectId == id) ?? throw new SqlPlanningException("CS03073", ErrorMessages.SequenceMissing);
         }
         if (name is not string text || !TryName(text, out string schema, out string identifier))
         { throw new SqlPlanningException("CS03077", ErrorMessages.SequenceArgumentsInvalid); }
-        return _sequences.FirstOrDefault(s => s.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase) && s.Name.Equals(identifier, StringComparison.OrdinalIgnoreCase))
+        return _sequences.Find(s => s.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase) && s.Name.Equals(identifier, StringComparison.OrdinalIgnoreCase))
             ?? throw new SqlPlanningException("CS03073", ErrorMessages.SequenceMissing);
     }
 

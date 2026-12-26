@@ -139,10 +139,11 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
                 };
             case "LTRIM": case "RTRIM": case "TRIM":
                 var text = Runes(args.GetString(0), args.Context.CancellationToken);
-                var trim = Runes(args.Count > 1 ? args.GetString(1) : " ", args.Context.CancellationToken).ToHashSet();
+                var trim = Runes(args.Count > 1 ? args.GetString(1) : " ", args.Context.CancellationToken);
+                var trimmed = new HashSet<System.Text.Rune>(trim);
                 int start = 0, end = text.Length;
-                if (Name != "RTRIM") { while (start < end && trim.Contains(text[start])) { ObserveCancellation(start++, args.Context.CancellationToken); } }
-                if (Name != "LTRIM") { while (end > start && trim.Contains(text[end - 1])) { ObserveCancellation(--end, args.Context.CancellationToken); } }
+                if (Name != "RTRIM") { while (start < end && trimmed.Contains(text[start])) { ObserveCancellation(start++, args.Context.CancellationToken); } }
+                if (Name != "LTRIM") { while (end > start && trimmed.Contains(text[end - 1])) { ObserveCancellation(--end, args.Context.CancellationToken); } }
                 return Join(text.AsSpan(start, end - start), args.Context.CancellationToken);
             case "REPLACE": return Replace(args.GetString(0), args.GetString(1), args.GetString(2), args.Context.CancellationToken);
             case "REVERSE":

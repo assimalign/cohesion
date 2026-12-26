@@ -9,4 +9,7 @@ internal sealed record DocumentLogicalPlan(OqlSelectExpression Query, IReadOnlyL
     long? Limit, long Offset, IReadOnlySet<string>? UnnestVariables, bool OrdersByIdentity, IReadOnlyList<bool> ProjectedOrdering)
 {
     internal bool IsGrouped => Grouping is not null;
+
+    // False when the catalog alone answers the select, so that no document is read.
+    internal bool ReadsContent { get; init; } = true;
 }

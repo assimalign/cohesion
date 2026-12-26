@@ -2237,6 +2237,8 @@ transaction context — they run where no statement bracket exists:
   snapshot, so a statement-scoped reader (per-statement snapshots under
   ReadCommitted) sees exactly the same visibility through the index as through
   its row scan.
+- **`TryFindVisible(TransactionSnapshot, key)`** — the lookup of one key through an
+  explicit snapshot (see "Lookup of one key and estimate of a range").
 - **`IndexKey.Hash()`** — publishes the FNV-1a key-lock identity so a writer
   that must never wait inside a serialized apply scope can pre-acquire the
   unique-key lock in its own lock phase and rely on the lock manager's
@@ -2462,6 +2464,26 @@ Both limits must be positive. Cancellation preserves its token and releases all 
 An incomplete result is a visible-entry lower bound, never an exact statistic or extrapolation.
 It writes no pages, adds no format/version state, and uses no process-global counter or atomic.
 D3's transient probes use this surface; estimates and SQL-specific cost heuristics belong to SQL.
+
+## Lookup of one key and estimate of a range (#1535)
+
+`BTreeIndex.TryFindVisible(TransactionSnapshot, ReadOnlySpan<byte> key, out ulong entryReference)`
+answers the question of a directory: where is the version of this key that a snapshot sees? It
+takes one descent and reads the entries of the key from the last to the first. It copies no key and
+opens no cursor, so it allocates its page handles only. A cursor over the same key allocates its
+bounds, a batch and an enumeration state, and finds the same entry. When undo has emptied the leaf
+of the descent, or the entries of the key start on the leaf before, the walk goes on to the left.
+
+`BTreeIndex.EstimateRange(IndexKeyRange)` answers how large a range is when `CountRange` would read
+too many leaves. Both bounds have a path from the root. The nodes on the paths tell how many
+children lie between them, and up to eight children, evenly spread over the range, are read to learn
+how full they are. One is not enough: a full node has twice the entries of one that was just split,
+and changes to the oldest keys of a range fill only its first leaves. The estimate reads at most ten
+pages on each level, whatever the size of the range. It includes the entries that wait for pruning.
+It is exact when at most eight nodes of each level lie between the two paths.
+
+Both hold the tree latch for reading, as every other read does, and change neither the page format
+nor any page.
 
 ## Error and construction conventions (#1470)
 

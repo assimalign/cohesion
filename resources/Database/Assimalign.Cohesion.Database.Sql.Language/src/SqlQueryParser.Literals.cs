@@ -39,7 +39,7 @@ public sealed partial class SqlQueryParser
             if (lookahead.Current.Type != TokenType.String || lookahead.Current.Position != prefixEnd) { return false; }
             Advance(ref lexer);
             if (prefix == "U&") { Advance(ref lexer); }
-            string text = UnquoteStringLiteral(CurrentText(ref lexer));
+            string text = CurrentStringValue(ref lexer);
             int end = lexer.Current.Position + lexer.Current.Value.Length;
             Advance(ref lexer);
             if (prefix is "B" or "E" or "U&")
@@ -74,7 +74,7 @@ public sealed partial class SqlQueryParser
         string type = ParseDefinitionType(ref lexer, "Typed literal", out var resolved);
         if (lexer.Current.Type != TokenType.String) { return false; }
         int valueStart = lexer.Current.Position;
-        string value = UnquoteStringLiteral(CurrentText(ref lexer));
+        string value = CurrentStringValue(ref lexer);
         int literalEnd = lexer.Current.Position + lexer.Current.Value.Length;
         Advance(ref lexer);
         if (resolved?.Type is DatabaseType.JsonBinary or DatabaseType.Geometry or DatabaseType.Geography && _parseDiagnostics.Count == before)
