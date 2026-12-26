@@ -84,6 +84,22 @@ internal sealed class SqlCatalogColumn
     internal SqlCatalogColumn WithGeneration(SqlStoredGeneration? generation)
         => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation, Enum = Enum, Spatial = Spatial };
 
+    // A retired owner's column under the name a later description gives it. The stored type,
+    // collation and missing value stay those of the owner that stored the rows; a stored
+    // generation takes the later text, which names the columns as they are now.
+    internal SqlCatalogColumn ShownAs(SqlCatalogColumn current)
+    {
+        var generation = Generation is null ? null : current.Generation;
+        if (string.Equals(Name, current.Name, StringComparison.Ordinal) && ReferenceEquals(generation, Generation)) { return this; }
+        return new(current.Name, Type, IsNullable, DefaultLiteral, Collation, DomainName, DefaultFunctionCalls, Identity, MissingValueLiteral)
+        {
+            RecastDefault = RecastDefault,
+            Generation = generation,
+            Enum = Enum,
+            Spatial = Spatial,
+        };
+    }
+
     public SqlCatalogIdentity? Identity { get; }
 
     public string Name { get; }
