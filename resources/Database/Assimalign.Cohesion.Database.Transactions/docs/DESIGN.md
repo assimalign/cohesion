@@ -632,11 +632,11 @@ registers versions with the version store outside an apply breaks the write-ahea
 neither pruning nor undo for them.
 
 **The locks of a reader.** Most readers hold none, so their end asks the lock manager first
-(`LockManager.MayOwn`), without the lock manager's lock. The lock manager counts its owners by
-the low six bits of their sequences. A false yes is possible and costs one release that finds
-nothing. A false no is not possible for a request that finished before the end began. A request
-that runs at the same moment is covered by a pair of full fences. The request raises the count,
-then its caller checks the transaction's state after the grant. The end sets the state, then
+(`LockManager.MayOwn`), without taking a lock. The lock manager counts the owners of each of its
+16 owner partitions ("The table is split into partitions"). A false yes is possible and costs one
+release that finds nothing. A false no is not possible for a request that finished before the end
+began. A request that runs at the same moment is covered by a pair of full fences. The request
+raises the count, then its caller checks the transaction's state after the grant. The end sets the state, then
 reads the count. One of the two sees the other: the end releases the grant, or the caller gives
 it back ("Ending a transaction under a running statement", rule 3).
 
@@ -998,32 +998,31 @@ PostgreSQL's ProcSleep does (src/backend/storage/lmgr/proc.c:1407-1425). A timeo
 queued request and throws TransactionLockTimeoutException (SQLSTATE 55P03). The caller owns
 rollback and release of the owner's earlier grants. Caller cancellation and storage abandonment
 keep their existing meanings. Separate caller, timer and abandonment registrations carry their
-cause into queue removal under `_sync`; the first removal fixes both the exception and event
+cause into queue removal with the table held; the first removal fixes both the exception and event
 outcome, even if another deadline expires before the continuation resumes. This follows
 PostgreSQL's earlier-deadline rule (src/backend/tcop/postgres.c:3590-3600).
 The apply-gate refusal still runs before any wait: lock waits precede the coordinator's apply
-gate and storage/index latches. Cancellation callbacks take only the lock table's _sync;
-registrations/timers are disposed outside _sync. Grant/end and cancellation now arbitrate under
-_sync: cancellation can complete only a request it removed, so it cannot replace a grant whose
-notification has not yet run. LockTimeoutTests checks Timeout events, independent flows, scope
+gate and storage/index latches. Cancellation callbacks take only the lock table's partitions;
+registrations/timers are disposed outside them. Grant/end and cancellation arbitrate with every
+partition held: cancellation can complete only a request it removed, so it cannot replace a grant
+whose notification has not yet run. LockTimeoutTests checks Timeout events, independent flows, scope
 restoration, individual budgets and other end reasons. Per-manager internal hooks control timer
 expiry and pause after grant dequeue but before notification; the arbitration test cancels both
 tokens in that interval and counts that interleaving, requiring grant as its sole outcome.
 
 **Unwritten statement marks (#1668).** LockManager.MarkStatement(owner) returns an opaque,
 allocation-free LockStatementMark with value equality over manager identity, owner and grant
-boundary. Each resource's first grant to an owner carries a monotonic
-stamp beside its mode mask; a mark records the manager, owner and current stamp. Re-grants
+boundary. Each resource's first grant to an owner takes the owner's next stamp, which its list of
+resources keeps; a mark records the manager, the owner and its latest stamp. Re-grants
 and upgrades keep that first stamp. ReleaseSince(mark) removes only resources whose first
 grant is newer, visits only that owner's resource list, and wakes the same FIFO queues as
 ReleaseAll. It does not end the owner. Existing resources keep every mode, including a new
 upgrade: no downgrade is attempted. Default/foreign marks are refused; callers serialize the
 owner's lock requests, have no pending request when releasing, and use a mark only within
 one transaction lifetime. An abandoned writer retains every grant for deferred undo.
-MarkStatement reads the grant sequence atomically without taking the manager-wide lock. The
+MarkStatement reads the owner's stamp under the owner's partition alone. The
 caller serializes the owner's requests, so all its earlier grants have completed and no later
-one can race the mark; concurrent grants to other owners do not change that owner's boundary.
-First grants advance the sequence with Interlocked.Increment, paired with Interlocked.Read.
+one can race the mark; grants to other owners have stamps of their own.
 The mark/re-grant allocation guard runs only in Release, with tiered compilation disabled in
 this test project, as SQL already does. Its populated-table, uncontended loop still requires
 exactly zero bytes over 1,000 operations after 100 warmups; runtime tier transitions cannot
@@ -1136,8 +1135,8 @@ cycle still chooses the requester as victim. PostgreSQL likewise reads its curre
 (`src/backend/storage/lmgr/proc.c:1880–1891`), distinguishes hard holder edges from soft queue
 edges (`deadlock.c:561–583,624–768`), and tries queue reorderings before aborting.
 
-**Soft-cycle repair (#1420).** Under `_sync`, construct a dependency graph containing every
-conflicting held-lock edge of every queued request. A cycle in those hard edges cannot be
+**Soft-cycle repair (#1420).** With the whole table held, construct a dependency graph containing
+every conflicting held-lock edge of every queued request. A cycle in those hard edges cannot be
 repaired by queue movement: return without changing any live queue. Otherwise retain existing
 conflicting FIFO edges greedily, adding one only when it cannot close a cycle in this graph.
 Stable topological owner ranks then give consistent orders to all affected resource queues,
@@ -1150,7 +1149,7 @@ This follows PostgreSQL's queue-reordering behaviour (`src/backend/storage/lmgr/
 without copying its backtracking search. The polynomial graph construction preserves a maximal
 consistent set of FIFO edges, rather than searching for a minimum number of moved waiters.
 No new grant is permitted against an incompatible holder. Queue moves keep the original waiter,
-completion, cancellation and timeout registrations; notification remains outside `_sync`.
+completion, cancellation and timeout registrations; notification remains outside the partitions.
 A queue's private order version restarts a wake scan if grant-time repair reordered it.
 A hard-cycle failure leaves all queue orders intact. Temporary graph storage is allocated only
 after a detected cycle; no hot-path process-wide atomic or public API is added.
@@ -1328,7 +1327,7 @@ still queued then, it writes `LockWaitBlocked` once (event 19, "Diagnostics" bel
 transactions it waits for (holders, and the owners of the requests queued ahead of it that it
 waits behind) and what each of those has queued in turn. That report is PostgreSQL's
 `log_lock_waits` "still waiting for" message (`proc.c:1688-1704`). With no listener the request
-arms nothing. The description is built under the lock table's lock and ETW drops an event
+arms nothing. The description is built with the whole table held and ETW drops an event
 larger than 64 KB, so it is bounded (#1390 review): at most 16 blockers of the waiting request,
 4 queued requests of each, and 4 blockers of each of those, the rest counted (`... (+N more)`,
 `and N more requests`).
@@ -1337,9 +1336,9 @@ larger than 64 KB, so it is bounded (#1390 review): at most 16 blockers of the w
 a million inserted rows are a million entries. Nearly every entry has one holder and never a queue.
 So an entry stores one holder in place. Its list of further holders and its queue exist from the
 moment somebody needs them. The table is a set of entries that finds an entry by its resource, so
-it stores the resource once. When an owner ends and leaves a table of more than 1,024 places with
-seven of eight free, the table gives them back. What an owner holds is a list of entries, 8 bytes
-for each.
+it stores the resource once. When a release leaves a partition of more than 128 places with seven of
+eight free, the partition gives them back. What an owner holds is a list of entries with the stamp of
+their first grant, 16 bytes for each.
 
 | One transaction, one session | Bytes for each | Time for each |
 | --- | --- | --- |
@@ -1353,6 +1352,64 @@ the table once they reach 5,000, and other writers of the table then wait, also 
 Here every written key keeps its own lock, so the number of rows a transaction writes never changes
 who waits. PostgreSQL has no such limit either, because it notes a row's lock in the row. The one
 place that takes a single lock after a number of them is Graph's `MERGE`, for its patterns.
+
+**The table is split into partitions (#1544).** Resources are spread over 16 partitions and
+owners over another 16, by a multiplicative hash of the resource's ids and of the owner's
+sequence, and each partition has a monitor of its own. Clients whose requests are granted at once
+meet only when they lock resources of one partition. A partition of resources holds the entries of
+its resources: the grants, each holder's modes, and the queue. A partition of owners holds each
+owner's record: the resources it was granted, in the order of their first grants, the number of its
+requests under way, whether it ended, and what its savepoints replaced.
+
+- **A request granted at once** takes its resource's partition and, inside it, its owner's. The
+  check that the owner has not ended and the note of the grant are one step under the owner's
+  partition. `HeldModes` takes the resource's partition alone. `MarkStatement` and making or
+  dropping a savepoint take the owner's alone.
+- **An end with no request under way** closes the owner under its partition, takes each grant off
+  its entry under that entry's partition alone, the latest first, and drops the owner. Closing it
+  first keeps the picture right for everyone else: a request the ended owner still makes is
+  refused, so no search finds an owner waiting while it still holds an entry the release has not
+  reached.
+- **`ReleaseSince`** visits the entries of the newer grants the same way. They stay on the owner's
+  list until they are off the table, so an end that begins meanwhile visits them too and returns
+  with every lock of the owner free.
+- **A release wakes a queue** under the entry's partition as well, while each request it grants
+  is the only one its owner has queued. Such a grant closes no cycle and needs no search. At a
+  request whose owner has queued another one, the release stops and walks that queue with the
+  whole table held. The requests it granted run on once every grant of the owner is off the table.
+- **Everything else takes all 16 resource partitions**, in ascending order: a request that has to
+  wait, a cancellation, the search for a cycle and the reordering of queues, the rollback to a
+  savepoint, `AbandonPending`, and an end whose owner has a request under way. It changes the
+  queues and reads the wait-for graph at one moment, exactly as one monitor would, and the other
+  clients wait for it. The list of each owner's queued requests, which the search follows, is
+  guarded by holding them all, or one of them and a small monitor of its own for the wake above.
+
+**A request and the end of its owner.** A request that takes all partitions counts itself in the
+owner's record in the same step in which it finds the owner open, and is taken off the count when
+it is granted, or leaves its queue without a grant. An end reads the count in the step that closes
+the owner. One of the two therefore sees the other: the request is refused, or the end takes all
+partitions too, waits for the request's turn to finish, and then fails or gives back whatever it
+became. With the check and the count apart, an end between them would overlook the request, and
+its grant would outlive the owner.
+
+Lock order: resource partitions in ascending order, then the monitor of the queued requests, then
+one owner partition. No path takes a resource partition while it holds an owner's. A request
+granted at once never queues, so the fairness rule above needs no more than the entry's own queue,
+which its partition guards.
+
+PostgreSQL divides its lock table the same way, into 16 partitions
+(`src/include/storage/lwlock.h`, `NUM_LOCK_PARTITIONS`), takes one for a request or a release
+(`src/backend/storage/lmgr/lock.c:769`), and takes them all in order for its deadlock check
+(`CheckDeadLock`, `src/backend/storage/lmgr/proc.c:1880-1891`). It queues under one partition
+because its search runs later, on a timer; here the search runs as the request queues, so the
+request takes them all. A wait costs a context switch, so the 16 monitors are not what it
+waits for.
+
+`LockManagerConcurrencyTests` runs random requests in every mode from six threads, with marks,
+savepoints, cancellations and ends, also ends in the middle of the owner's own requests, against a
+count of the holders the threads keep themselves, and ends with an empty table (`TableCounts`). It
+also closes cycles from several threads at once, each of which must fail one request and no more,
+and checks that queued requests keep their order while other threads use other resources.
 
 **Release visits only the owner's resources (#1363 review).** Beside the table, the lock manager
 lists the entries each owner holds, in the order of their first grants. `ReleaseAll` walks that
@@ -2286,10 +2343,10 @@ registration is disposed inside that `try`, as soon as the await ends and before
 written, the order the wait had before it was traced. The wait is timed whether or not anyone
 listens: it already costs a queued waiter, a completion source and a registration, and a listener
 that attaches during a long wait then learns its full length (#1343 D5). The deadlock victim's
-event is written after the lock table's lock is released, just before the refusal is thrown; a
-victim a grant chose has its event written after the lock is released, just before its wait is
-failed. `LockWaitBlocked` (19) is written on the timer's thread, after the lock table's lock that
-its description was read under is released.
+event is written after the lock table is released, just before the refusal is thrown; a
+victim a grant chose has its event written after the table is released, just before its wait is
+failed. `LockWaitBlocked` (19) is written on the timer's thread, after the hold of the lock table
+that its description was read under ends.
 
 **Events written under a lock.** `LockWaitsAbandoned` (10) is written from the storage's offline
 hook, which can run under `Storage`'s transaction lock (a checkpoint or shutdown flush that failed),

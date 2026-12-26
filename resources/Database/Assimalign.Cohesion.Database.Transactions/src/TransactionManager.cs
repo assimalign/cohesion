@@ -1035,6 +1035,12 @@ public sealed class TransactionManager : IAsyncDisposable
             // retry, so no retry can release a writer whose context still reads Active.
             context.State = outcome;
 
+            // The transaction has ended even though its grants stay held: a request of
+            // it still queued fails now, as the release at any other end fails it,
+            // instead of waiting for a grant the ended transaction could only give back.
+            // Also before the retry can release the writer, which ends what this begins.
+            AbandonPendingRequests(sequence);
+
             lock (_sync)
             {
                 _deferredUndo.Add(sequence.Value);
@@ -1044,10 +1050,6 @@ public sealed class TransactionManager : IAsyncDisposable
                 _undoBackoff.OnDeferred();
             }
 
-            // The transaction has ended even though its grants stay held: a request of
-            // it still queued fails now, as the release at any other end fails it,
-            // instead of waiting for a grant the ended transaction could only give back.
-            AbandonPendingRequests(sequence);
             TransactionEventSource.Log.UndoDeferred(_database, sequence, exception);
             UndoDeferred?.Invoke();
             return;
