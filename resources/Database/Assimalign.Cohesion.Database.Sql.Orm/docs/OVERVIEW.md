@@ -152,7 +152,8 @@ the entity and save again. A query that fails throws the `SqlClientException` of
 | Entity Framework | Here |
 | --- | --- |
 | `AddDbContext`, `IDbContextFactory<T>`, `AddPooledDbContextFactory` | One `SqlClient`, and `new UserContext(client)` |
-| `DbSet<T>` is an `IQueryable<T>` | `IOrmQuerySet<T>` with a LINQ of its own. `Count`, `Any`, `First`, `join` and `group` of a whole query are not here yet |
+| `DbSet<T>` is an `IQueryable<T>` | `IOrmQuerySet<T>` with a LINQ of its own. `Max`, `Sum`, `First`, `join` and `group` of a whole query are not here yet |
+| `CountAsync(condition)`, `AnyAsync(condition)` | `Where(condition)`, and then `CountAsync()` or `AnyAsync()` |
 | The filter of an included list can be repeated | It is given once, and other calls name the list alone |
 | Lazy loading, `Load` | `Include`, or a query for the related entities |
 | Relationships are found by convention | Each is declared once |

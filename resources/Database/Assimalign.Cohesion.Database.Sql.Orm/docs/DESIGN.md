@@ -401,7 +401,8 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
 - **Keys and defaults that the database generates.** A save does not read anything back, so the application sets them.
 - **A check whether somebody else changed a row** since it was loaded.
 - **A transaction around several saves and queries.** Each save is a transaction of its own.
-- **Functions of a whole query**, such as `Count`, `Any` or `Max`, and `join` and `group`. The compiler refuses them.
+- **Functions of a whole query** other than `CountAsync` and `AnyAsync`, such as `Max`, and `join` and `group`. The
+  compiler refuses them.
 - **A list in a `Select`.** Load it with `Include`, or select its count.
 - **New rows that refer to each other in a circle**, such as a team and its first member. The save is refused. Two saves
   do it.

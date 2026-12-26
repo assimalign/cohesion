@@ -69,6 +69,10 @@ internal class RecordingQuery<T> : IOrmNavigationQuery<T>
         return default;
     }
 
+    public ValueTask<int> CountAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+    public ValueTask<bool> AnyAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
     public IAsyncEnumerable<T> AsAsyncEnumerable() => throw new NotSupportedException();
 
     protected RecordingQuery<T, TNavigation> RecordInclude<TNavigation>(string kind)

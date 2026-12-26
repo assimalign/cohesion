@@ -105,6 +105,19 @@ public class SqlQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             """);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should return one number, and leave out what does not change it")]
+    public async Task CountAsync_OrAnyAsync_ReturnsOneNumber()
+    {
+        await CheckAsync(shop => shop.Orders.Include(o => o.Customer).OrderBy(o => o.Customer!.Name).Where(o => o.Total > 5).Select(o => o.Lines!.Count).CountAsync(),
+            """SELECT COUNT(*) FROM "Order" AS t0 WHERE t0."Total" > @p0""");
+        await CheckAsync(shop => shop.Orders.OrderBy(o => o.Id).Skip(1).Take(2).CountAsync(),
+            """SELECT COUNT(*) FROM (SELECT 1 FROM "Order" AS t0 LIMIT @p0 OFFSET @p1) AS t0""");
+        await CheckAsync(shop => shop.Orders.OrderBy(o => o.Total).Take(2).Where(o => o.Id > 13).CountAsync(),
+            """SELECT COUNT(*) FROM (SELECT t0."Total" AS c0, t0."Id" AS c1 FROM "Order" AS t0 ORDER BY t0."Total" LIMIT @p1) AS t0 WHERE t0.c1 > @p0""");
+        await CheckAsync(shop => shop.Orders.Where(o => o.Total > 5).AnyAsync(),
+            """SELECT COUNT(*) FROM (SELECT 1 FROM "Order" AS t0 WHERE t0."Total" > @p0 LIMIT @p1) AS t0""");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should find the rows first when a second table has some of the values")]
     public async Task ToListAsync_EntityOverTwoTables_ReturnsTheValues()
     {
@@ -118,12 +131,14 @@ public class SqlQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
         (await crews.Crews.Where(c => c.Name != "Green" && c.Members!.Any(m => m.Motto == "Onward")).Select(c => c.Name).ToListAsync()).ShouldBe(["Red"]);
     }
 
-    private async Task CheckAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, string statement)
+    private Task CheckAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, string statement) => CheckAsync(shop => query(shop).ToListAsync(), statement);
+
+    private async Task CheckAsync<T>(Func<IOrmContext, ValueTask<T>> send, string statement)
     {
         await using IOrmContext shop = _shop.CreateShop();
         _shop.Statements.Clear();
 
-        await query(shop).ToListAsync();
+        await send(shop);
 
         _shop.Statements.ShouldBe([statement.ReplaceLineEndings("")]);
     }

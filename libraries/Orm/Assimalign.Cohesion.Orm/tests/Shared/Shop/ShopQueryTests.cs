@@ -127,6 +127,48 @@ public abstract class ShopQueryTests
         _shop.Statements[^1].ShouldEndWith(" LIMIT @p1");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should count its results")]
+    public async Task CountAsync_ConditionsAndPages_ReturnsTheNumberOfResults()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        IOrmQuery<OrderEntity> orders = shop.Orders.OrderByDescending(o => o.Total);
+
+        (await shop.Orders.CountAsync()).ShouldBe(6);
+        (await orders.Where(o => o.Total > 5).CountAsync()).ShouldBe(3);
+        (await orders.Where(o => o.Id < 0).CountAsync()).ShouldBe(0);
+        (await orders.Skip(1).Take(3).CountAsync()).ShouldBe(3);
+        (await orders.Skip(4).Take(3).CountAsync()).ShouldBe(2);
+        (await orders.Skip(7).CountAsync()).ShouldBe(0);
+        (await orders.Take(0).CountAsync()).ShouldBe(0);
+        (await orders.Select(o => new { o.Customer!.Name, o.Total }).Where(x => x.Name == "Ada").CountAsync()).ShouldBe(2);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should count what a condition finds in the page before it")]
+    public async Task CountAsync_ConditionAfterAPage_CountsInThePage()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        IOrmQuery<OrderEntity> highest = shop.Orders.OrderByDescending(o => o.Total).Take(3);
+        IOrmQuery<OrderEntity> lowest = shop.Orders.OrderBy(o => o.Total).ThenBy(o => o.Id).Take(3);
+
+        (await highest.Where(o => o.Total > 5).CountAsync()).ShouldBe(3);
+        (await lowest.Where(o => o.Total > 5).CountAsync()).ShouldBe(0);
+        (await highest.Where(o => o.Customer!.Name == "Ada").CountAsync()).ShouldBe(1);
+        (await highest.OrderBy(o => o.Id).Where(o => o.Total > 5).Skip(1).Take(5).CountAsync()).ShouldBe(2);
+        (await highest.Where(o => o.Total > 5).Take(2).Where(o => o.Customer!.Name == "Ada").CountAsync()).ShouldBe(1);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should find out whether it has a result")]
+    public async Task AnyAsync_ResultOrNone_ReturnsWhetherThereIsOne()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+
+        (await shop.Orders.AnyAsync()).ShouldBeTrue();
+        (await shop.Orders.Where(o => o.Id < 0).AnyAsync()).ShouldBeFalse();
+        (await shop.Orders.OrderBy(o => o.Id).Skip(5).AnyAsync()).ShouldBeTrue();
+        (await shop.Orders.OrderBy(o => o.Id).Skip(6).AnyAsync()).ShouldBeFalse();
+        (await shop.Orders.Take(0).AnyAsync()).ShouldBeFalse();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Query: Should let a loop over the results use the context")]
     public async Task AsAsyncEnumerable_WithQueriesInTheLoop_ReturnsAll()
     {
@@ -195,6 +237,8 @@ public abstract class ShopQueryTests
         await using IOrmContext shop = _shop.CreateShop();
 
         await Should.ThrowAsync<OperationCanceledException>(async () => await shop.Orders.ToListAsync(new CancellationToken(canceled: true)));
+        await Should.ThrowAsync<OperationCanceledException>(async () => await shop.Orders.CountAsync(new CancellationToken(canceled: true)));
+        await Should.ThrowAsync<OperationCanceledException>(async () => await shop.Orders.AnyAsync(new CancellationToken(canceled: true)));
         await Should.ThrowAsync<OperationCanceledException>(async () =>
         {
             using CancellationTokenSource source = new();

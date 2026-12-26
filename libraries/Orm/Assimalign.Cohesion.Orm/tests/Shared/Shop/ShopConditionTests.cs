@@ -499,8 +499,10 @@ public abstract class ShopConditionTests
             await using IOrmContext shop = _shop.CreateShop();
 
             List<T> found = await query(shop).Where(condition).ToListAsync();
+            int count = await query(shop).Where(condition).CountAsync();
 
             ShopData.Name(found).ShouldBe(expected, condition.ToString());
+            count.ShouldBe(found.Count, condition.ToString());
         }
     }
 

@@ -286,7 +286,7 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
 - **A check whether somebody else changed a node** since it was loaded.
 - **An enum that is stored by its name.** It is a number, and the builder has no verb for anything else.
 - What a context for SQL [cannot do either](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#not-here-yet):
-  keys that the database generates, a transaction around several saves, functions of a whole query, and a list in a
-  `Select`.
+  keys that the database generates, a transaction around several saves, functions of a whole query such as `Max`, and a
+  list in a `Select`.
 - Everything in the ["Not here yet" list of the
   base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).

@@ -243,13 +243,24 @@ is different without foreign keys.
 - **Why not `IQueryable<T>`.** It has every operator of LINQ, and which of them a database cannot do shows up
   when the query runs. Here an operator that is missing does not compile. There is no `join` and no `group`
   so far.
-- **It is not an `IAsyncEnumerable<T>` either.** .NET has the whole of LINQ for those. A `CountAsync` would
-  compile, read every row and count them in memory. `AsAsyncEnumerable()` gives the results one at a time, for
+- **It is not an `IAsyncEnumerable<T>` either.** .NET has the whole of LINQ for those. A `MaxAsync` would
+  compile, read every row and compare them in memory. `AsAsyncEnumerable()` gives the results one at a time, for
   `await foreach`. What follows it runs in memory, and the call says so.
 - **Nothing falls back to memory.** An expression that the database cannot evaluate is refused when the query is
   sent.
 - **The cost.** A library that works on an `IQueryable<T>`, such as the projections of HotChocolate, needs an
   adapter.
+
+### A count leaves out what does not change it
+
+`CountAsync` counts the results of the query as it stands, so a `Skip` or a `Take` in it counts too, as in LINQ. The
+statement returns one number.
+
+- **The order, the `Select` and the `Include` are left out**, and so are the joins that only they need. A page before a
+  condition keeps its order, which says what the condition gets to see.
+- **`AnyAsync` counts with one more `Take(1)`**, so a database can stop at the first result.
+- **Neither takes a condition**, as they do in LINQ. `Where` already says it.
+- **The number is an `int`**, as in LINQ. A larger one throws an `OverflowException`.
 
 ### `Include` has an interface of its own
 
@@ -477,8 +488,8 @@ model to its entity and back. A database with a context has a sample of its own,
 
 ## Not here yet
 
-- **More of LINQ:** `Count`, `Any`, `First`, `join` and `group`. The compiler refuses them today, and for some it
-  names a method of another type that does not help.
+- **More of LINQ:** `Max`, `Sum` and the other functions of a whole query, `First`, `join` and `group`. The compiler
+  refuses them today, and for some it names a method of another type that does not help.
 - **A check of the model against the database.** A column that the schema renamed shows up at the first
   query.
 - **Leaving a property out.** A property with a setter is always stored.

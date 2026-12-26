@@ -217,6 +217,18 @@ internal sealed partial class QueryPart
 
                     related.AddRange(path.Length == 1 ? filter : [new QueryStep.Include(path[1..], filter)]);
                     break;
+
+                case QueryStep.CountResults:
+                    AddRows();
+                    Select.Order.Clear();
+                    if (Select.HasPage)
+                    {
+                        ClosePage();
+                    }
+
+                    int count = Select.AddColumn("COUNT(*)");
+                    Values.Add((row, _) => row.Read(count, StoredType.Find(typeof(long))!, nameof(QueryStep.CountResults)));
+                    return;
             }
         }
 

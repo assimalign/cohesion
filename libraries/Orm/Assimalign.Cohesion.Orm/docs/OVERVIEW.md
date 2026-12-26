@@ -244,7 +244,15 @@ List<UserRow> rows = await query.ToListAsync();
 
 A query has `Where`, `OrderBy`, `ThenBy` and their descending forms, `Skip`, `Take` and `Select`, and as long as its
 results are entities also `Include`. It is sent by `ToListAsync` or `FirstOrDefaultAsync`, or one result at a time by
-`await foreach` over `AsAsyncEnumerable()`.
+`await foreach` over `AsAsyncEnumerable()`. `CountAsync` returns only the number of results, and `AnyAsync` whether
+there is one:
+
+```csharp
+IOrmQuery<UserEntity> found = db.Users.Where(u => u.Info!.Surname == surname).OrderBy(u => u.Info!.GivenName);
+
+int total = await found.CountAsync();
+List<UserEntity> page = await found.Skip(40).Take(20).ToListAsync();
+```
 
 `Add`, `Update` and `Remove` only note a change, and `SaveChangesAsync` stores everything together, or nothing. As in
 Entity Framework, `Add` takes along the related entities that are new, and an entity that was loaded needs no
@@ -290,7 +298,7 @@ UserNotificationEntity? notification = await db.Notifications
 | `IOrmTypeMember`, `IOrmEntityNavigation` | A value of a type, and one direction of a relationship |
 | `IOrmContext` | A unit of work: the sets of one database, and one save for all of them |
 | `IOrmEntitySet<T>` | Finds an entity by its key, and notes what to add, update and remove |
-| `IOrmQuery<T>` | A query: filter, order, page and select |
+| `IOrmQuery<T>` | A query: filter, order, page, select and count |
 | `IOrmNavigationQuery<T>` | A query for entities, which can also load what they relate to: `Include` |
 | `IOrmNavigationQuery<T, TNavigation>` | The same query after an `Include`, which can go on from there: `ThenInclude` |
 | `IOrmQuerySet<T>` | A set that can be queried, for a database with a query language |

@@ -188,6 +188,12 @@ internal static class Program
             "9789900000017, 0, 18446744073709551615",
             "Category { Id = 1, Name = Reading }, Category { Id = 2, Name = Writing }"
         ]);
+        Check("count: all results, a page of them, and whether there is one",
+        [
+            $"{await shop.Orders.CountAsync()} {await shop.Orders.OrderBy(o => o.Id).Skip(1).Take(5).CountAsync()}",
+            $"{await shop.Orders.Where(o => o.Total > 50).AnyAsync()} {await shop.Orders.Where(o => o.Total > 500).AnyAsync()}"
+        ],
+        ["3 2", "True False"]);
     }
 
     private static async Task CheckRelatedEntitiesAsync(GraphClient client)

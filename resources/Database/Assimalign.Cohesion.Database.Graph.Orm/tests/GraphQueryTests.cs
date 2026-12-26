@@ -138,12 +138,28 @@ public class GraphQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             """);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Graph] - Query: Should return one number, and leave out what does not change it")]
+    public async Task CountAsync_OrAnyAsync_ReturnsOneNumber()
+    {
+        (await CheckAsync(shop => shop.Orders.Include(o => o.Customer).OrderBy(o => o.Customer!.Name).Where(o => o.Total > 5).Select(o => o.Lines!.Count).CountAsync(),
+            """MATCH (n0:"Order") WHERE n0."total" > @p0 RETURN COUNT(*)""")).ShouldBe(3);
+        (await CheckAsync(shop => shop.Orders.OrderBy(o => o.Id).Skip(1).Take(2).CountAsync(),
+            """MATCH (n0:"Order") WITH n0 SKIP @p0 LIMIT @p1 RETURN COUNT(*)""")).ShouldBe(2);
+        (await CheckAsync(shop => shop.Orders.OrderBy(o => o.Total).Take(2).Where(o => o.Id > 13).CountAsync(),
+            """MATCH (n0:"Order") WITH n0 ORDER BY n0."total" NULLS FIRST LIMIT @p0 FILTER n0."id" > @p1 RETURN COUNT(*)""")).ShouldBe(1);
+        (await CheckAsync(shop => shop.Orders.Where(o => o.Total > 5).AnyAsync(),
+            """MATCH (n0:"Order") WHERE n0."total" > @p0 WITH n0 LIMIT @p1 RETURN COUNT(*)""")).ShouldBeTrue();
+    }
+
     private async Task<int> CheckAsync<T>(Func<IOrmContext, IOrmQuery<T>> query, string? statement = null)
+        => (await CheckAsync(shop => query(shop).ToListAsync(), statement)).Count;
+
+    private async Task<T> CheckAsync<T>(Func<IOrmContext, ValueTask<T>> send, string? statement = null)
     {
         await using IOrmContext shop = _shop.CreateShop();
         _shop.Statements.Clear();
 
-        int count = (await query(shop).ToListAsync()).Count;
+        T result = await send(shop);
 
         _shop.Statements.Count.ShouldBe(1);
         if (statement is not null)
@@ -151,6 +167,6 @@ public class GraphQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             _shop.Statements[0].ShouldBe(statement.ReplaceLineEndings("").Replace("  ", " ").TrimEnd());
         }
 
-        return count;
+        return result;
     }
 }
