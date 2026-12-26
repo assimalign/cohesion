@@ -92,6 +92,10 @@ public sealed class GraphOrdinaryWriteAllocationTests
         // standalone/suite offset. Fixed catalog identities also keep the posting layout reproducible.
         // Do not treat the old offset as allocation headroom or attribute it to workers.
         var minima = await MeasureAsync(-1);
+        // The waiting INSERT ends on another thread, so its whole process is measured. Each INSERT costs some
+        // 340 bytes more than the one before until a page splits, and only one of the 500 has the lowest value.
+        // Whatever else the process allocates during that one hides it, so the lowest of three processes counts.
+        for (int more = 0; more < 2; more++) { minima = [.. minima.Zip(await MeasureAsync(-1), Math.Min)]; }
 
         // Assert: shared strict-codec fresh-process minima plus exactly 128 B of headroom.
         minima.Length.ShouldBe(4);

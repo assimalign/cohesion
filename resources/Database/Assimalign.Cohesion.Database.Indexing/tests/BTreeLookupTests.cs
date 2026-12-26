@@ -220,8 +220,9 @@ public sealed class BTreeLookupTests
 
         int Read(TransactionContext transaction, ulong expected)
         {
-            int entries = 0;
-            BTreeIndex.EntryAccessed = () => entries++;
+            // The hook belongs to the process, and other tests read their own indexes at the same time.
+            int entries = 0, reader = Environment.CurrentManagedThreadId;
+            BTreeIndex.EntryAccessed = () => { if (Environment.CurrentManagedThreadId == reader) { entries++; } };
             try
             {
                 index.TryFindVisible(transaction.Snapshot, key.Encoded.Span, out ulong reference, out bool hasOthers).ShouldBeTrue();
