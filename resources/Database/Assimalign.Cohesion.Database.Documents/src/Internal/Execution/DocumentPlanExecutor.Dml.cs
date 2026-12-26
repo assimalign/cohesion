@@ -61,7 +61,7 @@ internal static partial class DocumentPlanExecutor
             var document = pending[index];
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            var stored = await collection.WriteAsync(operation.Context, document.Id, document.Content, null,
+            var stored = await collection.WriteAsync(operation, document.Id, document.Content, null,
                 insertOnly: false, cancellationToken, versions?[index], operation.RemainingStatementMemory).ConfigureAwait(false);
             if (returning is not null && versions is null) { await returning.AddAsync(stored, nested).ConfigureAwait(false); }
         }
@@ -102,7 +102,7 @@ internal static partial class DocumentPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            if (await collection.DeleteAsync(operation.Context, id, null, cancellationToken, operation.RemainingStatementMemory).ConfigureAwait(false)) { affected++; }
+            if (await collection.DeleteAsync(operation, id, null, cancellationToken, operation.RemainingStatementMemory).ConfigureAwait(false)) { affected++; }
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (affected != pending.Count) { throw new InvalidOperationException(ErrorMessages.DeleteCountMismatch); }
@@ -171,7 +171,7 @@ internal static partial class DocumentPlanExecutor
         {
             var document = pending[index];
             operation.EnsureActive();
-            var stored = await collection.WriteAsync(operation.Context, document.Id, document.Content, null,
+            var stored = await collection.WriteAsync(operation, document.Id, document.Content, null,
                 insertOnly, cancellationToken, versions?[index], operation.RemainingStatementMemory).ConfigureAwait(false);
             if (returning is not null && versions is null) { await returning.AddAsync(stored, nested).ConfigureAwait(false); }
         }

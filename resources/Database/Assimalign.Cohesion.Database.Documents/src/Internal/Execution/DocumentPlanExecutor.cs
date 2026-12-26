@@ -88,7 +88,7 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask PrepareIndexChangeAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentCollectionMetadata collection, string operationName, CancellationToken cancellationToken, string? absentNoOp = null)
     {
-        await database.LockWriterAsync(operation.Context, cancellationToken).ConfigureAwait(false);
+        await operation.LockWriterAsync(cancellationToken).ConfigureAwait(false);
         if (collection != database.Catalog.FindCollection(collection.Name, database.LatestSnapshot(operation.Context)))
         {
             DatabaseTransactionAbortedException.ThrowCollectionChanged(collection.Name);

@@ -10,12 +10,12 @@ using Assimalign.Cohesion.Database.Documents.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 /// <summary>
-/// A definition that waited for another writer runs only while its collection still has the documents
-/// that its snapshot sees.
+/// A definition that waited for another writer begins again when the documents of its collection changed meanwhile,
+/// and otherwise goes on. Both ways it runs once.
 /// </summary>
 public sealed class DocumentDefinitionConflictTests
 {
-    [Theory(DisplayName = "Cohesion Test [Documents] - Definition conflict: a document that changed while the definition waited refuses it")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - Definition conflict: a definition runs although a document changed while it waited")]
     [InlineData("CREATE INDEX added ON items (n)", "INSERT INTO items (KEY, VALUE) VALUES ('c', {n: 3})")]
     [InlineData("CREATE INDEX added ON items (n)", "UPSERT INTO items (KEY, VALUE) VALUES ('0001', {n: 1})")]
     [InlineData("CREATE INDEX added ON items (n)", "DELETE FROM items d WHERE d.n = 1")]
@@ -25,19 +25,17 @@ public sealed class DocumentDefinitionConflictTests
     [InlineData("DROP COLLECTION items", "INSERT INTO items (KEY, VALUE) VALUES ('c', {n: 3})")]
     [InlineData("DROP COLLECTION items", "UPSERT INTO items (KEY, VALUE) VALUES ('0001', {n: 1})")]
     [InlineData("DROP COLLECTION items", "DELETE FROM items d WHERE d.n = 1")]
-    public async Task Execute_DocumentChangedWhileWaiting_ShouldRefuseAsync(string definition, string change)
+    public async Task Execute_DocumentChangedWhileWaiting_ShouldRunAsync(string definition, string change)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var fixture = await CreateAsync();
 
         // Act
-        var refused = await Should.ThrowAsync<DatabaseTransactionAbortedException>(
-            async () => await ExecuteDuringAsync(fixture, definition, [change], timeout.Token));
+        await ExecuteDuringAsync(fixture, definition, [change], timeout.Token);
 
-        // Assert: sent again, the definition sees the changed documents and runs.
-        refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04102");
-        await fixture.ExecuteAsync(definition);
+        // Assert: the definition took effect, so it cannot run a second time.
+        await Should.ThrowAsync<DatabaseException>(async () => await fixture.ExecuteAsync(definition));
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Definition conflict: a change that leaves the documents of the collection as they were does not refuse it")]

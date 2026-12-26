@@ -130,12 +130,12 @@ internal static partial class DocumentPlanExecutor
             var id = new DocumentId(key);
             if (action.Kind == MergeActionKind.Delete)
             {
-                if (!await collection.DeleteAsync(operation.Context, id, null, cancellationToken, operation.RemainingStatementMemory).ConfigureAwait(false))
+                if (!await collection.DeleteAsync(operation, id, null, cancellationToken, operation.RemainingStatementMemory).ConfigureAwait(false))
                 { throw new InvalidOperationException(ErrorMessages.DeleteCountMismatch); }
             }
             else
             {
-                await collection.WriteAsync(operation.Context, id, action.Content!, null, action.Kind == MergeActionKind.Insert,
+                await collection.WriteAsync(operation, id, action.Content!, null, action.Kind == MergeActionKind.Insert,
                     cancellationToken, returning is null ? null : action.Version, operation.RemainingStatementMemory).ConfigureAwait(false);
             }
         }
