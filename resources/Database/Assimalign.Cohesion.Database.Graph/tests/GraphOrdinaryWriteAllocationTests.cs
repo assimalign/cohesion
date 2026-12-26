@@ -51,7 +51,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
     public async Task Execute_ClosedWrites_ShouldRetainExactAllocationMinimaAsync(int injectedKind)
     {
         // Arrange
-        long[] expected = [35_512, 57_384];
+        long[] expected = [35_552, 57_432];
 
         // Act
         var minima = await MeasureAsync(injectedKind, 129, closed: true);

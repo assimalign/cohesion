@@ -94,10 +94,11 @@ public sealed class UndoLedgerTests
         await database.PutAsync(session, new byte[] { 0 }, "green"u8.ToArray(), cancellationToken: CancellationToken.None);
         string prefix = await ScanAsync(session);
         prefix.ShouldNotBe(empty);
+        var batch = new KeyValueWriteRequest([.. Enumerable.Range(1, 1_000).Select(id =>
+            new KeyValuePutRequest(BitConverter.GetBytes(id), "green"u8.ToArray()))]);
 
         // Act
-        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await database.PutAsync(session, new byte[] { 1 }, "green"u8.ToArray(), cancellationToken: CancellationToken.None));
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(batch, CancellationToken.None));
 
         // Assert
         failure.Diagnostics[0].Code.ShouldBe("CV05004");
@@ -110,8 +111,7 @@ public sealed class UndoLedgerTests
         translated.Diagnostics[0].Code.ShouldBe("CV05004");
         translated.InnerException.ShouldBeSameAs(wrapped);
         (await ScanAsync(session)).ShouldBe(prefix);
-        (await database.GetAsync(session, new byte[] { 1 }, CancellationToken.None)).ShouldBeNull();
-        // A same-size replacement records no additional statistics before-image.
+        (await database.GetAsync(session, BitConverter.GetBytes(1), CancellationToken.None)).ShouldBeNull();
         await database.PutAsync(session, new byte[] { 0 }, "ochre"u8.ToArray(), cancellationToken: CancellationToken.None);
         string continued = await ScanAsync(session);
         continued.ShouldNotBe(prefix);

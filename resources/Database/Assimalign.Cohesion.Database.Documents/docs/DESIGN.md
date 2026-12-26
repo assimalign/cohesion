@@ -530,8 +530,10 @@ not this interactive session protocol. No reference-engine code was copied.
 
 ### Failed statements in explicit transactions (#1225)
 
-A failed statement aborts the whole explicit transaction. This includes a write
-that would exceed the 64 MiB undo ledger limit. Documents reports CD05018 with
+A failed statement aborts the whole explicit transaction. This includes a write whose undo
+found no room in the [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+A file engine moves undo past 64 MiB to `RootPath/.cohesion-temp/document`, so Documents reports
+CD05018 when the temporary space is full or unavailable. The message has the reason and
 the charged byte count and advises committing in smaller transactions. An
 auto-commit failure leaves no writes. Document writes can span separate physical
 brackets. The owner retained this failure rule with named

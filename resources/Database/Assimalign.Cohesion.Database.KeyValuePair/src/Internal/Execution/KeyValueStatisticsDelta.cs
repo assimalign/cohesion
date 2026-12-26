@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,18 +11,19 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
 /// <summary>
 /// The net change of one writer. An explicit transaction may undo a suffix and still
-/// commit, so each effect records its previous totals on the existing undo ledger.
+/// commit, so each effect records its previous totals on the existing undo ledger, as
+/// the key of one adapter for the whole transaction.
 /// </summary>
 [DebuggerDisplay("KeyValueStatisticsDelta")]
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class KeyValueStatisticsDelta
 {
-    private readonly bool _explicitTransaction;
+    private readonly BeforeImages? _undo;
     private (long Entries, long Bytes) _value;
 
     internal KeyValueStatisticsDelta(bool explicitTransaction)
     {
-        _explicitTransaction = explicitTransaction;
+        _undo = explicitTransaction ? new BeforeImages(this) : null;
     }
 
     internal (long Entries, long Bytes) Value
@@ -29,41 +31,48 @@ internal sealed class KeyValueStatisticsDelta
         get { lock (this) { return _value; } }
     }
 
+    // At most once per statement: a failed statement restores the totals before its last effect.
     internal void Add(KeyValueStatementContext context, long entries, long bytes)
     {
         if (entries == 0 && bytes == 0) { return; }
 
-        if (_explicitTransaction)
-        {
-            context.Coordinator.VersionStore.RecordIndexEntryCreated(context.Transaction.Sequence,
-                new BeforeImage(this, _value), ReadOnlyMemory<byte>.Empty, 0);
-        }
-
+        _undo?.Record(context);
         lock (this) { _value = (_value.Entries + entries, _value.Bytes + bytes); }
     }
 
-    [DebuggerDisplay("BeforeImage")]
+    [DebuggerDisplay("BeforeImages")]
     [DebuggerTypeProxy(typeof(DebugView))]
-    private sealed class BeforeImage : RecordVersionIndex
+    private sealed class BeforeImages : RecordVersionIndex
     {
         private readonly KeyValueStatisticsDelta _delta;
-        private readonly (long Entries, long Bytes) _before;
+        // The ledger copies the key.
+        private readonly byte[] _key = new byte[2 * sizeof(long)];
+        private (long Entries, long Bytes) _last;
 
-        internal BeforeImage(KeyValueStatisticsDelta delta, (long Entries, long Bytes) before)
+        internal BeforeImages(KeyValueStatisticsDelta delta)
         {
             _delta = delta;
-            _before = before;
+        }
+
+        internal void Record(KeyValueStatementContext context)
+        {
+            var before = _delta.Value;
+            BinaryPrimitives.WriteInt64LittleEndian(_key, before.Entries);
+            BinaryPrimitives.WriteInt64LittleEndian(_key.AsSpan(sizeof(long)), before.Bytes);
+            context.Coordinator.VersionStore.RecordIndexEntryCreated(context.Transaction.Sequence, this, _key, 0);
+            _last = before;
         }
 
         protected override void OnStatementRolledBackCore()
         {
-            lock (_delta) { _delta._value = _before; }
+            lock (_delta) { _delta._value = _last; }
         }
 
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key,
             ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken)
         {
-            OnStatementRolledBackCore();
+            var before = (BinaryPrimitives.ReadInt64LittleEndian(key.Span), BinaryPrimitives.ReadInt64LittleEndian(key.Span[sizeof(long)..]));
+            lock (_delta) { _delta._value = before; }
             return default;
         }
 
@@ -72,7 +81,7 @@ internal sealed class KeyValueStatisticsDelta
 
         private sealed class DebugView
         {
-            public DebugView(BeforeImage value) { _ = value; }
+            public DebugView(BeforeImages value) { _ = value; }
         }
     }
 
