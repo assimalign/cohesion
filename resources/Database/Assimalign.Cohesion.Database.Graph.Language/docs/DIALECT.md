@@ -1498,38 +1498,39 @@ engine may count (`counted_trigrams`), because the choice falls while the search
 Unseekable patterns retain the ordinary LabelScan candidate. FULLTEXT and VECTOR indexes
 support SEARCH and scoring.
 
-Stored values shorter than three code points contribute no tokens; longer values contribute
-at most N-2 distinct postings. This saves one key, posting and undo entry per short node
-version without changing any statement's rows. Build and text write extraction consume work per code point,
-and postings reserve memory before retaining keys/undo state. For a present string with L code
-points and K distinct trigrams, a build costs 1+L+K work units per node (the label visit,
-extraction and insertion). A SET costs one label visit plus L_old+L_new for each maintained
-text index. An unrelated SET n.seen=true pays the same extraction and token maintenance,
-because the indexed value moves to a new stored version. Extraction reserves 128 bytes plus
-256 bytes per distinct token; staged rows, keys and backfill buffers add their own charges. The defaults remain 1,000,000
-work units and 256 MiB. Exhaustion fails atomically with CG05004 or CG05020. A long string is
-indexed in full or its statement is refused, never silently omitted from an otherwise indexed
-row. In particular a value of more than 1,000,000 code points exceeds the default work grant.
-Old snapshots keep removed tokens and dropped trees until their snapshot pins
-release. A Snapshot writer maintains dropped exact trees too: it reads its own writes and
-still refuses a point or vector value with CG03003.
-Maintenance then persists a retirement receipt and frees at most 64 owner pages
-per pass, deleting the receipt after its final batch. Reopen resumes pending reclamation.
-With one initial p property per node and the default grants, measured adjacent pass/refusal
-boundaries are:
+Stored values shorter than three code points contribute no tokens; longer values contribute at most
+N-2 distinct postings. This saves one key, posting and undo entry per short node version without
+changing any statement's rows. A build costs two work units per node, the label visit and the value,
+and reserves the memory of its trigrams and their nodes as it reads. A write consumes work per code
+point, and its postings reserve memory before retaining keys/undo state. For a present string with L
+code points, a SET costs one label visit plus L_old+L_new for each maintained text index. An
+unrelated SET n.seen=true pays the same extraction and token maintenance, because the indexed value
+moves to a new stored version. Extraction for a write reserves 128 bytes plus 256 bytes per distinct
+token; staged rows and keys add their own charges. The defaults remain 1,000,000 work units and 256
+MiB. Exhaustion fails atomically with CG05004 or CG05020. A long string is indexed in full or its
+statement is refused, never silently omitted from an otherwise indexed row. In particular a write of
+more than 1,000,000 code points to an indexed property exceeds the default work grant. Old snapshots
+keep removed tokens and dropped trees until their snapshot pins release. A Snapshot writer maintains
+dropped exact trees too: it reads its own writes and still refuses a point or vector value with
+CG03003. Maintenance then persists a retirement receipt and frees at most 64 owner pages per pass,
+deleting the receipt after its final batch. Reopen resumes pending reclamation. With one initial p
+property per node and the default grants, measured adjacent pass/refusal boundaries are:
 
 | Statement and values | Text: first refused row count | Exact: first refused row count |
 | --- | --- | --- |
 | MATCH (n:N) SET n.p='abcde', from p='vwxyz' | 82,545 (CG05020) | 141,133 (CG05020) |
 | MATCH (n:N) SET n.seen=true, 40 code points / 38 distinct trigrams | 12,346 (CG05004) | 130,817 (CG05020) |
-| CREATE TEXT INDEX / CREATE INDEX, 20 code points / 18 distinct trigrams | 25,642 (CG05004) | 500,001 (CG05004) |
+| CREATE TEXT INDEX / CREATE INDEX, 20 code points / 18 distinct trigrams | 500,001 (CG05004) | 500,001 (CG05004) |
 
 These posting costs are an exception to the general 100,000-row envelope; row width, repeated
-trigrams and other retained state change the boundary. Build insertion work is charged before
-any index page allocation, so a work refusal leaves no abandoned build pages.
-Exact and text builds apply at most 64 postings in each durable bracket while retaining
-their logical writer reservation through final publication (#1808). Failed or cancelled
-builds retire committed chunks in the live process after their creator releases its pin.
+trigrams and other retained state change the boundary. A build charges two units per node, whatever
+the length of its value. A text build keeps its trigrams and their nodes in memory until it has read
+every node, so long texts reach the memory grant first (CG05020): 200,000 English paragraphs of 408
+characters on average take 255 of the default 256 MiB.
+Both charges come before any index page allocation, so a refusal leaves no abandoned build pages.
+Exact and text builds write their sorted entries in batches of eight pages while retaining
+their logical writer reservation through final publication. Failed or cancelled
+builds retire committed batches in the live process after their creator releases its pin.
 Retirement yields to size/interval checkpoints and pending checkpoint requests. These GQL
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
