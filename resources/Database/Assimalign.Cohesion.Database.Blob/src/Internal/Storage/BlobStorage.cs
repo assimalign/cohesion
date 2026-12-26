@@ -136,6 +136,9 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     internal (PageId PageId, int SlotIndex) InsertChunk(StorageTransaction transaction, ReadOnlySpan<byte> entry)
         => InsertRecord(transaction, ContentOwner, entry);
 
+    internal (PageId PageId, int SlotIndex) InsertOwned(StorageTransaction transaction, ulong owner, ReadOnlySpan<byte> entry)
+        => InsertRecord(transaction, owner, entry);
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Blob.Internal.BlobStorage _target;

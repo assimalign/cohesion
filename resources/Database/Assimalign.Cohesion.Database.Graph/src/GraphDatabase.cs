@@ -75,7 +75,11 @@ public sealed partial class GraphDatabase : DatabaseInstance
         // the recovery scrub has written to the database, so the check runs here
         // first: a database whose indexes or catalog this engine cannot read is refused before
         // any write. When replay is needed, the engine first gates Storage's recovered read-only view (#1744).
-        try { EnsureFormats(name, storage); }
+        try
+        {
+            EnsureFormats(name, storage);
+            Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry);
+        }
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         var recovery = recover ? Coordinator.AnalyzeAndScrub() : null;
@@ -120,6 +124,22 @@ public sealed partial class GraphDatabase : DatabaseInstance
             {
                 GraphDatabaseEventSource.Log.IndexRecoveryStop(name, recovered, recoveryStarted);
             }
+        }
+    }
+
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
         }
     }
 

@@ -8,7 +8,6 @@ using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 
 // Deviates from RootNamespace to bind the shared engine tests to this model.
@@ -56,8 +55,13 @@ public sealed partial class DatabaseContractTests
     // Whether the session ends after a failed request.
     private static bool EndsAfterFailure => true;
 
-    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
-        => ((BlobDatabaseServer)server).AcceptedRole = role;
+    private static void AddPrincipals(BlobDatabaseBuilder database, DeclaredPrincipal[] principals)
+    {
+        foreach (var principal in principals)
+        {
+            database.AddPrincipal(principal.Name, principal.Role, principal.Choose);
+        }
+    }
 
     private static bool EndsResponse(ProtocolMessageType type) => type is ProtocolMessageType.Error
         or (ProtocolMessageType)BlobProtocolMessageType.OperationComplete or (ProtocolMessageType)BlobProtocolMessageType.TransferComplete;

@@ -1123,9 +1123,11 @@ base's terminal start.
 
 A connection must finish startup and authentication within AuthenticationTimeout. The configured
 authenticator receives the selected database, claimed principal and opaque evidence. Only after
-successful authentication does the server create an engine session. All request handlers run
+successful authentication, and only for a caller that a principal of the database stands for,
+does the server create an engine session. All request handlers run
 that `BlobDatabaseSession`'s own container operations; request payloads cannot switch databases,
-create/drop them, or address another engine. Every request needs the owner's role
+create/drop them, or address another engine. A caller's role comes from the principals that the
+database stores. Every request needs the owner's role
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)),
 and a refused request ends the connection, as every failed request does.
 MaxSessions includes connections awaiting authentication. Over-limit
@@ -1294,8 +1296,10 @@ engine-level shape:
   engine refuses to drop a declared database with `DatabaseObjectLockedException` (owner decision
   56 of 2026-10-09), worded as the
   SQL engine words it.
-- During the build, each supplied database callback runs once. Its `BlobDatabaseBuilder` accepts
-  container names by the same nonblank-name check as runtime creation. Names compare ordinally,
+- During the build, each supplied database callback runs once, before the engine is created. A
+  declaration that fails therefore leaves no database behind. The callback's `BlobDatabaseBuilder`
+  accepts the principals of the database and its
+  container names, by the same nonblank-name check as runtime creation. Names compare ordinally,
   and a duplicate is refused at `AddContainer`.
 - Provisioning takes the database writer lock and reconciles its container declarations in one
   transaction. It creates missing containers and adopts existing containers by writing a `Schema`
@@ -1304,6 +1308,10 @@ engine-level shape:
   retain the container identity and its blobs. A failed transaction rolls back the entire set.
   Opening with identical declarations appends no provisioning records to the catalog or journal.
   Runtime drop refuses every `Schema`-owned container with `DatabaseObjectLockedException`.
+- The build stores the
+  [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+  of a database before its containers, right after it opened the database, in a storage
+  transaction of their own.
 - `AddServer(Action<BlobDatabaseServerOptions>)` creates a `BlobDatabaseServer` over the
   engine from options the callback configures, and disposes the listener the options carry when
   the server cannot be created. The server keeps its own copy of the options, as the engine does.
@@ -1514,7 +1522,7 @@ four servers.
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1541,9 +1549,10 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 engine's or the database's state), `ExchangeFailed`, or `Unknown` (an out-of-memory failure,
 which the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` an engine that refuses
 every database, a database a failing worker refuses (owner decision 42), or a database that
-cannot open or is offline (#1243). An engine refusal counts alongside `SessionRejected` at accept
+cannot open or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+database stands for. An engine refusal counts alongside `SessionRejected` at accept
 or `HandshakeRefused` at handshake. A database refusal at handshake counts alongside
 `HandshakeRefused`. Each refusal event shares one interval across its phases.
 
@@ -1848,7 +1857,9 @@ A database has the kernel's data, journal, and backup streams. Data pages are
 record directory entries. Kernel page CRC covers every persisted page, including
 the chunk header and content. Blob adds no separate physical file header.
 
-Catalog records occupy owner-zero data pages. Every chunk page carries one
+Catalog records occupy owner-zero data pages. The database's
+[principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+have the owner that every engine reserves for them. Every chunk page carries one
 content owner, `1UL << 63` (`BlobStorage.ContentOwner`), which separates payload
 pages from metadata. All transactions share it. The kernel fills only an owner's
 current write page, so the former owner per creating transaction gave every

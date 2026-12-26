@@ -107,10 +107,12 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
         // Act
         var duplicate = Should.Throw<InvalidOperationException>(() => builder.AddDatabase("SALES"));
         var blank = Should.Throw<ArgumentException>(() => builder.AddDatabase(" "));
+        Should.Throw<InvalidDataException>(() => builder.AddDatabase("reports", _ => throw new InvalidDataException()));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var frozen = Should.Throw<InvalidOperationException>(() => builder.AddDatabase("late"));
 
-        // Assert: refused case-insensitively, as database names compare.
+        // Assert: refused case-insensitively, as database names compare. A callback that throws
+        // declares nothing.
         duplicate.Message.ShouldBe("Document engine 'declarations' already declares database 'sales'.");
         blank.ParamName.ShouldBe("name");
         frozen.Message.ShouldBe("Document engine 'declarations': composition is frozen after a build attempt.");

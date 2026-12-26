@@ -111,5 +111,8 @@ internal sealed partial class DocumentStorage : Assimalign.Cohesion.Database.Sto
 
     internal (PageId PageId, int SlotIndex) InsertChunk(StorageTransaction transaction, ReadOnlySpan<byte> entry)
         => InsertRecord(transaction, ContentOwner, entry);
+
+    internal (PageId PageId, int SlotIndex) InsertOwned(StorageTransaction transaction, ulong owner, ReadOnlySpan<byte> entry)
+        => InsertRecord(transaction, owner, entry);
 }
 

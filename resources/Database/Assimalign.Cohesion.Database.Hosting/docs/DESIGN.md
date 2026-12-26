@@ -235,7 +235,9 @@ and listeners without a network address (in-memory, named pipe, Unix domain sock
 For a wildcard or another non-loopback IP,
 `Build` propagates `DatabaseException` with diagnostic `CK07103` before any server binds.
 Supply an authenticator or explicitly choose `DatabaseAuthenticator.AllowAll` to
-accept every caller. The HTTP health listener has its own configuration.
+accept every caller as an owner. With another authenticator a caller also needs a
+[principal](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database) of the
+database. The HTTP health listener has its own configuration.
 
 Application Build flattens each engine's `Servers` snapshot in engine/attachment order. Engines own these servers and dispose them before workers and databases. The application drives their Start/Stop through `DatabaseServerHostService` but never enrolls them for a second disposal. A server must front its owning engine, which the engine base enforces when the server is attached. Every server reaches the application through its engine: the borrowed `Options.Servers` input path is deleted (owner decision 54). Duplicate lifecycle references fail Build; conflicting engine names fail at registration.
 

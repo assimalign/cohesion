@@ -5944,7 +5944,7 @@ can request more work. The Q8D benchmark measures Build including open, recovery
 
 `SqlDatabaseEngineBuilder` declares the databases its engine owns
 through `AddDatabase(string, Action<SqlDatabaseBuilder>?)`.
-`SqlDatabaseBuilder` holds one database's default collation, scripts and
+`SqlDatabaseBuilder` holds one database's default collation, principals, scripts and
 `SqlProvisioningMode` (`Apply`, the default, or `Verify`, decision 55). `BuildAsync` is the primary
 path; `Build()` bridges it on the thread pool, so it never captures the caller's synchronization
 context. A database name must follow the area's one name rule (#1392: 1 to 128 ASCII letters,
@@ -5991,7 +5991,12 @@ stateDiagram-v2
 6. **Provisioning** runs in database declaration order. Apply opens or creates the
    database. Verify requires an existing database. Both check the collation, expand suppliers
    and validate the complete list before executing any statement of this database. Verify
-   checks receipts without executing scripts. Build checks for unresolved definitions and
+   checks receipts without executing scripts. Between that validation and the first statement,
+   Apply stores the declared
+   [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database).
+   A build that refuses a script's changed text therefore changes no principal. When a statement
+   fails later, the new principals stay. Verify refuses a declared principal that is not stored
+   exactly as it is declared (`CS03202`). Build checks for unresolved definitions and
    unregistered column domains before returning.
 7. **Return.** A failure in phases 4 to 6 disposes the engine (servers, workers, open databases)
    before the build throws; the worker pumps are joined.
@@ -8400,7 +8405,9 @@ listener, never reuse of the disposed pair.
 An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loopback
 or listeners without a network address (in-memory, named pipe, Unix domain socket).
 A non-loopback TCP listener requires an
-explicit authenticator at server creation (`CK07103`). The engine is likewise
+explicit authenticator at server creation (`CK07103`). With an authenticator of its own a
+program also declares the principals of each database, because a caller that no principal
+stands for is refused at the login (`CK07107`). The engine is likewise
 owned by the composition root: engines are data machines (create → use →
 dispose), and the server never disposes its engine.
 
@@ -8445,7 +8452,8 @@ record moves with the machinery):
   authenticators.
 - **Every request needs the owner's role**, a statement and a `COPY` alike
   ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
-  The server checks it before it parses the text.
+  The role comes from the principals that the database stores. The server checks it before it
+  parses the text.
 - **`MaxSessions` counts handshaking sessions too** — an unauthenticated
   connection holds a slot, otherwise the cap would not bound resource use at
   all. Over-limit connections get the `Unavailable` error frame immediately at
@@ -9725,8 +9733,9 @@ The dialect's diagnostics table lists the codes. See
 [persisted definitions](#persisted-definitions-canonical-text-parsed-once) for
 parse failures, deferred binding errors and declaring builds. No runtime
 `ArithmeticException` escapes expression evaluation. A collation mismatch reports
-`CS03102`. Verify requires an existing database (`CS03103`) and matching completed
-script receipts (`CS03202`). See [supplying scripts](#supplying-scripts-during-the-engine-build)
+`CS03102`. Verify requires an existing database (`CS03103`), and matching completed
+script receipts and principals (`CS03202`). See
+[supplying scripts](#supplying-scripts-during-the-engine-build)
 for checksum and statement refusals.
 
 A statement that tries to fetch an unreadable row page fails with the storage
@@ -10167,7 +10176,7 @@ bounded peer-sent names) are in the area's
 | --- | --- | --- | --- | --- |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -10239,8 +10248,9 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
-open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot
+open or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+database stands for. `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side

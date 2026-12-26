@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Database.Internal;
+
 namespace Assimalign.Cohesion.Database;
 
 /// <summary>
@@ -20,7 +22,7 @@ public readonly struct DatabaseName : IEquatable<DatabaseName>
     /// </exception>
     public DatabaseName(string value)
     {
-        if (string.IsNullOrWhiteSpace(value) || HasUnpairedSurrogate(value))
+        if (string.IsNullOrWhiteSpace(value) || !Utf16Text.IsValid(value))
         {
             throw new ArgumentException(DatabaseFileNames.GetRefusalMessage(value), nameof(value));
         }
@@ -70,22 +72,6 @@ public readonly struct DatabaseName : IEquatable<DatabaseName>
 
     /// <summary>Inequality operator.</summary>
     public static bool operator !=(DatabaseName left, DatabaseName right) => !left.Equals(right);
-
-    private static bool HasUnpairedSurrogate(ReadOnlySpan<char> value)
-    {
-        int index;
-        while ((index = value.IndexOfAnyInRange('\uD800', '\uDFFF')) >= 0)
-        {
-            if (index + 1 == value.Length || !char.IsSurrogatePair(value[index], value[index + 1]))
-            {
-                return true;
-            }
-
-            value = value[(index + 2)..];
-        }
-
-        return false;
-    }
 
     private sealed class DebugView
     {

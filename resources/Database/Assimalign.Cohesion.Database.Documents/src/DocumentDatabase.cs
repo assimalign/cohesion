@@ -91,7 +91,11 @@ public sealed class DocumentDatabase : DatabaseInstance
         // the recovery scrub has written to the database, so the check runs here
         // first: a database whose indexes this engine cannot read is refused before
         // anything is written to it.
-        try { EnsureFormats(name, storage); }
+        try
+        {
+            EnsureFormats(name, storage);
+            Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry);
+        }
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         if (recover)
@@ -132,6 +136,22 @@ public sealed class DocumentDatabase : DatabaseInstance
         };
         Catalog.IndexBuildMemoryBudget = engine.EngineOptions.StatementMemoryBudget;
         Catalog.ReclamationCheckpointDue = () => engine.CheckpointNeededSignal.IsSet || storage.IsCheckpointDue(engine.EngineOptions.CheckpointInterval);
+    }
+
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
     }
 
     internal static void EnsureFormats(DatabaseName name, DocumentStorage storage)

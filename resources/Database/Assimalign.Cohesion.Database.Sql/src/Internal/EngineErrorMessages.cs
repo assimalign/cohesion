@@ -37,4 +37,10 @@ internal static class EngineErrorMessages
     internal static string BufferPoolCapacityRequirement => ModelErrorMessages.BufferPoolCapacityRequirement;
     internal static string JournalCheckpointMinimum => ModelErrorMessages.JournalCheckpointMinimum;
     internal static string FileNamesOrphanDirectory => ModelErrorMessages.FileNamesOrphanDirectory;
+    internal static string PrincipalAlreadyDeclared => ModelErrorMessages.PrincipalAlreadyDeclared;
+    internal static string PrincipalOriginAlreadyDeclared => ModelErrorMessages.PrincipalOriginAlreadyDeclared;
+    internal static string PrincipalWithoutOrigin => ModelErrorMessages.PrincipalWithoutOrigin;
+    internal static string PrincipalRecordInvalid => ModelErrorMessages.PrincipalRecordInvalid;
+    internal static string CallerWithoutPrincipal => ModelErrorMessages.CallerWithoutPrincipal;
+    internal static string CallerWithoutPrincipalDetail => ModelErrorMessages.CallerWithoutPrincipalDetail;
 }

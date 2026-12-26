@@ -29,7 +29,10 @@ keys order by unsigned lexicographic byte comparison.
   Without a root the engine retains the three streams in memory.
 - `KeyValueDatabaseEngineBuilder` (from `CreateBuilder(name)` or
   `AddKeyValueEngine(name, ...)`) carries the options, declarations, servers
-  and workers. Build opens or creates each `AddDatabase(name)` declaration.
+  and workers. Build opens or creates each `AddDatabase(name, configure)` declaration.
+  The `KeyValueDatabaseBuilder` of the callback declares the
+  [principals](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+  that may use the database through a server.
   Only a declared create can restart or resume an interrupted creation. An
   ordinary open leaves it untouched. A declaration prevents dropping its database.
   `KeyValueDatabaseEngine.Create(name, options)` creates a standalone engine.

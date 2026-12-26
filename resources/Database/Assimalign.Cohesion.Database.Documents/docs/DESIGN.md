@@ -3129,10 +3129,12 @@ by the composition root; an engine-built server is disposed by that engine.
 
 Each connection binds one database at the shared handshake (A5/R1). Authentication precedes
 opening its engine session. Only an authenticated peer gets `Unavailable` with the reason an
-existing database cannot open. Unknown databases, refused authentication, incompatible shared
+existing database cannot open. Unknown databases, refused authentication, callers that no
+principal of the database stands for, incompatible shared
 versions and malformed requests receive coded shared Error frames and close. Ping/Pong and
 Terminate use the shared protocol. Requests cannot select another database or model.
-Every request needs the owner's role, an OQL statement and a command alike
+A caller's role comes from the principals that the database stores. Every request needs the
+owner's role, an OQL statement and a command alike
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
 
 The server uses the session's internal `ExecuteStatementAsync` to parse and then invoke typed
@@ -3289,9 +3291,13 @@ engine-level shape:
 - `Options` is values only. `Build` copies it before anything is created and checks the copy, so a
   change made after the build began never reaches the engine; the properties that mirrored the
   options on the builder are gone.
-- `AddDatabase(name)` declares a database the engine owns. The build opens it, or creates it when
+- `AddDatabase(name, configure)` declares a database the engine owns. The optional callback runs
+  once, during the call, and declares the principals of the database on a `DocumentDatabaseBuilder`.
+  A callback that throws leaves the database undeclared. The build opens the database, or creates it
+  when
   `OpenDatabaseAsync` throws the root's `DatabaseNotFoundException`, in declaration order, after the
-  workers and servers are attached; a failure disposes the engine. A second declaration of the same
+  workers and servers are attached, and then stores its principals; a failure disposes the engine.
+  A second declaration of the same
   name (ignoring case) is refused at the call, and the built engine refuses to drop a declared
   database with `DatabaseObjectLockedException` (owner decision 56 of 2026-10-09), worded as the
   SQL engine words it.
@@ -3461,7 +3467,7 @@ The model raises its own events through one internal event source, named for the
 | 2 | `IndexRecoveryStop` | Informational | `database`, `status` (`Success`, or `Error` for a recovery that threw), `durationMilliseconds` (written when the recovery ends, whatever ended it) |
 | 3 | `SessionAccepted` | Verbose, Sessions | engineName, sessionId, activeSessions |
 | 4 | `SessionRejected` | Warning | engineName, reason, activeSessions, maxSessions, suppressedCount |
-| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), suppressedCount |
+| 5 | `HandshakeRefused` | Warning | sessionId, database, principal, code, detail (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), suppressedCount |
 | 6 | `HandshakeTimedOut` | Warning | sessionId, timeoutMilliseconds, suppressedCount |
 | 7 | `SessionClosed` | Verbose, Sessions | sessionId, reason, durationMilliseconds |
 | 8 | `SessionProtocolViolation` | Warning | sessionId, exceptionMessage, suppressedCount |
@@ -4134,6 +4140,8 @@ and allocation are specified by Database.Storage. The writer/deleter prefix foll
 
 Collection, document, and index-definition metadata use owner-zero pages and the formats in
 [the document catalog](DESIGN.md#catalog-component).
+The database's [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+have the owner that every engine reserves for them.
 Physical tree registrations use owner-one pages, writer/deleter zero, and physical statement
 atomicity; logical metadata controls whether a tree is queryable.
 

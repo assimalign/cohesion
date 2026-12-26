@@ -177,8 +177,13 @@ A script must fit in `Options.QueryMemoryBudget` (256 MiB by default). Parsing i
 a separate allowance of one quarter of that budget, with a floor of 1 MiB. For a large repair
 that fails during parsing (CG05034) or execution (CG05020), raise this option for that start.
 
+`AddPrincipal` declares who may use the database through a server with an authenticator. The
+[overview of Database.Security](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+shows it.
+
 Apply opens or creates the database. `GraphProvisioningMode.Verify` requires it
-to exist, all named scripts to match their records, and every callback to return
+to exist, all principals to be stored as they are declared, all named scripts to match
+their records, and every callback to return
 an empty list. A declared database cannot be dropped through its engine.
 See [database provisioning](DESIGN.md#provisioning-declared-databases).
 

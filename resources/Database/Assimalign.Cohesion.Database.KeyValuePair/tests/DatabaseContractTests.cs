@@ -10,7 +10,6 @@ using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -54,8 +53,13 @@ public sealed partial class DatabaseContractTests
     // Whether the session ends after a failed request.
     private static bool EndsAfterFailure => false;
 
-    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
-        => ((KeyValueDatabaseServer)server).AcceptedRole = role;
+    private static void AddPrincipals(KeyValueDatabaseBuilder database, DeclaredPrincipal[] principals)
+    {
+        foreach (var principal in principals)
+        {
+            database.AddPrincipal(principal.Name, principal.Role, principal.Choose);
+        }
+    }
 
     private static bool EndsResponse(ProtocolMessageType type) => type is ProtocolMessageType.Error or (ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete;
 

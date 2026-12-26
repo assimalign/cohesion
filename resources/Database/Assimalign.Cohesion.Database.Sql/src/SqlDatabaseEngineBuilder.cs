@@ -27,7 +27,7 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// the builder attaches the <see cref="AddWorker"/> products and the stopped servers from
 /// <see cref="AddServer(Func{SqlDatabaseEngine, DatabaseServer})"/>. Once composition is frozen,
 /// the build opens or creates each database in declaration order, checks its collation and
-/// applies or verifies its scripts.
+/// applies or verifies its principals and scripts.
 /// It checks that every persisted definition binds to the catalog and returns the engine.
 /// A failure after engine creation disposes it with its servers, workers and open
 /// databases, before the build throws. A database the engine opens but does not declare opens even
@@ -125,8 +125,8 @@ public sealed class SqlDatabaseEngineBuilder
     /// </summary>
     /// <param name="name">The database name, written once.</param>
     /// <param name="configure">
-    /// Declares the database's collation, scripts and provisioning mode; invoked now. Without it the
-    /// build only ensures the database exists.
+    /// Declares the database's collation, principals, scripts and provisioning mode; invoked now.
+    /// Without it the build only ensures the database exists.
     /// </param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>

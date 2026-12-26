@@ -78,6 +78,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _engine = engine;
         _storage = storage;
         _catalog = recover ? SqlCreation.Load(name, storage, storage.Data, resume) : SqlCatalog.Open(storage);
+        Principals = DatabasePrincipalStore.Load(storage, storage.InsertRow, storage.DeleteRow);
 
         // Bind canonical CHECK and DEFAULT definitions once at open so a broken
         // definition fails here with the table name. Writes reuse these bindings.
@@ -290,6 +291,22 @@ public sealed partial class SqlDatabase : DatabaseInstance
     internal SqlBoundTableCache Definitions => _definitions;
 
     internal SqlPlanCache PlanCache { get; } = new();
+
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
+    }
 
     /// <summary>
     /// Gets the database's transaction coordinator (the MVCC composition sessions

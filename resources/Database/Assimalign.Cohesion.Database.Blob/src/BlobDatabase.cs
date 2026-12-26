@@ -77,21 +77,39 @@ public sealed class BlobDatabase : DatabaseInstance
         Coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         Coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
+        try
+        {
+            if (recover && !formatsChecked)
+            {
+                engine.FormatCheckStarting?.Invoke();
+                EnsureFormats(storage);
+            }
+            Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry);
+        }
+        catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
+
         if (recover)
         {
-            try
-            {
-                if (!formatsChecked)
-                {
-                    engine.FormatCheckStarting?.Invoke();
-                    EnsureFormats(storage);
-                }
-            }
-            catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
             Coordinator.AnalyzeAndScrub();
             Coordinator.CompleteRecovery();
         }
         Catalog = BlobCatalog.Open(storage, Coordinator);
+    }
+
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
     }
 
     internal static void EnsureFormats(BlobStorage storage)

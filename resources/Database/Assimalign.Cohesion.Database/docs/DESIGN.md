@@ -294,7 +294,7 @@ surface. Child roots never reference the root.
 
 The approved [hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md) supersedes the historical builder/worker descriptions below. `IDatabaseApplicationBuilder` exposes exactly borrowed `AddEngine(DatabaseEngine)`, owned and named `AddEngine(string name, Func<IDatabaseApplicationContext, DatabaseEngine>)`, and one-shot `Build()`. The owned overload names the engine as its first argument, so the hosting layer reserves the name, and refuses a duplicate, when a model verb registers the engine, before any factory runs (owner decision 52 of 2026-10-09): a model's factory can open and provision databases, which a duplicate engine must never reach. The nameless factory overload is deleted. There is no builder engine enumeration, application-level AddServer, or Use stage. `IDatabaseApplication` inherits `IAsyncDisposable`; its context observes every engine (`IReadOnlyList<DatabaseEngine> Engines`), nested servers (`IReadOnlyList<DatabaseServer> Servers`), and ordinal `GetEngine(name)` lookup, which returns the root base; the static extension `GetEngine<TEngine>(name) where TEngine : DatabaseEngine` (`Extensions/DatabaseApplicationContextExtensions.cs`) returns a model's engine typed, refusing an engine of another type with `InvalidOperationException`. These three application interfaces and the Database.Testing factory are the area's four public interfaces. All four named engine operations use the existing `DatabaseName` value object; its implicit string conversions preserve straightforward callers while implementations use the typed contract.
 
-Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`. Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name)`), hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` maps validated names to directories and file sets. The rule itself lives in `Database.Types/shared/DatabaseNames` (see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
+Each model ships a sealed engine builder (`SqlDatabaseEngineBuilder` and its siblings) with typed `AddWorker(Func<TEngine, DatabaseEngineWorker>)` and `AddServer(Func<TEngine, DatabaseServer>)`. Shared construction/rollback source is owned in this project's `shared/Engine/` (`DatabaseEngineBuilderState<TEngine>`) and compiled by each model through `CohesionSharedSource`. Since B3 of the engine extensibility design the state also holds the databases a non-SQL builder declares (`AddDatabase(name, configure)`) with their principals, hands them to the built engine and opens or creates each before the build returns, disposing the engine on a failure; `shared/Engine/DatabaseDeclarations.cs` words the duplicate-declaration and drop refusals for all five models (the SQL builder keeps its richer declarations), `shared/Engine/DatabaseEngineOptionChecks.cs` makes each model's option checks name the engine (`{Model} engine '{name}': {Option} …`), and `shared/Engine/DatabaseFileNames.cs` maps validated names to directories and file sets. The rule itself lives in `Database.Types/shared/DatabaseNames` (see "A database's name maps to its files", below). No model options type carries an engine name: the name is the builder's, or `Create(name, options)`'s. No separate generic application composition algorithm consumes arbitrary model options. The 2026-10-02 ruling that omitted typed worker/server factory overloads is superseded (D5): since step P4.0 the shared build state is typed over each model's engine, and since phase 4 each model's sealed builder offers typed `AddWorker` and `AddServer` ("Root bases", below).
 
 Workers remain scheduled and quiesced by their engine. Every worker derives from `DatabaseEngineWorker`, whose non-virtual `Run(CancellationToken)` is the pump the engine runs on the thread it owns. `DatabaseEngine.Servers` enables hosting to discover nested servers. Engines own factory-produced workers and servers; hosting snapshots servers for lifecycle only. Application-created engines are disposed by the application; instance-registered engines remain caller-owned.
 
@@ -1461,6 +1461,7 @@ forwards, so keywords scope out-of-process tools only.
 | 34 | `EngineDisposeFailed` | Error | — | `engineName`, `model`, `failureCount`, `exceptionType`, `exceptionMessage` (the first failure collected) | `DatabaseEngine.DisposeAsync`, before event 7 |
 | 35 | `WorkerLaneDelayed` | Warning | — | `workerName`, `workerKind`, `database`, `reason`, `elapsedSeconds` | Stuck admission slot or capacity deferral; at most once per second per database |
 | 36 | `WorkerLaneDisposalWaiting` | Warning | — | `workerName`, `workerKind`, `database`, `elapsedSeconds` | Once per second for each running lane while disposal joins it |
+| 37 | `PrincipalUndeclared` | Warning | — | `engineName`, `model`, `database`, `principal`, `role` | The build of an engine, for each stored principal of a declared database that the program does not declare. It keeps its role |
 
 `consecutiveFailures` counts failed passes of that database since owner decision 25: a pass that
 reports several failures of one database counts once, and the count is what
@@ -1735,20 +1736,68 @@ database. Until then the role is `None`.
   a Blob session, which ends after every failed request. A ping and the end of a session need no
   role.
 - **The role comes from the database, never from the claims.** A role claim is what the issuer says
-  about the caller, so nothing here asks `ClaimsPrincipal.IsInRole`. The role is set at the login. A
-  `ClaimsPrincipal` can be changed after that, and the role stays.
+  about the caller, so nothing here asks `ClaimsPrincipal.IsInRole`. The role is decided once, at
+  the login, from the principals that the database stores
+  ([below](#principals-stored-in-a-database)).
 - **Every model admits owners only.** No model says yet which of its requests a reader or a writer
   may send, so each request needs `Owner`. A request whose role nobody has decided is refused too
   much, never too little.
-- **Every accepted caller is an owner.** A database stores no principals, so nothing gives a
-  caller a lower role. A server without an authenticator on loopback therefore keeps full access
-  for every caller.
+- **Only `DatabaseAuthenticator.AllowAll` makes every caller an owner.** It proves nobody, so an
+  application that uses it trusts everyone who can connect. A server without an authenticator on
+  loopback uses it and keeps full access for every caller. The server recognizes this
+  authenticator, not the caller that it returns: an authenticator that wraps it returns the same
+  caller, who then needs a principal like everybody else.
 - **A session in the engine's own process has no principal and no check.** Code that runs there can
   already reach the engine's memory and files.
 
-These parts are not there: principals stored in the database, with subjects and groups mapped to
-them; the role that each request of a model needs; rights on single objects; an event for a refused
-request.
+These parts are not there: a way to add, change or remove a principal while the program runs;
+passwords; the role that each request of a model needs; rights on single objects; an event for a
+refused request.
+
+### Principals stored in a database
+
+Each database stores its own principals. A principal has a name, one role and one origin, which is a
+subject or a group of an outside issuer. An authenticator proves who a caller is. The principals say
+what that caller may do in this database, and they do not hold for any other. The five engines
+compile the same source for it (`shared/Engine/DatabasePrincipal*.cs`).
+
+- **Three facts about a caller count:** its subject, its groups and the issuer of each. The subject
+  is the claim `sub`, or `ClaimTypes.NameIdentifier` without one. A group is a claim `groups` or
+  `ClaimTypes.GroupSid`, one claim for each group. The issuer is the one that the claim names
+  (`Claim.Issuer`). A claim that was made without an issuer has the runtime's `LOCAL AUTHORITY`.
+  Only the claims of the caller's primary identity are read, because that is the one that an
+  authenticator has to authenticate. The name of the caller gives no role, because the client
+  chooses it.
+- **The highest role wins.** A caller has the highest role of the principals that stand for its
+  subject or for one of its groups. Issuer, subject and group must be equal in every character.
+- **A caller that no principal stands for is refused at the login**, with `CK07107` and the wire
+  code `NotAuthorized`. The message names the caller and the database. The issuer, the subject and
+  the number of groups are only in the server's `HandshakeRefused` event.
+- **A program declares its principals in code**, with `AddPrincipal` on the builder of a database. A
+  build stores them before a server starts, so the code decides about each principal that it names.
+  A second declaration with the same name or the same origin is refused. A declared principal also
+  takes the place of a stored one that has another name and the same origin. Otherwise a principal
+  that got a new name and a lower role would keep the higher role through its old name.
+- **Removing a declaration removes no principal.** The stored one keeps its role, and every build
+  that finds it writes event 37. Until there is a command for it, a program can only lower the role,
+  or declare the name or the origin for another principal.
+- **A database that a program creates while it runs has no principals.** Until a build declares
+  some, only the program itself and a server with `AllowAll` reach it.
+- **A principal is a record in the storage of its database.** The records belong to the owner
+  `ulong.MaxValue - 255` in every engine, which no engine gives to other data. So the journal covers
+  them, and a copy of the database's files carries them. A record starts with the 16 bytes that hold
+  a version stamp elsewhere, all zero, because no transaction of a session writes it. The name, the
+  role, the kind of the origin, the issuer and the subject or group follow in the form of an index
+  key. One storage transaction writes the changes of a build, so a crash leaves all of them or none.
+  A build that changes nothing writes nothing.
+- **An open reads all principals, and a login reads memory only.** A record that cannot be decoded
+  fails the open with `CK06003`, as a damaged catalog does. So do two records with one name or one
+  origin. A database never opens with a part of its principals.
+
+The names and the split between database and login follow Azure SQL, where
+`CREATE USER ... FROM EXTERNAL PROVIDER` maps an outside identity or group to a principal of one
+database. Two things differ. The issuer is part of the origin here, because a server can accept
+callers of several issuers. And a principal has exactly one role.
 
 ## Error and construction conventions (#1470)
 

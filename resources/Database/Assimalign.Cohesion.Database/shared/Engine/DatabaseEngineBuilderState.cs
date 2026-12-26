@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,9 +19,10 @@ namespace Assimalign.Cohesion.Database;
 /// <b>Declared databases (B3 of the engine extensibility design).</b> A builder declares a database
 /// by name (<see cref="AddDatabase"/>); after composition, <see cref="ProvisionDatabasesAsync"/>
 /// hands the names to the engine, which refuses to drop any of them from then on, and opens each
-/// in declaration order, creating it when it does not exist. The SQL builder declares richer
-/// databases (a collation, a schema and a provisioning mode) and keeps its own list, but its
-/// messages are the ones <see cref="DatabaseDeclarations"/> words for every model.
+/// in declaration order, creating it when it does not exist, and stores the principals its
+/// declaration has. The SQL and Graph builders declare richer databases (scripts and a
+/// provisioning mode) and keep their own lists, but their messages are the ones
+/// <see cref="DatabaseDeclarations"/> words for every model.
 /// </para>
 /// <para>
 /// <b>Typed over the engine (concrete-types plan, step P4.0, #1260; collapsed in phase 6, #1262).</b>
@@ -68,7 +70,7 @@ internal sealed class DatabaseEngineBuilderState<TEngine>
 {
     private readonly List<Func<TEngine, DatabaseEngineWorker>> _workers = [];
     private readonly List<Func<TEngine, DatabaseServer>> _servers = [];
-    private readonly List<DatabaseName> _databases = [];
+    private readonly List<DatabasePrincipalDeclarations> _databases = [];
     private readonly string _name;
     private readonly string _model;
     private int _buildAttempted;
@@ -103,6 +105,10 @@ internal sealed class DatabaseEngineBuilderState<TEngine>
     /// exist (<see cref="ProvisionDatabasesAsync"/>), and the built engine refuses to drop it.
     /// </summary>
     /// <param name="name">The database name.</param>
+    /// <param name="configure">
+    /// Declares the principals of the database, or null for none. Invoked once, before this method
+    /// returns. A callback that throws leaves the database undeclared.
+    /// </param>
     /// <exception cref="InvalidOperationException">
     /// A build was attempted, or the builder already declares a database of that name (ignoring
     /// case, as database names compare).
@@ -113,60 +119,81 @@ internal sealed class DatabaseEngineBuilderState<TEngine>
     /// (<see cref="DatabaseFileNames"/>): refused here, before anything is created, rather than by
     /// the engine's open at the build.
     /// </exception>
-    public void AddDatabase(string name)
+    public void AddDatabase(string name, Action<DatabasePrincipalDeclarations>? configure = null)
     {
         EnsureMutable();
         DatabaseFileNames.ThrowIfInvalid(name);
         var databaseName = new DatabaseName(name);
         foreach (var declared in _databases)
         {
-            if (declared == databaseName)
+            if (declared.Database == databaseName)
             {
-                throw DatabaseDeclarations.AlreadyDeclared(_model, _name, declared);
+                throw DatabaseDeclarations.AlreadyDeclared(_model, _name, declared.Database);
             }
         }
 
-        _databases.Add(databaseName);
+        // Declared before the callback runs, so a callback that declares the same database again
+        // meets the duplicate check above instead of slipping past it.
+        var database = new DatabasePrincipalDeclarations(databaseName, EnsureMutable);
+        _databases.Add(database);
+        try
+        {
+            configure?.Invoke(database);
+        }
+        catch
+        {
+            _databases.Remove(database);
+            throw;
+        }
     }
 
     /// <summary>
     /// Hands the declared databases to the engine a completed composition returned, then opens each
-    /// in declaration order, creating it when it does not exist. When anything fails, the engine is
-    /// disposed with everything it owns before the failure is rethrown.
+    /// in declaration order, creating it when it does not exist, and stores its principals. When
+    /// anything fails, the engine is disposed with everything it owns before the failure is
+    /// rethrown.
     /// </summary>
     /// <param name="engine">The engine <see cref="Complete"/> returned.</param>
     /// <param name="declare">
     /// The leaf's internal record of its declared databases, which makes the engine refuse to drop
     /// them (<see cref="DatabaseDeclarations.RefuseDrop"/>).
     /// </param>
+    /// <param name="applyPrincipals">
+    /// Stores the declared principals of a database that is open, or null when the model's builder
+    /// does that itself.
+    /// </param>
     /// <param name="cancellationToken">Observed before each database.</param>
     /// <returns>A task that completes once every declared database is open.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled; the engine was disposed.</exception>
     /// <exception cref="AggregateException">The failure, together with a failure to dispose the engine.</exception>
-    public async ValueTask ProvisionDatabasesAsync(TEngine engine, Action<DatabaseName[]> declare, CancellationToken cancellationToken)
+    public async ValueTask ProvisionDatabasesAsync(
+        TEngine engine,
+        Action<DatabaseName[]> declare,
+        Action<DatabaseInstance, IReadOnlyList<DatabasePrincipal>, CancellationToken>? applyPrincipals,
+        CancellationToken cancellationToken)
     {
         try
         {
-            declare([.. _databases]);
-            foreach (var name in _databases)
+            declare([.. _databases.Select(declared => declared.Database)]);
+            foreach (var declared in _databases)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Typed over the root base: open, or create on the first launch, as the SQL
                 // builder's declared databases are (the design's §5.3, step 1).
-                if (engine.TryGetDatabase(name, out _))
+                if (!engine.TryGetDatabase(declared.Database, out var database))
                 {
-                    continue;
+                    try
+                    {
+                        database = await engine.OpenDatabaseAsync(declared.Database, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (DatabaseNotFoundException)
+                    {
+                        database = await engine.CreateDatabaseAsync(declared.Database, cancellationToken).ConfigureAwait(false);
+                    }
                 }
 
-                try
-                {
-                    await engine.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
-                }
-                catch (DatabaseNotFoundException)
-                {
-                    await engine.CreateDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
-                }
+                applyPrincipals?.Invoke(database, declared.Principals, cancellationToken);
             }
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)

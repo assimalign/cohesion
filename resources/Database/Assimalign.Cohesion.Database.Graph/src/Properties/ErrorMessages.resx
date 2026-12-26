@@ -394,6 +394,7 @@
   <data name="VerifyMissing" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. The database does not exist. Verify mode does not create it. Create it first or declare it in Apply mode.</value></data>
   <data name="VerifyCreationIncomplete" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. Creation did not finish. Verify mode cannot finish it. Declare the database in Apply mode to complete creation.</value></data>
   <data name="VerifyUnavailable" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. {2}</value></data>
+  <data name="VerifyMissingPrincipal" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. The declared principal '{2}' is not stored as it is declared. Verify mode does not store it. Declare the database in Apply mode first.</value></data>
   <data name="VerifyPending" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. A script returned {2} pending statement(s). The first is '{3}'.</value></data>
   <data name="ScriptNameInvalid" xml:space="preserve"><value>Script '{0}' needs a unique name of at most 128 characters.</value></data>
   <data name="ScriptTextBlank" xml:space="preserve"><value>Script '{0}' needs a GQL statement.</value></data>
@@ -405,4 +406,10 @@
   <data name="ScriptBlank" xml:space="preserve"><value>Graph engine '{0}', database '{1}': statement {2} is null or blank.</value></data>
   <data name="ScriptOpenTransaction" xml:space="preserve"><value>The statement left a transaction open. It was rolled back. Each statement must commit independently.</value></data>
   <data name="ScriptStatementFailure" xml:space="preserve"><value>Graph engine '{0}', database '{1}', statement {2} failed. {3} Statement: {4}</value></data>
+  <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
+  <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
+  <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

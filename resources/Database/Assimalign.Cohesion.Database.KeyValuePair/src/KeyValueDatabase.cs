@@ -82,6 +82,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         ThrowIfFormatIsNotCurrent(name, _catalog);
         if (recover) { KeyValueCreation.CheckState(name, storage, storage.Data, _catalog, resume); }
         EnsureIndexFormats(name, storage, _catalog);
+        Principals = DatabasePrincipalStore.Load(storage, storage.InsertEntry, storage.DeleteEntry);
 
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
             KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
@@ -165,6 +166,22 @@ public sealed class KeyValueDatabase : DatabaseInstance
         {
             _storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, construction.InterruptionReason, failure);
             throw;
+        }
+    }
+
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
         }
     }
 

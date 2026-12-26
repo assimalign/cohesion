@@ -39,6 +39,13 @@ public sealed class DocumentDatabaseEventSourceTests
         return DatabaseContractTests.AssertOpenRefusalEventAsync(DocumentDatabaseEventSource.Log, 5);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - A refused caller is logged with the issuer and the subject that no principal stands for")]
+    public Task HandshakeRefused_CallerWithoutPrincipal_ShouldNameIssuerAndSubject()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertCallerRefusalEventAsync(DocumentDatabaseEventSource.Log, 5);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - DocumentDatabaseEventSource: Should be named for its assembly")]
     public void GetName_DocumentDatabaseEventSource_ShouldEqualAssemblyName()
     {

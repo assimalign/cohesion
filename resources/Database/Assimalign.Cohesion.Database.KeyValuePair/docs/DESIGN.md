@@ -835,8 +835,10 @@ concrete-types plan's phase 4 (#1260) that lifecycle, the one this server carrie
 itself, is the base's state machine: the server supplies the bind-and-accept start
 core and the drain-and-release stop core, and its sessions are internal sealed
 leaves of `DatabaseServerSession`, which owns their identity, negotiated version and
-authenticated principal with its role. Every request needs the owner's role
+authenticated principal with its role. The role comes from the principals that the database stores,
+and every request needs the owner's role
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
+A caller that no principal stands for is refused before the server creates an engine session.
 `Sessions` and `Engine` are read on the server itself;
 the hosting layer reads `Engine` too, since phase 6 of the concrete-types plan deleted the
 server's `Context`. A connection's teardown ignores
@@ -1108,6 +1110,7 @@ In memory, `DatabaseMemoryFiles` retains one stream triple under the storage nam
 | 0 | Data page 1, slot 0 only | Fixed statistics record with two zero stamps and two 64-bit totals |
 | 1 | Data pages for key/value versions | Fixed implicit key space |
 | `1UL << 63` | Data pages for the format marker and registrations | Reserved outside the signed storage sequence range |
+| `ulong.MaxValue - 255` | Data pages for the [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database) | Reserved in every engine |
 | Positive signed sequence above 1 | Index pages | `ReserveTransactionSequence` at primary build |
 
 ### Bootstrap and publication
@@ -1324,9 +1327,13 @@ Application Build executes its callback. The builder has the SQL builder's engin
   RootPath` included. `Build` copies it before anything is created and checks the copy, so a
   change made after the build began never reaches the engine; the fourteen properties that
   mirrored the options on the builder are gone.
-- `AddDatabase(name)` declares a database the engine owns. The build opens it, or creates it when
+- `AddDatabase(name, configure)` declares a database the engine owns. The optional callback runs
+  once, during the call, and declares the principals of the database on a
+  `KeyValueDatabaseBuilder`. A callback that throws leaves the database undeclared. The build opens
+  the database, or creates it when
   `OpenDatabaseAsync` throws the root's `DatabaseNotFoundException`, in declaration order, after
-  the workers and servers are attached; a failure disposes the engine. A second declaration of the
+  the workers and servers are attached, and then stores its principals; a failure disposes the
+  engine. A second declaration of the
   same name (ignoring case) is refused at the call, and the built engine refuses to drop a declared
   database with `DatabaseObjectLockedException` (owner decision 56 of 2026-10-09), through the
   wording the SQL engine uses (`DatabaseDeclarations`, compiled from the root's shared source).
@@ -1496,7 +1503,7 @@ bounded peer-sent names) are in the area's
 | 15 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1525,8 +1532,9 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
-open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot
+open or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+database stands for. `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
