@@ -502,7 +502,7 @@ lifecycle records can overshoot J.
 SQL statements wait for the checkpoint, including catalog writes, index builds, table copies
 and startup scripts. Self-committing statements check catalog admission before taking locks.
 A pause that starts later can leave a writer holding model grants, a snapshot pin, the DDL
-metadata lease and a script's apply lease. It releases catalog locks and the publication gate
+definition lease and a script's apply lease. It releases catalog locks and the publication gate
 before waiting. A statement deadline during this wait reports `CK04014` (SQLSTATE 57014).
 `LockTimeout` bounds individual lock waits only. Caller cancellation remains cancellation.
 

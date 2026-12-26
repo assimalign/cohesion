@@ -366,20 +366,20 @@ public sealed partial class SqlSortSpillConformanceTests
 
 #if !DEBUG
     [PreparedAllocationTheory(DisplayName = "Cohesion Test [Sql] - Fitting membership and recursive plans match exact Linux x64 Release allocations (#1789)")]
-    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 386560L)]
-    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 1629184L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1833984L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1803264L)]
+    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 383488L)]
+    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 1617408L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1801216L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1770496L)]
 #else
     [PreparedAllocationTheory(DisplayName = "Cohesion Test [Sql] - Fitting membership and recursive plans match exact Windows ARM64 Debug allocations (#1789)")]
-    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 541696L)]
-    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 2975744L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2510848L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2480128L)]
+    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 553472L)]
+    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 3134976L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2480640L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2449920L)]
 #endif
     public async Task ExecuteAsync_FittingMembershipOrRecursion_ShouldKeepPreparedAllocationPin(string sql, long expected)
     {
-        // Arrange. Both sets of measurements come from archived 79c035a5 on .NET 11.0.0.
+        // Arrange. Both sets were measured with the statement context of #2319, which is 8 bytes smaller.
         var builder = SqlDatabaseEngine.CreateBuilder("fitting-membership-recursion");
         builder.Options.TempDirectory = Path.Combine(_root, "allocation-spill");
         builder.Options.StatementMemoryBudget = SqlRecursiveSpillCorpus.FittingGrant;

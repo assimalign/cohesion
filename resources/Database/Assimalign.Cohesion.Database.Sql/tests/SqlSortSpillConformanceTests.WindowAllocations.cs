@@ -82,6 +82,7 @@ public sealed partial class SqlSortSpillConformanceTests
             // Shape 2 includes the direct COUNT slots (#1849) and creates the
             // correlated projection closure only if ordering needs it (#1880). Other pins use
             // 9973a4e36 plus the allocation-free Selecting hook at TableAs.cs:62.
+            // #2319 makes the statement context 8 bytes smaller, in every shape.
             // Recording a reference archive is the only mode that omits the committed guard.
             if (Environment.GetEnvironmentVariable("SQ_L4B_ALLOCATION_RECORD") is null)
             {
@@ -91,12 +92,12 @@ public sealed partial class SqlSortSpillConformanceTests
                     // temp-directory configurations recorded the same total per shape.
                     measured.ShouldBe(shape switch
                     {
-                        0 => 172616000L,
-                        1 => 90448000L,
-                        2 => 134624000L,
-                        3 => 17272000L,
-                        4 => 137096000L,
-                        5 => 76168000L,
+                        0 => 172584000L,
+                        1 => 90384000L,
+                        2 => 134592000L,
+                        3 => 17268000L,
+                        4 => 137064000L,
+                        5 => 76136000L,
                         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
                     });
                 }

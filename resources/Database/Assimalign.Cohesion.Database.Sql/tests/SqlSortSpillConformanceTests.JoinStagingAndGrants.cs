@@ -328,15 +328,13 @@ public sealed partial class SqlSortSpillConformanceTests
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {
-            var context = new SqlStatementContext(transaction, database.Coordinator, "schema", "db",
-                metadataLockTimeout: TimeSpan.FromSeconds(17));
+            var context = new SqlStatementContext(transaction, database.Coordinator, "schema", "db");
             var attached = context.WithSession(session);
             // Act
             var stripped = attached.WithoutSession();
             // Assert
             stripped.Session.ShouldBeNull(); attached.Session.ShouldBeSameAs(session);
             stripped.ProvisioningSchema.ShouldBe("schema"); stripped.DatabaseName.ShouldBe("db");
-            stripped.MetadataLockTimeout.ShouldBe(TimeSpan.FromSeconds(17));
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

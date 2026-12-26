@@ -15,7 +15,11 @@ internal sealed partial class SqlPlanExecutor
 {
     internal static Action? BeforeSequenceDdlLock { get; set; }
     internal static Action? BeforeSequenceCreate { get; set; }
-    internal static Action? BeforeSequenceMetadataLease { get; set; }
+    // Test seam: every grant of ALTER or DROP SEQUENCE is held; the definition lease is next.
+    internal static Action? SequenceDdlLocked { get; set; }
+
+    // Test seam: every object lock of DROP SCHEMA is held; the definition lease is next.
+    internal static Action? SchemaDdlLocked { get; set; }
 
     private async Task<DatabaseResult> ExecuteSequenceDdlAsync(SqlSequencePlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
@@ -63,9 +67,11 @@ internal sealed partial class SqlPlanExecutor
                 EnsureCanChange(current.Owner, current.Name, current.OwningSchema, "DROP SEQUENCE CASCADE", statement);
             }
         }
-        BeforeSequenceMetadataLease?.Invoke();
-        using var metadata = statement.DdlInterlock is { } interlock
-            ? await interlock.EnterMetadataAsync(definition: false, cancellationToken, statement.MetadataLockTimeout).ConfigureAwait(false) : null;
+        SequenceDdlLocked?.Invoke();
+        // The shared definition lease follows the sequence grants. A holder of object locks
+        // goes ahead of a queued exclusive request that waits for it (soft-cycle repair).
+        await SqlDdlInterlock.EnterDefinitionsAsync(statement.Coordinator.LockManager, statement.Transaction.Sequence,
+            definition: false, statement.DatabaseName, cancellationToken).ConfigureAwait(false);
         SqlSequenceExecution.CheckGrant(statement, statement.DdlLockOwner);
         var resolved = new List<SqlCatalogSequence>();
         for (int i = 0; i < names.Count; i++)

@@ -68,7 +68,7 @@ internal sealed partial class SqlPlanExecutor
             }
         } while (added);
 
-        // Lock/latch order: metadata admission precedes ascending table X locks (old and
+        // Lock/latch order: the definition lease precedes ascending table X locks (old and
         // reserved owners), then coordinator apply gate, tree directory/tree latch/page pins.
         // Release the data gate and latches before taking the snapshot gate and
         // catalog writer. Reclamation waits for transaction AND statement

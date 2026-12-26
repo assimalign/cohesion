@@ -458,7 +458,7 @@ The engine reports copied-row completion counts, shares the statement grant betw
 source output and batches, and handles losing name races as duplicate/no-op. Ordinary snapshot
 isolation follows the builder's single commit: snapshots before it see no rows; snapshots after it,
 including those captured before catalog publication, see every row once the live catalog can bind
-the table. Admission proceeds normally. DIALECT.md also records the whole-build metadata lease
+the table. Admission proceeds normally. DIALECT.md also records the whole-build definition lease
 and statement epoch; syntax and format 26 remain unchanged.
 
 ## Repeated subquery grouping keys (#1718)
@@ -1153,7 +1153,7 @@ lands.
 SqlTransactionExpression carries an ordered SqlTransactionIsolationLevel list preserving all four
 SQL spellings independently of the kernel mapping. Optional commas and repeated modes parse; the
 renderer emits canonical BEGIN or SET TRANSACTION with comma-separated modes. Both profile clauses
-have live execution cases. CS00012 identifies malformed isolation syntax. Runtime admission precedes DDL interlocks; outside a block SET returns success with Warning CS04071 and no default change, as documented in DIALECT. READ ONLY/READ WRITE and
+have live execution cases. CS00012 identifies malformed isolation syntax. Runtime admission precedes the definition lease; outside a block SET returns success with Warning CS04071 and no default change, as documented in DIALECT. READ ONLY/READ WRITE and
 [NOT] DEFERRABLE retain CK00001 naming the complete form. SERIALIZABLE parses and execution inside a transaction block refuses
 it with CS04073. No reserved keywords or formats change. DIALECT records effective isolation,
 early SET timing and the begin-time snapshot difference from PostgreSQL. Active savepoint

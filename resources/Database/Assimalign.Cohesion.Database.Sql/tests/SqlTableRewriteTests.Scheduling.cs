@@ -15,24 +15,33 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlTableRewriteTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - Rewrite: metadata admission refuses under pre-queued table X and releases the transaction (#1265)")]
-    public async Task RewriteTableAsync_MetadataAdmissionConflict_ShouldRefuseAndRollbackSourceLock()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Rewrite: preparation waits for the definition lease before it locks the table (#1265)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RewriteTableAsync_DefinitionLeaseHeld_ShouldWaitBeforeSourceLock(bool cancel)
     {
-        // Arrange: a definition lease can coexist with schema admission, but must
-        // never make the worker wait for metadata while it owns source-table X.
+        // Arrange: the lease comes before source-table X, so the wait holds no table lock.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("rewrite-metadata-admission", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await PrepareAsync(session, timeout.Token);
         ulong source = Table(database).ObjectId;
-        using (database.DdlInterlock.EnterMetadata(database.Name, definition: true))
+        var holder = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
+        await database.Coordinator.LockManager.AcquireAsync(holder.Sequence, SqlDdlInterlock.DefinitionResource, LockMode.Exclusive);
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SqlDdlInterlock.DefinitionLeaseQueued = (locks, _) =>
         {
-            // Act: completion is required while the conflicting lease is still held.
-            await Should.ThrowAsync<DatabaseObjectLockedException>(
-                () => database.RewriteTableAsync(Table(database), timeout.Token).AsTask());
+            if (ReferenceEquals(locks, database.Coordinator.LockManager)) { queued.TrySetResult(); }
+        };
+        try
+        {
+            // Act
+            var rewrite = database.RewriteTableAsync(Table(database), caller.Token).AsTask();
+            await queued.Task.WaitAsync(timeout.Token);
 
-            // Assert: pre-queue acquisition was rolled back on fail-fast refusal.
+            // Assert: the source table is free while the rewrite waits for the lease.
             var probe = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
             try
             {
@@ -40,10 +49,64 @@ public sealed partial class SqlTableRewriteTests
                     LockResource.Object(source), LockMode.Exclusive).ShouldBeTrue();
             }
             finally { await database.Coordinator.RollbackAsync(probe, CancellationToken.None); }
-            database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
-            database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
+            rewrite.IsCompleted.ShouldBeFalse();
+            if (cancel)
+            {
+                caller.Cancel();
+                await Should.ThrowAsync<OperationCanceledException>(() => rewrite.WaitAsync(timeout.Token));
+                database.TableReclamation.CaptureOpenContextsForTesting().ShouldHaveSingleItem().ShouldBeSameAs(holder);
+                await database.Coordinator.RollbackAsync(holder, CancellationToken.None);
+                database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
+                database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
+            }
+            else
+            {
+                await database.Coordinator.RollbackAsync(holder, CancellationToken.None);
+                await rewrite.WaitAsync(timeout.Token);
+            }
+        }
+        finally
+        {
+            SqlDdlInterlock.DefinitionLeaseQueued = null;
+            if (holder.State == TransactionState.Active) { await database.Coordinator.RollbackAsync(holder, CancellationToken.None); }
         }
         await database.RewriteTableAsync(Table(database), timeout.Token);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Rewrite: a wait behind a staged function replacement leaves the provisioning pump free")]
+    public async Task RewriteTableAsync_StagedReplacementOpen_ShouldNotHoldProvisioningOfAnotherDatabase()
+    {
+        // Arrange: a transaction holds the exclusive lease through its staged replacement.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var engine = SqlDatabaseEngine.Create("rewrite-staged-replacement", new());
+        var first = await engine.CreateDatabaseAsync("first", timeout.Token);
+        var second = await engine.CreateDatabaseAsync("second", timeout.Token);
+        await using var replacer = await first.CreateSessionAsync(timeout.Token);
+        await using var other = await second.CreateSessionAsync(timeout.Token);
+        await PrepareAsync(replacer, timeout.Token);
+        await PrepareAsync(other, timeout.Token);
+        await ExecAsync(replacer, "CREATE FUNCTION inc(x INT) RETURNS INT RETURN x + 1", timeout.Token);
+        await using var transaction = await replacer.BeginTransactionAsync(timeout.Token);
+        await ExecAsync(replacer, "CREATE OR REPLACE FUNCTION inc(x INT) RETURNS INT RETURN x + 2", timeout.Token);
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SqlDdlInterlock.DefinitionLeaseQueued = (locks, _) =>
+        {
+            if (ReferenceEquals(locks, first.Coordinator.LockManager)) { queued.TrySetResult(); }
+        };
+        try
+        {
+            // Act
+            var waiting = first.RewriteTableAsync(Table(first), timeout.Token).AsTask();
+            await queued.Task.WaitAsync(timeout.Token);
+            SqlDdlInterlock.DefinitionLeaseQueued = null;
+            await second.RewriteTableAsync(Table(second), timeout.Token);
+
+            // Assert
+            waiting.IsCompleted.ShouldBeFalse();
+            await transaction.RollbackAsync(timeout.Token);
+            await waiting.WaitAsync(timeout.Token);
+        }
+        finally { SqlDdlInterlock.DefinitionLeaseQueued = null; }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Rewrite: a caller holding the conflicting transaction receives the configured coded lock timeout")]
