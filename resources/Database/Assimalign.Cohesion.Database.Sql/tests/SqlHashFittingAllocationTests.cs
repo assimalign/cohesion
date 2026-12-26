@@ -53,7 +53,8 @@ public sealed class SqlHashFittingAllocationTests
             // A READ COMMITTED statement begins and ends its pin with 736 bytes less.
             // #1524 saves 24 bytes per table scan.
             // #2319 drops the interlock field from the statement context, 8 bytes per boxed copy.
-            long[] originalBytes = [10328000, 10072000, 9656000, 4336000];
+            // #2272 takes LINQ and its closures off the path of a statement.
+            long[] originalBytes = [9616000, 9328000, 8976000, 3728000];
             long[] originalPeaks = [1440, 1384, 1384, 448];
             for (int index = 0; index < sql.Length; index++)
             {

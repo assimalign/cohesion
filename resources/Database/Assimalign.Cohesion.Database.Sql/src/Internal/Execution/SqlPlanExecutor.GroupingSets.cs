@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -32,7 +31,7 @@ internal sealed partial class SqlPlanExecutor
             var groupingSets = plan.GroupingSets;
             using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
             memory.Reserve(112L + 32L * (keys.Count + aggregates.Count) + 8L * (groupingSets?.Length ?? 1) +
-                (groupingSets?.Sum(set => 24L + 4L * set.Length) ?? 0));
+                GroupingSetBytes(groupingSets));
             var keyCollations = new Collation[keys.Count + (groupingSets is null ? 0 : 1)];
             for (int i = 0; i < keys.Count; i++)
             {
@@ -107,12 +106,12 @@ internal sealed partial class SqlPlanExecutor
                     { await PrepareSubqueriesAsync(ordering.Key, row, statement, cancellationToken).ConfigureAwait(false); }
                     var values = new SqlValue[aggregate.Arguments.Length];
                     EvaluateArguments(aggregate, evaluator, row, values);
-                    var tuple = values.Select(value => SqlBinaryValue.CopyShared(value.ToObject())).ToArray();
+                    var tuple = CopyArguments(values);
                     var inputRow = new object?[tuple.Length + aggregate.OrderBy.Count];
                     tuple.CopyTo(inputRow, 0);
                     for (int order = 0; order < aggregate.OrderBy.Count; order++)
                     { inputRow[tuple.Length + order] = evaluator.Evaluate(aggregate.OrderBy[order].Key, row, copySharedBinary: true); }
-                    if (aggregate.Function.NullBehavior == SqlNullBehavior.ReturnsNullOnNullInput && values.Any(value => value.IsNull) ||
+                    if (aggregate.Function.NullBehavior == SqlNullBehavior.ReturnsNullOnNullInput && HasNull(values) ||
                         aggregate.Function is SqlStringAggregateFunction && values[0].IsNull) { continue; }
                     for (int set = 0; set < setCount; set++)
                     {
@@ -353,7 +352,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (memory is not null)
             {
-                long bytes = tuple.Sum(SqlHashJoinTable.ValueBytes);
+                long bytes = TupleBytes(tuple);
                 if (aggregate.Function is SqlStringAggregateFunction) { memory.Reserve(bytes); }
                 else if (bytes > state.StringLength) { memory.Reserve(bytes - state.StringLength); state.StringLength = bytes; }
             }
@@ -368,10 +367,24 @@ internal sealed partial class SqlPlanExecutor
         }
         if (aggregate.Function is SqlStringAggregateFunction)
         {
-            memory?.Reserve(tuple.Sum(SqlHashJoinTable.ValueBytes));
+            memory?.Reserve(TupleBytes(tuple));
             state.CheckOrderedLength(tuple);
         }
         state.Inputs.Add(retained);
+    }
+
+    private static long TupleBytes(object?[] tuple)
+    {
+        long bytes = 0;
+        foreach (object? value in tuple) { bytes += SqlHashJoinTable.ValueBytes(value); }
+        return bytes;
+    }
+
+    private static long GroupingSetBytes(int[][]? groupingSets)
+    {
+        long bytes = 0;
+        foreach (int[] set in groupingSets ?? []) { bytes += 24L + 4L * set.Length; }
+        return bytes;
     }
 
 }

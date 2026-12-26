@@ -551,7 +551,7 @@ internal sealed partial class SqlPlanner
         int bestPrefix = -1;
         bool bestHasRange = false;
 
-        foreach (var index in indexes.OrderBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (var index in IndexesByName(indexes))
         {
             if (index.Posting is not null) { continue; }
             string? proof = null;
@@ -906,7 +906,7 @@ internal sealed partial class SqlPlanner
             // attribute within that prefix still consumes a DEFAULT position.
             int width = table.HasGeneratedColumns && insert.Values is { Count: > 0 }
                 ? Math.Min(table.Columns.Count, insert.Values[0].Count) : table.Columns.Count;
-            targetOrdinals = Enumerable.Range(0, width).ToList();
+            targetOrdinals = SqlListExtensions.Ordinals(0, width);
         }
         else
         {
@@ -971,7 +971,7 @@ internal sealed partial class SqlPlanner
         }
 
         var valueQueries = _queryScopes?.HasDmlValueSubquery == true
-            ? BindActionQueries(insert.Values!.SelectMany(row => row), null, ScopelessEvaluator, scalarValues: true)
+            ? BindActionQueries(CellsOf(insert.Values!), null, ScopelessEvaluator, scalarValues: true)
             : null;
 
         // A VALUES row is evaluated once, against no row, before anything is written; every
@@ -1066,7 +1066,7 @@ internal sealed partial class SqlPlanner
     internal static bool ContainsStar(SqlExpression expression)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        return expression is SqlStarExpression or SqlQualifiedStarExpression || Children(expression).Any(ContainsStar);
+        return expression is SqlStarExpression or SqlQualifiedStarExpression || AnyChild(expression, ContainsStar);
     }
 
     /// <summary>Rejects the first column reference in an expression, outside a subquery.</summary>
@@ -1106,9 +1106,9 @@ internal sealed partial class SqlPlanner
         RecordReferentialSequenceUsage(table, deleting: false);
         if (_queryScopes?.HasDmlValueSubquery == true)
         {
-            var values = BindActionQueries(update.Assignments.Select(assignment => assignment.Value),
+            var values = BindActionQueries(update.Assignments.MapToArray(assignment => assignment.Value),
                 update.Table, evaluator, scalarValues: true, scopeId: queries.Count == 0 ? null : queries[0].ScopeId);
-            queries = queries.Count == 0 ? values : queries.Concat(values).ToArray();
+            queries = queries.Count == 0 ? values : [.. queries, .. values];
         }
 
         var assignments = new List<(int Ordinal, SqlBoundExpression Value)>(update.Assignments.Count);
@@ -1483,7 +1483,7 @@ internal sealed partial class SqlPlanner
         }
 
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial, posting);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.MapToArray(order => (SqlCatalogIndexKeyOrder)order), included, partial, posting);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)
@@ -1617,7 +1617,7 @@ internal sealed partial class SqlPlanner
         {
             throw new SqlPlanningException("CS01014", string.Format(CultureInfo.CurrentCulture, ErrorMessages.TableMissing, schema, table));
         }
-        var identity = ResolveIdentity(add.Column, type.Storage, current.Columns.Any(column => column.Identity is not null));
+        var identity = ResolveIdentity(add.Column, type.Storage, current.Columns.Exists(column => column.Identity is not null));
         if (identity is not null) { SequenceUsage ??= new(); }
         string? defaultLiteral = identity is null && add.Column.GenerationExpression is null
             ? ResolveDefaultLiteral(add.Column, $"{schema}.{table}") : null;
@@ -2035,10 +2035,10 @@ internal sealed partial class SqlPlanner
                 => CastTypeDependsOnParameter(arithmetic.Left, evaluator) || CastTypeDependsOnParameter(arithmetic.Right, evaluator),
             SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator)
                 => CastTypeDependsOnParameter(bitwise.Left, evaluator) || CastTypeDependsOnParameter(bitwise.Right, evaluator),
-            SqlCaseExpression conditional => conditional.WhenClauses.Any(clause => CastTypeDependsOnParameter(clause.Result, evaluator))
+            SqlCaseExpression conditional => conditional.WhenClauses.Exists(clause => CastTypeDependsOnParameter(clause.Result, evaluator))
                 || conditional.ElseResult is not null && CastTypeDependsOnParameter(conditional.ElseResult, evaluator),
             SqlFunctionCallExpression call when evaluator.CallResultDependsOnArguments(call)
-                => call.Arguments.Any(argument => CastTypeDependsOnParameter(argument, evaluator)),
+                => call.Arguments.Exists(argument => CastTypeDependsOnParameter(argument, evaluator)),
             _ => false,
         };
     }
@@ -2231,7 +2231,7 @@ internal sealed partial class SqlPlanner
     private static bool ContainsCast(SqlExpression expression)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        return expression is SqlCastExpression || Children(expression).Any(ContainsCast);
+        return expression is SqlCastExpression || AnyChild(expression, ContainsCast);
     }
 
     /// <summary>
@@ -2255,6 +2255,16 @@ internal sealed partial class SqlPlanner
     /// </remarks>
     internal static IEnumerable<SqlExpression> Children(SqlExpression expression)
         => SqlPersistedExpressionWalk.Children(expression);
+
+    internal static bool AnyChild(SqlExpression expression, Func<SqlExpression, bool> match)
+    {
+        if (expression is SqlColumnReferenceExpression or SqlLiteralExpression or SqlParameterExpression) { return false; }
+        foreach (var child in Children(expression))
+        {
+            if (match(child)) { return true; }
+        }
+        return false;
+    }
 
     private sealed class DebugView
     {

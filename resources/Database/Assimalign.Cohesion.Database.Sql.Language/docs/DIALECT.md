@@ -2456,6 +2456,8 @@ lexes as `TokenType.Unrecognized` and reports one `CS00003` at the character
 statement now keeps only its command type: no alias, column or `NULL` placeholder
 is built around the character. An operand `?` receives the shared supported-form
 message, as does `:name`. A trailing stray `?` retains the generic character message.
+A text with more than 256 lexical errors reports the first 256 and one more `CS00003` that
+counts the others and spans them. A syntax error between those others is not reported by itself.
 Infix `?` tests JSONB existence.
 A non-ASCII decimal digit, such as Arabic-Indic `٣` or fullwidth `１`, is a character
 outside the dialect too:

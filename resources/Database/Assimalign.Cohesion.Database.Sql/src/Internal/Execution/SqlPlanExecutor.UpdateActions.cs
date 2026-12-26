@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -121,8 +120,8 @@ internal sealed partial class SqlPlanExecutor
                         if (edge.Constraint.OnUpdate != SqlCatalogReferentialAction.Restrict ||
                             !ReferencedKeyChanged(edge.ParentKey, original, parent.NewValues, statement.Metrics)) { continue; }
                         var oldKey = edge.ParentKey.Read(original);
-                        if (FinalConstraintRows(edge.ChildKey, oldKey, statement, cancellationToken, deletions, inputRows,
-                            IncomingSnapshot(edge, statement)).Any()) { throw Violation(edge.Child, edge.Constraint, oldKey); }
+                        if (HasRow(FinalConstraintRows(edge.ChildKey, oldKey, statement, cancellationToken, deletions, inputRows,
+                            IncomingSnapshot(edge, statement)))) { throw Violation(edge.Child, edge.Constraint, oldKey); }
                     }
                 }
                 foreach (var reference in IncomingReferences(parent.Table, statement, cancellationToken))
@@ -279,7 +278,7 @@ internal sealed partial class SqlPlanExecutor
                     { await AcquireDmlSourceIntentLocksAsync(statement.Metrics.JoinedDmlStatement?.Plan ?? plan.Source.Associations, statement, cancellationToken, cascade: true).ConfigureAwait(false); }
                     await AcquireReferenceIntentLocksAsync(plan.Table, statement, cancellationToken, cascade: true).ConfigureAwait(false);
                     var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken,
-                        plan.Source is null ? null : Enumerable.Repeat(true, plan.Source.Associations.Columns.Count).ToArray());
+                        plan.Source is null ? null : AllShared(plan.Source.Associations.Columns.Count));
                     if (seeds is null)
                     {
                         seeds = [];
@@ -287,7 +286,7 @@ internal sealed partial class SqlPlanExecutor
                         if (plan.Source is not null)
                         {
                             associations = await CollectDmlAssociationsAsync(plan.Source, statement, cancellationToken, rejectMultiple: true).ConfigureAwait(false);
-                            targets.AddRange(associations.Values.Select(row => ((row.PageId, row.SlotIndex), row.TargetValues)));
+                            foreach (var row in associations.Values) { targets.Add(((row.PageId, row.SlotIndex), row.TargetValues)); }
                         }
                         else
                         {
@@ -316,8 +315,8 @@ internal sealed partial class SqlPlanExecutor
                             }
                             if (bound.Generated is not null) { ComputeGenerated(bound, values, evaluator); }
                             var update = new SqlConstraintUpdate(plan.Table, target.Location, target.Values, values,
-                                plan.Assignments.Select(assignment => assignment.Ordinal).ToHashSet()) { SequenceValues = SqlSequenceExecution.Current?.CaptureRow() };
-                            CheckDomains(bound, values, evaluator, update.Assigned.ToArray());
+                                AssignedOrdinals(plan.Assignments)) { SequenceValues = SqlSequenceExecution.Current?.CaptureRow() };
+                            CheckDomains(bound, values, evaluator, [.. update.Assigned]);
                             _ = SqlRowCodec.Encode(plan.Table, values, statement.Transaction.Sequence);
                             seeds.Add((plan.Table.ObjectId, SqlRecordLocation.Pack(target.Location.PageId, target.Location.SlotIndex)), update);
                             var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget, referential: true);
@@ -325,22 +324,30 @@ internal sealed partial class SqlPlanExecutor
                             memory?.Retain(values);
                             memory?.Reserve(384L + 32L * update.Assigned.Count);
                         }
-                        ValidateRows(plan.Table, seeds.Values.Select(row => row.NewValues).ToList(), statement, cancellationToken, checksOnly: true);
+                        var proposals = new List<object?[]>(seeds.Count);
+                        foreach (var seed in seeds.Values) { proposals.Add(seed.NewValues); }
+                        ValidateRows(plan.Table, proposals, statement, cancellationToken, checksOnly: true);
                     }
                     // Sequence grants were taken at planning/execution admission, before any
                     // table lock. Adjacent tables are tried in ObjectId order, then own IX;
                     // sorted row grants precede incoming reads, parent shares and unique keys.
                     // Discovered-table inversions use #1420 release/retry then deadlock detection.
                     // The apply gate and storage/index latches are last; no latch spans a wait.
-                    await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, seeds.Values.Select(row => row.Location).ToList(), cancellationToken, cascade: true).ConfigureAwait(false);
+                    var locations = new List<(PageId PageId, int SlotIndex)>(seeds.Count);
+                    foreach (var seed in seeds.Values) { locations.Add(seed.Location); }
+                    await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, locations, cancellationToken, cascade: true).ConfigureAwait(false);
                     foreach (var seed in seeds.Values)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         EnsureLatestVersion(seed.Table, seed.Location.PageId, seed.Location.SlotIndex, statement.Transaction.Sequence, codeSerialization: true);
                     }
                     using var attempt = statement.Metrics.BeginReferentialAttempt(_definitions.StatementMemoryBudget);
-                    var rows = seeds.ToDictionary(pair => pair.Key, pair => pair.Value with
-                    { NewValues = (object?[])pair.Value.NewValues.Clone(), Assigned = new HashSet<int>(pair.Value.Assigned) });
+                    var rows = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate>(seeds.Count);
+                    foreach (var (key, seed) in seeds)
+                    {
+                        rows.Add(key, seed with
+                        { NewValues = (object?[])seed.NewValues.Clone(), Assigned = new HashSet<int>(seed.Assigned) });
+                    }
                     foreach (var row in rows.Values) { statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)?.Retain(row.NewValues); }
                     var pending = await CollectReferentialUpdatesAsync([], [], statement, cancellationToken, rows, validateUpdates: true).ConfigureAwait(false);
                     var returned = plan.Returning is null ? null : new List<object?[]>();

@@ -410,7 +410,7 @@ public class TransactionReaderEndTests
                     locks.ReleaseSince(mark);
                     break;
                 case 6:
-                    var marker = new TransactionUndoMarker(0);
+                    var marker = new TransactionUndoMarker(default);
                     locks.CreateUndoMarker(owner, marker);
                     locks.TryAcquire(owner, resource, mode);
                     locks.RollbackToUndoMarker(owner, marker);

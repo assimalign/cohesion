@@ -1002,7 +1002,7 @@ public sealed class TransactionManager : IAsyncDisposable
             minimum = owner.Value;
         }
 
-        return new TransactionSnapshot(owner, new TransactionSequence(minimum), new TransactionSequence(next), active);
+        return TransactionSnapshot.Capture(owner, new TransactionSequence(minimum), new TransactionSequence(next), active);
     }
 
     /// <summary>

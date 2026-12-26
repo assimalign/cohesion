@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Collections.ObjectModel;
 
 using Assimalign.Cohesion.Database.Types;
 
@@ -54,10 +54,14 @@ internal sealed class SqlCatalogColumn
         MissingValueLiteral = missingValueLiteral;
         Collation = collation;
         _domain = domainName;
-        DefaultFunctionCalls = Array.AsReadOnly((defaultFunctionCalls ?? []).ToArray());
-        if (DefaultFunctionCalls.Any(string.IsNullOrWhiteSpace))
+        DefaultFunctionCalls = defaultFunctionCalls is null or { Count: 0 }
+            ? ReadOnlyCollection<string>.Empty : Array.AsReadOnly<string>([.. defaultFunctionCalls]);
+        for (int index = 0; index < DefaultFunctionCalls.Count; index++)
         {
-            throw new ArgumentException(ErrorMessages.SqlCatalogColumnArgument3, nameof(defaultFunctionCalls));
+            if (string.IsNullOrWhiteSpace(DefaultFunctionCalls[index]))
+            {
+                throw new ArgumentException(ErrorMessages.SqlCatalogColumnArgument3, nameof(defaultFunctionCalls));
+            }
         }
     }
 

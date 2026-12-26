@@ -61,7 +61,7 @@ public sealed class OqlWindowFreeAllocationTests
         // Assert
         long bytes = minimum / 100;
         _output.WriteLine($"MERGE bytes={bytes}; architecture={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
-        bytes.ShouldBe(2848L);
+        bytes.ShouldBe(2720L);
     }
     [Fact(DisplayName = "Cohesion Test [Database] - Window-free Children iterator retains base instance fields (#1805)")]
     public void Inspect_SharedIterator_ShouldKeepBaseFieldCount()

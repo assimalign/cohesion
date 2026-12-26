@@ -88,6 +88,46 @@ public sealed class SqlJoinOrderSearchTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: Should give an input each of its AND terms once, in the order of the text (#2272)")]
+    [InlineData(1, false)]
+    [InlineData(8, false)]
+    [InlineData(9, false)]
+    [InlineData(40, false)]
+    [InlineData(1, true)]
+    [InlineData(3, true)]
+    [InlineData(8, true)]
+    [InlineData(9, true)]
+    [InlineData(40, true)]
+    public async Task Cost_ManyTermsOnOneInput_ShouldKeepEachOnce(int count, bool greedy)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("join-search-terms", new());
+        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        for (int i = 0; i < 3; i++)
+        { await session.ExecuteAsync($"CREATE TABLE t{i}(id INT PRIMARY KEY)", cancellationToken: CancellationToken.None); }
+        string where = string.Join(" AND ", Enumerable.Range(1, count).Select(static value => $"t1.id<>{value}"));
+        var written = new SqlPlanner(database.Catalog, null)
+            .Plan(SqlQueryRequest.FromSql("SELECT t0.id FROM t0 CROSS JOIN t1 CROSS JOIN t2 WHERE " + where).Statement.SqlExpression);
+        var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
+        SqlPlanExecutor.PreferGreedyJoinSearchForTest = () => greedy;
+        try
+        {
+            // Act
+            var selected = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions)
+                .Cost(written, new(transaction, database.Coordinator), CancellationToken.None).ShouldBeAssignableTo<SqlJoinPlan>().ShouldNotBeNull();
+
+            // Assert: the planner gives the input its terms, and the search meets the same ones in WHERE.
+            var terms = SqlPredicateImplication.Conjuncts(selected.Inputs[1].Filter).ToArray();
+            terms.Select(static term => ((SqlBoundConstant)((SqlBoundBinary)term).Right).Value).ShouldBe(Enumerable.Range(1, count).Cast<object?>());
+        }
+        finally
+        {
+            SqlPlanExecutor.PreferGreedyJoinSearchForTest = null;
+            await database.Coordinator.RollbackAsync(transaction, CancellationToken.None);
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Join DP: every ordered partition is visited once and subsets are memoized (#1629)")]
     [InlineData(2, 3, 2)]
     [InlineData(4, 15, 50)]

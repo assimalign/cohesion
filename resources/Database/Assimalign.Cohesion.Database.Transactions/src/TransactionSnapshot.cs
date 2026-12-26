@@ -55,14 +55,7 @@ public sealed class TransactionSnapshot
         _active = [.. sequences];
     }
 
-    /// <summary>
-    /// Initializes the snapshot a transaction manager captures.
-    /// </summary>
-    /// <param name="owner">The sequence of the transaction that owns this snapshot.</param>
-    /// <param name="minimum">The oldest sequence that was still active when the snapshot was taken.</param>
-    /// <param name="maximum">The next sequence that had not yet been assigned when the snapshot was taken.</param>
-    /// <param name="active">The active sequences in ascending order. The array is kept, so nobody writes to it again.</param>
-    internal TransactionSnapshot(TransactionSequence owner, TransactionSequence minimum, TransactionSequence maximum, ulong[] active)
+    private TransactionSnapshot(TransactionSequence owner, TransactionSequence minimum, TransactionSequence maximum, ulong[] active)
     {
         Owner = owner;
         Minimum = minimum;
@@ -86,6 +79,15 @@ public sealed class TransactionSnapshot
     /// Versions written at or above this bound are never visible.
     /// </summary>
     public TransactionSequence Maximum { get; }
+
+    /// <summary>
+    /// Creates the snapshot a transaction manager captures.
+    /// </summary>
+    /// <param name="owner">The sequence of the transaction that owns this snapshot.</param>
+    /// <param name="minimum">The oldest sequence that was still active when the snapshot was taken.</param>
+    /// <param name="maximum">The next sequence that had not yet been assigned when the snapshot was taken.</param>
+    /// <param name="active">The active sequences in ascending order. The array is kept, so nobody writes to it again.</param>
+    internal static TransactionSnapshot Capture(TransactionSequence owner, TransactionSequence minimum, TransactionSequence maximum, ulong[] active) => new(owner, minimum, maximum, active);
 
     /// <summary>
     /// Determines whether a row version written by the specified transaction sequence

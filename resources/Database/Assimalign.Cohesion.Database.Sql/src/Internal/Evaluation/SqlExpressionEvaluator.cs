@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -428,7 +427,7 @@ internal sealed partial class SqlExpressionEvaluator
         // PostgreSQL functions.c:491 and typecmds.c:3609 use Param and CoerceToDomainValue,
         // neither of which is a Var for parse_expr.c:1163. The binding site supplies that distinction.
         if (_bindingContext is not (SqlBindingContext.Table or SqlBindingContext.IndexPredicate)) { return false; }
-        return expression is SqlColumnReferenceExpression || SqlPlanner.Children(expression).Any(ReferencesTableColumn);
+        return expression is SqlColumnReferenceExpression || SqlPlanner.AnyChild(expression, ReferencesTableColumn);
     }
 
     internal int ResolveColumn(SqlColumnReferenceExpression column)
@@ -500,14 +499,15 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (_relations is IReadOnlyList<SqlRelationBinding> bindings)
         {
-            var matches = bindings.Where(binding =>
-                (binding.Source.Derived is not { IsCommonTable: true } || star.SchemaName is null) &&
-                MatchesQualifier(binding.Reference, star.TableName, star.SchemaName)).ToArray();
-            if (matches.Length == 1)
+            SqlRelationBinding? match = null;
+            int matches = 0;
+            for (int i = 0; i < bindings.Count; i++)
             {
-                return Enumerable.Range(matches[0].Offset, matches[0].Source.Columns.Count).ToArray();
+                if ((bindings[i].Source.Derived is not { IsCommonTable: true } || star.SchemaName is null) &&
+                    MatchesQualifier(bindings[i].Reference, star.TableName, star.SchemaName)) { matches++; match = bindings[i]; }
             }
-            if (matches.Length > 1)
+            if (matches == 1) { return SqlListExtensions.Ordinals(match!.Offset, match.Source.Columns.Count); }
+            if (matches > 1)
             {
                 throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.ResolveLocalColumnSqlPlanning, star.TableName + ".*"), star.Location);
@@ -515,7 +515,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         else if (_relations is SqlRelationReference reference && MatchesQualifier(reference, star.TableName, star.SchemaName))
         {
-            return Enumerable.Range(0, _columns.Count).ToArray();
+            return SqlListExtensions.Ordinals(0, _columns.Count);
         }
         if (allowMissing) { return []; }
         throw new SqlPlanningException("CS01015", string.Format(CultureInfo.CurrentCulture,
@@ -817,7 +817,8 @@ internal sealed partial class SqlExpressionEvaluator
     }
 
     internal static string ColumnName(SqlColumnReferenceExpression column)
-        => string.Join('.', new[] { column.SchemaName, column.TableAlias, column.ColumnName }.Where(part => part is not null));
+        => (column.SchemaName is null ? string.Empty : column.SchemaName + ".") +
+            (column.TableAlias is null ? string.Empty : column.TableAlias + ".") + column.ColumnName;
 
     /// <summary>The magnitude of the BIGINT minimum, which only a negated literal can spell.</summary>
     private const ulong bigIntMinimumMagnitude = 9223372036854775808UL;
