@@ -1,13 +1,18 @@
 using System;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// Prevents session DDL from interleaving with a complete schema apply. Ordinary conflicting
-/// admission refuses immediately; sequence DDL and fully reserved apply steps may wait for
-/// metadata after their object grants. Definition leases never span object-lock waits.
+/// Orders SQL definition statements and keeps session DDL apart from a schema apply. The
+/// definition lease is a lock of the database's lock manager on one reserved resource: ordinary
+/// DDL takes it shared and a statement that rewrites definitions takes it exclusive, so the wait,
+/// the lock timeout, cancellation, fair order and deadlock detection are the lock manager's. A
+/// schema apply and session DDL refuse each other at once.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlDdlInterlock")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlDdlInterlock.DebugView))]
@@ -16,114 +21,55 @@ internal sealed class SqlDdlInterlock
     private readonly object _sync = new();
     private string? _schema;
     private int _statements;
-    private int _metadataStatements;
-    private volatile bool _definitionStatement;
-    private TaskCompletionSource? _metadataChanged;
 
-    // Preserve the immediate refusal while a definition writer waits for a checkpoint.
-    // This takes no lease. EnterMetadata checks again after journal admission.
-    internal void CheckForDefinition(string database)
+    /// <summary>
+    /// The resource of the definition lease. The catalog never gives an object this id, so the
+    /// lease meets no table, index or sequence lock.
+    /// </summary>
+    internal static readonly LockResource DefinitionResource = LockResource.Object(ulong.MaxValue);
+
+    /// <summary>
+    /// Test seam: runs after a lease request is queued behind a conflicting holder or waiter. It
+    /// receives the database's lock manager, so a test can ignore other databases.
+    /// </summary>
+    internal static Action<LockManager, LockMode>? DefinitionLeaseQueued { get; set; }
+
+    /// <summary>
+    /// Test seam: runs after the lease is granted, before the statement binds. It receives the
+    /// database's lock manager, so a test can ignore other databases.
+    /// </summary>
+    internal static Action<LockManager, LockMode>? DefinitionLeaseGranted { get; set; }
+
+    /// <summary>
+    /// Takes the definition lease as the transaction that runs the statement. Most statements
+    /// take it before any object lock; DROP SCHEMA and ALTER or DROP SEQUENCE take it after
+    /// theirs. The transaction keeps the lease until it ends.
+    /// </summary>
+    /// <param name="locks">The database's lock manager.</param>
+    /// <param name="owner">The transaction that owns the statement's locks.</param>
+    /// <param name="definition">True for a statement that rewrites definitions.</param>
+    /// <param name="database">The database name, for the deadlock message.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>A task that completes when the lease is granted.</returns>
+    /// <exception cref="TransactionDeadlockException">The request was chosen as a deadlock victim.</exception>
+    /// <exception cref="TransactionLockTimeoutException">The scoped lock timeout expired.</exception>
+    internal static async ValueTask EnterDefinitionsAsync(LockManager locks, TransactionSequence owner, bool definition,
+        string database, CancellationToken cancellationToken)
     {
-        if (_definitionStatement)
-        {
-            throw new DatabaseObjectLockedException(database, database, "SQL definition DDL");
-        }
-    }
-
-    // A definition can refuse conflicting admission before reading the catalog, without
-    // owning a lease during snapshot capture or any subsequent transaction-lock wait.
-    internal void CheckDefinitionAdmission(string database)
-    {
-        lock (_sync)
-        {
-            if (_metadataStatements != 0)
-            {
-                throw new DatabaseObjectLockedException(database, database, "SQL definition DDL");
-            }
-        }
-    }
-
-    // A definition drop checks persisted dependencies against a stable metadata directory.
-    // Unrelated table DDL remains concurrent; conflicting definition DDL refuses immediately.
-    internal IDisposable EnterMetadata(string database, bool definition)
-    {
-        lock (_sync)
-        {
-            if (_definitionStatement || definition && _metadataStatements != 0)
-            {
-                throw new DatabaseObjectLockedException(database, database, "SQL definition DDL");
-            }
-            _metadataStatements++;
-            _definitionStatement = definition;
-            return new MetadataLease(this);
-        }
-    }
-
-    // All sequence/schema object grants precede this lease. Definition DDL never waits
-    // for an object grant under its lease, so this wait cannot close a hidden cycle.
-    internal static Action<CancellationTokenSource?>? MetadataWaitStarting { get; set; }
-
-    internal async ValueTask<IDisposable> EnterMetadataAsync(bool definition, CancellationToken cancellationToken,
-        TimeSpan lockTimeout = default)
-    {
-        CancellationTokenSource? timeout = null;
+        var mode = definition ? LockMode.Exclusive : LockMode.Shared;
         try
         {
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                timeout?.Token.ThrowIfCancellationRequested();
-                Task changed;
-                lock (_sync)
-                {
-                    if (!_definitionStatement && (!definition || _metadataStatements == 0))
-                    {
-                        _metadataStatements++;
-                        _definitionStatement = definition;
-                        return new MetadataLease(this);
-                    }
-                    changed = (_metadataChanged ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
-                }
-                if (timeout is null && lockTimeout != TimeSpan.Zero)
-                {
-                    timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    timeout.CancelAfter(lockTimeout);
-                }
-                MetadataWaitStarting?.Invoke(timeout);
-                await changed.WaitAsync(timeout?.Token ?? cancellationToken).ConfigureAwait(false);
-            }
+            var request = locks.AcquireAsync(owner, DefinitionResource, mode, cancellationToken);
+            if (!request.IsCompleted) { DefinitionLeaseQueued?.Invoke(locks, mode); }
+            await request.ConfigureAwait(false);
         }
-        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested && timeout?.IsCancellationRequested == true)
-        { throw SqlTimeoutException.Lock(exception, null); }
-        finally { timeout?.Dispose(); }
-    }
-
-    [global::System.Diagnostics.DebuggerDisplay("MetadataLease")]
-    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlDdlInterlock.MetadataLease.DebugView))]
-    private sealed class MetadataLease : IDisposable
-    {
-        private SqlDdlInterlock? _owner;
-        internal MetadataLease(SqlDdlInterlock owner) { _owner = owner; }
-        public void Dispose()
+        catch (TransactionDeadlockException)
         {
-            if (_owner is not { } owner) { return; }
-            lock (owner._sync)
-            {
-                owner._metadataStatements--;
-                owner._definitionStatement = false;
-                owner._metadataChanged?.TrySetResult();
-                owner._metadataChanged = null;
-                _owner = null;
-            }
+            // The lock manager names the reserved id; name what it stands for instead.
+            throw new TransactionDeadlockException(string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.DefinitionLeaseDeadlock, owner, mode, database));
         }
-
-        private sealed class DebugView
-        {
-            public DebugView(global::Assimalign.Cohesion.Database.Sql.Internal.SqlDdlInterlock.MetadataLease value)
-            {
-                _ = value;
-            }
-        }
+        DefinitionLeaseGranted?.Invoke(locks, mode);
     }
 
     internal IDisposable EnterApply(string schema)

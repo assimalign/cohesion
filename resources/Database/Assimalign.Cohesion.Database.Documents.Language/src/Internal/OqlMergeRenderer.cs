@@ -62,8 +62,8 @@ internal static class OqlMergeRenderer
                 }
                 if (merge.Returning is not null) { yield return merge.Returning; }
                 break;
-            case OqlWindowExpression or OqlWindowSpecification or OqlWindowDefinition or OqlWindowFrame:
-                foreach (var child in WindowNodeChildren(node)) { yield return child; }
+            case OqlWindowExpression or OqlWindowSpecification or OqlWindowDefinition or OqlWindowFrame or OqlNavigationExpression:
+                foreach (var child in node is OqlNavigationExpression step ? StepChildren(step) : WindowNodeChildren(node)) { yield return child; }
                 break;
             case OqlReturningExpression returning: foreach (var projection in returning.Projections) { yield return projection.Expression; } break;
             case OqlSubqueryExpression subquery: yield return subquery.Query; break;
@@ -111,6 +111,14 @@ internal static class OqlMergeRenderer
             if (query.Offset is not null) { yield return query.Offset; }
         }
     }
+
+    private static OqlExpression[] StepChildren(OqlNavigationExpression step) => (step.Index ?? step.Start, step.End) switch
+    {
+        (null, null) => [step.Operand],
+        ({ } start, null) => [step.Operand, start],
+        (null, { } end) => [step.Operand, end],
+        ({ } start, { } end) => [step.Operand, start, end],
+    };
 
     private static IEnumerable<OqlExpression> WindowNodeChildren(OqlExpression node)
     {
@@ -198,6 +206,7 @@ internal static class OqlMergeRenderer
                 { return "(" + E(unary.Operand) + " " + unary.Operator + ")"; }
                 if (unary.Operator is not ("+" or "-" or "NOT" or "EXISTS")) { throw new InvalidOperationException(ErrorMessages.MergeRenderInvalid); }
                 return "(" + unary.Operator + " " + E(unary.Operand) + ")";
+            case OqlNavigationExpression step: return Step(step, depth);
             case OqlWindowExpression window:
                 if ((window.Specification is null) == (window.Name is null))
                 { throw new InvalidOperationException(ErrorMessages.MergeRenderInvalid); }
@@ -225,6 +234,18 @@ internal static class OqlMergeRenderer
                     (conditional.Otherwise is null ? "" : " ELSE " + E(conditional.Otherwise)) + " END";
             default: throw new InvalidOperationException(ErrorMessages.MergeRenderInvalid);
         }
+    }
+
+    private static string Step(OqlNavigationExpression step, int depth)
+    {
+        string E(OqlExpression? value) => value is null ? "" : Expression(value, depth + 1);
+        // Parentheses keep a number, a META call and a word such as END apart from the step.
+        string text = E(step.Operand);
+        if (step.Operand is not OqlPathExpression && !text.StartsWith('(')) { text = "(" + text + ")"; }
+        if (step.Member is { } member) { return text + (member.Length == 0 ? "['']" : "." + Name(member)); }
+        // Text directly in the brackets is a member name.
+        return text + "[" + (step.IsSlice ? E(step.Start) + ":" + E(step.End) :
+            step.Index is OqlLiteralExpression { Value: string } ? "(" + E(step.Index) + ")" : E(step.Index)) + "]";
     }
 
     // A leading '(' after IN selects list/query grammar, never the precedence-four
@@ -262,7 +283,8 @@ internal static class OqlMergeRenderer
             return unary.Operator + " " + E(unary.Operand);
         }
         string text = Expression(node, depth);
-        if (text.StartsWith('(') && (node is not OqlSubqueryExpression || leftPrecedence != 0))
+        // A group that a step follows is read as an expression there too.
+        if (text.StartsWith('(') && node is not OqlNavigationExpression && (node is not OqlSubqueryExpression || leftPrecedence != 0))
         { throw new InvalidOperationException(ErrorMessages.MergeRenderInvalid); }
         return text;
     }

@@ -15,6 +15,7 @@ Each `CohesionSharedSource` declaration selects one named subfolder of its owner
 | `Database.Sql.Schema` | `Defaults` | SQL default literal rendering |
 | `Database.Sql.Schema` | `MigrationLowering` | Column definitions and ALTER operations for the schema script renderer |
 | `Database.Storage` | `JournalFormat` | Journal frame codec, CRC-32C, recovery analysis and the header slot layout and verifier, compiled into Storage and the five model engines so each can pre-scan a journal before its format gate (#1744) |
+| `Database.Transactions` | `RecordDirectory` | The versions of a catalog's named records in memory, for Blob and Documents |
 
 Owners use their full `Assimalign.Cohesion.` project names in declarations. The Database SDK
 selects `Types` and `Defaults` for extraction. It gets migration statements from
@@ -329,8 +330,9 @@ facts it depicts are stated here in prose so the section stands without it:
 - **Engines share the kernel and never reference each other.** Both reach `Database.Storage`,
   `Database.Transactions`, and `Database.Indexing`; neither depends on the other. Writes serialize
   per database at the apply gate, so a write in one model never contends with a write in another.
-- **All five models ship servers and clients.** Graph serves scalar
-  `MATCH` results, `INSERT`, `DELETE`, `DETACH DELETE`, and the existing read-only `SHOW` surface
+- **All five models ship servers and clients.** Graph serves scalar, list and map
+  `MATCH` results, also with nodes, relationships and paths inside a list or map, `INSERT`,
+  `DELETE`, `DETACH DELETE`, and the existing read-only `SHOW` surface
   through the engine's database-bound session. Its separate `ExecutePaths` request returns real
   engine paths for a single bound node, relationship, or named MATCH path projection, preserving
   identities, labels, relationship types, properties and traversal order. Paths are materialized
@@ -501,7 +503,7 @@ lifecycle records can overshoot J.
 SQL statements wait for the checkpoint, including catalog writes, index builds, table copies
 and startup scripts. Self-committing statements check catalog admission before taking locks.
 A pause that starts later can leave a writer holding model grants, a snapshot pin, the DDL
-metadata lease and a script's apply lease. It releases catalog locks and the publication gate
+definition lease and a script's apply lease. It releases catalog locks and the publication gate
 before waiting. A statement deadline during this wait reports `CK04014` (SQLSTATE 57014).
 `LockTimeout` bounds individual lock waits only. Caller cancellation remains cancellation.
 

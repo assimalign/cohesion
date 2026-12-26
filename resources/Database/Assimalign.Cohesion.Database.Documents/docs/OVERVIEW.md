@@ -265,6 +265,8 @@ not for the collection. LIMIT ends the read when the page is complete. When the 
 sorted first, all documents are read and LIMIT keeps only the rows of the page. GROUP BY and
 aggregates need memory for their groups. GROUP AS and windows keep all matching documents.
 [DESIGN.md](DESIGN.md#reading-in-portions-and-ranges-of-ids-2323) lists what each statement keeps.
+A SELECT that uses only the number, the ids or the versions of its documents, such as
+`SELECT COUNT(*) FROM users`, [reads none of them](DESIGN.md#selects-that-the-catalog-answers).
 
 The server options for all five models derive from `DatabaseServerOptions`.
 Import `Assimalign.Cohesion.Database` for

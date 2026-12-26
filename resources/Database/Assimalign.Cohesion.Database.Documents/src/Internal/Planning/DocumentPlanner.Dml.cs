@@ -223,7 +223,7 @@ internal sealed partial class DocumentPlanner
                 ValidateMetadata(quantified.Collection, alias, storedSource, outerNames);
                 ValidateMetadata(quantified.Predicate, quantified.Variable == alias ? null : alias, storedSource, outerNames);
                 break;
-            case OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
+            case OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression or OqlNavigationExpression:
                 foreach (var child in PredicateChildren(expression)) { ValidateMetadata(child, alias, storedSource, outerNames); }
                 break;
             case OqlMetaExpression meta:

@@ -28,6 +28,7 @@ internal sealed partial class DocumentExpressionEvaluator
                 OqlMetaExpression meta => ReadMetadata(meta, document),
                 OqlArrayExpression or OqlObjectExpression => (await ConstructAsync(expression, document, group, nested).ConfigureAwait(false)),
                 OqlPathExpression path => ReadPath(path, document),
+                OqlNavigationExpression step => (await NavigateAsync(step, document, group, nested).ConfigureAwait(false)),
                 OqlUnaryExpression unary => Unary(unary.Operator, (await EvaluateAsync(unary.Operand, document, group, nested).ConfigureAwait(false))),
                 OqlBinaryExpression binary => (await BinaryAsync(binary, document, group, nested).ConfigureAwait(false)),
                 OqlInExpression membership => (await InAsync(membership, document, group, nested).ConfigureAwait(false)),

@@ -7,17 +7,16 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
+namespace Assimalign.Cohesion.Database.Transactions.Tests;
 
 public sealed class RecordDirectoryTests
 {
     private static readonly Guid _parent = Guid.NewGuid();
 
-    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Directory: names that come and go match a sorted model (#1529)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Directory: names that come and go match a sorted model (#1529)")]
     [InlineData(1, 6)]
     [InlineData(2, 300)]
     [InlineData(3, 4000)]
@@ -70,7 +69,7 @@ public sealed class RecordDirectoryTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Directory: a whole range of names can go and come back between the others (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Directory: a whole range of names can go and come back between the others (#1529)")]
     public void RemoveAndPublish_WholeRangeOfNames_ShouldKeepTheOrder()
     {
         // Arrange: the range fills several blocks, and so do the names on each side of it.
@@ -88,7 +87,7 @@ public sealed class RecordDirectoryTests
         directory.EnumerateHistories(_parent).Select(history => history.Name).ShouldBe(names);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Directory: each parent has its own names (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Directory: each parent has its own names (#1529)")]
     public void EnumerateHistories_TwoParents_ShouldKeepTheirNamesApart()
     {
         // Arrange
@@ -109,7 +108,7 @@ public sealed class RecordDirectoryTests
         directory.EnumerateVersions().ShouldBe([(second.Location, second.Writer, TransactionSequence.None), (third.Location, third.Writer, TransactionSequence.None)]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Directory: a lookup and a listing show what the snapshot sees (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Directory: a lookup and a listing show what the snapshot sees (#1529)")]
     public void FindAndEnumerate_NamesOfSeveralWriters_ShouldFollowTheSnapshot()
     {
         // Arrange: the second transaction has added "b" and deleted "a", and the third has replaced "c".
@@ -142,7 +141,7 @@ public sealed class RecordDirectoryTests
         directory.Find(_parent, "a", snapshots[3]).ShouldBeSameAs(a);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Directory: a listing ends when it is canceled (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Directory: a listing ends when it is canceled (#1529)")]
     public void Enumerate_CanceledBetweenTwoNames_ShouldThrow()
     {
         // Arrange
@@ -160,7 +159,7 @@ public sealed class RecordDirectoryTests
         Should.Throw<OperationCanceledException>(() => listing.MoveNext());
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Directory: a listing shows each name that stays once and in order while others change (#1529)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Directory: a listing shows each name that stays once and in order while others change (#1529)")]
     [InlineData(1)]
     [InlineData(255)]
     [InlineData(256)]
@@ -194,7 +193,7 @@ public sealed class RecordDirectoryTests
         listed.Where(name => name.Length == 6).ShouldBe(staying);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - Directory: lookups and listings on other threads always see the names that stay (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Directory: lookups and listings on other threads always see the names that stay (#1529)")]
     public async Task FindAndEnumerate_ConcurrentChanges_ShouldSeeRemainingNames()
     {
         // Arrange: the snapshot sees the names that stay, and the others were written after it.

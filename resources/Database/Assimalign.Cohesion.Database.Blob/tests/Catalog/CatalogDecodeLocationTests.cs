@@ -31,20 +31,27 @@ public sealed class CatalogDecodeLocationTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task Read_MalformedMetadata_ShouldRetainCatalogErrorAndReportLocation(bool cached, bool format)
+    public async Task Read_MalformedMetadata_ShouldRetainCatalogErrorAndReportLocation(bool purge, bool format)
     {
         using var storage = BlobStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "decode");
         await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
         var id = Guid.NewGuid();
-        byte[] original = BlobCatalogCodec.Encode(new CatalogRecord(
-            new BlobContainerMetadata(id, "items", DatabaseObjectOwner.Adhoc, null), null), TransactionSequence.None);
+        var container = new BlobContainerMetadata(id, "items", DatabaseObjectOwner.Adhoc, null);
+        byte[] original = BlobCatalogCodec.Encode(new CatalogRecord(container, null), TransactionSequence.None);
         (PageId PageId, int SlotIndex) location;
         using (var bracket = storage.BeginTransaction())
         {
             location = storage.InsertEntry(bracket, original);
             bracket.Commit();
         }
-        var catalog = cached ? BlobCatalog.Open(storage, coordinator) : null;
+        var catalog = purge ? BlobCatalog.Open(storage, coordinator) : null;
+        if (catalog is not null)
+        {
+            var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+            await catalog.SaveContainerAsync(container, writer);
+            await coordinator.CommitAsync(writer);
+            original = storage.ReadEntry(location.PageId, location.SlotIndex).ToArray();
+        }
         var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         byte[] malformed = original.AsSpan().ToArray();
         malformed[format ? 17 : 16] = byte.MaxValue;
@@ -57,7 +64,7 @@ public sealed class CatalogDecodeLocationTests
         {
             var failure = Should.Throw<BlobCatalogException>(() =>
             {
-                if (cached) { catalog!.FindContainer("items", reader.Snapshot); }
+                if (purge) { coordinator.RunVersionPurgePass(default); }
                 else { BlobCatalog.Open(storage, coordinator); }
             });
             failure.Diagnostics.Count.ShouldBe(1);
@@ -89,6 +96,7 @@ public sealed class CatalogDecodeLocationTests
             storage.UpdateEntry(repair, location.PageId, location.SlotIndex, original);
             repair.Commit();
         }
+        if (purge) { coordinator.RunVersionPurgePass(default).ShouldBe(1); }
         (catalog ?? BlobCatalog.Open(storage, coordinator)).FindContainer("items", reader.Snapshot)
             .ShouldNotBeNull().Id.ShouldBe(id);
         await coordinator.RollbackAsync(reader);

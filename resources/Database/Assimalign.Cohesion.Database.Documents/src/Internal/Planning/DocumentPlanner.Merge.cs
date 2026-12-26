@@ -121,9 +121,13 @@ internal sealed partial class DocumentPlanner
         { throw new DocumentPlanningException("CD01039", ErrorMessages.MergeShapeInvalid, merge.Location); }
     }
 
-    private static string MergeSourceName(OqlMergeSource source) => source.Alias ??
-        (source.Expression is OqlPathExpression { Segments.Count: > 0 } path ? path.Segments[^1].Name ?? string.Empty :
-            source.Expression is null ? DocumentSourceName.Of(source.Collection, null) : string.Empty);
+    private static string MergeSourceName(OqlMergeSource source) => source.Alias ?? source.Expression switch
+    {
+        null => DocumentSourceName.Of(source.Collection, null),
+        OqlPathExpression { Segments.Count: > 0 } path => path.Segments[^1].Name ?? string.Empty,
+        OqlNavigationExpression { Member: { } member } => member,
+        _ => string.Empty,
+    };
 
     private static OqlSelectExpression MergeSourceQuery(OqlMergeSource source) => new(source.Collection,
         source.Alias ?? (source.Expression is null ? null : MergeSourceName(source)),

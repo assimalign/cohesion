@@ -30,9 +30,20 @@ internal static class GraphOrderComparer
         }
         if (value is object?[] list)
         {
-            var values = new object?[list.Length];
-            for (int i = 0; i < list.Length; i++) { values[i] = Prepare(list[i], token); }
-            return values;
+            // A list without a map is its own key, so rows that carry one list share the key too.
+            object?[]? values = null;
+            for (int i = 0; i < list.Length; i++)
+            {
+                object? item = Prepare(list[i], token);
+                if (values is null)
+                {
+                    if (ReferenceEquals(item, list[i])) { continue; }
+                    values = new object?[list.Length];
+                    Array.Copy(list, values, i);
+                }
+                values[i] = item;
+            }
+            return values ?? list;
         }
         return value;
     }

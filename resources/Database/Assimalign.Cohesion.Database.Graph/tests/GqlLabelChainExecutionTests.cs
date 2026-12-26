@@ -25,16 +25,15 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 /// decision 2026-10-02: "do what Neo4j does"). 10,000-name chains of every operator plan and run in
 /// node patterns, edge patterns, labeled predicates and insertions; flattening keeps
 /// <c>!</c> &gt; <c>&amp;</c> &gt; <c>|</c>; a statement nested deeper than the executing thread's
-/// stack fails with <c>CG05008</c> while the session keeps serving; an element whose labels and
-/// properties outgrow its storage record fails with <c>CG02009</c> the same way; and index-anchor
+/// stack fails with <c>CG05008</c> while the session keeps serving; an element past 16 MiB fails
+/// with <c>CG02009</c> the same way; and index-anchor
 /// selection stays linear however many labels, equalities and indexes meet.
 /// </summary>
 public sealed class GqlLabelChainExecutionTests
 {
     private const int chainLength = 10_000;
 
-    // 200 distinct labels, so a node carrying all of them fits one graph record; a 10,000-name chain
-    // cycles through them 50 times.
+    // 200 distinct labels; a 10,000-name chain cycles through them 50 times.
     private static readonly string[] _labels = Enumerable.Range(0, 200).Select(i => "L" + i.ToString(CultureInfo.InvariantCulture)).ToArray();
     private static readonly string[] _types = Enumerable.Range(0, 200).Select(i => "T" + i.ToString(CultureInfo.InvariantCulture)).ToArray();
 
@@ -363,14 +362,13 @@ public sealed class GqlLabelChainExecutionTests
     }
 
     /// <summary>
-    /// With no label cap, a long conjunction can outgrow the one graph record a node's labels and
-    /// properties share, as a long property always could. The store refuses the record before it
-    /// writes it, and the engine reports <c>CG02009</c>: the statement fails like any other,
+    /// The labels and properties of one element may take 16 MiB together. The store refuses more
+    /// before it writes any of it, and the engine reports <c>CG02009</c>: the statement fails like any other,
     /// aborting the explicit transaction it ran in (#1188; catalog labels it defined are rolled back
     /// and the commit fails with <c>CG04007</c>), and the session serves the next transaction.
     /// </summary>
-    /// <param name="gql">An insertion whose record exceeds 8,092 bytes.</param>
-    [Theory(DisplayName = "Cohesion Test [Graph] - Element size: a record past 8,092 bytes is CG02009 and the session survives")]
+    /// <param name="gql">An insertion whose element exceeds 16 MiB.</param>
+    [Theory(DisplayName = "Cohesion Test [Graph] - Element size: an element past 16 MiB is CG02009 and the session survives")]
     [MemberData(nameof(OversizedInsertions))]
     public async Task Execute_OversizedRecord_ShouldFailWithCohdbg009Async(string gql)
     {
@@ -383,11 +381,11 @@ public sealed class GqlLabelChainExecutionTests
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync(gql, cancellationToken: CancellationToken.None));
+            await session.ExecuteAsync(gql, new Dictionary<string, object?> { ["half"] = GraphStatements.HalfElement }, CancellationToken.None));
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");
-        error.Message.ShouldContain("8092 bytes one graph record can hold", Case.Sensitive);
+        error.Message.ShouldContain("exceeds 16 MiB", Case.Sensitive);
         error.InnerException.ShouldBeOfType<GraphElementTooLargeException>();
         transaction.State.ShouldBe(TransactionState.Faulted);
         (await Should.ThrowAsync<DatabaseException>(async () => await transaction.CommitAsync(CancellationToken.None)))
@@ -404,47 +402,55 @@ public sealed class GqlLabelChainExecutionTests
     }
 
     /// <summary>
-    /// Insertions past the record limit: 300 labels of 33 characters, a 9,000-character node
-    /// property, and a 9,000-character relationship property.
+    /// Insertions of two properties that pass 16 MiB together, on a node and on a relationship.
     /// </summary>
     public static TheoryData<string> OversizedInsertions => new()
     {
-        "INSERT (:" + string.Join("&", Enumerable.Range(0, 300).Select(i => "Label_with_a_fairly_long_name_" + i.ToString("D3", CultureInfo.InvariantCulture))) + ")",
-        "INSERT (:Big {s: '" + new string('s', 9_000) + "'})",
-        "MATCH (a:X) INSERT (a)-[:BIG {s: '" + new string('s', 9_000) + "'}]->(a)",
+        "INSERT (:Big {a: $half, b: $half})",
+        "MATCH (a:X) INSERT (a)-[:BIG {a: $half, b: $half}]->(a)",
     };
 
     /// <summary>
-    /// An indexed value past the 1,016-byte index key fails its insertion, and an index build over
-    /// one, with <c>CG02009</c>; a search for one matches nothing, since no write can store it.
+    /// An index keys a long string by its beginning, so equal beginnings are candidates that the
+    /// stored value decides: equality, ranges, sorting and DISTINCT see the whole value.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Graph] - Element size: an indexed value past the index key is CG02009 to write and matches nothing")]
-    public async Task Execute_OversizedIndexedValue_ShouldFailToWriteAndMatchNothingAsync()
+    [Fact(DisplayName = "Cohesion Test [Graph] - Element size: indexed values with one long beginning stay different values")]
+    public async Task Execute_LongIndexedValues_ShouldCompareWholeValuesAsync()
     {
-        // Arrange
+        // Arrange: Y holds the same values, and the index on Z is built over them.
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("keys", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        string longName = new('n', 600);
-        await session.ExecuteAsync("INSERT (:X {name: 'x'}), (:Y {name: '" + longName + "'})", cancellationToken: CancellationToken.None);
+        string start = new('n', 600);
+        string[] names = [start + "b", start + "a", start, start + "c", start + "b", "x"];
         await GraphStatements.RunAsync(session, "CREATE INDEX by_name FOR (n:X) ON (n.name)");
+        foreach (string name in names)
+        {
+            await session.ExecuteAsync("INSERT (:X {name: $name}), (:Y {name: $name})", new Dictionary<string, object?> { ["name"] = name }, CancellationToken.None);
+        }
+        await GraphStatements.RunAsync(session, "MATCH (n:Y) SET n:Z");
+        await GraphStatements.RunAsync(session, "CREATE INDEX built FOR (n:Z) ON (n.name)");
+        var parameters = new Dictionary<string, object?> { ["b"] = start + "b", ["d"] = start + "d" };
 
-        // Act
-        var insert = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("INSERT (:X {name: '" + longName + "'})", cancellationToken: CancellationToken.None));
-        var build = await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, "CREATE INDEX y_by_name FOR (n:Y) ON (n.name)"));
-        var inline = await ColumnAsync(session, "MATCH (n:X {name: '" + longName + "'}) RETURN n.name");
-        var equality = await ColumnAsync(session, "MATCH (n:X) WHERE n.name = '" + longName + "' RETURN n.name");
+        // Act and assert
+        foreach (string label in new[] { "X", "Y", "Z" })
+        {
+            (await ReadAsync($"MATCH (n:{label} {{name: $b}}) RETURN n.name")).ShouldBe([start + "b", start + "b"]);
+            (await ReadAsync($"MATCH (n:{label}) WHERE n.name = $d RETURN n.name")).ShouldBeEmpty();
+            (await ReadAsync($"MATCH (n:{label}) WHERE n.name < $b RETURN n.name ORDER BY n.name")).ShouldBe([start, start + "a"]);
+            (await ReadAsync($"MATCH (n:{label}) RETURN DISTINCT n.name ORDER BY n.name DESC")).ShouldBe(["x", start + "c", start + "b", start + "a", start]);
+            (await ReadAsync($"MATCH (n:{label}), (m:{label}) WHERE n.name = $b AND m.name = n.name RETURN m.name")).Count.ShouldBe(4);
+        }
+        var plan = await RowsAsync(session, "EXPLAIN MATCH (n:X {name: '" + start + "b'}) RETURN n.name");
+        plan.ShouldContain(row => Equals(row[2], "IndexSeek"));
 
-        // Assert
-        insert.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");
-        insert.Message.ShouldStartWith("An indexed property value encodes to ", Case.Sensitive);
-        insert.Message.ShouldContain("1016-byte index key", Case.Sensitive);
-        build.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");
-        inline.ShouldBeEmpty();
-        equality.ShouldBeEmpty();
-        (await ColumnAsync(session, "MATCH (n:X {name: 'x'}) RETURN n.name")).ShouldBe(["x"]);
-        (await RowsAsync(session, "SHOW INDEXES")).ShouldHaveSingleItem()[2].ShouldBe("X");
+        async Task<List<object?>> ReadAsync(string gql)
+        {
+            await using var result = (DatabaseResultSet)await session.ExecuteAsync(gql, parameters, CancellationToken.None);
+            var values = new List<object?>();
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { values.Add(row.GetValue(0)); }
+            return values;
+        }
     }
 
     /// <summary>

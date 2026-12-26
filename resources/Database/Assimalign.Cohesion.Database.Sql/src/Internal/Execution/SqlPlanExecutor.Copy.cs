@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,7 +8,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -65,7 +63,7 @@ internal sealed partial class SqlPlanExecutor
         var evaluator = ExecutionEvaluator(null, cancellationToken);
         // The name list binds to the first matching ordinal (PostgreSQL CopyGetAttnums).
         var names = new HashSet<string>(options.ForceQuote, StringComparer.OrdinalIgnoreCase);
-        var forced = projections.Select(projection => options.ForceQuoteAll || names.Remove(projection.Name)).ToArray();
+        var forced = projections.MapToArray(projection => options.ForceQuoteAll || names.Remove(projection.Name));
         var row = new StringBuilder();
         // Do not dispose a StreamWriter with pending data after cancellation or failure: its
         // Dispose would write again without the operation token. The encoder owns no resource.
@@ -157,18 +155,13 @@ internal sealed partial class SqlPlanExecutor
         // Share SELECT's owner-scoped access path. Membership is checked while the iterator
         // copies the row, so neither unrelated rows/indexes nor a later page-header lookup
         // can race an already retired owner's reclamation.
-        using var iterator = _storage.GetUnitIterator(plan.Table.ObjectId);
+        using var iterator = OpenVisibleVersions(plan.Table, statement.Snapshot, metrics: null, cancellationToken);
         CopyIteratorOpened?.Invoke(iterator);
         while (iterator.MoveNext())
         {
             cancellationToken.ThrowIfCancellationRequested();
             var unit = iterator.Current;
             CopyUnitRead?.Invoke(unit);
-            if (unit.Data.Length < SqlRowCodec.StampHeaderSize)
-            { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.CopyRowMalformed); }
-            var (writer, deleter) = SqlRowCodec.ReadStamps(unit.Data.Span);
-            if (!statement.Snapshot.IsVisible(writer) || deleter != TransactionSequence.None && statement.Snapshot.IsVisible(deleter))
-            { continue; }
             statement.Metrics.RecordsExamined++;
             yield return DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, plan.Table, defaults, out _, out _);
         }

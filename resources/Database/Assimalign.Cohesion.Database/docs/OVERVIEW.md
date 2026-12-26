@@ -95,7 +95,7 @@ the source boundary while the existing public construction and execution APIs re
   resumes admission; the offline fence wakes parked writers with its original cause. Reads retain
   ordinary snapshot and locking rules while online; Blob refuses its failing database on the wire.
   SQL writes wait for the checkpoint and resume at the interrupted bracket. They may hold model
-  grants, a snapshot pin, the DDL metadata lease and a script's apply lease. If the statement
+  grants, a snapshot pin, the DDL definition lease and a script's apply lease. If the statement
   deadline expires during this wait, SQL reports CK04014. LockTimeout applies only to lock waits.
 - **Error root** — `DatabaseException` for the contract root and everything built above it;
   `DatabaseNotFoundException` for the exact missing-database outcome of

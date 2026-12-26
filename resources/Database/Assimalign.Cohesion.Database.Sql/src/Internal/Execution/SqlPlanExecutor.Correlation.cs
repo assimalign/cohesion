@@ -210,6 +210,7 @@ internal sealed partial class SqlPlanExecutor
     internal static IEnumerable<SqlBoundExpression> BoundChildren(SqlBoundExpression expression)
         => expression switch
         {
+            SqlBoundColumn or SqlBoundSlot or SqlBoundConstant or SqlBoundParameter => Array.Empty<SqlBoundExpression>(),
             SqlBoundJsonFunction { Passing.Length: > 0 } json => BoundJsonChildren(json),
             SqlBoundArray array => array.Items,
             SqlBoundArrayCall call => call.Arguments,
@@ -217,6 +218,15 @@ internal sealed partial class SqlPlanExecutor
             SqlBoundQuantifiedArrayComparison quantified => new[] { quantified.Operand, quantified.Array },
             _ => EnumerateBoundChildren(expression),
         };
+
+    private static bool AnyChild(SqlBoundExpression expression, Func<SqlBoundExpression, bool> match)
+    {
+        foreach (var child in BoundChildren(expression))
+        {
+            if (match(child)) { return true; }
+        }
+        return false;
+    }
 
     private static IEnumerable<SqlBoundExpression> SubscriptChildren(SqlBoundArraySubscript subscript)
     {

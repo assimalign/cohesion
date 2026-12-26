@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -31,7 +30,7 @@ internal sealed partial class SqlPlanner
             SqlCastExpression x => ContainsWindow(x.Operand),
             SqlCollateExpression x => ContainsWindow(x.Operand),
             SqlDistinctExpression x => ContainsWindow(x.Left) || ContainsWindow(x.Right),
-            SqlJsonFunctionExpression x => x.GetOperands().Any(ContainsWindow),
+            SqlJsonFunctionExpression x => AnyChild(x, ContainsWindow),
             SqlIsJsonExpression x => ContainsWindow(x.Operand),
             SqlBooleanTestExpression x => ContainsWindow(x.Operand),
             SqlIsNullExpression x => ContainsWindow(x.Operand),
@@ -69,8 +68,9 @@ internal sealed partial class SqlPlanner
 
     private static IEnumerable<SqlWindowExpression> WindowExpressions(SqlSelectExpression select)
     {
-        var expressions = select.Columns.Select(column => column.Expression).Concat(select.OrderBy.Select(key => key.Expression));
-        return (select.DistinctOn.Count == 0 ? expressions : expressions.Concat(select.DistinctOn)).SelectMany(WalkWindows);
+        foreach (var column in select.Columns) { foreach (var window in WalkWindows(column.Expression)) { yield return window; } }
+        foreach (var key in select.OrderBy) { foreach (var window in WalkWindows(key.Expression)) { yield return window; } }
+        foreach (var key in select.DistinctOn) { foreach (var window in WalkWindows(key)) { yield return window; } }
     }
 
     private static IEnumerable<SqlWindowExpression> WalkWindows(SqlExpression expression)
@@ -150,8 +150,10 @@ internal sealed partial class SqlPlanner
         SqlWindowBinding.Include(SqlWindowUsage.Window);
         var groups = new List<SqlWindowGroup>();
         var frames = new Dictionary<SqlWindowFrame, SqlWindowFrameBinding>();
-        foreach (var window in WindowExpressions(select).Distinct())
+        var bound = new HashSet<SqlWindowExpression>();
+        foreach (var window in WindowExpressions(select))
         {
+            if (!bound.Add(window)) { continue; }
             var keys = WindowKeysOf(window, names);
             foreach (var key in keys.Partition) { ValidateExpression(key, scope, _subqueryTypes); }
             foreach (var key in keys.Order) { ValidateExpression(key.Expression, scope, _subqueryTypes); }
@@ -170,7 +172,7 @@ internal sealed partial class SqlPlanner
                 if (!IsWindowFunction(name))
                 { CheckCall(call, _functions.Catalog); throw new SqlPlanningException("CS05083", ErrorMessages.WindowRequiresAggregate, window.Location); }
                 if (call.Quantifier != SqlSetQuantifier.Default || call.OrderBy.Count > 0 || call.Filter is not null ||
-                    call.Arguments.Any(argument => argument is SqlStarExpression) ||
+                    call.Arguments.Exists(argument => argument is SqlStarExpression) ||
                     (name is "LAG" or "LEAD" ? count < 1 || count > 3 : name is "NTILE" or "FIRST_VALUE" or "LAST_VALUE" ? count != 1 : name == "NTH_VALUE" ? count != 2 : count != 0))
                 { throw new SqlPlanningException("CS00011", ErrorMessages.WindowSignature, window.Location); }
                 foreach (var argument in call.Arguments) { ValidateExpression(argument, scope, _subqueryTypes); }
@@ -182,7 +184,7 @@ internal sealed partial class SqlPlanner
                 name == "NTH_VALUE" ? ErrorMessages.WindowNthInteger : ErrorMessages.WindowIntegerArgument, window.Location); }
             // A single named definition already evaluated once must stay one occurrence
             // (#1789). Never coalesce separate volatile keys or newly match grouped reads.
-            var group = groups.FirstOrDefault(candidate => candidate.HasVolatileKey
+            var group = groups.Find(candidate => candidate.HasVolatileKey
                 ? !candidate.HasGroupColumn && ReferenceEquals(candidate.PartitionSyntax, keys.Partition) &&
                     ReferenceEquals(candidate.OrderSyntax, keys.Order)
                 : SameKeys(candidate.PartitionSyntax, keys.Partition) && SameOrder(candidate.OrderSyntax, keys.Order));
@@ -190,26 +192,26 @@ internal sealed partial class SqlPlanner
                 CrossesVolatileWindow(groups, groups.IndexOf(group) + 1, groups.Count)) { group = null; }
             if (group is null)
             {
-                var partition = keys.Partition.Select(key =>
+                var partition = keys.Partition.MapToArray(key =>
                 {
                     var value = scope.Bind(key, out SqlBoundCollation collation);
                     scope.RequireComparable(key, value);
                     return new SqlBoundOrdering(value, false, true, collation);
-                }).ToArray();
+                });
                 var ordering = BindOrdering(keys.Order, scope);
                 group = new(keys.Partition, keys.Order, partition, ordering, [])
                 {
                     // A completed aggregate slot is a read, even when its inputs were volatile (#1763).
-                    HasVolatileKey = partition.Any(VolatileKey) || ordering.Any(VolatileKey),
-                    HasGroupColumn = select.GroupBy.Count != 0 && (keys.Partition.Any(ReadsGroupColumn) ||
-                        keys.Order.Any(key => ReadsGroupColumn(key.Expression))),
+                    HasVolatileKey = partition.Exists(VolatileKey) || ordering.Exists(VolatileKey),
+                    HasGroupColumn = select.GroupBy.Count != 0 && (keys.Partition.Exists(ReadsGroupColumn) ||
+                        keys.Order.Exists(key => ReadsGroupColumn(key.Expression))),
                 };
                 groups.Add(group);
             }
             int ordinal = start++;
             slots[window] = ordinal;
             var type = scope.WindowType(window);
-            var arguments = aggregate?.Arguments ?? window.Function.Arguments.Select(scope.Bind).ToArray();
+            var arguments = aggregate?.Arguments ?? window.Function.Arguments.MapToArray(scope.Bind);
             if (name is "LAG" or "LEAD")
             {
                 var element = type == DatabaseType.Array && arguments.Length == 3
@@ -302,11 +304,26 @@ internal sealed partial class SqlPlanner
             return (order.Expression, order.IsDescending, NullsFirst(order));
         }
 
-        bool SameKeys(IReadOnlyList<SqlExpression> a, IReadOnlyList<SqlExpression> b) => a.Count == b.Count &&
-            a.Select((key, i) => SameWindowKey(key, b[i])).All(same => same);
-        bool SameOrder(IReadOnlyList<SqlOrderByColumn> a, IReadOnlyList<SqlOrderByColumn> b) => a.Count == b.Count &&
-            a.Select((key, i) => key.IsDescending == b[i].IsDescending && NullsFirst(key) == NullsFirst(b[i]) &&
-                SameWindowKey(key.Expression, b[i].Expression)).All(same => same);
+        bool SameKeys(IReadOnlyList<SqlExpression> a, IReadOnlyList<SqlExpression> b)
+        {
+            if (a.Count != b.Count) { return false; }
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (!SameWindowKey(a[i], b[i])) { return false; }
+            }
+            return true;
+        }
+
+        bool SameOrder(IReadOnlyList<SqlOrderByColumn> a, IReadOnlyList<SqlOrderByColumn> b)
+        {
+            if (a.Count != b.Count) { return false; }
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (a[i].IsDescending != b[i].IsDescending || NullsFirst(a[i]) != NullsFirst(b[i]) ||
+                    !SameWindowKey(a[i].Expression, b[i].Expression)) { return false; }
+            }
+            return true;
+        }
 
         bool SameWindowKey(SqlExpression left, SqlExpression right) =>
             SameGroupExpression(left, right, scope) && SameAggregateSlots(left, right);
@@ -340,8 +357,16 @@ internal sealed partial class SqlPlanner
         return false;
 
         bool Includes(SqlWindowFrame? frame) => frame is not null &&
-            (frame.Start.Offset is { } start && WalkSubqueries(start).Any(node => ReferenceEquals(node, source)) ||
-             frame.End.Offset is { } end && WalkSubqueries(end).Any(node => ReferenceEquals(node, source)));
+            (frame.Start.Offset is { } start && HoldsSource(start) || frame.End.Offset is { } end && HoldsSource(end));
+
+        bool HoldsSource(SqlExpression offset)
+        {
+            foreach (var node in WalkSubqueries(offset))
+            {
+                if (ReferenceEquals(node, source)) { return true; }
+            }
+            return false;
+        }
     }
 
     private void ValidateFrameAggregateScope(SqlWindowFrame? frame)
@@ -400,7 +425,7 @@ internal sealed partial class SqlPlanner
     private SqlGroupAggregate BindWindowAggregate(SqlFunctionCallExpression call, SqlExpressionEvaluator scope)
     {
         if ((call.Quantifier == SqlSetQuantifier.Distinct || call.OrderBy.Count != 0) &&
-            _functions.Catalog.GetOverloads(call.FunctionName).FirstOrDefault() is SqlAggregateFunction collection &&
+            _functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads) && overloads.Length > 0 && overloads[0] is SqlAggregateFunction collection &&
             collection is SqlJsonAggregateFunction or SqlArrayAggregateFunction && SqlFunctionResolver.AcceptsShape(collection, call.Arguments))
         { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateWindowModifiers, call.Location); }
         if (call.Quantifier == SqlSetQuantifier.Distinct)
@@ -443,7 +468,7 @@ internal sealed partial class SqlPlanner
         var ordering = BindSelectOrdering(select, outputScope, projections, orderSlots, columns.Count + slots.Count);
         if (select.Where is not null) { ValidatePredicate(select.Where, scope, "WHERE", _subqueryTypes); }
         var where = select.Where is null ? null : scope.BindPredicate(select.Where);
-        var source = columns.Select((column, i) => PassThrough(column.Name, i, columns, scope)).ToArray();
+        var source = columns.MapToArray((column, i) => PassThrough(column.Name, i, columns, scope));
         SqlPlan input = bindings is not null ? PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, source, where, [], null, null, false) { Tree = tree })
             : view is not null ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
             : table is not null ? new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, HasOuterAccessScope ? scope : null))
@@ -464,7 +489,9 @@ internal sealed partial class SqlPlanner
             values[i] = new SqlProjection("slot" + i, null, syntax, DatabaseType.Null) { Value = new SqlBoundSlot(i) };
         }
         var input = plan with { Projections = values, OrderBy = [], Limit = null, Offset = null, IsDistinct = false };
-        var ordering = BindSelectOrdering(select, scope, plan.Projections, orderSlots, width + groups.Sum(group => group.Functions.Count));
+        int outputWidth = width;
+        foreach (var group in groups) { outputWidth += group.Functions.Count; }
+        var ordering = BindSelectOrdering(select, scope, plan.Projections, orderSlots, outputWidth);
         return new SqlWindowAggregatePlan(input, plan.SourceColumns, plan.Bindings, width, groups,
             plan.Projections, ordering, plan.Limit, plan.Offset, plan.IsDistinct, orderSlots);
     }

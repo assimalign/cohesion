@@ -41,7 +41,7 @@ internal sealed class GraphBuiltinAggregateState
     {
         _expression = expression;
         _memory = memory;
-        _distinct = expression.Distinct ? new HashSet<object?>(GraphValueComparer.Instance) : null;
+        _distinct = expression.Distinct ? new HashSet<object?>(new GraphValueComparer(memory?.Statement)) : null;
         _list = expression.Function == GqlAggregateFunction.CollectList ? [] : null;
     }
 

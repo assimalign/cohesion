@@ -331,7 +331,7 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         finally { SqlPlanExecutor.BeforeSequenceDdlLock = null; if (owner.State == TransactionState.Active) { await db.Coordinator.RollbackAsync(owner, CancellationToken.None); } if (operation is not null) { try { await operation; } catch { } } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Sequence ALTER: unrelated index-build metadata lease permits publication")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Sequence ALTER: the definition lease of an unrelated index build permits publication")]
     public async Task Execute_UnrelatedCreateIndex_ShouldAllowAlter()
     {
         // Arrange

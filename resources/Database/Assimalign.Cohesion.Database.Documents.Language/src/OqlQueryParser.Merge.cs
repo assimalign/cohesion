@@ -22,10 +22,10 @@ public sealed partial class OqlQueryParser
         string sourceCollection = Failed || !keyspace ? string.Empty : CollectionName();
         OqlExpression? sourceExpression = Failed || keyspace ? null : ParseExpression();
         var sourceImplicitNameToken = Previous;
-        if (sourceExpression is OqlPathExpression { Location: { } pathLocation })
+        if (sourceExpression is OqlPathExpression or OqlNavigationExpression)
         {
             int namePosition = _position - 1;
-            while (namePosition > 0 && _tokens[namePosition].End > pathLocation.End) { namePosition--; }
+            while (namePosition > 0 && _tokens[namePosition].End > sourceExpression.Location!.End) { namePosition--; }
             sourceImplicitNameToken = _tokens[namePosition].Type == TokenType.RightBracket && namePosition > 0
                 ? _tokens[namePosition - 1] : _tokens[namePosition];
         }
@@ -33,8 +33,8 @@ public sealed partial class OqlQueryParser
         var sourceNameToken = sourceAlias is null ? sourceImplicitNameToken : Previous;
         if (!Failed && sourceExpression is OqlSubqueryExpression && sourceAlias is null)
         { Error("CD00015", ErrorMessages.DerivedSourceAliasRequired, sourceStart); }
-        string sourceName = sourceAlias ?? (sourceExpression is OqlPathExpression { Segments.Count: > 0 } sourcePath
-            ? sourcePath.Segments[^1].Name ?? string.Empty : OqlSourceName.Implicit(sourceCollection));
+        string sourceName = sourceAlias ?? (sourceExpression is null
+            ? OqlSourceName.Implicit(sourceCollection) : LastName(sourceExpression) ?? string.Empty);
         if (!Failed && sourceName.Length == 0)
         { Error("CD00002", ErrorMessages.MergeSourceAliasRequired, sourceStart); }
         if (!Failed && sourceName == (alias ?? OqlSourceName.Implicit(collection)))

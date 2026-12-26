@@ -354,7 +354,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS04005 | Transactions/locking |
 | CS04006 | Transactions/locking — the transaction's snapshot predates a table replacement; use a new transaction |
 | CS04021 | Transactions/locking |
-| CS04044 | Transactions/locking — lock timeout, including sequence DDL waiting for a definition lease |
+| CS04044 | Transactions/locking — lock timeout, including DDL that waits for the definition lease |
 | CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
 | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
@@ -605,7 +605,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
 | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
 | CG01026 | SEARCH requires a visible index of the requested family and element kind |
-| CG02009 | Graph size limit including 8,092-byte ordinary fields, 16 MiB logical records, 127 full-text fields and 1,024-byte encoded terms |
+| CG02009 | Graph size limit including 16 MiB for a node or an edge, 8,092 bytes for a definition, 127 full-text fields and 1,024-byte encoded terms |
 | CG02013 | Value error including invalid point coordinates, CRS, point member, vector dimension or component, vector inequality, an unrankable vector, mismatched similarity dimensions or an invalid vector SEARCH query or limit |
 | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
@@ -655,7 +655,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05034 | Estimated GQL parse memory exceeds the configured byte limit |
 | CG06006 | Storage/durability — storage or index failure, including denied access and storage going offline during creation. Also reports malformed catalog records, including unknown owner bytes, invalid point extents and invalid vector dimensions or similarities |
 | CG06012 | Storage/durability — storage went offline during open or while the database was in use |
-| CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
+| CG06017 | Unsupported Graph record or tree registration version, including format 6 during clean or crash open |
 | CG06018 | Storage/durability |
 | CG06019 | Format — the graph catalog record version differs from 12. Recreate the database. |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
@@ -749,7 +749,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04011 | A transaction has reached the supported limit of 65,535 open write streams (#1726) | — |
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
-| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
+| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL definition lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
 | CK06004 | Database path lookup failed, the directory is unsafe, automatic restart cannot prove exclusive access, or sidecar bytes or foreign entries remain without a data file. | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
