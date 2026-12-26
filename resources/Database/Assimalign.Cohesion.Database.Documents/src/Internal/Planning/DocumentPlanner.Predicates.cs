@@ -39,6 +39,18 @@ internal sealed partial class DocumentPlanner
                 foreach (var branch in conditional.Branches) { yield return branch.Key; yield return branch.Value; }
                 if (conditional.Otherwise is not null) { yield return conditional.Otherwise; }
                 break;
+            case OqlNavigationExpression step:
+                foreach (var child in StepChildren(step)) { yield return child; }
+                break;
         }
     }
+
+    // An array of its own, so that the iterator above keeps no field for a step.
+    private static IEnumerable<OqlExpression> StepChildren(OqlNavigationExpression step) => (step.Index ?? step.Start, step.End) switch
+    {
+        (null, null) => new[] { step.Operand },
+        ({ } start, null) => new[] { step.Operand, start },
+        (null, { } end) => new[] { step.Operand, end },
+        ({ } start, { } end) => new[] { step.Operand, start, end },
+    };
 }

@@ -185,6 +185,23 @@ The move preserves helper contents and their internal, assembly-local type ident
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
 
+## Shared statement store (#1538)
+
+`shared/Engine/DatabaseStatementCache.cs` keeps what a model knows about the statements of one open
+database. A model derives its entry from `DatabaseStatementEntry`, which has the text and a weight.
+SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Documents
+keeps parsed statements under the text alone.
+
+The hash of the text selects one of eight buckets. A bucket is an immutable array, so a reader takes
+no lock. A writer builds a new array and publishes it with one compare-exchange. A writer that loses
+gives up, and the next execution of its text adds the entry.
+
+A bucket holds at most 16 entries and 2 MiB of estimated weight, and a text over 40,960 characters
+is not kept. When a new entry does not fit, the entries whose last use is the oldest leave. Time is
+the number of added entries. A use therefore writes to an entry only when another entry came in
+since its last use, and a database that repeats the same statements writes nothing shared. A
+statement in use stays while texts that run once pass through its bucket.
+
 ## Engine failure diagnostics (#1247, #1364)
 
 An engine error code always appears in `Diagnostics`. Embedded and wire messages both carry plain explanatory text.

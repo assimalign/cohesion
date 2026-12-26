@@ -401,6 +401,8 @@ plan executor rather than an index-management side channel.
 ```mermaid
 flowchart TD
     Text["OQL text"] --> Parse["OqlQueryParser and profile"]
+    Text -->|"repeated text"| Kept["DatabaseStatementCache"]
+    Kept --> Logical
     Parse --> Ast["OqlQueryStatement and diagnostics"]
     Ast --> Logical["Query semantics or index-DDL validation"]
     Logical --> Physical["DocumentPlanner access path or catalog operation"]
@@ -421,6 +423,44 @@ flowchart TD
 The engine references the model language package and the Database root. Its Catalog component
 uses Documents Storage and shared indexing/transactions, never engine types.
 There are no Hosting references.
+
+## Repeated statements (#1538)
+
+Each open `DocumentDatabase` keeps the statements that its sessions ran, so a repeated text is
+parsed once. An embedded session and a server session look the text up in the same place. The key
+is the whole text by ordinal comparison, so an application gains by passing values as parameters.
+
+| Part of an execution | Repeated statement |
+| --- | --- |
+| Syntax tree and diagnostics | Kept from the first execution |
+| Logical plan of each SELECT: predicate, projections, grouping, ordering, window plan, and whether it [reads its documents](#selects-that-the-catalog-answers) | Kept from the first planning that succeeds |
+| LIMIT and OFFSET | Computed again, because they can read a parameter |
+| Parameter snapshot and the check for missing names | Runs again |
+| Collection and index lookup, access path, estimates | Runs again on the snapshot of the operation |
+| Writes, index DDL, MERGE branches, EXPLAIN | Planned again from the kept tree |
+
+`DocumentStatement` therefore holds nothing that comes from the catalog, from a snapshot or from a
+parameter value. DDL has nothing to invalidate: the next execution finds the new index, misses the
+dropped collection, or reads the collection that took the name, and an older snapshot still finds
+its own. The access is worth choosing again, because it depends on the values: an IN list, a range
+and the estimates of competing indexes all read them. The functions of an engine and its parser
+options are fixed when it is built, and a permission is checked by the session at each execution, so
+neither is part of the key.
+
+A SELECT that planning rewrites has no kept logical plan, because every planning builds a new node:
+a nested SELECT that reads its FROM from a name of an outer query, and the source of a MERGE.
+
+Several executions read one statement at the same time. The tree and the logical plans have no
+state that an execution changes; evaluation caches belong to the execution. A caller that passes
+a tree of its own (`DocumentQueryRequest`) takes no part, because the text of a tree does not
+identify it. A text with an error is not kept, so its diagnostics come from the parser every time.
+
+The store is `DatabaseStatementCache<TEntry>` in the root's
+[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538), with
+its limits: 128 statements and 16 MiB of estimated weight for each open database, no statement over
+2 MiB of weight and no text over 40,960 characters. The weight of a statement is what the parser
+allocated for it plus its text. That is an upper bound for the tree, and it leaves room for the
+logical plans, which mostly point into the tree.
 
 ## Sessions and authority
 
@@ -843,8 +883,9 @@ before ordinary catalog lookup or mutation. Virtual sources do not provide mutab
 DocumentNestedPlan owns the root statement plan and an immutable-use, reference-keyed map of
 OqlSubqueryExpression to DocumentNestedQueryPlan. Planning binds every nested SELECT once,
 with its own grouping, metadata and lexical scope. The scoped visitor records free outer names, preserves inner shadowing and propagates transitive captures to deeper queries; only deterministic queries with no outer dependencies cache.
-There is no cross-statement plan cache in Documents: a reused request rebuilds root and nested
-plans against the current operation snapshot, so CREATE/DROP INDEX cannot retain stale access.
+A repeated statement keeps its logical plans, and every execution chooses the access of the root
+and of each nested query again ([Repeated statements](#repeated-statements-1538)), so
+CREATE/DROP INDEX cannot retain stale access.
 Captured outer paths are constant within one inner grouping invocation; grouping validation
 permits them in projection, HAVING and ordering while preserving local grouping restrictions.
 Scalar/array access constraints and ordered-index presence/domain proofs exclude resolved outer
@@ -1176,6 +1217,33 @@ Surrounding retained-result charging includes comprehension JSON, notably RETURN
 estimate and rollback boundary. Ordinary SELECT retains its existing memory policy.
 DocumentQueryTests.Comprehensions, OqlExecutionConformanceTests and DocumentComprehensionWireTests
 cover values, nested scopes, grouping, registered calls, cancellation and both transports.
+
+#### Steps into a value (#1817)
+
+OqlNavigationExpression reads a member, an element or a slice of the value of any expression;
+the [dialect](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#steps-into-a-value-1817)
+has the rules. DocumentExpressionEvaluator.Navigation.cs holds them once. The evaluator of a plain
+statement and the one that runs subqueries both walk a chain of steps from its first operand and
+share Member, Element and Slice. A slice copies the bytes of its elements, separators included,
+without reading them.
+
+**What a part keeps.** A part of a parsed buffer keeps the whole buffer. A row keeps the document
+that a path reads, and the statement keeps its parameters, constants and cached subqueries, so a
+part of those is not copied. A part of any other value, such as a call result, a slice or the
+rows of a correlated subquery, is copied when it is an object or an array and leaves its chain. A
+group key, a sort key or a DISTINCT value then holds the part and not what it was read from.
+
+**Memory and work.** Beside a subquery, a chain is one bracket in the statement's memory: the
+operand, the positions and the slices in between are charged while they are read, and the part
+alone stays charged to its consumer. (SELECT RAW COUNT(*) FROM d.items i)[0] in a filter over a
+collection therefore holds one result at a time. Each step takes one unit of the work budget
+there, as every other node does.
+
+**Planning.** A chain over constants is constant, so d.n = @list[0] and d.n IN [[1, 2], [3]][0]
+seek an index. A chain that holds a subquery is a residual filter: it neither adds a bound nor
+changes the access that the other conjuncts choose, and EXPLAIN lists its subquery as in any other
+expression. Two chains are one group key when they take equal steps from equal operands. A column
+without an alias is named after the last member.
 
 #### Set-operation execution (#1803, OQ-S1 and OQ-S2)
 
@@ -2016,7 +2084,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `KeyLookup` | Documents read by id: the target of a MERGE source key, or the documents that a condition on `META().id` names (`ids=n` in Detail) |
 | `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
-| `CollectionScan` | Candidate retrieval from the named collection |
+| `CollectionScan` | Candidate retrieval from the named collection. Detail ends with `content=not_read`, here and for KeyLookup and KeyRangeScan, when [the catalog alone answers the select](#selects-that-the-catalog-answers) |
 | `KeyRangeScan` | The documents of the named collection whose ids lie in a range. Detail names the limits of the range |
 | `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds, the number of values of an IN list and bounded index-entry estimate. `id_range=` names a range that the ids have to lie in as well, here and on the other index operators |
 | `IndexOrderCandidate` | Per-index ordering eligibility, reason, direction and equal-key bucket contract; consumed=True and sort=elided when selected |
@@ -4561,6 +4629,38 @@ document returns the bytes as they are.
 
 **Cost.** A read of a document of 1 KB allocates 1.7 KB. A query allocates the bytes of each
 document that it reads, about 0.3 KB for its record, and what its expressions create.
+
+### Selects that the catalog answers
+
+The catalog holds the id, the version and the place of every document. A select that needs no more
+than these reads no document:
+
+- `COUNT(*)`, `META(d).id` and `META(d).version`, and every expression that is built from them
+- a condition, a sort, a group, DISTINCT and a window over these
+- a subquery that meets the document of an outer query by its id or version only
+
+Planning decides it (`DocumentPlanner.ReadsContent`). A path reads the document unless its first
+name is known to be something else: the name of a group, the variable of ARRAY, ANY or EVERY, or a
+source of an outer query. In ORDER BY, the name of a projection stands for its expression. A nested
+query that gives a source of its own the name of the outer one counts as a path of the outer one.
+These always read: `*` as a projection, UNNEST, JOIN, NEST, GROUP AS, and a full-text search.
+
+The source hands out the same entries as for any other select, so the snapshot of the statement and
+the pending writes of its transaction count. A row has the id and the version, and its content is an
+undefined element. The evaluator refuses to read such an element, so a mistake in the plan ends the
+statement with an error and does not look like a document without fields.
+
+**Memory.** Such a row counts 128 bytes while it is lent, whatever the size of its document.
+
+**Damage.** A statement does not notice a damaged document that it does not read. `COUNT(*)` counts
+it.
+
+These parts are not there:
+
+- a number of documents that is kept. COUNT(*) passes over every entry, because each one must be
+  visible to the snapshot
+- UPDATE, DELETE and MERGE, which read a document to take it out of the indexes
+- a condition or a projection that the keys of an index answer
 
 ### Groups are computed while the rows arrive (#2323)
 

@@ -457,7 +457,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
                 return ValueTask.FromResult<DatabaseResult>(DocumentPlanner.Describe(plan, request.Statement.Diagnostics));
             }
             new DocumentExpressionEvaluator(null, parameters, cancellationToken, operation: operation).ValidateInputs(request.Statement.OqlExpression);
-            return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, parameters, cancellationToken);
+            return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, parameters, cancellationToken, request.Shared);
         }, cancellationToken);
     }
 
@@ -538,12 +538,13 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
 
     /// <inheritdoc />
     /// <remarks>
-    /// The document session's text seam: the statement is parsed as OQL
-    /// (<see cref="DocumentQueryRequest.FromOql"/>) into the request the typed member takes, and a
-    /// statement that fails to parse aborts an explicit transaction as an execution failure does.
+    /// The document session's text seam: the text becomes the request that the typed member takes. It
+    /// is parsed as OQL (<see cref="DocumentQueryRequest.FromOql"/>), unless the database kept the
+    /// statement of an earlier execution. A statement that fails to parse aborts an explicit
+    /// transaction as an execution failure does.
     /// </remarks>
     protected override ValueTask<DatabaseResult> ExecuteCoreAsync(string statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => ExecuteStatementAsync(() => DocumentQueryRequest.FromOql(_database.Engine.ParserOptions, statement, parameters), cancellationToken);
+        => ExecuteStatementAsync(() => DocumentQueryRequest.Read(_database, statement, parameters), cancellationToken);
 
     /// <inheritdoc />
     /// <remarks>
