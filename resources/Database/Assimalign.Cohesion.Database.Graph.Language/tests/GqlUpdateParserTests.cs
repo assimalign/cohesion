@@ -46,6 +46,34 @@ public sealed class GqlUpdateParserTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [GQL] - SET/REMOVE/DELETE/MERGE: the text of a query names every change")]
+    [InlineData("MATCH (a), (b) SET a.age = b.age + 1, a IS Old RETURN a.age",
+        """MATCH ("a"), ("b") SET "a"."age" = ("b"."age" + 1), "a":"Old" RETURN a.age""")]
+    [InlineData("MATCH (a) SET a = {name: 'O''Neil', age: $age} SET a += {}", """MATCH ("a") SET "a" = {"name": 'O''Neil', "age": $age} SET "a" += {}""")]
+    [InlineData("MATCH (a) SET a:A:B REMOVE a.age, a:C:D", """MATCH ("a") SET "a":"A":"B" REMOVE "a"."age", "a":"C":"D" """)]
+    [InlineData("MATCH (a)-[r]->(b) DELETE r, a DETACH DELETE b", """MATCH ("a")-["r"]->("b") DELETE "r", "a" DETACH DELETE "b" """)]
+    [InlineData("MERGE (a:N {k: 1}) ON CREATE SET a.x = 1 ON MATCH SET a.x = NULL, a:Old RETURN a.x",
+        """MERGE ("a":N {"k": 1}) ON CREATE SET "a"."x" = 1 ON MATCH SET "a"."x" = NULL, "a":"Old" RETURN a.x""")]
+    [InlineData("MATCH (a) SET a.x = 1 NEXT MATCH (b) DELETE b NEXT RETURN 1 AS n",
+        """MATCH ("a") SET "a"."x" = 1 NEXT MATCH ("b") DELETE "b" NEXT RETURN 1 AS "n" """)]
+    [InlineData("EXPLAIN MATCH (\"a\"\"b\") SET \"a\"\"b\".\"x y\" = 1", """EXPLAIN MATCH ("a""b") SET "a""b"."x y" = 1""")]
+    public void ToString_QueryWithChanges_ShouldRenderEachStage(string source, string expected)
+    {
+        // Arrange
+        var query = (GqlQueryStatement)new GqlQueryParser().Parse(source);
+        query.Diagnostics.ShouldBeEmpty();
+
+        // Act
+        string rendered = query.GqlExpression.ToString();
+        var again = (GqlQueryStatement)new GqlQueryParser().Parse(rendered);
+
+        // Assert
+        rendered.ShouldBe(expected.TrimEnd());
+        again.Diagnostics.ShouldBeEmpty();
+        again.GqlExpression.ToString().ShouldBe(rendered);
+        again.GqlExpression.Stages.Select(stage => stage.GetType()).ShouldBe(query.GqlExpression.Stages.Select(stage => stage.GetType()));
+    }
+
     [Fact(DisplayName = "Cohesion Test [GQL] - INSERT rejects a list property even when all items are text")]
     public void Parse_InsertListProperty_ShouldReportStorageRestriction()
     {
