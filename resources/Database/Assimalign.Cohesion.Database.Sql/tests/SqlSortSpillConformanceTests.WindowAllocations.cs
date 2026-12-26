@@ -89,14 +89,15 @@ public sealed partial class SqlSortSpillConformanceTests
                 {
                     // Linux x64 Release. All engine, registration and
                     // temp-directory configurations recorded the same total per shape.
+                    // #1524 saves 24 bytes per table scan; shape 1 scans twice.
                     measured.ShouldBe(shape switch
                     {
-                        0 => 172616000L,
-                        1 => 90448000L,
-                        2 => 134624000L,
-                        3 => 17272000L,
-                        4 => 137096000L,
-                        5 => 76168000L,
+                        0 => 172592000L,
+                        1 => 90400000L,
+                        2 => 134600000L,
+                        3 => 17269600L,
+                        4 => 137072000L,
+                        5 => 76144000L,
                         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
                     });
                 }
@@ -156,10 +157,10 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static long WindowAllocationPin(int shape, Architecture architecture) => (shape, architecture) switch
     {
-        (0, Architecture.Arm64 or Architecture.X64) => 172712000,
-        (1, Architecture.Arm64 or Architecture.X64) => 90560000,
-        (2, Architecture.Arm64 or Architecture.X64) => 134624000,
-        (3, Architecture.Arm64 or Architecture.X64) => 17281600,
+        (0, Architecture.Arm64 or Architecture.X64) => 172688000,
+        (1, Architecture.Arm64 or Architecture.X64) => 90512000,
+        (2, Architecture.Arm64 or Architecture.X64) => 134600000,
+        (3, Architecture.Arm64 or Architecture.X64) => 17279200,
         _ => throw new InvalidOperationException("Record the reference allocation pin for this architecture and shape."),
     };
 }

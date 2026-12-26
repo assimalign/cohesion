@@ -147,8 +147,8 @@ the live descriptor and builder snapshot. Ranges supplies inclusive
 ancestor and descendant intervals. EnumerateTerms and posting cursors use
 the same statement as the base fetch. A memory-charged set deduplicates and
 orders physical references. If it cannot fit, the executor releases the set
-and scans the table before returning any rows. The normal heap decoder rechecks writer and
-deleter visibility and the normal WHERE evaluator rechecks the whole
+and scans the table before returning any rows. The fetch tests writer and deleter
+visibility before it decodes a row, and the normal WHERE evaluator rechecks the whole
 predicate. EXPLAIN reports the method or fallback reason. ANALYZE counts
 visible overflow candidates even when the regular cells found them too.
 Distance ordering remains an exact sort.
@@ -1824,8 +1824,9 @@ An internal delivery exception stores the original destination failure outside I
 during cleanup, preventing generic IOException storage classification; the public seam rethrows
 that exact failure after releasing the snapshot. The destination always remains open.
 
-Table COPY uses SELECT's owner-scoped physical iterator: it visits only the table's data pages and
-copies no unrelated rows or index pages. The iterator verifies ownership while copying each row;
+Table COPY uses SELECT's owner-scoped physical iterator and its visibility filter: it visits only
+the table's data pages and copies no hidden version, unrelated row or index page. The iterator
+verifies ownership while copying each row;
 no later page-header lookup can race reclamation of an unrelated retired owner. It retains an
 8-byte entry per table page, one decoded row, row text, one nonlocking iterator pin and 16 KiB
 encoded bytes. The byte buffer fills across rows before delivery; rows wider after a custom cast
@@ -3086,7 +3087,8 @@ final slot retains MERGE's independent source-presence marker.
 The pushed target filter runs before retaining target identities. Collection keeps the writer
 stamp from the original decode, avoiding a second whole-row read. Internal statement counters
 record association reads separately from total row reads, which also include stamp checks and
-tombstone pre-images, and record peak retained target identities. Joined target/association
+tombstone pre-images but no version that its stamps hide, and record peak retained target
+identities. Joined target/association
 collections share StatementMemoryBudget with inputs, selected writes and hash builds
 (#1751); the statement-budget section below defines ownership and conservative charges.
 Costing rewrites source-derived relations through the same identity map as WITH definitions, so
@@ -4078,10 +4080,10 @@ subquery vectors remain exclusive to the window ledger. Independent vectors crea
 transfer a byte-only reservation to the enclosing registration frame when their owning
 window ends; an inner stage transfers only its additions, preserving parent-ledger ownership; relation copies keep a statement reservation from creation. Every SELECT outside recursive evaluation
 uses this rule for registration frames and relation caches, so a later charged cache cannot suppress
-adoption of an earlier uncharged SELECT cache. Below the relational operators, `ScanVersions` keeps its
-owner-scoped storage iterator
-(page-id vector: a 24-byte array header plus 8 bytes per table page; one page pin and copied
-current record) until enumeration/disposal, and
+adoption of an earlier uncharged SELECT cache. Below the relational operators, `Scan` and
+`ScanVersions` keep their owner-scoped storage iterator
+(page-id vector: a 24-byte array header plus 8 bytes per table page; one page pin, the visibility
+filter and the copied current record) until enumeration/disposal, and
 `SeekRows` keeps its index cursor's copied entry batch and key bounds until cursor disposal.
 System-view enumeration reads the statement's retained catalog snapshot and can retain
 `SystemKeyConstraints` name sets or referenced-key ordering scratch until that enumeration
@@ -6607,7 +6609,10 @@ Snapshot-refusal corpus over both transports without changing the wire's default
 
 Binding rejects duplicate whole-column SET targets before execution (PostgreSQL
 src/backend/rewrite/rewriteHandler.c:1168). Live unique entries pointing at missing or
-undecodable heap rows raise StorageCorruptionException, never a serialization retry.
+undecodable heap rows raise StorageCorruptionException, never a serialization retry. DO UPDATE
+decodes the row before anything else is asked of it. DO NOTHING needs only its stamps, so it
+raises for a row whose first bytes do not name a version of the table and does not read the
+values behind them.
 
 The shared VALUES/DEFAULT VALUES/SELECT path evaluates each proposal's defaults and its
 conflict projection in source order (PostgreSQL src/backend/executor/nodeModifyTable.c:4497,2980).
@@ -6823,7 +6828,8 @@ project reference or InternalsVisibleTo change is required.
   is the equivalence anchor under ReadCommitted's per-statement re-capture).
   A covered SELECT decodes the visible entry's key and payload. A heap-fetching seek
   unpacks the visible entry's row location, fetches the row and rechecks the row's stamps
-  against the same snapshot. An invisible entry never reaches either decoder. **A dangling entry is
+  against the same snapshot before it decodes a value. An invisible entry never reaches either
+  decoder. **A dangling entry is
   told from an unreadable row by a positive check (#1342):** the fetch is
   `Storage.TryReadRecord` with the table's object id as owner, which skips an
   entry whose row was reclaimed beneath it (its slot deleted or reverted, its
@@ -6865,7 +6871,20 @@ project reference or InternalsVisibleTo change is required.
   record and fails the statement (#1362).
 - **Scans are snapshot-visible.** Every scan filters through the statement's
   snapshot: a version is visible when `IsVisible(writer)` and its deleter — when
-  stamped — is *not* admitted (a visible tombstone reads as absence). Updates
+  stamped — is *not* admitted (a visible tombstone reads as absence).
+  **The stamps decide before a value is decoded (#1524).** The scan hands storage a filter over
+  a record's first 25 bytes: the stamps and the object id's component. A version the snapshot
+  hides is passed over there, and a scan that keeps the statement's counters counts it as
+  examined. Its record is not copied out of the page and its values are not decoded, so it
+  costs a comparison and its share of the page, and it allocates nothing.
+  PostgreSQL tests the tuple header the same way before it deforms a tuple
+  (`page_collect_tuples`, `src/backend/access/heap/heapam.c`). SELECT, COPY, the target scans of
+  UPDATE, DELETE and MERGE, constraint validation, the table rewrite and the build of a full-text
+  or spatial index all scan this way (`SqlPlanExecutor.OpenVisibleVersions`). The build of a
+  B-tree index does not: the index carries an entry for every version an older snapshot can
+  still read. The count of rows that a build reports to a provisioning progress callback reads
+  every version as well, whatever the index.
+  "Error model" below says what is still checked of a hidden version. Updates
   write version chains in the record space itself: tombstone the old version in
   place, insert the new one, both stamped with the writing transaction's
   sequence — so exactly one version of a logical row is visible per snapshot by
@@ -9783,6 +9802,16 @@ beside an insert could see the new slot count before the slot's entry and fail w
 N is malformed" on a healthy page, which no re-read of the record reaches. The slotted page now
 publishes the entry and the count in order (Storage DESIGN, "The slot directory is published in
 order").
+
+**What is checked of a version the statement does not see (#1524).** A scan reads a hidden
+version's first 25 bytes and nothing more. A record too short for them, or one whose object id is
+not the table's, goes to the decoder and fails the statement as above, visible or not. Damage in
+the values of a hidden version is found by what reads them: a statement whose snapshot sees the
+version, and the build of a B-tree index, which reads every version. The page checksum covers a
+hidden version's bytes like any others, so damage on the medium still fails every scan
+that loads the page. `INSERT … ON CONFLICT DO NOTHING` reads no more of the row it conflicts with
+than these bytes either, because the row's values do not enter its answer.
+
 The latest-version check under the row lock makes the same split for the stamps it reads: a live
 slot whose record is too short for them is damage, not the retryable write-write conflict it was
 reported as. A write statement scans its targets before it takes their row locks, so a version it
