@@ -125,7 +125,9 @@ public sealed class SqlConstraintTimingTests
         // Each row contributes one self key and one non-NULL reference. Comparisons include
         // hash collisions and stored parent-key checks, so a linear batch search cannot hide.
         metrics.SelfReferenceCandidateVisits.ShouldBe((long)count);
-        metrics.SelfReferenceProbes.ShouldBe((long)count);
+        // INSERT writes 1,024 rows at a time. Every row of the last batch is a parent that an earlier
+        // batch could not find, so the statement probes for it once more.
+        metrics.SelfReferenceProbes.ShouldBe(operation == "insert" ? count + count % 1024L : count);
         if (operation != "insert")
         {
             // n child reads plus n-1 parent seeks; the final row references itself.

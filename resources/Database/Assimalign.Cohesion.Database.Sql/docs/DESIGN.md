@@ -6727,7 +6727,8 @@ Proposed CHECK, NOT NULL and domains run before key lookup; FK validation uses o
 actually written. Updated
 rows reuse UPDATE coercion/defaults, assigned-domain checks, CHECK/FK validation,
 released-reference locks, incoming-reference RESTRICT and MVCC/index tombstone/reinsert
-helpers. All writes and RETURNING projections share one ApplyStatementAsync bracket.
+helpers. All writes and RETURNING projections share one ApplyStatementAsync bracket, or one
+for each batch of an INSERT SELECT (see "INSERT SELECT batches" below).
 DO NOTHING and false/UNKNOWN filters produce no row or affected count.
 
 The conflict plan selects all matching unique column-set indexes or one named unique index;
@@ -6765,6 +6766,9 @@ and unchanged. DO NOTHING takes no conflicting-row lock: the arbiter key protect
 check (PostgreSQL nodeModifyTable.c:1207-1211). An all-conflict DO NOTHING has no writes to protect
 and releases its new arbitration grants after those checks, so an open no-op transaction blocks
 neither UPDATE of that parent nor a child INSERT referencing it. Pre-statement grants remain held.
+An INSERT SELECT of several batches arbitrates batch by batch: the marks, the restart at proposal
+one and the single apply bracket below are those of one batch, and the grants of earlier batches
+count as held before the mark. Its DO NOTHING decides on the release once, after the last batch.
 If refused, ReleaseSince gives back every resource first granted after the retry mark, including
 all earlier proposals' keys and rows. AcquireAsync then waits for the row through the normal
 deadlock detector, cancellation and storage-abandonment path. Its row grant is kept, a new mark
@@ -6792,8 +6796,10 @@ Reversed multi-row upserts can still deadlock while acquiring keys (especially s
 defaults). Retained waited rows also permit row-against-row deadlocks when multi-row upserts
 reach rows in opposite orders; the lock manager chooses a retryable victim. This is the residual
 deadlock risk of retaining locks to avoid symmetric back-off livelock (PostgreSQL
-src/backend/executor/execIndexing.c:85-95). Callers roll back/retry the victim transaction. Consistent input row order reduces
-that risk, as PostgreSQL advises in doc/src/sgml/mvcc.sgml:1546-1555.
+src/backend/executor/execIndexing.c:85-95). An upsert of several batches adds one: it waits for a
+row of a later batch while it holds the keys and rows of the earlier ones. Callers roll back/retry
+the victim transaction. Consistent input row order reduces that risk, as PostgreSQL advises in
+doc/src/sgml/mvcc.sgml:1546-1555.
 
 Every exception before ApplyStatementAsync begins releases grants acquired since the original
 statement mark and rethrows, including cancellation during or after a wait, CS05036,
@@ -13194,8 +13200,9 @@ read where it cannot follow the code: application functions, aggregates and cast
 unresolved domains, nonstandard functions with reference or pseudo-type parameters or with
 checks on parameters or results, unprepared or collation-dependent SQL bodies, SQL function
 queries over replaceable views, deferred or failed bindings, unresolved projections and unknown
-conversions. The same order holds if the statement calls a sequence and the target has an
-identity or sequence default. All source calls must precede the target draws.
+conversions. The same order holds if the statement calls a sequence and the write can call one
+too: in an identity or sequence default, in RETURNING or in an assignment of DO UPDATE. All
+source calls precede those of the write.
 
 Otherwise the executor can keep a recursive query, plain or correlated scan, ordered or covered
 index scan or pipelined join open across batches. Other sources run as SELECT roots. Eligible
@@ -13205,18 +13212,39 @@ them too. SQL/JSON excludes value runs but permits a lazy scan.
 
 Each batch takes at most 1,024 rows and aims to fit in 1/64 of StatementMemoryBudget. It
 closes earlier if the remaining grant cannot admit the next row. The first row always fits.
-Its charge is capped at the remaining grant. Each row counts once as input and once as a
+Its charge is capped at the remaining grant. What the statement remembers of its batches (below)
+is charged besides and may use up the grant. Each row counts once as input and once as a
 write, with one charge per distinct wide value in the batch. For two non-null INT columns
 each row costs 272 bytes (two arrays of 40 bytes, two allowances of 32 bytes and four values
 of 32 bytes). Encoded records, lock state and transaction undo have their own lifetimes
 outside this estimate. RETURNING charges each output row once until the combined result
 passes to its consumer. Exhausting the grant for these rows refuses the statement with CS05067.
 
-Three cases keep the full input in one batch. ON CONFLICT needs to arbitrate the complete
-set of proposals. An immediate self-reference may name a later row. A RETURNING sequence
-call must follow every target default. These batches charge the full row estimate against
-the statement grant and refuse with CS05067 if it does not fit. A deferred self-reference
-allows separate batches.
+ON CONFLICT arbitrates each batch against the rows of the earlier ones. DO NOTHING skips a
+proposal that meets such a row, as it does within a batch. DO UPDATE must refuse it with
+CS05036, so the statement remembers where it wrote: one bit for each slot, in words by page.
+A page costs 96 bytes and up. Rows that only failed the WHERE of DO UPDATE are not remembered.
+
+An immediate self-reference may name a row of a later batch. The statement keeps the keys that
+a batch refers to and cannot find, and drops them when a later batch brings the row. The last
+batch looks up what is left before it writes, and the first key in row order that has no parent
+fails the statement with CS03039. A key costs its row estimate and 64 bytes. A parent that the
+transaction wrote itself needs no row lock.
+
+Two cases keep the full input in one batch:
+
+- DO UPDATE whose result depends on all proposals together. `SqlPlanner.MovesUniqueKey` finds
+  an assignment to a column of a unique index: such an update can take a key that another one
+  gives up, and decides which later proposals conflict. A partial unique index counts always,
+  because its predicate may depend on any column, and so does one with a generated column.
+  A function that the clause or RETURNING calls, and that may read the target, counts too.
+- A RETURNING sequence call with DO UPDATE, with a target default that draws from a sequence, or
+  beside a function that may read the target. Such a list is evaluated before the rows are
+  written: its calls follow every other draw of the statement, and it reads the target without
+  the new rows.
+
+These batches charge the full row estimate against the statement grant and refuse with CS05067
+if it does not fit.
 
 The first row beyond a batch establishes that the statement needs a savepoint. The executor
 takes it before writing the first batch and releases it after the last. Failure rolls back
@@ -13227,8 +13255,9 @@ its own physical bracket.
 
 Each bracket finishes before the next begins. A checkpoint or another writer can run in
 between. The executor discards partial-index predicate results for the completed batch.
-Key locks follow key order within each batch and stay until transaction end. Overlapping
-inserts can deadlock across batches. The victim can roll back and retry. An early constraint
+Key locks follow key order within each batch and stay until transaction end. DO NOTHING that
+wrote no row in any batch gives them back after the last one. Overlapping inserts and upserts can
+deadlock across batches. The victim can roll back and retry. An early constraint
 failure can precede a later source error. Identity and sequence draws survive a failed insert.
 
 Parameterized LATERAL frames and retained rows use the loop reservations described above.

@@ -133,6 +133,9 @@ internal sealed partial class SqlPlanExecutor
                 }
                 if (conflict is { } reference)
                 {
+                    // Without batches the pending keys above find such a row.
+                    if (plan.DoUpdate && batch?.HasWrittenRow(reference) == true)
+                    { throw new SqlPlanningException("CS05036", ErrorMessages.UpsertRepeatedRow); }
                     var row = LockResource.Entry(table.ObjectId, reference);
                     // DO NOTHING needs only the arbiter key and the visibility check below
                     // (PostgreSQL nodeModifyTable.c:1207-1211). DO UPDATE locks before WHERE.
@@ -194,13 +197,15 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
 
-            if (!plan.DoUpdate && writes.Count == 0)
+            if (!plan.DoUpdate && writes.Count == 0 && batch?.TracksParents != true)
             {
                 // Visibility has been checked under the arbiter keys. With no writes to
                 // protect, new arbitration grants need not block UPDATE until transaction end.
-                locks.ReleaseSince(mark);
-                return returning is null ? new SqlQueryResult(DatabaseResultStatus.Success, 0)
-                    : MaterializeProjected(returning, [], 0);
+                // Each release visits every lock of the transaction, so a statement of several
+                // batches does it once, at its end (ExecuteInsertSelectAsync).
+                if (batch?.Savepoint is null) { locks.ReleaseSince(mark); }
+                return await InsertResultAsync(batch, 0, ReturnedRows(batch, returning, 0), returning, statement,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             foreach (var write in writes)
@@ -258,7 +263,7 @@ internal sealed partial class SqlPlanExecutor
             // original statement snapshot. Refresh committed visibility, never the all-writers
             // ConstraintCurrentSnapshot used by lock-protected referential walks and DDL.
             ValidateRows(table, writes.ConvertAll(static write => write.Values), statement, cancellationToken, references: references,
-                updates: pendingUpdates, skipChecks: true,
+                updates: pendingUpdates, skipChecks: true, batch: batch,
                 foreignKeySnapshot: statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? statement.Transaction.Snapshot : null);
             if (ContendedUpsertParent(references, statement) is { } parent)
             {
@@ -279,7 +284,7 @@ internal sealed partial class SqlPlanExecutor
             }
             await AcquireParentRowLocksAsync(released, statement, cancellationToken, validate: false).ConfigureAwait(false);
 
-            var returned = returning is null ? null : new List<object?[]>(writes.Count);
+            var returned = ReturnedRows(batch, returning, writes.Count);
             if (HasSequenceProjection(returning))
             {
                 foreach (var write in writes)
@@ -309,6 +314,7 @@ internal sealed partial class SqlPlanExecutor
                     var location = _storage.InsertRow(bracket, table.ObjectId, write.Record);
                     if (write.OldLocation is { } predecessor)
                     { _storage.RowVersionLinks.Add(predecessor, SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence); }
+                    if (plan.DoUpdate && batch is { HasMore: true }) { batch.AddWrittenRow(location.PageId, location.SlotIndex); }
                     statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
                     await InsertIndexEntriesAsync(statement, bracket, indexes, table, write.Values,
                         SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
@@ -318,8 +324,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                 }
                 AfterInsertApplied?.Invoke();
-                return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, writes.Count)
-                    : MaterializeProjected(returning!, returned, writes.Count), cancellationToken).ConfigureAwait(false);
+                return await InsertResultAsync(batch, writes.Count, returned, returning, statement, cancellationToken).ConfigureAwait(false);
             }, durable: false, cancellationToken).ConfigureAwait(false);
 
         }

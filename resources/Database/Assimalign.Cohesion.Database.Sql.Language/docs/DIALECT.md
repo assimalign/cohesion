@@ -1555,8 +1555,9 @@ following Microsoft's cited contract. Each remaining projected or VALUES row own
 disposable cache scope; nested executions save and restore the outer cache. INSERT SELECT
 assigns a distinct value to each row while sharing repeated standard occurrences within it.
 RETURNING lists containing sequence calls evaluate before the global apply gate, keeping
-durable reservation and setval commits outside that gate. INSERT SELECT keeps one batch for
-such a list so all target defaults run first. Sequence effects remain nontransactional.
+durable reservation and setval commits outside that gate. INSERT SELECT reads its source to the
+end before such a list runs, and keeps one batch if a target default draws from a sequence or
+the statement has DO UPDATE, so those calls run first. Sequence effects remain nontransactional.
 
 ## Generated columns
 
@@ -1920,8 +1921,8 @@ DO UPDATE takes live conflicting rows without waiting during arbitration, before
 WHERE; a false/UNKNOWN filter retains the row lock without changing it. Old/new replacement
 keys follow in a sorted batch. DO NOTHING takes no conflicting-row lock, checking visibility
 under its arbiter key instead (PostgreSQL nodeModifyTable.c:1207-1211). When every proposal
-conflicts and DO NOTHING writes nothing, new arbitration grants are released after visibility
-checks. Keeping that transaction open therefore blocks neither UPDATE of the parent nor a
+of the statement conflicts and DO NOTHING writes nothing, new arbitration grants are released after
+visibility checks. Keeping that transaction open therefore blocks neither UPDATE of the parent nor a
 child INSERT referencing it; locks from earlier transaction work stay held.
 Upserts hold only table IX, allowing different-key defaulted upserts and plain INSERTs to
 progress independently. Reversed multi-row proposal orders can deadlock; the detected victim
@@ -4569,10 +4570,18 @@ continue across batches. A constraint in an early batch can fail before a later 
 A failed statement can consume identity and sequence values.
 
 Each batch takes up to 1,024 rows and aims for 1/64 of the statement memory budget. It can
-always take its first row. Key locks are ordered per batch. Overlapping inserts can deadlock.
-Roll back the victim transaction and retry. ON CONFLICT, an immediate self-reference and a
-RETURNING list with a sequence call each require one batch for the whole statement. Such a
-batch must fit the grant. All RETURNING rows share one result and count against the grant
+always take its first row. Key locks are ordered per batch and stay until the transaction ends.
+Overlapping inserts and upserts can deadlock. Roll back the victim transaction and retry.
+ON CONFLICT works in batches too, and a row may refer to one of its own table that a later batch
+brings. Such a key, and the place of each row that DO UPDATE wrote, count against the grant until
+the statement ends. Two kinds of statement need one batch for all rows:
+
+- DO UPDATE, if it assigns a column of a unique index, if the table has a partial unique index or
+  a unique generated column, or if the clause or RETURNING calls a function that may read the table.
+- A sequence call in RETURNING, if the statement has DO UPDATE, if a column default draws from a
+  sequence, or if RETURNING calls a function that may read the table.
+
+Such a batch must fit the grant. All RETURNING rows share one result and count against the grant
 until delivery. Either limit can refuse the statement with CS05067.
 
 Names resolve in the innermost FROM/JOIN scope first, then through enclosing

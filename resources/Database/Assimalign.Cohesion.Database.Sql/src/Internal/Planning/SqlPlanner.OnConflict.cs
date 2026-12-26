@@ -19,6 +19,24 @@ internal sealed partial class SqlPlanner
         foreach (var child in Children(expression)) { ValidateInference(child, scope); }
     }
 
+    // An update that moves a unique key decides which later proposals conflict, and may take a key
+    // that another update of the statement gives up. A foreign key refers to such a key as well.
+    private static bool MovesUniqueKey(SqlCatalogTable table, SqlOnConflictPlan plan)
+    {
+        foreach (var index in plan.UniqueIndexes)
+        {
+            // A predicate may depend on any column.
+            if (index.Predicate is not null) { return true; }
+            foreach (string name in index.ColumnNames)
+            {
+                int ordinal = FindColumnOrdinal(table, name);
+                if (table.Columns[ordinal].Generation is not null) { return true; }
+                for (int i = 0; i < plan.Assignments.Count; i++) { if (plan.Assignments[i].Ordinal == ordinal) { return true; } }
+            }
+        }
+        return false;
+    }
+
     private SqlOnConflictPlan? BindOnConflict(SqlInsertExpression insert, SqlCatalogTable table)
     {
         if (insert.OnConflict is not { } clause) { return null; }

@@ -100,10 +100,10 @@ public sealed partial class SqlInsertBatchTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Whole INSERT batches admit two INTs at 272 bytes and reject one more row")]
-    [InlineData("ON CONFLICT (i) DO NOTHING", "")]
-    [InlineData("RETURNING nextval('s')", "")]
-    [InlineData("", " REFERENCES dst(i)")]
-    public async Task ExecuteAsync_WholeBatch_ShouldChargeInputBeforeApply(string suffix, string reference)
+    [InlineData("ON CONFLICT (i) DO UPDATE SET i=EXCLUDED.i", "")]
+    [InlineData("ON CONFLICT (i) DO UPDATE SET j=EXCLUDED.j RETURNING nextval('s')", "")]
+    [InlineData("RETURNING nextval('s')", ",k BIGINT DEFAULT nextval('s')")]
+    public async Task ExecuteAsync_WholeBatch_ShouldChargeInputBeforeApply(string suffix, string column)
     {
         // Arrange
         const int count = 16;
@@ -112,7 +112,7 @@ public sealed partial class SqlInsertBatchTests
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
         await SetupAsync(session, "CREATE SEQUENCE s", "CREATE TABLE src(i INT,j INT)",
-            $"CREATE TABLE dst(i INT PRIMARY KEY,j INT{reference})",
+            $"CREATE TABLE dst(i INT PRIMARY KEY,j INT{column})",
             "INSERT INTO src SELECT i,i FROM generate_series(1,17) s(i)");
         int applied = 0;
         SqlPlanExecutor.AfterInsertApplied = () => applied++;
@@ -121,7 +121,7 @@ public sealed partial class SqlInsertBatchTests
         try
         {
             var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-                await session.ExecuteAsync($"INSERT INTO dst SELECT i,j FROM src {suffix}"));
+                await session.ExecuteAsync($"INSERT INTO dst(i,j) SELECT i,j FROM src {suffix}"));
 
             // Assert
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05067");
@@ -129,8 +129,8 @@ public sealed partial class SqlInsertBatchTests
             session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBeInRange(budget - 136L, (long)budget);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
             // A sequence projection retains 96 more bytes per returned BIGINT.
-            int fit = suffix.StartsWith("RETURNING", StringComparison.Ordinal) ? budget / (272 + 96) : count;
-            var result = await session.ExecuteAsync($"INSERT INTO dst SELECT i,j FROM src WHERE i<={fit} {suffix}");
+            int fit = suffix.Contains("RETURNING", StringComparison.Ordinal) ? budget / (272 + 96) : count;
+            var result = await session.ExecuteAsync($"INSERT INTO dst(i,j) SELECT i,j FROM src WHERE i<={fit} {suffix}");
             if (result is DatabaseResultSet rows) { await rows.DisposeAsync(); }
             result.AffectedCount.ShouldBe(fit);
             applied.ShouldBe(1);
@@ -139,10 +139,10 @@ public sealed partial class SqlInsertBatchTests
         finally { SqlPlanExecutor.AfterInsertApplied = null; }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - A self reference can name a later row, deferred keys permit separate brackets")]
-    [InlineData("", 1)]
-    [InlineData(" DEFERRABLE INITIALLY DEFERRED", 3)]
-    public async Task ExecuteAsync_LaterParent_ShouldRespectConstraintTiming(string timing, int expected)
+    [Theory(DisplayName = "Cohesion Test [Sql] - A self reference can name a row of a later bracket")]
+    [InlineData("")]
+    [InlineData(" DEFERRABLE INITIALLY DEFERRED")]
+    public async Task ExecuteAsync_LaterParent_ShouldFindIt(string timing)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("self", new() { StatementMemoryBudget = 4096 });
@@ -159,7 +159,7 @@ public sealed partial class SqlInsertBatchTests
 
         // Assert
         result.AffectedCount.ShouldBe(3);
-        applied.ShouldBe(expected);
+        applied.ShouldBe(3);
         (await ReadAsync(session, "SELECT i FROM dst ORDER BY i")).ShouldBe(new int[][] { [1], [2], [3] });
     }
 
