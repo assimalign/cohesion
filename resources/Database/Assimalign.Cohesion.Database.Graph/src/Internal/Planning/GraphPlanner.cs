@@ -405,9 +405,10 @@ internal sealed partial class GraphPlanner
                         selection = new GraphPathSelectionPlan(selector, shape, path.Mode ?? GqlPathMode.Trail, startVariables, endVariables,
                             startVariables.Concat(endVariables).Where(boundVariables.Contains).Distinct(StringComparer.Ordinal).ToArray());
                     }
-                    var anchor = ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage);
+                    var scans = pointInputs is null ? null : new List<GraphAnchor>();
+                    var anchor = ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage, scans);
                     if (pointInputs is not null && anchor.Property is null && anchor.UnionLabels is null)
-                    { anchor = PointAnchor(anchor, shape, clause.Predicate!, pointInputs, boundVariables, token); }
+                    { anchor = PointAnchor(anchor, scans!, shape, clause.Predicate!, pointInputs, boundVariables, token); }
                     paths.Add(new GraphPathPlan(path, anchor) { Shape = shape, Selection = selection });
                     foreach (var binding in shape.Bindings())
                     { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); pointInputs?.Add(binding.Name); } }
@@ -1958,7 +1959,9 @@ internal sealed partial class GraphPlanner
     // at every eligible position. Equality seeks win ties, then source-ordered node/type candidates.
     // Neo4j's labelScanLeafPlanner reads HasLabels selections for pattern nodes
     // (labelScanLeafPlanner.scala:45-46, :73-78).
-    private GraphAnchor ChooseAnchor(GraphPathShape shape, AnchorSources sources, IReadOnlySet<string> boundVariables, CancellationToken token, bool sourceOnly = false, bool merging = false)
+    // The scans of one label or type are added to scans, chosen or not, for the choice of a point index.
+    private GraphAnchor ChooseAnchor(GraphPathShape shape, AnchorSources sources, IReadOnlySet<string> boundVariables, CancellationToken token,
+        bool sourceOnly = false, bool merging = false, List<GraphAnchor>? scans = null)
     {
         for (int i = 0; i < (sourceOnly ? 1 : shape.Nodes.Count); i++)
         {
@@ -1984,6 +1987,7 @@ internal sealed partial class GraphPlanner
                 foreach (string candidate in labels)
                 {
                     long cost = _database.Store.EstimateLabelCount(candidate);
+                    scans?.Add(new GraphAnchor(i, candidate, null, null) { EstimatedRows = cost });
                     if (scan is null || cost < scanCost)
                     { scan = new GraphAnchor(i, candidate, null, null); scanCost = cost; }
                 }
@@ -2063,6 +2067,7 @@ internal sealed partial class GraphPlanner
             }
             if (edge.Direction is GqlPatternDirection.Undirected or GqlPatternDirection.LeftOrRight)
             { cost = cost > long.MaxValue / 2 ? long.MaxValue : cost * 2; }
+            scans?.Add(new GraphAnchor(i, null, null, null) { RelationshipTypes = types, EstimatedRows = cost });
             if (scan is null || cost < scanCost)
             { scan = new GraphAnchor(i, null, null, null) { RelationshipTypes = types }; scanCost = cost; }
         }
