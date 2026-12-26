@@ -106,15 +106,14 @@ internal sealed partial class DocumentCatalog
             AfterIndexRetirementMutation?.Invoke("build-chunk");
         }
         AfterIndexRetirementMutation?.Invoke("build-installed");
-        var location = await ApplyIndexBuildAsync(context, bracket =>
+        await ApplyIndexBuildAsync(context, bracket =>
         {
             _storage.UpdateEntry(bracket, receipt.PageId, receipt.SlotIndex, RegistrationBytes(owner, root, metadata.Name, 2));
             var inserted = _storage.InsertEntry(bracket, definition);
             _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
             return ValueTask.FromResult(inserted);
-        }, token).ConfigureAwait(false);
+        }, token, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
         OpenIndexes();
-        Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
         AfterIndexRetirementMutation?.Invoke("build-published");
     }
 }

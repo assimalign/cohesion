@@ -854,6 +854,12 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// same journal confirms the changes.
     /// </param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <param name="committed">
+    /// Runs with the apply result once the bracket has committed. The transaction cannot end before it
+    /// returns, not even on another thread, so an undo finds what it did. State in memory that the
+    /// undo repairs is changed here and not after this method returns. The statement stays applied
+    /// when it throws.
+    /// </param>
     /// <returns>The apply result.</returns>
     /// <exception cref="TransactionAbortedException">
     /// The transaction has ended, or its commit, rollback or abort has begun: the
@@ -876,7 +882,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         TransactionContext context,
         Func<StorageTransaction, ValueTask<T>> apply,
         bool durable = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<T>? committed = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(apply);
@@ -905,6 +912,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 {
                     var result = await apply(bracket).ConfigureAwait(false);
                     bracket.Commit(awaitDurability: durable);
+                    committed?.Invoke(result);
                     return result;
                 }
                 catch (Exception statementFailure)

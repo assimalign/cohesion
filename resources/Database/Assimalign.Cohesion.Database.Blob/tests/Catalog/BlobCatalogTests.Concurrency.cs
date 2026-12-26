@@ -1,13 +1,15 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Transactions;
-
+using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Blob.Catalog.Tests;
 
@@ -82,7 +84,7 @@ public sealed partial class BlobCatalogTests
         }), CancellationToken.None);
         var purgeTask = DedicatedTestTask.Run(() => Run(() =>
         {
-            Interlocked.Add(ref purged, catalog.RunVersionPurgePass(stop.Token));
+            Interlocked.Add(ref purged, coordinator.RunVersionPurgePass(stop.Token));
             Interlocked.Increment(ref passes);
             return Task.CompletedTask;
         }), CancellationToken.None);
@@ -126,11 +128,49 @@ public sealed partial class BlobCatalogTests
         (writes - releasedWrites).ShouldBeGreaterThanOrEqualTo(64);
         (reads - releasedReads).ShouldBeGreaterThanOrEqualTo(64);
         (passes - releasedPasses).ShouldBeGreaterThanOrEqualTo(4);
-        catalog.RunVersionPurgePass(default);
+        coordinator.RunVersionPurgePass(default);
+        catalog.CachedVersions.Count().ShouldBe(1);
         var fresh = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        int retained = catalog.CachedReferenceCount;
-        for (int probe = 0; probe < retained; probe++) { catalog.FindBlob(parent, "item", fresh.Snapshot).ShouldNotBeNull(); }
-        catalog.CachedReferenceCount.ShouldBe(1);
+        catalog.FindBlob(parent, "item", fresh.Snapshot).ShouldNotBeNull();
         await coordinator.RollbackAsync(fresh);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - A listing between two containers keeps no other reader or writer waiting (#1529)")]
+    public async Task EnumerateContainers_HeldBetweenTwoContainers_ShouldLetOthersGoOn()
+    {
+        // Arrange
+        await using var database = new TestDatabase();
+        var (coordinator, catalog) = (database.Coordinator, database.Catalog);
+        var (a, b, c) = (new BlobContainerMetadata(Guid.NewGuid(), "a"), new BlobContainerMetadata(Guid.NewGuid(), "b"), new BlobContainerMetadata(Guid.NewGuid(), "c"));
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await catalog.SaveContainerAsync(a, writer);
+        await catalog.SaveContainerAsync(b, writer);
+        await coordinator.CommitAsync(writer);
+        var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        using var listing = catalog.EnumerateContainers(reader.Snapshot).GetEnumerator();
+        listing.MoveNext().ShouldBeTrue();
+        var listed = new List<BlobContainerMetadata> { listing.Current };
+
+        // Act: the others run on a thread of their own, because a lock never stops the thread that holds it.
+        var others = await DedicatedTestTask.Run(async () =>
+        {
+            var changing = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+            await catalog.SaveContainerAsync(c, changing);
+            await catalog.SaveBlobAsync(Entry(a.Id, "item"), changing);
+            await catalog.DeleteContainerAsync(b.Id, changing);
+            await coordinator.CommitAsync(changing);
+            coordinator.RunVersionPurgePass(default);
+            var fresh = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+            catalog.FindBlob(a.Id, "item", fresh.Snapshot).ShouldNotBeNull();
+            var found = catalog.GetContainers(fresh.Snapshot);
+            await coordinator.RollbackAsync(fresh);
+            return found;
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+        while (listing.MoveNext()) { listed.Add(listing.Current); }
+
+        // Assert
+        others.ShouldBe([a, c]);
+        listed.ShouldBe([a, b]);
+        await coordinator.RollbackAsync(reader);
     }
 }

@@ -153,16 +153,15 @@ internal sealed partial class DocumentCatalog
             AfterIndexRetirementMutation?.Invoke("build-chunk");
         }, async cancellation =>
         {
-            var location = await ApplyIndexBuildAsync(context, bracket =>
+            await ApplyIndexBuildAsync(context, bracket =>
             {
                 _storage.UpdateEntry(bracket, graphReceipt.PageId, graphReceipt.SlotIndex, RegistrationBytes(owner, graphRoot, metadata.Name, 3));
                 _storage.UpdateEntry(bracket, treeReceipt.PageId, treeReceipt.SlotIndex, RegistrationBytes(nullOwner, treeRoot, metadata.Name, 0));
                 var inserted = _storage.InsertEntry(bracket, definition);
                 _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
                 return ValueTask.FromResult(inserted);
-            }, cancellation).ConfigureAwait(false);
+            }, cancellation, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
             OpenIndexes();
-            Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
             AfterIndexRetirementMutation?.Invoke("build-published");
         }, token).ConfigureAwait(false);
     }

@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -12,12 +11,12 @@ namespace Assimalign.Cohesion.Database.Blob.Catalog.Tests;
 
 public sealed partial class BlobCatalogTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Late writer: one invisible publication has constant lookup work (#1281)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Late writer: its version is the current one, below that of an open writer (#1281)")]
     [InlineData(32, false)]
     [InlineData(32, true)]
     [InlineData(256, false)]
     [InlineData(256, true)]
-    public async Task FindBlob_LateReadCommittedWriter_ShouldBoundPreSnapshotWork(int versions, bool reopen)
+    public async Task FindBlob_LateReadCommittedWriter_ShouldSeeItsVersion(int versions, bool reopen)
     {
         // Arrange
         await using var fixture = new CatalogHistoryDatabase();
@@ -37,6 +36,7 @@ public sealed partial class BlobCatalogTests
             await fixture.Catalog.SaveBlobAsync(entry with { ETag = value }, writer);
         }
         await fixture.Coordinator.CommitAsync(earlier);
+        if (reopen) { await fixture.ReopenAsync(); }
         var pending = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         {
             var writer = pending;
@@ -45,23 +45,19 @@ public sealed partial class BlobCatalogTests
         }
         var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
-        if (reopen) { fixture.Catalog = BlobCatalog.Open(fixture.Storage, fixture.Coordinator); }
-
         // Act
-        long before = fixture.Catalog.RecordReadCount;
         var found = fixture.Catalog.FindBlob(parent, "item", reader.Snapshot);
-        long reads = fixture.Catalog.RecordReadCount - before;
-        _output.WriteLine($"{versions} pre-snapshot overwrites: record reads={reads}");
+        var own = fixture.Catalog.FindBlob(parent, "item", pending.Snapshot);
 
         // Assert
         found!.Value.ETag.ShouldBe((ulong)versions + 1);
-        reads.ShouldBe(3);
+        own!.Value.ETag.ShouldBe((ulong)versions + 2);
         await fixture.Coordinator.RollbackAsync(reader);
         await fixture.Coordinator.RollbackAsync(pending);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reopen: retained snapshot sees v2 in an all-deleted history (#1281)")]
-    public async Task Open_AllTombstonedHistory_ShouldRetainSnapshotVisibleTerminalVersion()
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reopen: a deleted blob is absent and its versions are reclaimed (#1281, #1529)")]
+    public async Task Open_AllTombstonedHistory_ShouldLeaveTheNameAbsentAndReclaimIt()
     {
         // Arrange
         await using var fixture = new CatalogHistoryDatabase();
@@ -78,16 +74,22 @@ public sealed partial class BlobCatalogTests
         var deleting = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         await fixture.Catalog.DeleteBlobAsync(parent, "item", deleting);
         await fixture.Coordinator.CommitAsync(deleting);
+        fixture.Coordinator.RunVersionPurgePass(default);
+        expected!.Value.ETag.ShouldBe(2UL);
+        fixture.Catalog.FindBlob(parent, "item", reader.Snapshot).ShouldBe(expected);
+        fixture.Catalog.GetBlobs(parent, null, reader.Snapshot).ShouldHaveSingleItem().ShouldBe(expected.Value);
 
-        // Act
-        var reopened = BlobCatalog.Open(fixture.Storage, fixture.Coordinator);
+        // Act: the reader is gone, and with it the last snapshot that sees the blob.
+        await fixture.ReopenAsync();
 
         // Assert
-        expected!.Value.ETag.ShouldBe(2UL);
-        reopened.FindBlob(parent, "item", reader.Snapshot).ShouldBe(expected);
-        reopened.GetBlobs(parent, null, reader.Snapshot).ShouldHaveSingleItem().ShouldBe(expected.Value);
-        fixture.Coordinator.RunVersionPurgePass(default);
-        reopened.FindBlob(parent, "item", reader.Snapshot).ShouldBe(expected);
-        await fixture.Coordinator.RollbackAsync(reader);
+        var fresh = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        fixture.Catalog.FindBlob(parent, "item", fresh.Snapshot).ShouldBeNull();
+        fixture.Catalog.GetBlobs(parent, null, fresh.Snapshot).ShouldBeEmpty();
+        fixture.Catalog.CachedVersions.ShouldBeEmpty();
+        ReadStoredVersions(fixture.Storage).Count.ShouldBe(1);
+        await fixture.Coordinator.RollbackAsync(fresh);
+        fixture.Coordinator.RunVersionPurgePass(default).ShouldBe(1);
+        ReadStoredVersions(fixture.Storage).ShouldBeEmpty();
     }
 }
