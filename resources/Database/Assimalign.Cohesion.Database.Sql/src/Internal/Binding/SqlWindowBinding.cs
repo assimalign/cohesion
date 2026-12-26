@@ -160,9 +160,13 @@ internal readonly struct SqlWindowBinding : IDisposable
         { Include(SqlWindowUsage.KeepBase); }
     }
 
+    // What the statement bound so far can read rows of the table, or it cannot tell.
+    internal static bool MayRead(SqlCatalogTable table)
+        => !_collectTables || (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) != 0
+            || _tables?.Contains(SqlObjectIdentity.Table(table.Schema, table.Name)) == true;
+
     internal bool CanStream(SqlInsertSelectPlan insert)
-        => insert.OnConflict is null && _collectTables && (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) == 0
-            && _tables?.Contains(SqlObjectIdentity.Table(insert.Table.Schema, insert.Table.Name)) != true
+        => !insert.HoldsConflicts && !MayRead(insert.Table)
             && SqlPlanExecutor.StatementInput(insert.Source) is SqlSelectPlan or SqlSystemViewPlan or SqlConstantPlan
                 or SqlJoinPlan or SqlGroupPlan or SqlSetOperationPlan or SqlWindowAggregatePlan or SqlDistinctOnPlan;
 

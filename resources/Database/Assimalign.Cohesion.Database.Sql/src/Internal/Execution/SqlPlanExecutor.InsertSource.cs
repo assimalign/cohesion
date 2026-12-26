@@ -16,7 +16,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var plan = insert.Source;
         // Read the whole source first if it could see our writes or interleave sequence draws.
-        bool lazily = insert.StreamSource && !(insert.CallsSequences && DrawsFromSequence(insert.Table));
+        bool lazily = insert.StreamSource && !(insert.CallsSequences && WriteCallsSequences(insert));
         if (lazily && RecursiveState is not null)
         {
             await foreach (var row in ReadRecursiveQueryAsync(plan, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))

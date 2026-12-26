@@ -677,7 +677,7 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken, bool current = false, List<SqlParentReference>? references = null,
         Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>? deletions = null,
         SqlConstraintUpdates? updates = null, bool checksOnly = false, bool skipChecks = false,
-        TransactionSnapshot? foreignKeySnapshot = null)
+        TransactionSnapshot? foreignKeySnapshot = null, SqlInsertBatch? batch = null)
     {
         // The table version's CHECK predicates were parsed and bound once, when the catalog
         // loaded or the DDL that produced this version ran; a write only evaluates the bound
@@ -715,6 +715,8 @@ internal sealed partial class SqlPlanExecutor
             var reference = BindReference(table, constraint, parent, statement, cancellationToken);
 
             HashSet<object?[]>? selfKeys = null;
+            List<object?[]>? missing = null;
+            IReadOnlyList<object?[]> owed = [];
             if (parent.ObjectId == table.ObjectId)
             {
                 selfKeys = new(new GroupKeyComparer(reference.ParentKey.Collations, statement.Metrics));
@@ -724,12 +726,15 @@ internal sealed partial class SqlPlanExecutor
                     statement.Metrics.SelfReferenceCandidateVisits++;
                     selfKeys.Add(reference.ParentKey.Read(candidate));
                 }
+                // A row may refer to one of a later batch. The last batch looks up what is still missing.
+                if (batch is { HasMore: true }) { missing = batch.TrackParents(constraint, selfKeys); }
+                else if (batch is not null) { owed = batch.MissingParents(constraint); }
             }
             bool snapshotChecked = false;
-            foreach (var row in rows)
+            for (int index = 0; index < owed.Count + rows.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                object?[] keys = reference.ChildKey.Read(row);
+                object?[] keys = index < owed.Count ? owed[index] : reference.ChildKey.Read(rows[index - owed.Count]);
                 if (keys.HasNull())
                 {
                     continue; // MATCH SIMPLE
@@ -756,11 +761,16 @@ internal sealed partial class SqlPlanExecutor
                     statement, cancellationToken, deletions, updates, current ? ConstraintCurrentSnapshot(statement) : foreignKeySnapshot));
                 if (matches.Count == 0)
                 {
-                    throw Violation(table, constraint, keys);
+                    if (missing is null) { throw Violation(table, constraint, keys); }
+                    missing.Add(keys);
+                    continue;
                 }
 
                 foreach (var match in matches)
                 {
+                    // No other transaction can delete a row of an earlier batch before we end.
+                    if (selfKeys is not null && batch?.Savepoint is not null &&
+                        ReadVersionStamps(parent, match.Location.PageId, match.Location.SlotIndex).Writer == statement.Transaction.Sequence) { continue; }
                     // Pending parents are already exclusively owned by this statement.
                     // Synthetic MERGE insert locations never name a storage row.
                     if (updates?.ContainsKey((parent.ObjectId, SqlRecordLocation.Pack(match.Location.PageId, match.Location.SlotIndex))) == true) { continue; }

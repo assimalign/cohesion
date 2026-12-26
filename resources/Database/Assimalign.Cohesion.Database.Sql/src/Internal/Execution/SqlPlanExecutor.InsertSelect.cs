@@ -22,7 +22,7 @@ internal sealed partial class SqlPlanExecutor
     private async Task<DatabaseResult> ExecuteInsertSelectAsync(SqlInsertSelectPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
-        using var batch = new SqlInsertBatch(plan, KeepsEveryRow(plan, statement), statement.Metrics,
+        using var batch = new SqlInsertBatch(plan, KeepsEveryRow(plan), statement.Metrics,
             _definitions.StatementMemoryBudget);
         try
         {
@@ -32,6 +32,11 @@ internal sealed partial class SqlPlanExecutor
             {
                 await statement.Coordinator.ReleaseSavepointAsync(statement.Transaction, savepoint,
                     CancellationToken.None).ConfigureAwait(false);
+                // DO NOTHING that wrote no row has nothing to protect (ExecuteUpsertRowsAsync).
+                if (plan.OnConflict is { DoUpdate: false } && result.AffectedCount == 0)
+                {
+                    statement.Coordinator.LockManager.ReleaseSince(batch.Mark!.Value);
+                }
             }
             return result;
         }
@@ -64,11 +69,12 @@ internal sealed partial class SqlPlanExecutor
                 // RETURNING binds to the statement frame even while the source has child frames.
                 var sourceValues = _subqueryValues;
                 _subqueryValues = statementValues;
-                try { await WriteInsertBatchAsync(plan, batch, statement, cancellationToken).ConfigureAwait(false); }
+                long written;
+                try { written = (await WriteInsertBatchAsync(plan, batch, statement, cancellationToken).ConfigureAwait(false)).AffectedCount; }
                 finally { _subqueryValues = sourceValues; }
 
                 batch.HasMore = false;
-                batch.Complete();
+                batch.Complete(written);
                 if (_preparedIndexRows.TryGetValue(this, out var partial))
                 {
                     foreach (var membership in partial.Values) { membership.Rows.Clear(); }
@@ -99,6 +105,7 @@ internal sealed partial class SqlPlanExecutor
     private Task<DatabaseResult> WriteInsertBatchAsync(SqlInsertSelectPlan plan, SqlInsertBatch batch,
         SqlStatementContext statement, CancellationToken cancellationToken)
     {
+        batch.Mark ??= statement.Coordinator.LockManager.MarkStatement(statement.Transaction.Sequence);
         var projections = ((SqlRelationPlan)StatementInput(plan.Source)).OutputProjections;
         foreach (var row in batch)
         {
@@ -123,13 +130,16 @@ internal sealed partial class SqlPlanExecutor
         await statement.Coordinator.ReleaseSavepointAsync(transaction, savepoint, CancellationToken.None).ConfigureAwait(false);
     }
 
-    // ON CONFLICT may touch a row once, a row may refer to a later one of its own table, and
-    // RETURNING draws from a sequence after every default. Each needs all rows in one bracket.
-    private static bool KeepsEveryRow(SqlInsertSelectPlan plan, SqlStatementContext statement)
-        => plan.OnConflict is not null || HasSequenceProjection(plan.Returning) || plan.Table.Constraints.Exists(constraint =>
-            constraint.Kind == SqlCatalogConstraintKind.Reference && !statement.IsDeferred(constraint) &&
-            string.Equals(constraint.ReferencedSchema, plan.Table.Schema, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(constraint.ReferencedTable, plan.Table.Name, StringComparison.OrdinalIgnoreCase));
+    // An update that moves a unique key decides over all proposals. A RETURNING list with a sequence
+    // call is evaluated before the rows are written: its calls come after every call the write makes,
+    // and it reads the target as it was before the statement. Each needs all rows in one bracket.
+    private static bool KeepsEveryRow(SqlInsertSelectPlan plan)
+        => plan.HoldsConflicts || HasSequenceProjection(plan.Returning) &&
+            (plan.WriteReadsTarget || plan.OnConflict is { DoUpdate: true } || DrawsFromSequence(plan.Table));
+
+    // An assignment of ON CONFLICT, or RETURNING, may call a sequence between two batches of the source.
+    private static bool WriteCallsSequences(SqlInsertSelectPlan plan)
+        => plan.OnConflict is { DoUpdate: true } || HasSequenceProjection(plan.Returning) || DrawsFromSequence(plan.Table);
 
     // Sequence calls of the source come before those of the target's defaults.
     private static bool DrawsFromSequence(SqlCatalogTable table)
@@ -145,8 +155,8 @@ internal sealed partial class SqlPlanExecutor
             _ => SqlIdentityOverride.None,
         };
 
-    private static List<object?[]>? ReturnedRows(IReadOnlyList<object?[]> sourceRows, IReadOnlyList<SqlProjection>? returning, int count)
-        => returning is null ? null : sourceRows is SqlInsertBatch batch ? batch.Returned ??= [] : new List<object?[]>(count);
+    private static List<object?[]>? ReturnedRows(SqlInsertBatch? batch, IReadOnlyList<SqlProjection>? returning, int count)
+        => returning is null ? null : batch is not null ? batch.Returned ??= [] : new List<object?[]>(count);
 
     private static void AddReturned(SqlInsertBatch? batch, List<object?[]> returned, object?[] row)
     {
@@ -154,12 +164,14 @@ internal sealed partial class SqlPlanExecutor
         returned.Add(row);
     }
 
-    private static DatabaseResult InsertResult(IReadOnlyList<object?[]> sourceRows, int count, List<object?[]>? returned,
-        IReadOnlyList<SqlProjection>? returning)
+    // Only the last batch hands over the RETURNING rows.
+    private static ValueTask<DatabaseResult> InsertResultAsync(SqlInsertBatch? batch, int count, List<object?[]>? returned,
+        IReadOnlyList<SqlProjection>? returning, SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        long affected = count + (sourceRows is SqlInsertBatch batch ? batch.Written : 0);
-        return returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, affected)
-            : MaterializeProjected(returning!, returned, affected);
+        if (batch is { HasMore: true }) { return new(new SqlQueryResult(DatabaseResultStatus.Success, count)); }
+        long affected = count + (batch?.Written ?? 0);
+        return statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, affected)
+            : MaterializeProjected(returning!, returned, affected), cancellationToken);
     }
 
     /// <summary>
@@ -286,7 +298,8 @@ internal sealed partial class SqlPlanExecutor
         // As with literal INSERT, acquire reference locks and unique-key locks
         // before the apply gate. Validate the whole batch before its first write.
         var references = new List<SqlParentReference>();
-        ValidateRows(table, rows.ConvertAll(static row => row.Values), statement, cancellationToken, references: references);
+        var batch = sourceRows as SqlInsertBatch;
+        ValidateRows(table, rows.ConvertAll(static row => row.Values), statement, cancellationToken, references: references, batch: batch);
         await AcquireParentRowLocksAsync(references, statement, cancellationToken).ConfigureAwait(false);
         var uniqueKeyHashes = new List<ulong>();
         foreach (var (_, values) in rows)
@@ -294,13 +307,13 @@ internal sealed partial class SqlPlanExecutor
             ValidateIndexKeysAndCollectUniqueHashes(indexes, table, values, uniqueKeyHashes, cancellationToken);
         }
         await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, uniqueKeyHashes, cancellationToken).ConfigureAwait(false);
-        var returned = ReturnedRows(sourceRows, returning, rows.Count);
+        var returned = ReturnedRows(batch, returning, rows.Count);
         var returningEvaluator = returning is null ? null : ExecutionEvaluator(_subqueryValues, cancellationToken);
         if (HasSequenceProjection(returning))
         {
             foreach (var row in rows)
             {
-                AddReturned(sourceRows as SqlInsertBatch, returned!,
+                AddReturned(batch, returned!,
                     ProjectRow(row.Values, returning!, returningEvaluator!, cancellationToken));
             }
         }
@@ -317,17 +330,12 @@ internal sealed partial class SqlPlanExecutor
                         SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken).ConfigureAwait(false);
                     if (returned is not null && !HasSequenceProjection(returning))
                     {
-                        AddReturned(sourceRows as SqlInsertBatch, returned,
+                        AddReturned(batch, returned,
                             ProjectRow(values, returning!, returningEvaluator!, cancellationToken));
                     }
                 }
                 AfterInsertApplied?.Invoke();
-                if (sourceRows is SqlInsertBatch { HasMore: true })
-                {
-                    return new SqlQueryResult(DatabaseResultStatus.Success, rows.Count);
-                }
-                return await statement.PrepareResultAsync(InsertResult(sourceRows, rows.Count, returned, returning),
-                    cancellationToken).ConfigureAwait(false);
+                return await InsertResultAsync(batch, rows.Count, returned, returning, statement, cancellationToken).ConfigureAwait(false);
             }, durable: false, cancellationToken).ConfigureAwait(false);
         }
         catch (IndexUniqueViolationException exception)

@@ -951,8 +951,11 @@ internal sealed partial class SqlPlanner
         var onConflict = BindOnConflict(insert, table);
         if (insert.SelectSource is not null)
         {
+            // Asked before the source binds: what the source reads does not count.
+            bool writeReadsTarget = SqlWindowBinding.MayRead(table);
+            bool holdsConflicts = onConflict is { DoUpdate: true } && (writeReadsTarget || MovesUniqueKey(table, onConflict));
             var plan = PlanInsertSelect(table, targetOrdinals, insert.SelectSource, insert.Overriding, insert.Columns is null);
-            return plan with { Returning = returning, OnConflict = onConflict };
+            return plan with { Returning = returning, OnConflict = onConflict, HoldsConflicts = holdsConflicts, WriteReadsTarget = writeReadsTarget };
         }
 
         if (insert.IsDefaultValues)
