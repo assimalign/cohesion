@@ -1410,7 +1410,7 @@ work items under #862). The integration kept this package exactly as shaped:
 ## Shared per-database composition (#918)
 
 `TransactionCoordinator(storage, journal, records)` owns one manager, lock manager,
-record-space version store, gated transaction log, and statement apply semaphore
+record-space version store, gated transaction log, and statement apply gate
 per database. Pass the journal belonging to that same storage. The caller owns
 the storage/journal lifetime and disposes the coordinator before closing them,
 and closes them even when the coordinator's disposal throws ("Closing with an
@@ -1518,9 +1518,9 @@ the version purge searches the pages later, while statements run:
   version. An undo that fails in the same pass does not stop it. The workers call the pass with
   `finishSearch: false`.
 - A hold of the apply gate ends after 16 pages, or with the page during which 1 ms has passed. A
-  page that is not in memory is read inside the hold. Between two holds a thread that waits for the
-  gate has up to 1 ms to take it. The gate hands itself to a waiting task, but not to a thread. A
-  visit of the worker stops while new writers are paused for a checkpoint.
+  page that is not in memory is read inside the hold. A client that waits for the gate gets it after
+  at most six more holds, and after the first one that takes longer than 200 µs ("The gate" below).
+  A visit of the worker stops while new writers are paused for a checkpoint.
 - A page is read under the rules of a removal. At that moment it must be allocated and be a data
   page, and its owner is read with it. The search takes only tombstones below the recovered floor.
   The deleters above it belong to this process, and their tombstones are in the ledger or the queue.
@@ -1715,7 +1715,7 @@ model locks, so lock waiters absorb its flush cost. Blocker diagnostics snapshot
 write after leaving it, including attributions reserved for an asynchronous handoff.
 
 Event 21 CheckpointBlocked accompanies every event-15 CheckpointDeferred with the actual holder
-class and optional owner. A semaphore handoff can reserve a permit before its waiter runs; that
+class and optional owner. A release can give the permit to a waiter before that waiter runs; that
 attribution is published on admission rather than inventing an unknown physical bracket. Storage
 event 19 independently lists every raw physical bracket that refuses truncation. The next worker
 attempt receives the original failure if a deferred checkpoint fails.
@@ -1739,7 +1739,7 @@ and take the database offline at the existing time window (100 s by default, at 
 failed passes), whatever the journal size. The second failed checkpoint with a journal past J
 can take it offline sooner. Blob refuses its failing database while that worker failure is held.
 The offline fence wakes every parked writer with the original error, including physical
-semaphore waiters queued just before the pause; reopening runs recovery.
+gate waiters queued just before the pause; reopening runs recovery.
 The policy follows owner decisions 25, 41 and 42, unchanged by T3-27. Neo4j's scheduler clears
 failures after success and panics after persistent failure (community/kernel/src/main/java/org/
 neo4j/wal/checkpoint/CheckPointScheduler.java:62-79).
@@ -1755,7 +1755,7 @@ entry, so each bracket still checks admission.
 Model grants precede the physical gate. The log monitor, storage transaction
 and header locks, then page and pool latches follow it. A SQL waiter may retain
 model grants, a snapshot pin, the DDL definition lease and a script's apply lease.
-Checkpoint work needs none of these. A waiter holds no admission semaphore,
+Checkpoint work needs none of these. A waiter holds no permit of the gate,
 catalog writer or image monitor, `TruncateSnapshotGate`, reclamation run lock,
 index directory lock, open storage bracket or page latch.
 
@@ -1927,7 +1927,7 @@ JournalTransactionLog follows the same rule, enrolled by the manager's apply adm
 not own checkpoints. Its internal callers must admit every stamped write and provide any
 checkpoint's writer list themselves. Public standalone managers use an in-memory log.
 
-The lock order is apply semaphore, log monitor, storage transaction lock for checkpoint,
+The lock order is apply gate, log monitor, storage transaction lock for checkpoint,
 header lock, pool flush gate and pool monitor, then journal medium/append locks. Pool flush
 I/O releases the monitor, and eviction waits on a frame lease with that monitor released.
 Manager and context locks never wait on the checkpoint gates and are released before enrollment. If its begin append
@@ -1949,11 +1949,11 @@ remain anchored. TransactionCoordinatorCheckpointCrashTests cuts power at every 
 write of a checkpoint with 40 writers and a reader. Writer durability and crash classification
 keep the same guarantees.
 
-Statement apply, logical undo, and pruning share one semaphore. Engine conflict
+Statement apply, logical undo, and pruning share one gate. Engine conflict
 locks are acquired before statement apply, keeping genuine lock waits outside
-that semaphore and visible to deadlock detection. **The coordinator's checkpoint takes it
+that gate and visible to deadlock detection. **The coordinator's checkpoint takes it
 too (#1254).** A storage checkpoint runs only while no storage bracket is active, and every
-statement, logical undo and prune bracket runs under the semaphore, so `Checkpoint(CancellationToken)`
+statement, logical undo and prune bracket runs under the gate, so `Checkpoint(CancellationToken)`
 waits for the statement applying now and runs before the next one is admitted. Without it a
 sustained statement load kept a bracket open almost all the time, the engines' checkpoint
 workers were refused as busy on nearly every pass, and the journal grew without bound; the
@@ -1964,19 +1964,19 @@ selects the existing durable DDL/bootstrap path; the logical commit makes earlie
 records durable by journal ordering. Open-time scrub remains ungated because no sessions exist
 yet.
 
-**The engines' checkpoint workers never wait for the semaphore (#1254 review).**
+**The engines' checkpoint workers never wait for the gate (#1254 review).**
 `Checkpoint(CancellationToken)` waits for the statement applying now, and one statement can run
 for minutes (an index build or an `UPDATE` applies in one bracket). Each engine has
 one checkpoint worker that visits its databases in turn, so that wait stopped every other
 database's checkpoints for as long as the statement ran; a review probe grew a second database's
 journal to 130 times a 4 MiB size in six seconds. The workers call
-`TryCheckpoint(TimeSpan.Zero, …)` instead. It checkpoints at once when the semaphore is free.
+`TryCheckpoint(TimeSpan.Zero, …)` instead. It checkpoints at once when the gate is free.
 When a statement holds it, it records a deferred request and returns false, and the statement
 runs the checkpoint as it ends, in `ApplyStatementAsync`'s `finally`, before it releases the
-semaphore: the busy database is checkpointed the moment its statement ends, whatever the
+gate: the busy database is checkpointed the moment its statement ends, whatever the
 statement's length, and the worker moves on to the others at once. The deferred checkpoint never
 fails the statement that runs it, whose outcome is already decided: a storage bracket still open
-outside the semaphore leaves the request for the next statement or the worker's next look, an
+outside the gate leaves the request for the next statement or the worker's next look, an
 offline storage drops it, and any other failure is kept and thrown by the next `TryCheckpoint`,
 so the worker records it (since #1268 the workers catch it per database, report it and retry;
 before, it escaped the worker's loop and ended the worker). A deferred request reported as
@@ -1993,9 +1993,9 @@ Foreign-storage transaction refusals are operational failures (#1277), including
 run by a statement for a deferred request. They are retained for the next worker checkpoint
 call; only ordinary storage-bracket contention is retried as busy.
 
-**Maintenance is refused inside a statement apply.** The semaphore is not reentrant, so a
-checkpoint or version purge asked for from an `ApplyStatementAsync` callback would wait forever for the semaphore
-its own caller holds. The coordinator marks the apply's asynchronous flow (an `AsyncLocal`) and
+**Maintenance is refused inside a statement apply.** The gate is not reentrant, so a
+checkpoint or version purge asked for from an `ApplyStatementAsync` callback would wait forever
+for the gate its own caller holds. The coordinator marks the apply's asynchronous flow (an `AsyncLocal`) and
 `Checkpoint`, `TryCheckpoint` and `RunVersionPurgePass` throw `StorageTransactionException`
 at entry, before undo or pruning work; before the review the purge call hung with an index pruner.
 
@@ -2070,6 +2070,52 @@ fails again no longer ends the pass: the pass still prunes, and rethrows the ret
 failure at its end. A writer still deferred stays in the active table, so the bound never
 passes its sequence and the prune reaches only committed tombstones older than it; before
 this, one undo that kept failing stopped all reclamation.
+
+### The gate: running clients pass its waiters, a bounded number of times
+
+`ApplyGate` holds the one permit of a storage. A hold in memory takes about 10 µs. A client that
+sleeps needs a thread and 10 to 50 µs to run again. A gate that gives each release to the longest
+waiter, as `SemaphoreSlim` does with its asynchronous waiters, leaves the permit unused while that
+client wakes: in memory two clients wrote a third of what one wrote. So the gate works like this.
+
+- **A release frees the permit, and a client that runs takes it.** PostgreSQL's `LWLockAcquire`
+  does the same and says why (src/backend/storage/lmgr/lwlock.c, "it might seem better to have
+  LWLockRelease actually grant us the lock"): a hand-over costs a switch of the process for every
+  acquisition, and a process has to be able to take the lock many times in one time slice.
+- **The first waiter has its turn after six releases that passed it, or once these took 200 µs.**
+  That release gives it the permit, whether it runs or not, and nobody can take it first.
+  PostgreSQL has no such bound. Go's `sync.Mutex` gives its lock over after a wait of 1 ms, and
+  Linux's `mutex` has a similar hand-over to its first waiter. After a hold of more than 200 µs,
+  such as a checkpoint's or a long statement's, the first release that finds a waiter already
+  gives it the permit.
+- **Waiters keep their order.** A waiter with *n* others before it gets the permit after at most 7
+  × (*n* + 1) holds, besides the one that ends while it queues. A checkpoint waits as a client
+  does and has the same bound, so no load of writers keeps it out.
+- **Halfway to its turn the first waiter is woken**, so that it runs when the permit becomes its
+  own. A release that finds nobody at the gate wakes it too.
+- **A client that comes watches the held permit for up to 200 µs before it queues.** In one
+  storage at most two do at a time, and no more than half of the cores. A waiter that was woken
+  watches as well before it sleeps again. After a hold of more than 200 µs nobody watches, because
+  the next hold may be as long. With one core nobody ever does, and each release gives the permit
+  to the first waiter, as before.
+- **A client that comes makes way for a waiter that needs a thread.** Threads of the pool that
+  wait for a durable flush are blocked. A client that kept its thread to watch the permit could be
+  the reason that the permit's owner does not run. While that owner has not run yet, every client
+  that comes queues at once. For a waiter that was only woken, one client does.
+
+A wait ends as it did with `SemaphoreSlim`: a cancellation, the end of the timeout and a storage
+that closes take the waiter out of the line, unless a release gave it the permit first. Then the
+wait succeeds. Two more things carry over. The caller of a canceled wait goes on with a thread of
+the pool, never with the thread that canceled, which may hold the permit or a lock that the caller
+needs. A thread that is interrupted while it waits leaves the line, and gives the permit back if
+it got it. A waiter that leaves after it was woken wakes the next one. `ApplyGateTests` counts
+releases to prove the bounds, for a waiter that never runs, for waiters in a line, and for a
+checkpoint between writers that leave no gap.
+
+A prune round asked the gate whether it had to wait, and held the permit for more than one batch
+only then. A wait that ends while the client watches completes at once and cannot be told from a
+free gate. The round now holds the permit for as long as it waited, up to its limit, which after a
+free gate is one batch.
 
 ### The coordinator's test hooks (#1257)
 

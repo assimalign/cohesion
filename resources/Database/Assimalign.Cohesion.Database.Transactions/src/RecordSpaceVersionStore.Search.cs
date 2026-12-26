@@ -74,7 +74,6 @@ public sealed partial class RecordSpaceVersionStore
             for (int visited = 0; visited < limit && HasSearchWork;)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (visited != 0) { _applyGate.LetBlockedThreadEnter(); }
                 try { await _applyGate.WaitAsync(cancellationToken, "VersionSearch", drain: finish, waitForAdmission: false).ConfigureAwait(false); }
                 catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested) { break; }
 
