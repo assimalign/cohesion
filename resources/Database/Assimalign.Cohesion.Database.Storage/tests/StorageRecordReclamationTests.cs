@@ -289,8 +289,10 @@ public sealed class StorageRecordReclamationTests
         // Act
         var owned = Should.Throw<StorageCorruptionException>(() => reopened.TryReadRecord(location.PageId, location.SlotIndex, ownerValue, out _));
         var any = Should.Throw<StorageCorruptionException>(() => reopened.TryReadRecord(location.PageId, location.SlotIndex, out _));
+        var prefix = Should.Throw<StorageCorruptionException>(() => reopened.TryReadRecordPrefix(location.PageId, location.SlotIndex, ownerValue, new byte[2], out _));
 
         // Assert
+        prefix.PageId.ShouldBe(location.PageId);
         owned.PageId.ShouldBe(location.PageId);
         any.PageId.ShouldBe(location.PageId);
     }
@@ -333,9 +335,56 @@ public sealed class StorageRecordReclamationTests
 
         // Act
         var failure = Should.Throw<StorageCorruptionException>(() => storage.TryReadRecord(location.PageId, location.SlotIndex, ownerValue, out _));
+        var prefix = Should.Throw<StorageCorruptionException>(() => storage.TryReadRecordPrefix(location.PageId, location.SlotIndex, ownerValue, new byte[2], out _));
 
         // Assert
         failure.PageId.ShouldBe(location.PageId);
+        prefix.PageId.ShouldBe(location.PageId);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Record prefix: Should copy as much of the record as fits")]
+    [InlineData(1, "a")]
+    [InlineData(4, "alph")]
+    [InlineData(5, "alpha")]
+    [InlineData(9, "alpha")]
+    [InlineData(0, "")]
+    public void TryReadRecordPrefix_LiveRecord_ShouldCopyWhatFits(int size, string expected)
+    {
+        // Arrange
+        using var storage = RecordStorage.Create(new CrashSimulationStream(), new CrashSimulationStream());
+        Insert(storage, ownerValue, "before");
+        var location = Insert(storage, ownerValue, "alpha");
+        Insert(storage, ownerValue, "after");
+        var prefix = new byte[size];
+
+        // Act
+        bool found = storage.TryReadRecordPrefix(location.PageId, location.SlotIndex, ownerValue, prefix, out int length);
+
+        // Assert
+        found.ShouldBeTrue();
+        length.ShouldBe(expected.Length);
+        Text(prefix.AsMemory(0, length)).ShouldBe(expected);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Record prefix: Should tell a reclaimed record as the read of the whole record does")]
+    public void TryReadRecordPrefix_ReclaimedRecord_ShouldReturnFalse()
+    {
+        // Arrange: a deleted slot beside a live one, a slot that never was, and a freed page.
+        using var storage = RecordStorage.Create(new CrashSimulationStream(), new CrashSimulationStream());
+        var kept = Insert(storage, ownerValue, "alpha");
+        var deleted = Insert(storage, ownerValue, "beta");
+        Delete(storage, deleted);
+        var freed = Insert(storage, otherOwner, "gamma");
+        Delete(storage, freed);
+        var prefix = new byte[4];
+
+        // Act and assert
+        storage.TryReadRecordPrefix(kept.PageId, kept.SlotIndex, otherOwner, prefix, out int otherLength).ShouldBeFalse();
+        storage.TryReadRecordPrefix(deleted.PageId, deleted.SlotIndex, ownerValue, prefix, out int deletedLength).ShouldBeFalse();
+        storage.TryReadRecordPrefix(kept.PageId, 40, ownerValue, prefix, out int absentLength).ShouldBeFalse();
+        storage.TryReadRecordPrefix(freed.PageId, freed.SlotIndex, otherOwner, prefix, out int freedLength).ShouldBeFalse();
+        new[] { otherLength, deletedLength, absentLength, freedLength }.ShouldAllBe(length => length == 0);
+        storage.TryReadRecordPrefix(kept.PageId, kept.SlotIndex, ownerValue, prefix, out _).ShouldBeTrue();
     }
 
     /// <summary>

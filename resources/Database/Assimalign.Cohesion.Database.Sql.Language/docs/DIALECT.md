@@ -6606,7 +6606,8 @@ use that order. An ordinary string literal or a text parameter takes the
 enum type in an assignment or comparison. Use `CAST(text_expression AS mood)`
 for typed text and `state::text` for the label. Unknown labels, including
 wrong case, raise CS02022 (22P02). Comparisons with a different enum type,
-numeric operand or typed text raise CS02055. A common type cannot combine
+numeric operand or typed text raise CS02055, and so does a foreign key between
+columns of two enum types or of an enum and text (42804). A common type cannot combine
 an enum with a number (CS02080). CASE branches, COALESCE, GREATEST,
 LEAST, VALUES and set operations can combine one enum type with untyped
 labels and NULL. GREATEST and LEAST ignore NULL arguments and return NULL

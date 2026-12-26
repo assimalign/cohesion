@@ -6957,7 +6957,12 @@ project reference or InternalsVisibleTo change is required.
   #1342 the fetch skipped on any `StorageException`, so a corrupt page dropped
   its rows from the result instead of failing the statement. A row the fetch
   returns is the table's, so one that does not decode fails the statement too
-  (#1362; "Error model" below). Prefix ranges ride the
+  (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** The seek asks
+  the tree for the entry of the key (`BTreeIndex.TryFindVisible`): one descent, whatever the number
+  of versions the key has. The tree also tells whether the snapshot sees another entry of the key. A
+  snapshot older than the index can see two rows of a key, and so can a transaction that inserted a
+  key it still sees as a deleted row. The seek then reads all entries of the key through a cursor,
+  as it does when the row does not agree with its entry. Prefix ranges ride the
   codec's order preservation: every composite key starting with prefix `P`
   sorts in `[P, successor(P))`; bound inclusivity maps to prefix-successor
   arithmetic on the encoded component. Per-statement observability
@@ -9005,7 +9010,8 @@ keys are hashed once per constraint, so validation is linear in the candidate ro
 SqlConstraintTimingTests guards ADD CONSTRAINT, ADD COLUMN REFERENCES and one INSERT SELECT
 at 10,000 and 50,000 rows (#1197). Internal statement metrics count self-reference candidate
 visits and membership probes where they occur, plus scalar constraint-key comparisons in
-hash equality and stored-key matching. Each statement must perform n candidate visits, n probes
+hash equality. A stored parent is found by its index entry, which compares no key.
+Each statement must perform n candidate visits, n probes
 and at most 2n key comparisons. Both DDL variants stream and validate one row at a time
 (#1444), using a preliminary count pass only when provisioning needs progress totals. Without progress, validation through
 the existing primary-key index reads n children and performs n-1 parent seeks with a
@@ -9043,7 +9049,9 @@ so child-first names and cyclic reference graphs provision deterministically.
 rows, and incoming references on parent deletes or key changes. Checks reject a
 false result; SQL unknown/null passes. Foreign keys with null components are
 not checked (MATCH SIMPLE). An immediate non-null child key needs a parent visible through
-the statement snapshot. A deferred constraint records the child for validation at SET
+the statement snapshot
+([Finding the parent of a key](#finding-the-parent-of-a-key)).
+A deferred constraint records the child for validation at SET
 CONSTRAINTS IMMEDIATE or commit. Delete defaults to `NO ACTION`; `CASCADE` collects the
 transitive closure of child deletions into the same statement apply bracket (see
 [The cascade walk](#the-cascade-walk-a-worklist-not-a-recursion) below); under a
@@ -9286,7 +9294,34 @@ Reference lookups select the longest usable leading-column index prefix and
 reorder equality values to match its column order. Partial prefixes retain a
 residual comparison for remaining columns; they scan the table only when no
 suitable index exists. A declared index
-whose physical tree is missing fails closed.
+whose physical tree is missing fails closed. Between two indexes with the same number of
+leading columns, a unique index that holds exactly the columns of the key is preferred.
+
+### Finding the parent of a key
+
+A child row asks one question of the parent table: is there a row with this key? The unique index
+that holds exactly the columns of the key answers it (`SqlPlanExecutor.TryFindKeyRow`). The check
+encodes the child's values as a key of that index, takes one descent to the entry the snapshot sees
+and reads the version stamps of the row behind it. It opens no cursor, copies no row and decodes no
+column of the parent, so its cost does not depend on how wide the parent's rows are. The entry's key
+is the row's key, which is what the check of a deferred constraint relies on as well.
+The same lookup finds the parent a child writer releases.
+
+The general lookup, a seek or a scan that reads and compares the rows, answers in every other case:
+
+- No unique index holds exactly the columns of the key. A parent key that the same statement
+  introduces has no published index yet.
+- The snapshot sees more than one row of the key, because it is older than the index or because its
+  transaction inserted a key it still sees as a deleted row.
+- The statement itself replaces rows of the parent table, so its pending rows can take a key away or
+  bring one. The search for a row that takes over a removed parent key is of this kind.
+- ALTER COLUMN TYPE rebuilds a table and checks the references of its rows again.
+- The row is gone or its stamps hide it, although its entry is visible.
+
+The entry stands for the row only when equal keys mean equal values, so the declaration of the
+constraint requires it: a column and the column it references have the same type, the same collation
+and, for an ENUM, the same ENUM type (`ValidateReferenceTypes`). A key of an ENUM holds the position
+of its label, so the first labels of two types have equal keys.
 
 ### The cascade walk: a worklist, not a recursion
 
@@ -9974,7 +10009,10 @@ the values of a hidden version is found by what reads them: a statement whose sn
 version, and the build of a B-tree index, which reads every version. The page checksum covers a
 hidden version's bytes like any others, so damage on the medium still fails every scan
 that loads the page. `INSERT … ON CONFLICT DO NOTHING` reads no more of the row it conflicts with
-than these bytes either, because the row's values do not enter its answer.
+than these bytes either, because the row's values do not enter its answer. The check of a foreign
+key reads the same bytes of the parent row and no value, so a damaged value in the parent does not
+fail the write of a child, unless the general lookup answers
+([Finding the parent of a key](#finding-the-parent-of-a-key)).
 
 The latest-version check under the row lock makes the same split for the stamps it reads: a live
 slot whose record is too short for them is damage, not the retryable write-write conflict it was

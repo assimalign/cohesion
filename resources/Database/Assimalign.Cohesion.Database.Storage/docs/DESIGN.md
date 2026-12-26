@@ -1295,6 +1295,12 @@ paths refuse page zero, free or reclaimed pages and every other page type except
 The version ledger records this owner at write time. Later reads of a stale location use
 the owner overload of `TryReadRecord` and recheck the version stamps.
 
+`Storage.TryReadRecordPrefix` reads the first bytes of a record through a reference, into a span of
+the caller. It makes the same checks and the same confirmation, and it differs in one thing: it does
+not copy the rest of the record. A reader that needs only the header a model puts before its values,
+such as the version stamps of a row, allocates nothing for the record. The span can hold the bytes
+of an attempt that was not confirmed, so its content counts only when the read returns true.
+
 A scan meets the same reclamation without a reference. `StorageUnitIterator`
 can retain an owner snapshot or a pin across `MoveNext` calls. Rollback can
 remove slots from an existing page or reclaim a newly allocated page in that
