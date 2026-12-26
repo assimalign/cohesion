@@ -55,6 +55,13 @@ public sealed class KeyValueDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(KeyValueDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Each way a handshake ends sends its bytes and writes its events")]
+    public Task Handshake_EachEnd_ShouldHaveItsRecord()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertHandshakeRecordAsync(KeyValueDatabaseEventSource.Log, KeyValueDatabaseEventSource.Log.ResetThrottlesForTest, "KeyValuePair");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {
