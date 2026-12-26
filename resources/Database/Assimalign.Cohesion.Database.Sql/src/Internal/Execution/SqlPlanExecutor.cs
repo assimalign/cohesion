@@ -1383,7 +1383,8 @@ internal sealed partial class SqlPlanExecutor
                 var (child, constraint) = incoming[i];
                 if (constraint.OnDelete != SqlCatalogReferentialAction.Restrict && !CheckRemovedKey(constraint, constraint.OnDelete, statement)) { continue; }
                 var keys = incoming[i].ParentKey.Read(values);
-                if (!keys.HasNull() && HasRow(FindConstraintRows(incoming[i].ChildKey, keys, statement, cancellationToken, IncomingSnapshot(incoming[i], statement))))
+                if (!keys.HasNull() && HasRow(FindConstraintRows(incoming[i].ChildKey, keys, statement, cancellationToken,
+                    IncomingSnapshot(incoming[i], statement), HeldSnapshot(incoming[i], statement))))
                 {
                     // The children of a row that another transaction replaced can belong to the new version.
                     EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);

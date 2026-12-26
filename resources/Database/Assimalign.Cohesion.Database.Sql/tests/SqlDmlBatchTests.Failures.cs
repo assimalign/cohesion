@@ -147,6 +147,40 @@ public sealed partial class SqlDmlBatchTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - DELETE batches: Should put every row back when the snapshot still shows a child of a later row")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_LostChildOfLaterRow_ShouldUndoWholeStatement(bool isIndexed)
+    {
+        // Arrange: another transaction deletes the child, and the snapshot goes on showing it.
+        await using var engine = SqlDatabaseEngine.Create("fail", new() { StatementMemoryBudget = fourRowBudget });
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await using var other = await database.CreateSessionAsync();
+        await SetupAsync(session, "CREATE TABLE dst(i INT PRIMARY KEY,v INT UNIQUE,d INT,n INT)", "CREATE INDEX by_n ON dst(n)",
+            "INSERT INTO dst SELECT i,i,i,i FROM generate_series(1,32) s(i)", "CREATE TABLE child(i INT REFERENCES dst(i))", "INSERT INTO child VALUES(27)");
+        if (isIndexed) { await SetupAsync(session, "CREATE INDEX by_parent ON child(i)"); }
+        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot);
+        string before = await StateAsync(session);
+        await SetupAsync(other, "DELETE FROM child");
+        int batches = 0;
+        SqlPlanExecutor.BetweenDmlBatches = () => { batches++; return Task.CompletedTask; };
+
+        // Act
+        DatabaseException conflict;
+        try { conflict = await Should.ThrowAsync<DatabaseException>(() => session.ExecuteAsync("DELETE FROM dst").AsTask()); }
+        finally { SqlPlanExecutor.BetweenDmlBatches = null; }
+
+        // Assert
+        conflict.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04005");
+        batches.ShouldBe(6);
+        transaction.State.ShouldBe(TransactionState.Active);
+        (await StateAsync(session)).ShouldBe(before);
+        await VerifyKeysAsync(session);
+        await transaction.RollbackAsync();
+        (await session.ExecuteAsync("DELETE FROM dst")).AffectedCount.ShouldBe(32);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - UPDATE and DELETE batches: Should refuse COMMIT while the undo of a batch is not complete")]
     [InlineData("UPDATE dst SET i=i+1")]
     [InlineData("DELETE FROM dst")]
