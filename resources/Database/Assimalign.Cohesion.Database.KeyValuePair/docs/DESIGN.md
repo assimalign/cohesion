@@ -1549,8 +1549,9 @@ statement event.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
 still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the

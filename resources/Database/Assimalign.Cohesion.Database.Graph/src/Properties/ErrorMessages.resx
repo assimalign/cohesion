@@ -252,6 +252,7 @@
   <data name="SessionWritePathsAsyncGraphPlanning" xml:space="preserve"><value>A path request did not produce a graph path result.</value></data>
   <data name="ServerSessionWriteResultAsyncDatabase" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="StoreCreateRelationshipAsyncFailure" xml:space="preserve"><value>A relationship requires two visible existing endpoints.</value></data>

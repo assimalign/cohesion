@@ -3388,7 +3388,8 @@ An accompanying storage/index/I/O failure takes precedence over disposal or a re
 Kernel transaction outcomes take precedence over disposal in their causes, preserving an
 unconfirmed commit's durability warning and a confirmed abort's retry semantics.
 The wire statement handler also maps ObjectDisposedException from the early lifetime guards
-to that code. Each is an ExecutionFailure and keeps the authenticated session ready. An
+to that code, unless the database is closed: then the server ends the session with `CK07006`.
+Each `CG09019` is an ExecutionFailure and keeps the authenticated session ready. An
 explicit transaction aborts on a failed admitted statement and must be rolled back.
 The per-catalog internal record-read hook exercises these engine-to-wire boundaries without
 changing stored bytes or exposing a fault-injection API.
@@ -4208,8 +4209,9 @@ including suppressed reports and failures while nobody listens.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
 still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the

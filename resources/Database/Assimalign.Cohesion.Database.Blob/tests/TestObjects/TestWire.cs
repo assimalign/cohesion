@@ -15,6 +15,9 @@ internal static partial class TestWire
     private static ProtocolMessageFamily Family => BlobProtocol.Family;
     private static BlobDatabaseEngineBuilder CreateBuilder() => BlobDatabaseEngine.CreateBuilder("wire");
 
+    // The smallest request that uses the database.
+    internal static ProtocolFrame Request { get; } = new((ProtocolMessageType)BlobProtocolMessageType.ListContainers, new BlobListContainersMessage().Encode());
+
     internal static ValueTask WriteErrorAsync(DatabaseServerSession session, string message, CancellationToken token)
         => WriteErrorAsync((BlobDatabaseServerSession)session, ProtocolErrorCode.ExecutionFailure, message, token);
 

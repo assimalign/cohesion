@@ -15,6 +15,7 @@ internal static class EngineErrorMessages
     internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;
     internal static string DatabaseFilesInspectionFailed => ModelErrorMessages.DatabaseFilesInspectionFailed;
     internal static string DatabaseFilesWithoutData => ModelErrorMessages.DatabaseFilesWithoutData;
+    internal static string SessionDatabaseClosed => ModelErrorMessages.SessionDatabaseClosed;
     internal static string RootForeignEntry => ModelErrorMessages.RootForeignEntry;
     internal static string RootInspectionFailed => ModelErrorMessages.RootInspectionFailed;
     internal static string RootModeChangeFailed => ModelErrorMessages.RootModeChangeFailed;
