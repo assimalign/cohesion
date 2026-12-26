@@ -6,6 +6,9 @@ A model server requires a configured listener. For TCP, configure it with Databa
 `Listen(endpoint)` or [`Listen(endpoint, tlsOptions)`](Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md#listen-over-tls).
 Without an authenticator, both listeners accept every caller on loopback only. Set `server.Authenticator` for any other address, including wildcards, or
 `Build()` fails with [CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel).
+With an authenticator of your own, declare who may use a database with
+[`database.AddPrincipal(...)`](Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database).
+Any other caller is refused.
 
 Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
 Hosting's health observations cover each engine and database, plus the database.accepting

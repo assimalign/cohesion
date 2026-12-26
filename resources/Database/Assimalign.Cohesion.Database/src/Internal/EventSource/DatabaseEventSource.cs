@@ -925,6 +925,20 @@ internal sealed class DatabaseEventSource : EventSource
     private void WorkerLaneDisposalWaiting(string workerName, string workerKind, string database, double elapsedSeconds)
         => WriteEvent(36, workerName, workerKind, database, elapsedSeconds);
 
+    [NonEvent]
+    public void PrincipalUndeclared(DatabaseInstance database, DatabasePrincipalName principal, DatabaseRole role)
+    {
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        {
+            var engine = database.Engine;
+            PrincipalUndeclared(engine.Name, engine.Model.ToString(), database.Name.ToString(), principal.ToString(), role.ToString());
+        }
+    }
+
+    [Event(37, Level = EventLevel.Warning, Message = "Database '{2}' of engine {0} ({1}) stores principal '{3}' with role {4}, which the program does not declare. It keeps its role.")]
+    private void PrincipalUndeclared(string engineName, string model, string database, string principal, string role)
+        => WriteEvent(37, engineName, model, database, principal, role);
+
     /// <summary>
     /// Writes that a running server's listener failed, so the server accepts no further connection.
     /// Its accepted sessions keep running.
@@ -941,9 +955,9 @@ internal sealed class DatabaseEventSource : EventSource
         }
     }
 
-    [Event(37, Level = EventLevel.Error, Message = "Database server {2} of engine {0} ({1}) stopped accepting connections: {3}: {4}. Its accepted sessions keep running.")]
+    [Event(38, Level = EventLevel.Error, Message = "Database server {2} of engine {0} ({1}) stopped accepting connections: {3}: {4}. Its accepted sessions keep running.")]
     private void ServerListenerFailed(string engineName, string model, string serverType, string exceptionType, string exceptionMessage)
-        => WriteEvent(37, engineName, model, serverType, exceptionType, exceptionMessage);
+        => WriteEvent(38, engineName, model, serverType, exceptionType, exceptionMessage);
 
     /// <inheritdoc />
     protected override void OnEventCommand(EventCommandEventArgs command)

@@ -86,20 +86,21 @@ because it records no admission waits. Production cancellation and writer lockin
 
 ## Refused opens preserve every file (#1744)
 
-The preflight decodes owner-zero catalog metadata through Storage's recovered read-only view,
-including the catalog record version refusal. Chunk pages have no independent open-time format
-gate. Cache has no persisted-format open gate.
-A refusal preserves the data, journal and backup files byte for byte, including
-committed and uncommitted crash records. Acceptance discards the probe, opens the original files
-and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
-its journal before the gate reads it. No format version or diagnostic identity changes.
-The journal-only pre-scan stops at the first full image of an existing page above zero and delegates to the recovered probe; only the no-image path runs full analysis. When that analysis finds no applicable page records (in the data set), the engine skips the full recovered
-probe. The writable open defers checkpointing, physical recovery has no writes, and all format
-gates precede logical scrub/checkpoint. Otherwise the recovered probe remains read-only, is
-asserted read-only at the strategy boundary, and is disposed before writable handles open.
-Blob catalog decoding precedes AnalyzeAndScrub and CompleteRecovery on the clean writable path; a successful recovered probe suppresses that duplicate constructor decode. BlobCatalog.Open still decodes the catalog after scrub. A failed constructor gate disposes its coordinator before propagating the refusal.
-The probe reports no Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits PageChecksumFailed (Error): the probe refuses the open, so no writable replay can double-count that corruption. Its frame codec and analysis come from Storage's JournalFormat shared-source module. The Storage DESIGN records the
-source-shared journal analysis, common replay rules, retained-byte bound and gate inventory.
+The strategy opens the three files once. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277): Storage
+plans the recovery, shows the recovered pages, and calls `BlobDatabase.EnsureFormats` before it
+writes any of them. One storage serves the check and the database, so the journal is replayed once.
+A torn page is rebuilt from the journal before the check reads it. An open that has started ignores
+its cancellation token: a handshake that runs out of time must not send the next client back to the
+start of a long recovery.
+
+A refused open releases the three files and changes none of them, committed and uncommitted crash
+records included. It reports a recovery that started and did not succeed, and counts no open. The
+Storage DESIGN records the replay rules, the retained-byte bound and the inventory of the checks.
+
+The check decodes owner-zero catalog metadata, including the catalog record version. Chunk pages
+have no format check of their own at an open. BlobCatalog.Open decodes the catalog again after the
+scrub. Cache stores no format that an open could check.
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
 
@@ -167,15 +168,13 @@ Stream saturation also proves CK04011, CK04010 and complete registration drain.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
-Catalog publication retains earlier same-writer metadata while markers are live. Undo
-removes only the affected page/slot reference and retires an empty chain, restoring the earlier
-container/blob version without reading content or scanning the catalog. An open upload refuses
-marker controls with CK04010 because buffered data and in-place chunk links cannot be bisected.
-Completion, failure, cancellation and repeated disposal settle registration exactly once.
-Completed multi-chunk uploads and old-chain tombstones use the shared reverse ledger.
-Full rollback unlinks the same exact catalog references before writer untracking, preserving
-the committed predecessor for live reads and the next save's tombstone. The undo observer reuses
-the confirmed stamp-read bytes; chunks receive no second copy for that observer.
+The catalog keeps the versions that a writer has replaced itself while the writer has a savepoint.
+An undo changes the version directory record by record, before the storage: a created version
+leaves, and a deletion is taken back, so the earlier container or blob shows again (see [Directory
+and visibility](#catalog-directory-and-visibility)). An open upload refuses marker controls with
+CK04010 because buffered data and in-place chunk links cannot be bisected. Completion, failure,
+cancellation and repeated disposal settle registration exactly once. Completed multi-chunk uploads
+and old-chain tombstones use the shared reverse ledger. Chunks are not reported to the catalog.
 
 Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
@@ -668,9 +667,11 @@ removed yet (#1226, `Database.Transactions` DESIGN.md, "Ending a transaction").
 
 ### Failed operations in explicit transactions (#1225)
 
-The 64 MiB transaction undo limit counts the packed locations of content chunks
-and catalog records. Blob content stays in storage. Replacing a blob records
-both the old and the new chunk chains. CB05001 gives the bytes already charged
+The [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger)
+holds the packed locations of content chunks and catalog records, 17 bytes each. Blob content
+stays in storage. Replacing a blob records both the old and the new chunk chains. A file engine
+moves undo past 64 MiB to `RootPath/.cohesion-temp/blob`. CB05001 means that the temporary
+space is full or unavailable. It gives the reason and the bytes already charged
 and advises committing in smaller transactions. This refusal follows the same
 abort rule as any other failed operation.
 
@@ -834,17 +835,13 @@ among the visible versions. An empty container returns zero for both totals and 
 Staged chunks have no published catalog entry. A read in another transaction sees committed
 versions according to its snapshot, including across a concurrent replacement or delete.
 
-The catalog groups blob names by container identity in memory when it loads or publishes metadata.
-Statistics walk the requested container's name directory and resolve versions with the catalog's
-existing visibility rules. The work grows with the names in that directory, including retained
-deleted names, and the version references examined for each name. A current snapshot usually
-resolves each name in up to three record reads including cleanup probes. An older snapshot or
-ambiguous recovered publication order can require walking all retained versions for a name.
-Aggregation keeps a count, a byte total and a timestamp while reading catalog records exclusively.
-The walk holds the catalog monitor while selecting versions and checks cancellation between reads.
-It uses the same session admission, connection lifetime and shutdown bounds as listing. A client
-can supply an exchange deadline through its cancellation token. Container listing reads the
-container directory only.
+The version directory keeps the blob names of a container under its identity, with the length and
+the modification time of each version. Statistics walk these names and read no page. The work grows
+with the names of the container and, for an older snapshot, with the versions that are newer than
+it. The walk holds no lock while it adds up, and checks cancellation at each name. It uses the same
+session admission, connection lifetime and shutdown bounds as listing. A client can supply an
+exchange deadline through its cancellation token. Container listing reads the names of the
+containers only.
 
 ## Blob wire family
 
@@ -923,9 +920,9 @@ frame per object in ordinal name order, then completion with the exact object co
 replaces completion; no partial listing is a successfully completed result.
 
 `ListContainers` dispatches through the authenticated Blob session. It pins one operation
-snapshot and iterates the catalog's ordinal container directory, including the session's own
-changes when the host has opened a transaction. The server reads each visible container version
-under the catalog monitor and releases the monitor before writing its frame. It sends one
+snapshot and iterates the containers in ordinal order, including the session's own
+changes when the host has opened a transaction. Nothing of the catalog is held while the server
+writes a frame. It sends one
 `ContainerProperties` per row and releases the operation before `OperationComplete`. The
 row count is zero for an empty catalog. The listing reads only container metadata, including
 builder-owned containers.
@@ -1121,11 +1118,15 @@ later start throws `ObjectDisposedException`. Before phase 4 that refusal left t
 so a later start could retry and a later stop disposed the listener. Owner decision 31 (2026-10-06) kept the
 base's terminal start.
 
-A connection must finish startup and authentication within AuthenticationTimeout. The configured
-authenticator receives the selected database, claimed principal and opaque evidence. Only after
-successful authentication does the server create an engine session. All request handlers run
+A connection must finish startup and authentication within AuthenticationTimeout, or within twice
+that when its database is still being opened
+([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
+The configured authenticator receives the selected database, claimed principal and opaque evidence.
+Only after successful authentication, and only for a caller that a principal of the database stands
+for, does the server create an engine session. All request handlers run
 that `BlobDatabaseSession`'s own container operations; request payloads cannot switch databases,
-create/drop them, or address another engine. Every request needs the owner's role
+create/drop them, or address another engine. A caller's role comes from the principals that the
+database stores. Every request needs the owner's role
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)),
 and a refused request ends the connection, as every failed request does.
 MaxSessions includes connections awaiting authentication. Over-limit
@@ -1235,10 +1236,6 @@ briefly twice that while the buffer doubles past it, released by the checkpoint)
 constrained-heap wire round trip (a 256 MiB object through a 64 MiB heap) passes with the default
 pool. The reasoning is in `Database.Storage` DESIGN.md ("Capacity", "Checkpoint triggers").
 
-If history maintenance fails after a failed purge pass, the purge exception escapes unchanged,
-with the maintenance exception attached as Data["HistoryMaintenanceFailure"]. Busy, cancellation
-and disposal classifications survive cleanup; a maintenance failure alone escapes normally.
-
 Persistent storage refusals (#1277) are reported once through the worker's per-database
 failure path after at least three refused attempts spanning FailureBackoff on the engine clock
 against the same blocked page and owning bracket. Not-due retries do not count. A changed blocker
@@ -1295,8 +1292,10 @@ engine-level shape:
   engine refuses to drop a declared database with `DatabaseObjectLockedException` (owner decision
   56 of 2026-10-09), worded as the
   SQL engine words it.
-- During the build, each supplied database callback runs once. Its `BlobDatabaseBuilder` accepts
-  container names by the same nonblank-name check as runtime creation. Names compare ordinally,
+- During the build, each supplied database callback runs once, before the engine is created. A
+  declaration that fails therefore leaves no database behind. The callback's `BlobDatabaseBuilder`
+  accepts the principals of the database and its
+  container names, by the same nonblank-name check as runtime creation. Names compare ordinally,
   and a duplicate is refused at `AddContainer`.
 - Provisioning takes the database writer lock and reconciles its container declarations in one
   transaction. It creates missing containers and adopts existing containers by writing a `Schema`
@@ -1305,6 +1304,10 @@ engine-level shape:
   retain the container identity and its blobs. A failed transaction rolls back the entire set.
   Opening with identical declarations appends no provisioning records to the catalog or journal.
   Runtime drop refuses every `Schema`-owned container with `DatabaseObjectLockedException`.
+- The build stores the
+  [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+  of a database before its containers, right after it opened the database, in a storage
+  transaction of their own.
 - `AddServer(Action<BlobDatabaseServerOptions>)` creates a `BlobDatabaseServer` over the
   engine from options the callback configures, and disposes the listener the options carry when
   the server cannot be created. The server keeps its own copy of the options, as the engine does.
@@ -1515,8 +1518,8 @@ four servers.
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
@@ -1542,9 +1545,10 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 engine's or the database's state), `ExchangeFailed`, or `Unknown` (an out-of-memory failure,
 which the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` an engine that refuses
 every database, a database a failing worker refuses (owner decision 42), or a database that
-cannot open or is offline (#1243). An engine refusal counts alongside `SessionRejected` at accept
+cannot open, is still being opened or is offline (#1243), and with `NotAuthorized` a caller that no
+principal of the database stands for. An engine refusal counts alongside `SessionRejected` at accept
 or `HandshakeRefused` at handshake. A database refusal at handshake counts alongside
 `HandshakeRefused`. Each refusal event shares one interval across its phases.
 
@@ -1663,9 +1667,9 @@ flowchart LR
 
 | Component or package | Role |
 | --- | --- |
-| `src/Internal/Catalog/` in `Database.Blob` | Metadata format, directory, snapshot selection |
+| `src/Internal/Catalog/` in `Database.Blob` | Metadata format, and the directory of its versions |
 | `src/Internal/Storage/` in `Database.Blob` | Metadata record access and chunk storage |
-| `Assimalign.Cohesion.Database.Transactions` | Shared coordinator, snapshots, undo and purge ledger |
+| `Assimalign.Cohesion.Database.Transactions` | Shared coordinator, snapshots, undo and purge ledger; the version directory as shared source |
 | `Assimalign.Cohesion.Database.Storage` | Pages, page CRC, storage brackets and journal |
 | `Assimalign.Cohesion.Database` | Shared object ownership vocabulary |
 
@@ -1676,83 +1680,52 @@ and their argument checks are the implementation's, unchanged. The internal meta
 
 #### Catalog: Directory and visibility
 
-The catalog keeps container names in an immutable ordinal directory. A wire listing traverses
-one directory instance and resolves visible versions incrementally under its pinned snapshot.
-Version references follow logical publication predecessors, including a ReadCommitted writer
-that began before the versions it replaced (#1281). Appending a publication for an existing name
-and replacing an earlier own save take O(1) reference-chain work. Earlier
-own saves have identical writer/deleter stamps and can never be visible, so only that writer's
-terminal reference is retained. The previous publication remains available for rollback and
-for a reader that cannot see the newest writer. Selection visits publications newer than the
-snapshot and stops at its first visible version. A current reader with one pending newer
-publication reads its committed predecessor directly, independently of pre-snapshot overwrites.
+The catalog keeps every stored version of its records in memory. There is one `RecordDirectory` for
+the containers and one for the blobs; the blobs of a container lie under its identity. Lookups,
+listings and statistics answer from there and read no page. The type is shared source of
+`Database.Transactions` and is described in
+[its design](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#version-directory-of-a-catalog):
+the order of the versions of a name, the point at which each change enters, and what is locked. This
+section says what the Blob catalog adds.
 
-Open rebuilds publication order from predecessor-deleter/successor-writer matches, using writer
-order only to order disconnected components. It establishes the terminal of an all-tombstoned
-chain before taking a terminal shortcut; a retained reader of v2 still sees v2 after v1, v2,
-delete and Open. A unique untombstoned terminal is placed last even when its writer began first.
-Ambiguous or disconnected recovered links use full highest-visible-writer selection where
-predecessor order cannot be proved. No whole-history discard relies on the first physical record.
-Every cached read still verifies owner, allocation, writer stamp and logical identity.
+**One writer.** A mutation holds the writer lock of the database from its first change to its end
+(`BlobDatabase.LockWriterAsync`). The directory relies on it: the versions of one writer lie side by
+side.
 
-References retain writer sequences, never TransactionContext or snapshot objects. Selection
-consults the coordinator's existing open-context and pending-aborted-purge views by sequence;
-deferred undo stays invisible. A missing newest publication restores its predecessor. A known
-committed predecessor's physical reclamation proves older publications are below the safe
-purge horizon too, so selection can stop without walking that obsolete suffix. If no live
-prefix remains, the directory value is detached without visiting its obsolete references.
-These rules assume the engine's single-writer handoff and conflict validation.
+**What a version holds.** A `BlobContentVersion` is the metadata of a blob without its container and
+its name, which the directory holds once for all versions. A media type repeats from blob to blob,
+and each record would bring its own copy of the text. The catalog therefore keeps the last 64 of
+them by hash and gives a new version the text it already has.
 
-A container lookup with one version checks its only reference during selection and skips the
-cleanup sweep. Other lookups use the remainder of the three-read budget for at most two
-rotating cleanup probes. After every full model worker purge pass, the model-local catalog pass
-takes its monitor outside the coordinator apply gate and checks at most 128 references,
-round-robin across all directory keys. Repeated passes retire idle histories without any lookup
-of their names; the retained cache converges to one reference per surviving writer publication.
-Pinned snapshots necessarily retain their visible history. No approximation of the kernel's
-safe prune bound, new public bridge, or shipped-assembly visibility grant is needed. Lock order
-remains model writer lock, catalog monitor, then storage page latches. Apply and undo never enter
-the catalog monitor. CRC, I/O and live decoding failures propagate during selection and cleanup.
+**What reports a change.** `BlobTransactionRecordSpace` reports each owner-zero record that an undo
+or the purge is about to change, and the catalog changes the directory first. Chunk pages have
+nonzero owners and are not reported. No lookup and no worker has to search for versions that are
+gone.
 
-The seeded physical-record oracle covers both isolation levels, saves, deletes, recreation,
-commit, rollback, forced deferred undo, retained/released readers, explicit purge and Open.
-Deterministic work counters cover late ReadCommitted publication in live and rebuilt catalogs;
-idle-name tests assert the 128-read maintenance bound. Visibility and reclamation follow the
-same principles as PostgreSQL's single-visible-version chain rule
-(src/backend/access/heap/README.HOT:171-176, 187-192) and its snapshot horizon
-(src/backend/access/heap/heapam_visibility.c:1102-1110); no PostgreSQL implementation is copied.
+**Opening.** After the recovery scrub the catalog reads the owner-zero metadata pages once and adds
+each version without a deleter. Metadata that references an unfinished chain is therefore absent
+after a restart. Opening never reads chunk content.
 
-At open, the catalog scans only owner-zero metadata pages into a directory from ordinal
-container names and `(container identity, blob name)` pairs to version locations. Chunk pages
-have nonzero owners. Listing consults this directory and rereads candidate metadata through
-`BlobStorage`. It never scans chunk content. Each reread takes the kernel page path, including
-CRC validation. Candidate writer stamps and logical identities must still match, so reclaimed
-slots or pages cannot make stale directory entries address a different record.
-Lookups discard reclaimed references and remove directory keys whose final reference has been
-reclaimed. Listing performs the same cleanup across the selected metadata names. A reference is
-reclaimed when `Storage.TryReadRecord` with owner zero says so: its slot was deleted or reverted,
-its metadata page was freed by the purge, or the page was reallocated to a chunk chain or as an
-index node. A page that fails its CRC or cannot be read throws instead (#1342). Before #1342 the
-reread caught only the slot exceptions, so a reference into a freed metadata page failed the
-lookup with "Page N is not allocated" (250 versions of one blob's metadata and a purge pass).
-Live malformed records raise a catalog error; a checksum-valid but malformed record is not
-treated as missing. The #1287 regression repeats both committed overwrite/purge and explicit
-rollback for 120 rounds, forcing one metadata version per page and asserting each reclamation
-before lookup and listing through the same catalog. Purge is driven directly instead of relying
-on a 100 ms worker schedule.
+**Writing.** Writers take the model locks in the engine before they reach the catalog. A save marks
+the visible metadata record as deleted and inserts the new version in one statement bracket of the
+coordinator, and the shared ledger records both. The directory changes when that bracket has
+committed and before the transaction can end, so an undo finds the change in both places.
 
-Writers acquire model locks in the engine before reaching the catalog. A save tombstones the
-snapshot-visible old metadata record and inserts the new version in one coordinator physical
-statement bracket. The shared ledger records both changes. The new directory entry is published
-only after that bracket succeeds. Snapshot selection admits the writer and excludes visible
-deleters. Rollback clears old tombstones and removes newly created records; directory lookups
-observe those physical changes directly. Snapshot-safe purge later reclaims obsolete records.
+**Dropping a container.** `DropContainerAsync` refuses a container whose blobs changed after the
+snapshot of the caller. `SeesSameBlobs` compares the version that the two snapshots see for each
+name.
 
-Open-time recovery scrubs uncommitted stamps before loading the directory. Metadata that
-references an unfinished chain is therefore absent after restart. The catalog keeps references
-to the storage and the coordinator but does not own them; the engine that opens it disposes them.
-This assembly contains
-no local pager, journal, transaction manager, or model-lock implementation.
+**Damage.** Opening decodes every metadata record, a change reads the record it replaces, and an
+undo and the purge decode the record they change. A page that fails its checksum fails all of them,
+and a malformed record fails those that decode it, with a catalog error that names its place.
+Neither makes a blob absent. A lookup does not read the record, and its answer stays right.
+
+**Memory.** The directory grows with the number of blobs and not with their size. A blob
+with one version takes about 300 bytes, measured with 100,000 blobs whose names have 20 characters.
+
+The catalog keeps references to the storage and the coordinator but does not own them; the engine
+that opens it disposes them. This assembly contains no local pager, journal, transaction manager, or
+model-lock implementation.
 
 #### Catalog: Metadata disk format, version 2
 
@@ -1806,7 +1779,10 @@ The catalog intentionally has no provisioning, hosting, wire protocol, or securi
 Co-located Shouldly tests cover ordinal prefix/container isolation, complete metadata and
 ownership round trips, old snapshots, logical rollback, purge, and restart from live copies of
 the data and journal before disposal. The restart case retains committed metadata and removes
-an uncommitted replacement and unpublished name. Unsupported disk versions and malformed
+an uncommitted replacement and unpublished name. A test with random saves, deletes, savepoints,
+rollbacks, failing undos, purges and reopens compares each answer with one computed from the stored
+records, for old and new snapshots in both isolation levels. Lookups and listings also run beside a
+writer, and a lookup is checked to need no page. Unsupported disk versions and malformed
 live metadata records are rejected.
 Serialization uses explicit BCL primitives with no reflection or generated runtime code.
 
@@ -1849,7 +1825,9 @@ A database has the kernel's data, journal, and backup streams. Data pages are
 record directory entries. Kernel page CRC covers every persisted page, including
 the chunk header and content. Blob adds no separate physical file header.
 
-Catalog records occupy owner-zero data pages. Every chunk page carries one
+Catalog records occupy owner-zero data pages. The database's
+[principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+have the owner that every engine reserves for them. Every chunk page carries one
 content owner, `1UL << 63` (`BlobStorage.ContentOwner`), which separates payload
 pages from metadata. All transactions share it. The kernel fills only an owner's
 current write page, so the former owner per creating transaction gave every

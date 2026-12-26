@@ -35,7 +35,9 @@ public sealed class GraphPointDifferentialTests
         foreach (var session in new[] { left, right })
         {
             // A larger source population keeps the relationship type cheaper than the source label.
-            await session.ExecuteAsync("FOR k IN [1,2,3,4,5] INSERT (:Source)");
+            // Both ranges are too long to count, so the difference is larger than the error of an estimate.
+            await session.ExecuteAsync("FOR k IN $keys INSERT (:Source)",
+                new Dictionary<string, object?> { ["keys"] = Enumerable.Range(0, 10_000).ToArray() });
             foreach (var chunk in Enumerable.Range(0, points.Count).Chunk(200))
             {
                 var rows = chunk.Select(k => new Dictionary<string, object?>
@@ -133,8 +135,8 @@ public sealed class GraphPointDifferentialTests
         await session.ExecuteAsync(pair + "n.k>=250 AND n.k<300 SET n.p=point({x:5,y:5}),r.p=point({x:5,y:5})");
         await session.ExecuteAsync("ROLLBACK");
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
-            "INSERT (:Source:N {p:point({x:0,y:0})})-[:R {p:point({x:0,y:0}),bad:$bad}]->(:Sink)",
-            new Dictionary<string, object?> { ["bad"] = new string('x', 9000) }));
+            "INSERT (:Source:N {p:point({x:0,y:0})})-[:R {p:point({x:0,y:0}),bad:$half,worse:$half}]->(:Sink)",
+            new Dictionary<string, object?> { ["half"] = GraphStatements.HalfElement }));
         failure.Diagnostics.ShouldContain(item => item.Code == "CG02009");
     }
 

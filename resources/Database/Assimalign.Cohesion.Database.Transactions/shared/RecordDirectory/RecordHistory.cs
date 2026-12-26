@@ -1,8 +1,8 @@
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Transactions;
-
-namespace Assimalign.Cohesion.Database.Documents.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the version directory of a catalog
+// is compiled into each model. No instance crosses an assembly boundary.
+namespace Assimalign.Cohesion.Database.Transactions.Internal;
 
 /// <summary>
 /// The stored versions of one name, in the order in which they were written.

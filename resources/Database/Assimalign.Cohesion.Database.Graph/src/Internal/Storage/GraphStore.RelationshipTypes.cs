@@ -28,25 +28,21 @@ internal sealed partial class GraphStore
         tokens.Add(record.TypeId);
     }
 
-    private async ValueTask EnsureRelationshipTypesAsync(TransactionContext context, CancellationToken token)
-    {
-        if (!_indexes.TryGetIndex(relationshipTypesId, treeName, out _))
-        { await _indexes.CreateIndexAsync(context, relationshipTypesId, new IndexDefinition(treeName), token).ConfigureAwait(false); }
-    }
-
     private async ValueTask InsertRelationshipTypeAsync(GraphRecord record, ulong location, TransactionContext context, CancellationToken token)
     {
+        bool counted = _relationshipTypePostings.IsCounted(record.TypeId);
         await InsertIndexAsync(relationshipTypesId, PostingKey(record.TypeId, record.Id), location, context, token).ConfigureAwait(false);
-        _relationshipTypePostings.Add(record.TypeId, 1);
         OnRelationshipTypeIndexChanged?.Invoke();
+        _relationshipTypePostings.Add(record.TypeId, 1, counted);
         token.ThrowIfCancellationRequested();
     }
 
     private async ValueTask DeleteRelationshipTypeAsync(GraphRecord record, ulong location, TransactionContext context, CancellationToken token)
     {
+        bool counted = _relationshipTypePostings.IsCounted(record.TypeId);
         await DeleteIndexEntryAsync(relationshipTypesId, PostingKey(record.TypeId, record.Id), location, context, token).ConfigureAwait(false);
-        _relationshipTypePostings.Add(record.TypeId, -1);
         OnRelationshipTypeIndexChanged?.Invoke();
+        _relationshipTypePostings.Add(record.TypeId, -1, counted);
         token.ThrowIfCancellationRequested();
     }
 

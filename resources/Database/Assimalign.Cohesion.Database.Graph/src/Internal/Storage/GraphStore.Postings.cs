@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -18,6 +19,17 @@ internal sealed partial class GraphStore
     private static readonly TransactionSnapshot _livePostings = new(TransactionSequence.None, TransactionSequence.None,
         new TransactionSequence(ulong.MaxValue), []);
 
+    // Two megabytes of leaves. It bounds a count whose pages are nearly empty.
+    private const int countPageLimit = 256;
+
+    /// <summary>
+    /// Gets or sets the longest posting range that is counted. A longer one is estimated.
+    /// </summary>
+    internal int PostingCountLimit { get; set; } = 16_384;
+
+    // Test-only seam between the first count of a name and the publication of its number.
+    internal Action? AfterFirstPostingCount { get; set; }
+
     private readonly PostingCounts _labelPostings = new(labelsId);
     private readonly PostingCounts _relationshipTypePostings = new(relationshipTypesId);
 
@@ -32,10 +44,31 @@ internal sealed partial class GraphStore
             _relationshipTypePostings.Refresh(this, cancellationToken);
     }
 
-    // The first posting creates the tree, so a rolled-back one can leave none.
-    private long CountPostings(ulong indexId, Guid token, CancellationToken cancellationToken)
-        => _indexes.TryGetIndex(indexId, treeName, out var index)
-            ? index.CountRange(_livePostings, PostingRange(token), int.MaxValue, int.MaxValue, cancellationToken).Count : 0;
+    // An estimate reads at most ten pages of each tree level and includes entries that wait for pruning.
+    // It decides whether the range is short enough to count.
+    private (long Live, bool IsExact) CountPostings(ulong indexId, Guid token, CancellationToken cancellationToken)
+    {
+        if (!_indexes.TryGetIndex(indexId, treeName, out var index)) { return (0, true); }
+        var range = PostingRange(token);
+        long estimate = index.EstimateRange(range);
+        if (estimate > PostingCountLimit) { return (estimate, false); }
+        var count = index.CountRange(_livePostings, range, int.MaxValue, countPageLimit, cancellationToken);
+        return count.IsComplete ? (count.Count, true) : (Math.Max(count.Count, estimate), false);
+    }
+
+    // The live postings of a name. Open counts nothing, so the first question about a name does.
+    // The number affects plan cost only: snapshot visibility and the full predicate remain authoritative.
+    private long EstimatePostings(Dictionary<string, HashSet<Guid>> directory, string name, PostingCounts counts)
+    {
+        Guid[] tokens;
+        lock (_sync)
+        {
+            if (!directory.TryGetValue(name, out var known)) { return 0; }
+            if (counts.TrySum(known, out long total)) { return total; }
+            tokens = known.ToArray();
+        }
+        return counts.Count(this, tokens);
+    }
 
     // Label and relationship-type postings share one key shape: the catalog identity, then the entity's.
     private static IndexKey PostingKey(Guid token, ulong entity)
@@ -49,16 +82,19 @@ internal sealed partial class GraphStore
     private static IndexKeyRange PostingRange(Guid token)
         => new(PostingKey(token, 0), PostingKey(token, ulong.MaxValue), true, true);
 
-    // Writes and their undo adjust the count for the catalog identity in the key. An undo can
-    // restart partway through and a failed write names no keys, so both mark ranges that the next
-    // maintenance pass counts again. Planning reads the cache.
+    // Writes and their undo adjust the count for the catalog identity in the key, after they change
+    // the tree. An undo can restart partway through and a failed write names no keys, so both mark
+    // ranges that the next maintenance pass counts again. A range too long to count is estimated
+    // again by every pass. Planning reads the cache.
     [DebuggerDisplay("Posting counts for index {IndexId}")]
     [DebuggerTypeProxy(typeof(PostingCounts.DebugView))]
     private sealed class PostingCounts
     {
         private readonly object _sync = new();
         private readonly Dictionary<Guid, long> _live = new();
-        private readonly HashSet<Guid> _stale = new();
+        private readonly HashSet<Guid> _stale = new(); // The number may be wrong.
+        private readonly HashSet<Guid> _estimated = new(); // The number started from an estimate.
+        private long _missed; // Changes to identities that nobody has counted.
 
         internal PostingCounts(ulong indexId)
         {
@@ -67,21 +103,59 @@ internal sealed partial class GraphStore
 
         public ulong IndexId { get; }
 
-        internal long Sum(HashSet<Guid> tokens)
+        internal bool TrySum(IReadOnlyCollection<Guid> tokens, out long total)
         {
-            long total = 0;
+            total = 0;
             lock (_sync)
             {
-                // A failed deletion keeps its decrement until the recount, so the next deletion can
-                // take the count below zero. That must not offset another identity's cost.
-                foreach (Guid token in tokens) { total += Math.Max(0, _live.GetValueOrDefault(token)); }
+                foreach (Guid token in tokens)
+                {
+                    if (!_live.TryGetValue(token, out long live)) { return false; }
+                    // A failed deletion keeps its decrement until the recount, so the next deletion can
+                    // take the count below zero. That must not offset another identity's cost.
+                    total += Math.Max(0, live);
+                }
             }
+            return true;
+        }
+
+        internal long Count(GraphStore store, Guid[] tokens)
+        {
+            foreach (Guid token in tokens)
+            {
+                long missed;
+                lock (_sync)
+                {
+                    if (_live.ContainsKey(token)) { continue; }
+                    missed = _missed;
+                }
+                // Release _sync before taking a tree latch.
+                var (live, exact) = store.CountPostings(IndexId, token, CancellationToken.None);
+                store.AfterFirstPostingCount?.Invoke();
+                lock (_sync)
+                {
+                    if (!_live.TryAdd(token, live)) { continue; }
+                    if (missed != _missed) { _stale.Add(token); }
+                    if (!exact) { _estimated.Add(token); }
+                }
+            }
+            _ = TrySum(tokens, out long total);
             return total;
         }
 
-        internal void Add(Guid token, int change)
+        internal bool IsCounted(Guid token)
         {
-            lock (_sync) { CollectionsMarshal.GetValueRefOrAddDefault(_live, token, out _) += change; }
+            lock (_sync) { return _live.ContainsKey(token); }
+        }
+
+        // The writer asks IsCounted before it changes the tree. A first count that started later may
+        // already include the change, so the range is counted again.
+        internal void Add(Guid token, int change, bool wasCounted)
+        {
+            lock (_sync)
+            {
+                if (Change(token, change) && !wasCounted) { _stale.Add(token); }
+            }
         }
 
         // A restarted undo can take the same change back twice, so the range is counted again.
@@ -90,42 +164,56 @@ internal sealed partial class GraphStore
             Guid token = new(key[..16], bigEndian: true);
             lock (_sync)
             {
-                CollectionsMarshal.GetValueRefOrAddDefault(_live, token, out _) += change;
-                _stale.Add(token);
+                if (Change(token, change)) { _stale.Add(token); }
             }
         }
 
-        // A failed write restores its pages without naming the postings. The ledger calls
-        // once per entry. Every marked token is in _live, so only the first call walks the keys.
+        // The first count of an identity reads its postings, so nothing is kept before it.
+        private bool Change(Guid token, int change)
+        {
+            ref long live = ref CollectionsMarshal.GetValueRefOrNullRef(_live, token);
+            if (Unsafe.IsNullRef(ref live)) { _missed++; return false; }
+            live += change;
+            return true;
+        }
+
+        // A failed write restores its pages without naming the postings.
         internal void MarkAll()
         {
             lock (_sync)
             {
-                if (_stale.Count != _live.Count) { _stale.UnionWith(_live.Keys); }
+                _missed++;
+                _stale.UnionWith(_live.Keys);
             }
         }
 
-        // A canceled or failed refresh leaves the remaining marks for the next one.
+        // Returns the marked ranges. A canceled or failed refresh leaves the remaining marks for the
+        // next one. Estimates come again until a range is short enough to count.
         internal int Refresh(GraphStore store, CancellationToken cancellationToken)
         {
             Guid[] tokens;
+            int marked;
             lock (_sync)
             {
-                if (_stale.Count == 0) { return 0; }
-                tokens = _stale.ToArray();
+                marked = _stale.Count;
+                if (marked == 0 && _estimated.Count == 0) { return 0; }
+                tokens = _stale.Union(_estimated).ToArray();
             }
             // Release _sync before taking a tree latch. The apply gate excludes writers and undo.
             foreach (Guid token in tokens)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                long live = store.CountPostings(IndexId, token, cancellationToken);
+                var (live, exact) = store.CountPostings(IndexId, token, cancellationToken);
                 lock (_sync)
                 {
-                    _live[token] = live;
-                    _stale.Remove(token);
+                    // An estimate includes entries that wait for pruning, so a lower running number is
+                    // closer unless it may be wrong.
+                    if (_stale.Remove(token) || exact || live < _live[token]) { _live[token] = live; }
+                    if (exact) { _estimated.Remove(token); }
+                    else { _estimated.Add(token); }
                 }
             }
-            return tokens.Length;
+            return marked;
         }
 
         private sealed class DebugView

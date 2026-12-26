@@ -110,10 +110,12 @@ public sealed class KeyValueEngineDeclarationTests : IDisposable
         // Act
         var duplicate = Should.Throw<InvalidOperationException>(() => builder.AddDatabase("SALES"));
         var blank = Should.Throw<ArgumentException>(() => builder.AddDatabase(" "));
+        Should.Throw<InvalidDataException>(() => builder.AddDatabase("reports", _ => throw new InvalidDataException()));
         await using var engine = await builder.BuildAsync(TestTimeout.Token());
         var frozen = Should.Throw<InvalidOperationException>(() => builder.AddDatabase("late"));
 
-        // Assert: refused case-insensitively, as database names compare.
+        // Assert: refused case-insensitively, as database names compare. A callback that throws
+        // declares nothing.
         duplicate.Message.ShouldBe("Key-value engine 'declarations' already declares database 'sales'.");
         blank.ParamName.ShouldBe("name");
         frozen.Message.ShouldBe("Key-value engine 'declarations': composition is frozen after a build attempt.");
@@ -216,6 +218,7 @@ public sealed class KeyValueEngineDeclarationTests : IDisposable
             MaintenanceInterval = TimeSpan.FromMinutes(4),
             DeferredUndoRetryDelay = TimeSpan.FromMilliseconds(250),
             UndoLedgerLimit = 512 * 1024,
+            UndoMemoryLimit = 48 * 1024,
             TimeProvider = clock,
         };
 
@@ -239,6 +242,7 @@ public sealed class KeyValueEngineDeclarationTests : IDisposable
         copy.MaintenanceInterval.ShouldBe(options.MaintenanceInterval);
         copy.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
         copy.UndoLedgerLimit.ShouldBe(options.UndoLedgerLimit);
+        copy.UndoMemoryLimit.ShouldBe(options.UndoMemoryLimit);
         copy.TimeProvider.ShouldBeSameAs(clock);
         copy.RootPath.ShouldNotBeNull();
         copy.RootPath.ShouldBe(options.RootPath);
@@ -249,7 +253,7 @@ public sealed class KeyValueEngineDeclarationTests : IDisposable
         typeof(KeyValueDatabaseEngineOptions).GetProperties().Length.ShouldBe(12);
         typeof(KeyValueDatabaseEngineOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(16);
+            .Length.ShouldBe(17);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Declarations: AddServer with options creates a key-value server over the engine, and a server it cannot create fails the build")]

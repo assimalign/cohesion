@@ -275,6 +275,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     {
         using var handshakeSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop);
         handshakeSource.CancelAfter(_options.AuthenticationTimeout);
+        var deadline = handshakeSource.Token;
+        CancellationTokenSource? refusalSource = null;
 
         try
         {
@@ -330,12 +332,25 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             DatabaseException? openFailure = null;
             try
             {
-                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+                database = await _server.Opens.OpenAsync(startup.Database, softStop).WaitAsync(deadline).ConfigureAwait(false);
+            }
+            catch (DatabaseNotFoundException)
+            {
+                // The engine has no database by that name.
             }
             catch (DatabaseException exception)
             {
                 // Only an authenticated peer may learn why an existing database cannot open.
                 openFailure = exception;
+            }
+            catch (OperationCanceledException) when (handshakeSource.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
+            {
+                // The open goes on without this login. Only an authenticated peer may learn that, so
+                // the login gets the timeout once more, to authenticate.
+                openFailure = DatabaseServerOpens<GraphDatabase>.CreateRefusal(startup.Database);
+                refusalSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop);
+                refusalSource.CancelAfter(_options.AuthenticationTimeout);
+                deadline = refusalSource.Token;
             }
 
             if (database is null && openFailure is null)
@@ -347,11 +362,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             // Authenticate exchange. The MVP challenge carries no payload (trust
             // method); the client's response bytes are handed to the authenticator
             // as opaque evidence.
-            await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, handshakeSource.Token).ConfigureAwait(false);
+            await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, deadline).ConfigureAwait(false);
 
             try
             {
-                frame = await ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
+                frame = await ReadFrameAsync(deadline).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
             {
@@ -371,7 +386,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
+            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, deadline).ConfigureAwait(false);
 
             if (principal is null)
             {
@@ -385,9 +400,16 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
+            DatabaseRole role = database.Principals.FindRole(_authenticator, principal);
+            if (role == DatabaseRole.None)
+            {
+                await RefuseCallerAsync(principal, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             try
             {
-                _databaseSession = await database.CreateSessionAsync(handshakeSource.Token).ConfigureAwait(false);
+                _databaseSession = await database.CreateSessionAsync(deadline).ConfigureAwait(false);
             }
             catch (DatabaseOfflineException exception)
             {
@@ -397,9 +419,9 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
+            SetAuthenticatedPrincipal(startup.Principal, principal, role);
 
-            await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
+            await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), deadline).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException) when (handshakeSource.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
@@ -410,6 +432,10 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             // read, and the pump ends the session as it did when the cancellation reached it.
             ReportHandshakeTimeout();
             return false;
+        }
+        finally
+        {
+            refusalSource?.Dispose();
         }
     }
 
@@ -622,7 +648,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    // The Execute exchange carries scalar and composite rows; entity and path projections use ExecutePaths.
+    // The Execute exchange carries scalar, list and map columns, also with nodes, relationships and paths
+    // inside a list or map. A column that is itself an entity or a path uses ExecutePaths.
     // A parse or validation failure is written and propagates unchanged. The filter takes the
     // failures ExecuteAsync answers as statement failures; anything else is an unexpected fault,
     // which the pump reports once, as SessionFaulted.
@@ -750,30 +777,6 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultComplete, new GraphProtocolResultCompleteMessage(result.AffectedCount).Encode(), cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Resolves the startup-requested database on the server's one engine:
-    /// already-open databases first, then an open attempt.
-    /// </summary>
-    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
-    private async ValueTask<GraphDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
-    {
-        if (_engine.TryGetDatabase(name, out var open))
-        {
-            return open;
-        }
-
-        try
-        {
-            return await _engine.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DatabaseNotFoundException)
-        {
-            // The engine has no database by that name.
-        }
-
-        return null;
-    }
-
     private ValueTask WriteDiagnosticsAsync(byte[]? payload, CancellationToken cancellationToken)
         => payload is null ? ValueTask.CompletedTask : WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken);
 
@@ -861,6 +864,18 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         GraphDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
         string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
         return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
+    }
+
+    /// <summary>
+    /// Refuses the handshake of an authenticated caller that no principal of the database stands
+    /// for. The event also says which claims the caller has.
+    /// </summary>
+    private ValueTask RefuseCallerAsync(ClaimsPrincipal caller, string database, string principal)
+    {
+        _closeReason = GraphDatabaseEventSource.CloseReason.HandshakeRefused;
+        string message = DatabaseWire.PrepareRefusal(caller, database, principal, out string detail, out byte[] diagnostics);
+        GraphDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.NotAuthorized, detail);
+        return TryWriteErrorAsync(ProtocolErrorCode.NotAuthorized, message, diagnostics);
     }
 
     /// <summary>

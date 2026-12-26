@@ -187,7 +187,10 @@ internal static class PageImageCodec
     /// Writes byte runs into <paramref name="page"/>, after checking each one.
     /// </summary>
     /// <param name="runs">The runs, as <see cref="EncodeRuns"/> wrote them.</param>
-    /// <param name="page">The page to change, <see cref="Page.Size"/> bytes.</param>
+    /// <param name="page">
+    /// The page to change, <see cref="Page.Size"/> bytes, or its first bytes from the header on: every run is
+    /// checked, and what lies past the span is left out.
+    /// </param>
     /// <returns>Null when the runs applied; otherwise why they are malformed, with the page partly changed.</returns>
     internal static string? TryApplyRuns(ReadOnlySpan<byte> runs, Span<byte> page)
     {
@@ -229,7 +232,10 @@ internal static class PageImageCodec
                 return $"the run at page offset {start} declares {length} bytes, but the payload holds {runs.Length - offset}";
             }
 
-            runs.Slice(offset, length).CopyTo(page.Slice(start, length));
+            if (start < page.Length)
+            {
+                runs.Slice(offset, Math.Min(length, page.Length - start)).CopyTo(page[start..]);
+            }
             offset += length;
             previousEnd = start + length;
         }

@@ -139,7 +139,7 @@ public sealed class DocumentSubqueryBoundaryTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await DocumentSubqueryTests.SeedAsync(session);
         var request = DocumentQueryRequest.FromOql(cancel
-            ? "SELECT (SELECT RAW n FROM items WHERE nested_value(n) = 'x') FROM items"
+            ? "SELECT n, (SELECT RAW n FROM items WHERE nested_value(n) = 'x') FROM items"
             : "SELECT (SELECT RAW nested_value(n) FROM items) FROM items");
         // Act / Assert
         await database.RunAsync(session, async operation =>

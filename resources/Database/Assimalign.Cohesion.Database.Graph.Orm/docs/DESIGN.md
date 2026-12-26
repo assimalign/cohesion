@@ -281,8 +281,7 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
 
 - **A path of any length**, such as everybody who can be reached over `:FOLLOWS`. A condition can follow the
   relationships as far as it names them. For more, send a statement of your own through the `GraphClient`.
-- **A list of values in a node** ([#2149](https://github.com/assimalign/cohesion/issues/2149)), and **a node or an edge
-  with more than 8,092 bytes** ([#1234](https://github.com/assimalign/cohesion/issues/1234)). Both wait for the engine.
+- **A list of values in a node** ([#2149](https://github.com/assimalign/cohesion/issues/2149)). It waits for the engine.
 - More than one label on a node.
 - **A check whether somebody else changed a node** since it was loaded.
 - **An enum that is stored by its name.** It is a number, and the builder has no verb for anything else.

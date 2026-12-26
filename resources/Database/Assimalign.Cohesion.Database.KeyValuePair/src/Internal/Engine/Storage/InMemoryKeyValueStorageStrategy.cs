@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Storage;
@@ -60,7 +61,7 @@ internal sealed class InMemoryKeyValueStorageStrategy : KeyValueStorageStrategy
     /// The open-time checkpoint is deferred, as the file-based strategy defers it: the engine runs
     /// transaction-recovery analysis over the recovered journal first.
     /// </remarks>
-    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
+    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
         if (!_files.TryOpen(databaseName, DataFileSet, out var data, out var journal, out var backup))
         {
@@ -69,7 +70,7 @@ internal sealed class InMemoryKeyValueStorageStrategy : KeyValueStorageStrategy
 
         try
         {
-            return OpenExisting(databaseName, data, journal, backup, _durability, resume);
+            return OpenExisting(databaseName, data, journal, backup, _durability, resume, cancellationToken);
         }
         catch
         {

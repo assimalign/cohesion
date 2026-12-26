@@ -318,7 +318,7 @@ public sealed class DatabaseEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database", Case.Sensitive);
-        for (int id = 1; id <= 34; id++)
+        for (int id = 1; id <= 38; id++)
         {
             manifest.ShouldContain($"value=\"{id}\"", Case.Sensitive);
         }
@@ -1222,7 +1222,7 @@ public sealed class DatabaseEventSourceTests
         recorder.Events.ShouldNotContain(e => e.EventId == 0, "EventSource reported an instrumentation error.");
         var events = recorder.Events.Where(e => Equals(Payload(e, "engineName"), engineName)).ToArray();
         events.Select(e => e.EventName).ShouldBe(["ServerStarted", "ServerListenerFailed", "ServerStopped", "ServerStarted", "ServerStopped"]);
-        events[1].EventId.ShouldBe(37);
+        events[1].EventId.ShouldBe(38);
         events[1].Level.ShouldBe(EventLevel.Error);
         events[1].PayloadNames.ShouldBe(["engineName", "model", "serverType", "exceptionType", "exceptionMessage"]);
         events[1].Payload.ShouldBe([engineName, nameof(EngineModel.Sql), nameof(TestServer), typeof(InvalidOperationException).FullName, "accept failed"]);

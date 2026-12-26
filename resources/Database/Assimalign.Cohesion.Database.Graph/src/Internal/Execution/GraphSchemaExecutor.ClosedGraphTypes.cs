@@ -129,7 +129,7 @@ internal sealed partial class GraphSchemaExecutor
 
         // Label postings cannot find an unlabeled node. The identity scan also resolves
         // label and property unions against each node's own matching identifying labels.
-        foreach (var node in store.StreamNodesForClosedType(latest, token, visit, reserve)) { CheckNode(node); }
+        foreach (var node in store.StreamAllNodes(latest, token, visit, reserve)) { CheckNode(node); }
         foreach (var edge in type.EdgeTypes)
         {
             token.ThrowIfCancellationRequested();

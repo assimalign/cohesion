@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Execution;
@@ -37,6 +38,17 @@ public sealed class DocumentQueryRequest : DatabaseRequest
         _parameters = parameters;
     }
 
+    internal DocumentQueryRequest(DocumentStatement shared, IReadOnlyDictionary<string, object?>? parameters)
+        : this(shared.Syntax, parameters)
+    {
+        Shared = shared;
+    }
+
+    /// <summary>
+    /// Gets the statement that the sessions of the database share, or null when the caller brought its own syntax tree.
+    /// </summary>
+    internal DocumentStatement? Shared { get; }
+
     /// <summary>Gets the parsed OQL statement.</summary>
     public OqlQueryStatement Statement => _statement;
 
@@ -56,12 +68,28 @@ public sealed class DocumentQueryRequest : DatabaseRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(oql);
         var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, options).Parse(oql);
+        ThrowIfInvalid(statement);
+        return new DocumentQueryRequest(statement, parameters);
+    }
+
+    /// <summary>
+    /// Creates the request of a text that a session runs, from the statement that the database keeps for it.
+    /// </summary>
+    internal static DocumentQueryRequest Read(DocumentDatabase database, string oql, IReadOnlyDictionary<string, object?>? parameters)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(oql);
+        var statement = database.ReadStatement(oql);
+        ThrowIfInvalid(statement.Syntax);
+        return new DocumentQueryRequest(statement, parameters);
+    }
+
+    private static void ThrowIfInvalid(OqlQueryStatement statement)
+    {
         var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         if (error is not null)
         {
             throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryRequestFromOqlDatabaseParse, error.Code, error.Message), statement.Diagnostics);
         }
-        return new DocumentQueryRequest(statement, parameters);
     }
 
     private sealed class DebugView

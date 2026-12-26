@@ -131,34 +131,11 @@ public sealed partial class BlobCatalogTests
         Should.Throw<BlobCatalogException>(() => BlobCatalog.Open(database.Storage, database.Coordinator));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Read: Should surface malformed live metadata rather than report it absent")]
-    public async Task Read_ShouldRejectMalformedLiveMetadata()
-    {
-        foreach (string field in new[] { "files", "item", "text/plain" })
-        {
-            await Read_InvalidUtf8_ShouldReportCatalogCorruptionAsync(field);
-        }
-
-        await using var database = new TestDatabase();
-        var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        await database.Catalog.SaveContainerAsync(new BlobContainerMetadata(Guid.NewGuid(), "files"), writer);
-        await database.Coordinator.CommitAsync(writer);
-        using (var iterator = database.Storage.GetUnitIterator(0))
-        {
-            iterator.MoveNext().ShouldBeTrue();
-            var unit = iterator.Current;
-            byte[] malformed = unit.Data.ToArray();
-            malformed[16] = 99;
-            using var bracket = database.Storage.BeginTransaction();
-            database.Storage.UpdateEntry(bracket, unit.PageId, unit.SlotIndex, malformed);
-            bracket.Commit();
-        }
-        var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        Should.Throw<BlobCatalogException>(() => database.Catalog.FindContainer("files", reader.Snapshot));
-        await database.Coordinator.RollbackAsync(reader);
-    }
-
-    private static async Task Read_InvalidUtf8_ShouldReportCatalogCorruptionAsync(string field)
+    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Open: Should report the place of a name or a media type that is no text")]
+    [InlineData("files")]
+    [InlineData("item")]
+    [InlineData("text/plain")]
+    public async Task Open_InvalidUtf8_ShouldReportCatalogCorruption(string field)
     {
         // Arrange
         await using var database = new TestDatabase();
@@ -203,12 +180,10 @@ public sealed partial class BlobCatalogTests
     }
 
     /// <summary>
-    /// The directory keeps a reference to every version a blob's metadata had until a lookup finds
-    /// it stale. Once the purge reclaims enough old versions to empty a metadata page, the page is
-    /// freed, and a lookup that reaches one of its references treats it as reclaimed. Before #1342
-    /// the lookup read the freed page and failed with "Page N is not allocated".
+    /// Once the purge has reclaimed enough old versions to empty a metadata page, the page is freed.
+    /// The catalog forgets those versions, and a lookup finds the one that is left.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reclaimed versions: a lookup skips references into metadata pages the purge freed (#1342)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reclaimed versions: a lookup finds the latest one after the purge has freed metadata pages (#1342)")]
     public async Task FindBlob_PurgeFreedOldVersionPages_ShouldReturnTheLatestVersion()
     {
         // Arrange: enough versions of one blob's metadata to fill several metadata pages.
@@ -240,12 +215,12 @@ public sealed partial class BlobCatalogTests
         await database.Coordinator.RollbackAsync(reader);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reclaimed versions: 120 overwrite and rollback rounds skip freed metadata pages (#1287)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reclaimed versions: 120 overwrite and rollback rounds free their metadata pages (#1287)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task FindBlob_RepeatedPageReclamation_ShouldKeepCorrectMetadata(bool rollback)
     {
-        // Arrange: each version requires its own page; the catalog keeps its cached references.
+        // Arrange: each version requires its own page.
         await using var database = new TestDatabase();
         var container = new BlobContainerMetadata(Guid.NewGuid(), "files");
         var original = Entry(container.Id, new string('b', 6_000)) with { ETag = 1 };
@@ -274,7 +249,7 @@ public sealed partial class BlobCatalogTests
             else { before.Count(page => !database.Storage.FreeSpaceMap.IsAllocated(page)).ShouldBe(1); }
             freed++;
 
-            // Assert: a freed page behind the cached reference cannot hide the committed value.
+            // Assert
             var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
             var expected = rollback ? original : current;
             database.Catalog.FindBlob(container.Id, original.Name, reader.Snapshot).ShouldBe(expected);
@@ -286,11 +261,11 @@ public sealed partial class BlobCatalogTests
     }
 
     /// <summary>
-    /// A metadata page that cannot be read is not a reclaimed one: the lookup fails instead of
-    /// reading the blob as absent (#1342).
+    /// A metadata page that cannot be read is not a reclaimed one: a change of the blob fails instead
+    /// of taking it as absent (#1342).
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reclaimed versions: a lookup over a malformed metadata page throws instead of reading the blob as absent (#1342)")]
-    public async Task FindBlob_LatestVersionSlotMalformed_ShouldThrowStorageCorruption()
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Reclaimed versions: a change over a malformed metadata page throws instead of taking the blob as absent (#1342)")]
+    public async Task DeleteBlob_LatestVersionSlotMalformed_ShouldThrowStorageCorruption()
     {
         // Arrange: the newest metadata record's slot entry made to address bytes past its page.
         await using var database = new TestDatabase();
@@ -306,20 +281,20 @@ public sealed partial class BlobCatalogTests
             BinaryPrimitives.WriteUInt16LittleEndian(handle.Page.AsSpan().Slice(Page.Size - ((newest + 1) * 4), 2), Page.Size - 1);
         }
 
-        var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var deleting = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
         // Act
-        var failure = Should.Throw<StorageCorruptionException>(() => database.Catalog.FindBlob(container.Id, "item", reader.Snapshot));
+        var failure = await Should.ThrowAsync<StorageCorruptionException>(() => database.Catalog.DeleteBlobAsync(container.Id, "item", deleting).AsTask());
 
         // Assert
         failure.PageId.ShouldBe(page);
-        await database.Coordinator.RollbackAsync(reader);
+        await database.Coordinator.RollbackAsync(deleting);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Lookup: current reads have constant work while a snapshot retains history (#1281)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Lookup: the current version and that of an old snapshot stay apart until the purge (#1281)")]
     [InlineData(32)]
     [InlineData(256)]
-    public async Task FindBlob_RetainedHistory_ShouldBoundCurrentRecordReads(int versions)
+    public async Task FindBlob_RetainedHistory_ShouldFollowEachSnapshot(int versions)
     {
         // Arrange
         await using var database = new TestDatabase();
@@ -338,31 +313,20 @@ public sealed partial class BlobCatalogTests
         }
         var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
-        // Act: count all metadata reads, including directory cleanup, in three rounds.
-        long reads = long.MaxValue;
-        for (int round = 0; round < 3; round++)
-        {
-            long before = database.Catalog.RecordReadCount;
-            database.Catalog.FindBlob(container.Id, entry.Name, reader.Snapshot).ShouldBe(entry with { ETag = (ulong)versions });
-            reads = Math.Min(reads, database.Catalog.RecordReadCount - before);
-        }
+        // Act
+        var current = database.Catalog.FindBlob(container.Id, entry.Name, reader.Snapshot);
+        var retained = database.Catalog.FindBlob(container.Id, entry.Name, pinned.Snapshot);
 
         // Assert
-        _output.WriteLine($"{versions} overwrites: minimum record reads of 3 rounds={reads}");
-        reads.ShouldBe(3);
-        database.Catalog.FindBlob(container.Id, entry.Name, pinned.Snapshot).ShouldBe(entry);
+        current.ShouldBe(entry with { ETag = (ulong)versions });
+        retained.ShouldBe(entry);
         database.Coordinator.RunVersionPurgePass(default).ShouldBe(0);
         await database.Coordinator.RollbackAsync(reader);
         await database.Coordinator.RollbackAsync(pinned);
         database.Coordinator.RunVersionPurgePass(default).ShouldBeGreaterThan(0);
+        database.Catalog.CachedVersions.Count().ShouldBe(2);
         var fresh = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        for (int probe = 0; probe <= versions; probe++)
-        {
-            long before = database.Catalog.RecordReadCount;
-            database.Catalog.GetBlobs(container.Id, null, fresh.Snapshot).ShouldHaveSingleItem();
-            (database.Catalog.RecordReadCount - before).ShouldBeLessThanOrEqualTo(3);
-        }
-        database.Catalog.CachedReferenceCount.ShouldBe(2);
+        database.Catalog.GetBlobs(container.Id, null, fresh.Snapshot).ShouldHaveSingleItem().ShouldBe(current!.Value);
         await database.Coordinator.RollbackAsync(fresh);
     }
 

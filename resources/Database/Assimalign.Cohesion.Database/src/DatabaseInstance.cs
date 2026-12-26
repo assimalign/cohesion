@@ -2,6 +2,8 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Internal;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database;
@@ -118,6 +120,17 @@ public abstract class DatabaseInstance : IAsyncDisposable, IDisposable
     /// <param name="progress">The current step, or null after provisioning ends.</param>
     protected void SetProvisioningProgress(DatabaseProvisioningProgress? progress)
         => Volatile.Write(ref _provisioning, progress);
+
+    /// <summary>
+    /// Reports a stored principal that the program does not declare. It keeps its role.
+    /// </summary>
+    /// <param name="name">The name of the principal.</param>
+    /// <param name="role">The role of the principal.</param>
+    /// <remarks>
+    /// Writes a warning to the event source <c>Assimalign.Cohesion.Database</c>.
+    /// </remarks>
+    protected void ReportUndeclaredPrincipal(DatabasePrincipalName name, DatabaseRole role)
+        => DatabaseEventSource.Log.PrincipalUndeclared(this, name, role);
 
     /// <summary>
     /// Gets whether the database has been disposed: true from the moment its close starts.

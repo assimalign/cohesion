@@ -33,7 +33,10 @@ The example accepts any claimed principal on loopback (`localhost`, `127.0.0.0/8
 or `::1`). To listen on a different TCP address, including `0.0.0.0` or `[::]`,
 set `server.Authenticator` in the `AddServer` callback. Otherwise `Build()` fails
 with `CK07103` before binding. Set `server.Authenticator = DatabaseAuthenticator.AllowAll`
-only if you intend to accept every caller without verifying their identity.
+only if you intend to accept every caller without verifying their identity: each of them is an owner
+of the database. With another authenticator, declare who may use the database with
+[`database.AddPrincipal(...)`](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+in the `AddDatabase` callback. A caller without a principal is refused.
 
 Model verbs (`AddSqlEngine`, `AddDocumentsEngine`, `AddGraphEngine`, `AddKeyValueEngine`, `AddBlobEngine`) take an engine name
 and a callback over its engine builder, on the builder (`builder.AddSqlEngine(...)`) or, as component

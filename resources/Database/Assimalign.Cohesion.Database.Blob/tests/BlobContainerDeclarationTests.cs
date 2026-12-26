@@ -78,19 +78,33 @@ public sealed class BlobContainerDeclarationTests : IDisposable
             await WriteAsync(container, token);
         }
 
-        long? journalBefore = null;
-        BlobDatabaseEngine? reopening = null;
-        var reopenedBuilder = CreateBuilder().AddDatabase(databaseName, database =>
+        // An open writes to the journal too. A copy that is only opened shows where it ends then.
+        string copy = Path.Combine(_root, "copy");
+        string directory = Directory.CreateDirectory(Path.Combine(copy, "ordersblob")).FullName;
+        foreach (string file in Directory.GetFiles(Path.Combine(_root, "ordersblob")))
         {
-            reopening!.TryGetDatabase(databaseName, out BlobDatabase? opened).ShouldBeTrue();
-            journalBefore = opened!.DataStorage.WriteAheadJournal.LastLsn;
-            database.AddContainer("invoices").AddContainer("returns");
-        });
-        reopenedBuilder.AddWorker(engine => new RecordingWorker(reopening = engine));
+            File.Copy(file, Path.Combine(directory, Path.GetFileName(file)));
+        }
+        long opened;
+        await using (var engine = BlobDatabaseEngine.Create("orders", new()
+        {
+            RootPath = copy,
+            CheckpointInterval = TimeSpan.FromHours(1),
+            CheckpointJournalSize = 0,
+            MaintenanceInterval = TimeSpan.FromHours(1),
+        }))
+        {
+            var database = await engine.OpenDatabaseAsync(databaseName, token);
+            opened = database.DataStorage.WriteAheadJournal.LastLsn;
+        }
+
+        var reopenedBuilder = CreateBuilder().AddDatabase(databaseName, database =>
+            database.AddContainer("invoices").AddContainer("returns"));
+        reopenedBuilder.Options.MaintenanceInterval = TimeSpan.FromHours(1);
         await using var reopened = reopenedBuilder.Build();
         var stored = await reopened.OpenDatabaseAsync(databaseName, token);
 
-        stored.DataStorage.WriteAheadJournal.LastLsn.ShouldBe(journalBefore.ShouldNotBeNull());
+        stored.DataStorage.WriteAheadJournal.LastLsn.ShouldBe(opened);
         await using var reader = await stored.CreateSessionAsync(token);
         var invoices = await VerifyOwnershipAsync(reader, "invoices", DatabaseObjectOwner.Schema, databaseName, token);
         invoices.Metadata.Id.ShouldBe(identity);

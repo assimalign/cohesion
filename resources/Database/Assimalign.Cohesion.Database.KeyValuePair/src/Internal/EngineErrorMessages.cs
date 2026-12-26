@@ -9,6 +9,7 @@ internal static class EngineErrorMessages
 {
     internal static string DatabaseCreationFailed => ModelErrorMessages.DatabaseCreationFailed;
     internal static string DatabaseOpenFailed => ModelErrorMessages.DatabaseOpenFailed;
+    internal static string DatabaseStillOpening => ModelErrorMessages.DatabaseStillOpening;
     internal static string StorageFormatRefused => ModelErrorMessages.EngineRefuseStorageFormatDatabase;
     internal static string DatabaseFilesBusy => ModelErrorMessages.DatabaseFilesBusy;
     internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;
@@ -37,4 +38,10 @@ internal static class EngineErrorMessages
     internal static string BufferPoolCapacityRequirement => ModelErrorMessages.BufferPoolCapacityRequirement;
     internal static string JournalCheckpointMinimum => ModelErrorMessages.JournalCheckpointMinimum;
     internal static string FileNamesOrphanDirectory => ModelErrorMessages.FileNamesOrphanDirectory;
+    internal static string PrincipalAlreadyDeclared => ModelErrorMessages.PrincipalAlreadyDeclared;
+    internal static string PrincipalOriginAlreadyDeclared => ModelErrorMessages.PrincipalOriginAlreadyDeclared;
+    internal static string PrincipalWithoutOrigin => ModelErrorMessages.PrincipalWithoutOrigin;
+    internal static string PrincipalRecordInvalid => ModelErrorMessages.PrincipalRecordInvalid;
+    internal static string CallerWithoutPrincipal => ModelErrorMessages.CallerWithoutPrincipal;
+    internal static string CallerWithoutPrincipalDetail => ModelErrorMessages.CallerWithoutPrincipalDetail;
 }

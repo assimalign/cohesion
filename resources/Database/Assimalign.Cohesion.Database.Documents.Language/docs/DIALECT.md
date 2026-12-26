@@ -132,7 +132,7 @@ all of that tier. ESCAPE is a suffix of LIKE and parses its value with the same 
 
 | Precedence | Operators | Grouping |
 | --- | --- | --- |
-| 1 | Named-path member and array navigation: . and [] | Left |
+| 1 | Steps into a value: .name, [n] and [a:b] | Left |
 | 2 | Unary + and - | Right |
 | 3 | * / % | Left |
 | 4 | + - | Left |
@@ -143,10 +143,6 @@ all of that tier. ESCAPE is a suffix of LIKE and parses its value with the same 
 | 9 | NOT | Right |
 | 10 | AND | Left |
 | 11 | OR | Left |
-
-Subscripts currently require a named path. Applying [] directly to a parenthesized expression
-or subquery is deferred to [#1817](https://github.com/assimalign/cohesion/issues/1817); bind the
-value to a name before subscripting it.
 
 The string operator &#124;&#124; is an addition in #1731 and uses the existing CONCAT function
 and its literal-kind validation. Two strings concatenate; MISSING wins over NULL, NULL propagates,
@@ -296,6 +292,50 @@ and CONCAT reject them with CD05001 during planning. Constructors and ARRAY/FIRS
 in-order evaluation, serialization and failure reachability on both execution paths. This run adds no disk,
 protocol, frame or capability version. InMemory, TCP and NativeAOT use the ordinary JSON cells.
 
+### Steps into a value (#1817)
+
+A step reads one part of the value in front of it. It follows a name, a parameter, a literal, a
+call, a constructor, a comprehension, CASE, a parenthesized expression or a subquery. Steps
+chain from left to right, and every operator applies to the result of the chain: -a[0] negates
+the element.
+
+| Step | Value |
+| --- | --- |
+| .name or ['name'] | The member of an object. MISSING when there is no such member or the value is no object |
+| [n] | The element at position n of an array. The first position is 0, and a negative position counts from the end. MISSING when there is no such element or the value is no array |
+| [a:b] | The elements from position a up to, but not including, position b. A bound that is left out stands for that end of the array. MISSING when the value is no array |
+
+```sql
+SELECT o.id, o.lines[-1].price, o.lines[$first:$first + 10]
+FROM orders o
+WHERE (SELECT RAW COUNT(*) FROM o.lines l WHERE l.open)[0] > 2;
+```
+
+A position is any expression. A MISSING position gives MISSING. NULL, a number with a fraction
+and any other value give NULL when the value in front is an array. A slice does not shorten its
+bounds to fit: a bound outside the array, or a start after the end, gives MISSING. Equal bounds
+give an empty array, except that a slice without an end needs an element at its start, so [3:]
+of three elements is MISSING. These rules follow Couchbase
+[nav_field.go](https://github.com/couchbase/query/blob/6d40d1dd24e256588af2ff5bf6627ca76135397c/expression/nav_field.go),
+[nav_element.go](https://github.com/couchbase/query/blob/6d40d1dd24e256588af2ff5bf6627ca76135397c/expression/nav_element.go)
+and [nav_slice.go](https://github.com/couchbase/query/blob/6d40d1dd24e256588af2ff5bf6627ca76135397c/expression/nav_slice.go)
+with two exceptions. What is no array has no elements, so a slice of it is MISSING where Couchbase
+gives NULL. A step after a slice reads the array that the slice gives: a[:].f is MISSING, and
+ARRAY x.f FOR x IN a END collects f, where Couchbase reads f of every element.
+
+A subquery is an array, so [0] reads its first row and .name on it is MISSING. Text directly in
+the brackets is a member name. A projection, a FROM expression, UNNEST and the source of MERGE
+without an alias take the name of the last member. After an element or a slice, FROM, UNNEST and
+MERGE need an alias. A value takes at most 128 steps beside the fixed steps of a path (CD00005).
+[*] and an empty pair of brackets are refused with CD00002.
+
+A grouped select reads a part of a key through the alias of the key: GROUP BY o.lines AS l, then
+l[0]. Fixed steps on the key itself, as in o.lines[0], are another path and need a key of their own.
+
+An assignment target, UNSET and an index key name a place in the document. Their paths take
+member names and nonnegative integer positions only. (a.b).c is the path a.b.c, so an index on
+that path serves it. No index serves an element at a computed or negative position, or a slice.
+
 ## Key JOIN and NEST (#1732, OQ-J1)
 
 The executable key-only ANSI spelling is:
@@ -318,7 +358,7 @@ sources, comma joins and joins on UPDATE/DELETE remain named CK00001 refusals.
 INSERT/UPSERT SELECT and expression subqueries may contain the supported SELECT joins.
 
 FROM and JOIN/NEST collections may omit aliases; their names become implicit aliases.
-UNNEST may infer its alias from the final named path step. AS is optional for explicit collection,
+UNNEST may infer its alias from the last member name. AS is optional for explicit collection,
 JOIN/NEST and UNNEST aliases; existing expression FROM rules still apply. All explicit and implicit
 names are ordinal and unique within the SELECT (CD00010; CD01023 for direct ASTs).
 FROM items JOIN items ON ... and FROM items UNNEST tags items therefore repeat items.
@@ -448,8 +488,9 @@ MERGE INTO targets t USING [{key:'a', n:2}] AS s ON META(t).id = s.key
 
 The brackets in the first header denote optional syntax. Sources are a keyspace, an aliased
 parenthesized query (including compounds), or an expression. Generic expressions require AS
-before their alias; a path can supply its final named member implicitly. Collections use the
-same implicit names as SELECT, including the final segment of a reserved system source.
+before their alias; an expression that ends with a named member can supply it implicitly.
+Collections use the same implicit names as SELECT, including the final segment of a reserved
+system source.
 Aliases are ordinal and must differ; duplicate implicit or explicit declarations give CD00010
 in text and CD01023 in a direct AST. A subquery requires an alias (CD00015 in text).
 Bare MERGE aliases cannot be keys, options, limit, offset or use, or a word starting a
@@ -1046,11 +1087,17 @@ LETTING or WINDOW must be quoted, for example OVER "union". These words can intr
 after a base implicit alias; reserved clause keywords such as ORDER also require quoting.
 Function-name tokens otherwise follow the ordinary name rules.
 
-A known scalar function with OVER, such as LOWER(x) OVER (), fails CD01052. An unknown function
+A built-in scalar function is no window, and its first window word decides the code (#2257).
+LOWER(x) OVER () fails CD01052, LOWER(x) IGNORE NULLS OVER () and LOWER(x) RESPECT NULLS OVER ()
+fail CD01051, and LOWER(x) FROM FIRST OVER () and LOWER(x) FROM LAST OVER () fail CD01050. A
+registered scalar function with OVER fails CD01052 as well. An unknown function
 name fails CD00008 on a plain call or a call with a complete OVER clause, even with modifiers.
 Without a window, the engine parser reports CD01051 for IGNORE NULLS or RESPECT NULLS on an
 unknown call. If FROM FIRST or FROM LAST precedes either modifier, the parser reports CD01050.
 Built-in and registered aggregate calls accept OVER.
+Window words follow a function call only. After the parenthesized list of a clause, such as
+VALUES (...), UNNEST (...), USING (...), INSERT INTO c (...) or OVER (...), they are read as any
+other word there, and one that the clause has no place for fails CD00002 at that word (#1857).
 
 Partitions use GROUP BY equality: MISSING and NULL are different partitions, numeric
 representations compare by value, strings use ordinal collation, and arrays/objects use the
@@ -1830,6 +1877,20 @@ holds is read instead, and `id_range=` on it shows that it keeps only ids of the
 condition below OR or NOT, and a limit with a function call or a subquery stay filters. The [engine
 design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#reading-in-portions-and-ranges-of-ids-2323)
 says what a statement keeps in memory while it reads.
+
+### Selects that read no document
+
+```sql
+SELECT COUNT(*) FROM notes;
+SELECT META(n).id FROM notes AS n WHERE META(n).id LIKE '%-draft';
+SELECT COUNT(*) FROM users AS u WHERE META(u).id NOT IN (SELECT RAW n.userId FROM notes AS n);
+```
+
+The number of the documents, their ids and their versions are known without their content. A select
+that uses nothing else, in any clause, reads no document, and EXPLAIN shows `content=not_read`. The
+last statement reads `notes` and not `users`. One path of a document in any clause, `SELECT *`,
+UNNEST, a join or GROUP AS brings the reads back. The exact rule is in the
+[engine design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#selects-that-the-catalog-answers).
 
 ### INCLUDE MISSING and ordered index execution (#1632)
 

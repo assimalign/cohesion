@@ -23,7 +23,11 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     public TransactionRecordSpace Records { get; }
 
     internal Action<TransactionSequence, bool>? UndoScopesChanged { get; set; }
-    internal Action<PageId, int, ReadOnlyMemory<byte>>? CreatedVersionUndone { get; set; }
+
+    // Called with the place and the bytes of a catalog record before the purge or an undo deletes it
+    // (true), and before an undo takes its deletion back (false).
+    internal Action<PageId, int, ReadOnlyMemory<byte>, bool>? VersionChanging { get; set; }
+
     internal void RegisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).RegisterWriteStream(context);
     internal void UnregisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).UnregisterWriteStream(context);
 
@@ -38,13 +42,22 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
 
     // Recovery needs the policy before its first flush. The engine defers checkpointing
     // until it has read the transaction records that truncation would discard.
-    // A read-only data stream gives a recovered probe that refuses mutations (#1744).
-    public static BlobStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability)
+    // The check reads the recovered pages before recovery writes them, so a file it refuses stays as it was.
+    public static BlobStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen,
+        StorageCommitDurability? durability, Action<BlobStorage>? validate = null)
     {
         var storage = new BlobStorage(data, journal, backup);
-        storage.ConfigureCommitDurability(durability, nameof(BlobStorage));
-        storage.OpenExisting(checkpointOnOpen);
-        return storage;
+        try
+        {
+            storage.ConfigureCommitDurability(durability, nameof(BlobStorage));
+            storage.OpenExisting(checkpointOnOpen, validate: validate is null ? null : () => validate(storage));
+            return storage;
+        }
+        catch
+        {
+            storage.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -135,6 +148,9 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
 
     internal (PageId PageId, int SlotIndex) InsertChunk(StorageTransaction transaction, ReadOnlySpan<byte> entry)
         => InsertRecord(transaction, ContentOwner, entry);
+
+    internal (PageId PageId, int SlotIndex) InsertOwned(StorageTransaction transaction, ulong owner, ReadOnlySpan<byte> entry)
+        => InsertRecord(transaction, owner, entry);
 
     private sealed class DebugView
     {

@@ -18,7 +18,6 @@ namespace Assimalign.Cohesion.Database.Tests;
 public sealed partial class DatabaseContractTests
 {
     [Theory(DisplayName = "Cohesion Test [Database] - A session with less than the owner's role is refused every request and executes none")]
-    [InlineData(DatabaseRole.None)]
     [InlineData(DatabaseRole.Reader)]
     [InlineData(DatabaseRole.Writer)]
     public async Task Request_LowerRole_ShouldBeRefused(DatabaseRole role)
@@ -27,18 +26,19 @@ public sealed partial class DatabaseContractTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
         // The claims call the caller an owner. Only the role that the database gives counts.
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, nameof(DatabaseRole.Owner))], "Test"));
+        var caller = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("sub", "svc-app", null, issuer), new Claim(ClaimTypes.Role, nameof(DatabaseRole.Owner), null, issuer)], "Test"));
         await using var listener = new InMemoryConnectionListener();
-        await using var engine = await CreateBuilder().AddServer(options =>
-        {
-            options.Listener = listener;
-            options.Authenticator = new AcceptingAuthenticator(principal);
-        }).BuildAsync(token);
-        var database = await engine.CreateDatabaseAsync("Sales", token);
+        await using var engine = await CreateBuilder()
+            .AddDatabase("Sales", database => AddPrincipals(database, [new("app", role, Subject: "svc-app")]))
+            .AddServer(options =>
+            {
+                options.Listener = listener;
+                options.Authenticator = new AcceptingAuthenticator(caller);
+            }).BuildAsync(token);
+        var database = await engine.OpenDatabaseAsync("Sales", token);
         await WriteDataAsync(database);
-        var server = engine.Servers.Single();
-        SetAcceptedRole(server, role);
-        await server.StartAsync(token);
+        await engine.Servers.Single().StartAsync(token);
 
         foreach (var request in Requests)
         {
@@ -66,22 +66,22 @@ public sealed partial class DatabaseContractTests
         (await ReadDataAsync(database)).ShouldBe(7);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - The session of an accepted caller has its principal and the owner's role, and may send every request")]
-    public async Task Request_AcceptedCaller_ShouldBeExecuted()
+    [Fact(DisplayName = "Cohesion Test [Database] - The session of an owner may send every request")]
+    public async Task Request_Owner_ShouldBeExecuted()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "b7c1", null, "https://issuer.example")], "Test"));
         await using var listener = new InMemoryConnectionListener();
-        await using var engine = await CreateBuilder().AddServer(options =>
-        {
-            options.Listener = listener;
-            options.Authenticator = new AcceptingAuthenticator(principal);
-        }).BuildAsync(token);
-        await WriteDataAsync(await engine.CreateDatabaseAsync("Sales", token));
-        var server = engine.Servers.Single();
-        await server.StartAsync(token);
+        await using var engine = await CreateBuilder()
+            .AddDatabase("Sales", database => AddPrincipals(database, [new("app", DatabaseRole.Owner, Subject: "svc-app")]))
+            .AddServer(options =>
+            {
+                options.Listener = listener;
+                options.Authenticator = new AcceptingAuthenticator(CreateCaller("svc-app"));
+            }).BuildAsync(token);
+        await WriteDataAsync(await engine.OpenDatabaseAsync("Sales", token));
+        await engine.Servers.Single().StartAsync(token);
 
         await TestWire.ConnectAsync(listener, "Sales", async channel =>
         {
@@ -94,10 +94,6 @@ public sealed partial class DatabaseContractTests
                 FindFailure(response).ShouldBeNull();
                 EndsResponse(response[^1].Type).ShouldBeTrue();
             }
-
-            var session = server.Sessions.ShouldHaveSingleItem();
-            session.Principal.ShouldBeSameAs(principal);
-            session.Role.ShouldBe(DatabaseRole.Owner);
         }, token);
     }
 
@@ -170,14 +166,14 @@ public sealed partial class DatabaseContractTests
 
     private sealed class AcceptingAuthenticator : DatabaseAuthenticator
     {
-        private readonly ClaimsPrincipal _principal;
+        private readonly ClaimsPrincipal _caller;
 
-        internal AcceptingAuthenticator(ClaimsPrincipal principal)
+        internal AcceptingAuthenticator(ClaimsPrincipal caller)
         {
-            _principal = principal;
+            _caller = caller;
         }
 
         protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal,
-            ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken) => ValueTask.FromResult<ClaimsPrincipal?>(_principal);
+            ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken) => ValueTask.FromResult<ClaimsPrincipal?>(_caller);
     }
 }

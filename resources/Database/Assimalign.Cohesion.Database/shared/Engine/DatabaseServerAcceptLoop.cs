@@ -54,12 +54,17 @@ internal sealed class DatabaseServerAcceptLoop
     /// later connection is missed. No completion may fail.
     /// </param>
     /// <param name="abort">Tears down what still runs when the drain time is over.</param>
+    /// <param name="drainOpens">
+    /// Waits for the database opens that the logins started. Called after the last connection ended,
+    /// so no login can start another one, and while the soft-stop token is still usable.
+    /// </param>
     /// <param name="drainTimeout">How long the accepted connections may take to end by themselves.</param>
     /// <param name="cancellationToken">Ends the drain time early.</param>
-    /// <returns>A task that completes once every accepted connection ended.</returns>
+    /// <returns>A task that completes once every accepted connection and every open ended.</returns>
     internal async Task StopAsync(
         Func<IEnumerable<Task>> getWork,
         Action abort,
+        Func<Task> drainOpens,
         TimeSpan drainTimeout,
         CancellationToken cancellationToken = default)
     {
@@ -79,6 +84,7 @@ internal sealed class DatabaseServerAcceptLoop
             }
 
             await drain.ConfigureAwait(false);
+            await drainOpens().ConfigureAwait(false);
         }
         finally
         {

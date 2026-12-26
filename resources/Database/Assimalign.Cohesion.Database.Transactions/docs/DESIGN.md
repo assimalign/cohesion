@@ -104,17 +104,24 @@ One transaction substrate for five engines. ACID is the platform's defining requ
 
 ## Transaction undo ledger
 
-A writer can retain up to 64 MiB of undo across all its statements. A statement
-grant still covers its own working set. The coordinator's optional positive
-byte limit defaults to the single constant in `Internal/UndoLedger.cs`.
-When the next entry would exceed that limit, the ledger throws
-`TransactionUndoLimitException`. Its `Limit` and `ChargedBytes` properties
-give the limit and the amount charged at refusal. The model translates the
-exception, including when wrapped, into its own diagnostic.
+A writer records the undo of every change across all its statements. A statement
+grant still covers its own working set. A ledger keeps at most 64 MiB in memory.
+Past that its oldest bytes move to temporary files, so the undo of a transaction is
+bounded by the disk that the engine lets temporary files use, not by memory.
 
-Graph, Documents and Blob abort an explicit transaction on a failed operation.
-SQL and key-value undo the failed statement and keep earlier statements active.
-An auto-commit failure leaves no changes.
+```mermaid
+flowchart LR
+    oldest["Oldest chunks, in sealed temporary files"] --- newest["Newest chunks, in memory"] --- append(["Next record"])
+    adapters["Adapter table and side objects, in memory"] -.-> oldest
+    adapters -.-> newest
+```
+
+When a next entry finds no room, the ledger throws `TransactionUndoLimitException`.
+Its `Limit` and `ChargedBytes` properties give the limit and the amount charged at
+refusal. The model translates the exception, including when wrapped, into its own
+diagnostic. Graph, Documents and Blob abort an explicit transaction on a failed
+operation. SQL and key-value undo the failed statement and keep earlier statements
+active. An auto-commit failure leaves no changes.
 
 ### Record stream
 
@@ -140,12 +147,16 @@ identities avoids hashing inside statement apply. A binding for a posting or
 HNSW index decodes its particular receipt from the key at undo. Graph B-tree
 postings use ordinary encoded keys. Keys can cross chunk boundaries.
 
-The side list holds state that requires an object. This includes SQL row links,
-Graph directory changes, key-value statistics before-images and coordinator
-memory undo. Empty-key, zero-reference callbacks use side slots unless the
-adapter recurs. Additional identities beyond the table also use side slots.
-A future spill can write the byte stream unchanged. It must keep the adapter
-table and side objects resident since model closures cannot be serialized.
+The side list holds state that requires an object. This includes Graph merge locks,
+SQL deferred foreign keys and function replacement, and coordinator memory undo.
+Empty-key, zero-reference callbacks use side slots unless the adapter recurs.
+Additional identities beyond the table also use side slots. The adapter table and
+the side objects stay in memory, because no file can hold an object of a model.
+
+Model memory that changes with every row writes its before-image into the stream
+instead. Key-value statistics, SQL row links and the Graph directories do. Each has
+one adapter, or one for each writer, and its record holds only the values that undo
+needs. A record of this kind moves to a file like any other.
 
 ### Admission and release
 
@@ -163,84 +174,103 @@ returns whole unused chunks and retains the full charge for a shared last chunk.
 Writer commit appends tombstones to the prune queue, then clears and returns every ledger chunk.
 Full rollback returns them after successful undo. Failed undo retains its stream
 for retry. Coordinator disposal releases any remaining rentals. Crash recovery
-scans stamped records and indexes independently of this volatile stream. There
+scans stamped records and indexes independently of this stream. There
 is no change to storage, journal or checkpoint formats.
 
-### Retained memory across statements
+### Temporary files
 
-Each measurement used one explicit transaction with 1,000 statements of
-100 inserts. Each lowercase ASCII word had 100 characters and 98 distinct
-trigrams. Graph's text index generates 98 trigrams per node. Its full-text
-index and those of SQL and Documents store one indexed term for the word.
-Counts exclude private document markers and Graph's label index. Vector
-measurements keep the same words and add two deterministic coordinates per
-row. Each vector counts as one indexed entry. Key-value has an exact primary
-index and no text index. Each interval there covers 100 single-key puts.
+The model passes its engine's `StorageTempSpace` to the coordinator. When memory
+reaches its limit, `UndoSpill` writes the oldest full chunks, half of the limit, to one new file and
+seals it. The bytes on disk are the bytes in memory. A chunk leaves memory only after
+the seal, so a failed write loses no undo. The files of a transaction hold 32 MiB each,
+which is 32 open files for each GiB of undo. A transaction below the limit opens none,
+however many of them run.
 
-The heap delta is relative to the start of the transaction. Each sample uses
-two forced, blocking, compacting generation 2 collections with a finalizer
-drain in between. It includes live storage, index and cache state. The statement
-peak is Graph retained memory, Documents statement memory or SQL's
-`PeakHashMemoryBytes`, which stays zero for these VALUES statements.
-Key-value exposes no statement peak. The lifted limit uses `int.MaxValue`
-through the coordinator's test override. The default is 67,108,864 bytes.
+A position counts bytes from the start of the stream and does not say where they are. A
+marker, a walk in either direction and a truncation work the same on both sides. A
+truncation deletes every file past the new end. A file that the end falls into keeps its
+size until the transaction ends. When the end falls inside a chunk of a file, the next
+record brings that chunk back into memory and continues in it. Reading keeps two chunks,
+the most that a walk touches at once.
 
-#### Before packing on main
+| Limit | Value | Refusal |
+|---|---|---|
+| Memory of one ledger | 64 MiB | Side objects that leave less than 8 MiB of chunks to move |
+| Disk | The quota of the temporary space, by default the smaller of 10 GiB and a quarter of the free bytes, less its free-space floor | The next file, with the reason that Storage gives |
+| No temporary space | A quarter of the memory available to the process, from 64 MiB to 10 GiB | The next chunk |
 
-| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings |
-|---|---:|---:|---:|---:|
-| SQL exact | 0 | 20,404,784 | 159,368,336 | 100,000 |
-| SQL full-text | 0 | 23,005,616 | 212,232,944 | 100,000 |
-| Key-value exact | — | 25,881,896 | 238,642,344 | 100,000 |
-| Documents exact | 34,400 | 49,931,072 | 596,702,920 | 100,000 |
-| Documents full-text | 34,400 | 44,103,984 | 364,528,616 | 100,000 |
-| Documents vector | 36,172 | 58,959,072 | 341,717,256 | 100,000 |
-| Graph exact | 147,382 | 42,039,784 | 515,775,376 | 100,000 |
-| Graph text (trigrams) | 2,668,982 | 252,539,728 | 2,726,212,544 | 9,800,000 |
-| Graph full-text | 442,582 | 39,167,984 | 309,700,552 | 100,000 |
-| Graph vector | 1,897,776 | 87,076,944 | 420,537,152 | 100,000 |
+An in-memory engine has no temporary space, unless SQL's `TempDirectory` names one, and keeps the
+whole ledger in memory, as it does the data. A space that is unavailable, for example because a
+second engine of the model on the same root owns it, leaves the 64 MiB limit. Each limit of memory
+holds for one ledger, so the ledgers of several large transactions add up.
 
-#### Packed with the limit lifted
+Other memory still grows with a transaction. After the commit every deleted row version waits in the
+prune queue with 24 bytes until no snapshot can see it. The lock table keeps an entry for each key
+that SQL and key-value lock, and SQL keeps the link of each replaced row version.
 
-| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) |
-|---|---:|---:|---:|---:|---:|
-| SQL exact | 0 | 19,546,560 | 152,162,848 | 100,000 | 13,910,016 |
-| SQL full-text | 0 | 18,681,672 | 185,042,168 | 100,000 | 19,496,960 |
-| Key-value exact | — | 25,374,824 | 226,871,304 | 100,000 | 31,711,232 |
-| Documents exact | 34,400 | 46,201,752 | 553,176,984 | 100,000 | 35,602,432 |
-| Documents full-text | 34,400 | 39,849,128 | 330,757,760 | 100,000 | 21,200,896 |
-| Documents vector | 36,172 | 57,933,168 | 322,462,888 | 100,000 | 6,815,744 |
-| Graph exact | 147,382 | 40,381,536 | 493,081,048 | 100,000 | 38,813,696 |
-| Graph text (trigrams) | 2,668,982 | 168,482,128 | 1,740,743,824 | 9,800,000 | 348,913,664 |
-| Graph full-text | 442,582 | 33,697,800 | 270,014,768 | 100,000 | 23,707,648 |
-| Graph vector | 1,897,776 | 85,580,872 | 395,830,400 | 100,000 | 9,306,112 |
+The file is written and read under the database's apply gate, because the statement that
+needs the room holds it. No storage page latch and no lock of the version store is held.
+SQL row links and the Graph directories record before they take their own lock, so a reader
+of them never waits for a file. Other writers of the database wait for one file at a time,
+which takes tens of milliseconds.
 
-#### Packed with the default limit
+| Failure | Effect |
+|---|---|
+| Write of a file | The statement fails with the model's undo limit code and its changes roll back. The transaction keeps its earlier work in SQL and key-value |
+| Read of the chunk that the next record continues in | The same |
+| Read in a rollback to a marker | The transaction stays fenced with CK04009 until the rollback runs again or the whole transaction rolls back |
+| Read of model before-images after a failed statement | The same. Only an adapter created with `restoresEntries` needs this read, and it records only while a marker is live |
+| Read in a whole rollback | The undo is deferred. The writer stays in flight, nobody sees its work, and the maintenance worker tries again. An engine that closes first reports the failure, and the next open finishes the undo from the record stamps |
+| Read after the commit record, or the engine closes during it | The commit stands. The versions whose tombstones were not read stay until the next open reclaims them |
 
-| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) | Refused statement |
-|---|---:|---:|---:|---:|---:|---:|
-| SQL exact | 0 | 19,538,312 | 152,154,600 | 100,000 | 13,910,016 | — |
-| SQL full-text | 0 | 18,681,672 | 185,042,168 | 100,000 | 19,496,960 | — |
-| Key-value exact | — | 25,374,920 | 227,193,456 | 100,000 | 31,711,232 | — |
-| Documents exact | 34,400 | 42,530,536 | 546,814,832 | 100,000 | 35,602,432 | — |
-| Documents full-text | 34,400 | 42,383,104 | 337,451,136 | 100,000 | 21,200,896 | — |
-| Documents vector | 36,172 | 57,932,136 | 322,461,856 | 100,000 | 6,815,744 | — |
-| Graph exact | 147,382 | 40,381,152 | 493,088,600 | 100,000 | 38,813,696 | — |
-| Graph text (trigrams) | 2,668,982 | 168,575,144 | — | 0 | 67,108,864 | 193 |
-| Graph full-text | 442,582 | 33,697,768 | 270,014,736 | 100,000 | 23,707,648 | — |
-| Graph vector | 1,897,776 | 85,584,320 | 395,833,848 | 100,000 | 9,306,112 | — |
+The cause of a refused spill is in the exception's `Data`, under the name of
+`StorageTempException`, and its message is in the refusal. It is not an inner exception,
+because an engine treats an inner I/O failure as damage to its data files.
 
-Graph text refused statement 193 at 67,108,864 bytes. The first 192 statements
-had inserted 19,200 nodes with 1,881,600 trigrams. The refusal aborted the
-entire explicit transaction. No postings survived and there is no sample at
-1,000 statements for that case.
+A crash leaves its files behind. Recovery does not read them. The next open of the engine
+deletes them. The files hold index keys, so they hold values of the rows, and they are not
+encrypted. See [the temporary space of Storage](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md)
+for their permissions.
 
-Graph exact retained 493,088,600 bytes with the default limit, below the
-515,775,376 bytes measured on main. Ordinary explicit statements do not create
-private savepoints. None of the Graph measurements retained directory
-before-images. A live caller savepoint still requires them. Key-value retained
-100,000 statistics before-images. The SQL and Documents inserts used no side
-slots. None of the inserts required coordinator memory undo or SQL row links.
+### Repeated deletions around a marker
+
+One writer can delete a version twice, once before a marker and once after it. The undo
+to the marker must keep the first deletion. The version store therefore looks for
+deletions before the marker that the undo of the suffix would clear. The entries of the
+suffix set bits in a filter with 16 bits for each entry, from 8 KiB to 64 MiB. Only an
+earlier deletion that hits the filter is kept, in a set. A chance hit keeps an entry that
+no later one equals, which changes nothing. With more than 32 million deletions after the
+marker the chance hits, and with them the set, grow.
+
+### Measurements
+
+Each row is one explicit transaction of 1,000 statements that insert 100 rows each (Key-Value: 100
+single puts) into a file engine, with one index over a word of 100 letters. The vector rows keep
+the word and index two coordinates instead. The undo is what `UndoLedger.Bytes` reports. The heap
+is what the whole process gained since the transaction started, after two forced, blocking,
+compacting collections.
+
+| Model and index | Undo at 1,000 (B) | Heap gained at 1,000 (B) |
+|---|---:|---:|
+| SQL exact | 13,910,016 | 50,534,672 |
+| SQL full-text | 19,496,960 | 57,195,104 |
+| Key-Value | 16,908,288 | 145,288,240 |
+| Documents exact | 35,602,432 | 96,728,856 |
+| Documents full-text | 21,200,896 | 82,442,536 |
+| Documents vector | 6,815,744 | 67,748,016 |
+| Graph exact | 38,813,696 | 88,255,440 |
+| Graph full-text | 23,707,648 | 73,279,280 |
+| Graph vector | 9,306,112 | 58,608,256 |
+
+A Graph text index stores 98 trigrams for such a word. Its transaction passes the memory limit
+after 19,200 nodes. At 25,000 nodes it holds 53,444,608 bytes of undo in memory and 33,701,888 in
+one file, and the heap gained 91,734,128 bytes.
+
+One file of 32 MiB takes 15 to 50 ms to write and as long to read back, on a virtual machine with
+four cores. An SQL transaction of 20 updates of 2,000 rows with three indexes over 958 letters
+records more than 192 MiB. It ran for 8.7 s, committed in 0.15 s and rolled back in 2.5 s, and the
+heap gained 93 MiB. Below the limit a transaction opens no file and runs as fast as with a ledger
+that stays in memory.
 
 ## In-memory undo markers (#1726, XT-2)
 
@@ -252,9 +282,8 @@ participates through XT-3 adapters. Distinct markers at the same position remain
 scopes. Release discards
 the target and its descendants while retaining their effects. Rollback discards descendants,
 undoes the suffix in reverse order and retains the target for reuse. Earlier same-writer
-tombstones survive repeated deletion records: undo builds a set of suffix tombstones, then
-removes matches from the retained prefix. It allocates no lookup and visits no prefix entry
-for an empty or tombstone-free suffix; lookup memory is bounded by suffix tombstones. All
+tombstones survive repeated deletion records ("Repeated deletions around a marker" above). Undo
+allocates no lookup and visits no prefix entry for an empty or tombstone-free suffix. All
 prefix work runs outside both the version-store monitor and the database apply gate, so
 other writers can apply statements and commit during duplicate lookup construction.
 Index keys compare by bytes. Every `RecordVersionIndex` recorded under markers must compare
@@ -325,9 +354,7 @@ in the ledger and CK04009 fences writes and commit until rollback-to or whole ro
 it. The statement reports CK04009 with an AggregateException containing the original statement
 failure followed by the compensation failure, preserving both exception objects. A commit already
 draining that statement rechecks the fence without another ordinary-path
-latch acquisition and returns its end claim to the still-active writer. Created-version undo
-reuses the confirmed stamp-read bytes for catalog unlink on partial and full rollback; it never
-copies a second SQL row or document/blob chunk just to invoke an unused observer.
+latch acquisition and returns its end claim to the still-active writer.
 Returning the claim is serialized with manager disposal; if disposal has already begun, the
 draining commit owns whole rollback instead, so disposal cannot lose an active writer. That commit
 reports TransactionAbortedException after the writer becomes Faulted; CK04009 is reserved for the
@@ -1427,7 +1454,9 @@ The kernel now closes a context to statements when its end begins, with three ru
    already admitted to exit, before the commit record, the undo or the abort record. The
    wait is bounded: nothing awaited inside the gate may actually wait. The undo therefore
    reads a ledger no bracket can still add to, and the commit record follows every bracket
-   stamped with the sequence. A rolled-back writer whose undo is deferred stays in the
+   stamped with the sequence. The `committed` step of an apply is part of it: a model changes
+   there what it keeps in memory beside the storage, and the undo finds that change. A
+   rolled-back writer whose undo is deferred stays in the
    active table, but its claim keeps refusing its applies.
 3. **The end fails the owner's queued lock requests.** The manager sets the ended state, then
    calls `ReleaseAll`, which fails the owner's pending requests as well as releasing its grants,
@@ -1712,9 +1741,9 @@ the anchor authoritative. Storage owns framing, checksum validation and physical
 The dependency still runs from Transactions to Storage, and the scrub policy stays here.
 
 Each engine supplies its deferred journal after index attachment. Documents and Graph also call
-`Analyze` for retirement checks before scrub, either on a read-only recovered probe or
-on the writable instance. Each open supplies its own verified extent. The format check
-and coordinator can share the same snapshot until a write intervenes. No page payload
+`Analyze` for the retirement checks of their format check, before recovery writes a page. Each open
+supplies its own verified extent. The format check and coordinator can share the same snapshot
+until recovery verifies the journal again for its writes. No page payload
 crosses the assembly boundary for classification. After an append, checkpoint or
 unrelated read, Storage scans the current journal with its borrowed reader, including
 buffered appends after draining and only the surviving medium if offline.
@@ -1875,7 +1904,7 @@ stamp needs no action. The scrub queues locations and stamps, releases the pin,
 then drains full batches and carries any remainder to the next page. At most one
 page of candidates plus an incomplete batch waits for undo. Each bracket reads
 the record again against the saved owner and both stamps before mutating it.
-The transaction limit bounds the volatile ledger. Only the prune queue holds all committed
+The limits of the undo ledger bound its memory. Only the prune queue holds all committed
 candidates. Its visits use one fixed batch buffer.
 
 The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
@@ -2136,6 +2165,63 @@ class there, so the test checks the bound only in an optimized build; CI tests R
 arms the `LockWaitBlocked` timer only while a listener takes the source's warnings.
 Only a listener taking event 18 enables visit timing. `versionsWaiting` counts queued row
 versions, including pinned ones and arrivals for the next round.
+
+## Version directory of a catalog
+
+`shared/RecordDirectory/` is source that a model compiles into its own assembly (module
+`RecordDirectory`). Blob and Documents build their catalogs on it. A `RecordDirectory<TRecord>`
+keeps every stored version of the named records of one kind in memory, so a lookup and a listing
+read no page. `TRecord` is what the model wants to know of a version without its record. The names
+lie under a parent id: the blobs of a container, the documents of a collection.
+
+**One history per name.** A `RecordHistory` links the versions of a name in the order in which they
+were written. A `RecordVersion` holds the place of its record, its writer, its deleter and the
+`TRecord`. A lookup starts at the newest version. The first version whose writer the snapshot sees
+decides. When the snapshot sees its deleter too, the name is absent, and no older version counts.
+This is the rule of one visible version per chain that PostgreSQL's heap-only tuples follow
+(src/backend/access/heap/README.HOT:171-176, 187-192).
+
+**What the model has to guarantee.** One transaction at a time changes the records of a database: a
+writer holds the model's lock from its first change to its end. The versions of one writer therefore
+lie side by side, and a history is in the order of the commits, even when a ReadCommitted writer
+began before the versions it replaces (#1281). When a writer replaces its own version, nobody can
+see the old one, and it leaves the history at once. It stays while the writer has a savepoint,
+because the writer can go back to it. `TransactionRecordSpace.OnUndoScopesChangedCore` tells the
+model which writers have one.
+
+**The directory follows the storage.** A change enters it at the point where no snapshot can tell
+the difference:
+
+| Change | When the directory changes |
+| --- | --- |
+| Save | After the bracket has committed, inside the apply: the previous version gets its deleter, and the new version is added |
+| Delete | After the bracket has committed, inside the apply: the version gets its deleter |
+| Undo to a savepoint or of a whole transaction | Before each record: a version leaves, or its deletion is taken back |
+| Purge | Before each record: the version leaves |
+| Open | After recovery: all versions without a deleter are added |
+
+A save and a delete are entered before their transaction can end. A transaction can end on another
+thread as soon as its apply is over: its session closes, or its caller rolls it back. An undo that
+runs before the change is entered finds nothing to take back, and the change then stays with the
+sequence of an ended writer, which every later snapshot reads as committed. The `committed` step of
+`TransactionCoordinator.ApplyStatementAsync` is the place for it. It runs when the bracket can no
+longer fail and before the apply lets an end proceed. A snapshot that sees the transaction was
+taken later and finds the change; for every other snapshot it makes no difference. When the
+bracket of an undo or a purge fails, the directory is ahead of the storage until the retry. No
+snapshot sees that either: what the purge deletes is deleted for all of them, and a transaction
+whose undo has failed stays in flight for all others and runs no statement itself (CK04009). A name
+without versions leaves the directory, and so does a parent without names. The model's record space
+sees each change of an undo and of the purge in `UpdateCore` and `DeleteCore` and reports it.
+
+**Locks.** A lookup takes no lock. It finds the name in a table whose readers never wait and follows
+the links of the history. A change of the directory and a listing's copy of the next 256 names take
+one lock for that step alone. Nothing else is taken under it, and it is never held across a page
+read, the decoding of a record, a sort or an await. A name that a snapshot sees cannot leave during
+its listing, and a name written after the snapshot is left out.
+
+**Order.** The names under one parent also lie in ordinal order, in blocks of at most 256. A listing
+and a prefix scan therefore need no sort, and a new name moves a part of one block. Names that grow
+with time fill one block after the other.
 
 ## Non-goals
 
