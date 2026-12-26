@@ -302,7 +302,7 @@ internal sealed partial class GraphSchemaExecutor
             }
         }
         await _database.Store.CreateFullTextAsync(name, target.LabelsOrTypes, relationship, op.Context,
-            budget.Consume, memory.Add, token).ConfigureAwait(false);
+            budget.Consume, memory.Add, memory.TryAdd, token).ConfigureAwait(false);
     }
 
     private async ValueTask CreateIndexAsync(GraphOperation op, Guid id, string label, string name, string propertyKey,

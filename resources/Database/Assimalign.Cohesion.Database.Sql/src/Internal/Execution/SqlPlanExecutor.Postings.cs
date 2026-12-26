@@ -105,7 +105,7 @@ internal sealed partial class SqlPlanExecutor
             }
             input.Complete();
 
-            using var build = posting.BulkBuild(snapshot, input.Documents(), input.Postings(), token).GetEnumerator();
+            using var build = posting.BulkBuild(snapshot, input.Documents(), input.Postings(), input.TryReserve, token).GetEnumerator();
             while (true)
             {
                 IndexBuildBoundary?.Invoke("chunk-start", 0, _storage.JournalLength);

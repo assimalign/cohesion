@@ -293,6 +293,9 @@ first refusal hands every entry to one external sort in the temp space.
 The sort takes the grant that the entries leave, at least 64 KiB, and
 shares the statement's temp quota. Without temp space or that grant the
 build refuses CS05067. Rewriting a table builds its posting indexes the same way.
+When the input is complete, the build keeps the documents' references in 4 KiB steps, about
+16 bytes for each page of rows and indexed column, while the budget has them left. A refusal of
+these makes the build slower and does not fail it.
 The streams are sorted by document and by term then document. BulkBuild
 installs them in bounded storage transactions, with journal checks,
 checkpoint opportunities and cancellation between transactions. The

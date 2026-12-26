@@ -170,7 +170,7 @@ shape and variable-byte reference differences. Our postings also need logical
 versions, per-document payloads, physical undo and storage-owner reclamation.
 [PostgreSQL GIN design](https://github.com/postgres/postgres/blob/master/src/backend/access/gin/README)
 
-### Format 2
+### Format 3
 
 Offsets below start at the page body after Storage’s 96-byte header. Fixed-width
 integers use little-endian order. Pages have type Index and carry the model’s
@@ -180,23 +180,23 @@ as a branch, and contraction copies its surviving child over it.
 
 | Body bytes | Metadata page |
 | --- | --- |
-| 0–3, 4, 5–7 | ASCII `POST`, version 2, reserved zero |
+| 0–3, 4, 5–7 | ASCII `POST`, version 3, reserved zero |
 | 8–15 | Signed 64-bit dictionary root page id |
 | 16–23, 24–31 | Signed 64-bit physical document-version count and sum of document lengths |
 | 32–end | Reserved |
 
 | Payload bytes | Dictionary value |
 | --- | --- |
-| 0–3, 4 | ASCII `PLST`, version 2 |
+| 0–3, 4 | ASCII `PLST`, version 3 |
 | 5, 6, 7 | Kind (0 inline, 1 tree), undo-floor-present flag (0 or 1), reserved zero |
 | 8–15 | Signed 64-bit physical posting count |
-| 16–end, inline | Ordered posting stream, then the optional undo floor. Entire payload fits in 192 bytes. |
+| 16–end, inline | Ordered posting stream, zero bytes for its growth, then the optional undo floor. Entire payload fits in 1,024 bytes. |
 | 16–23, 24–31, tree | Signed 64-bit posting root and term-local free-list head. Zero means an empty free list. The optional undo floor occupies bytes 32–47. |
 | Last 16, optional | Undo floor: unsigned 64-bit version ordinal, then the unsigned 64-bit stamp of the newest writer whose undo raised it |
 
 | Body bytes | Posting page |
 | --- | --- |
-| 0–3, 4, 5 | ASCII `PGST`, version 2, kind (0 leaf, 1 branch, 2 free) |
+| 0–3, 4, 5 | ASCII `PGST`, version 3, kind (0 leaf, 1 branch, 2 free) |
 | 6–7, 8–9, 10–15 | Unsigned 16-bit entry count and used byte length including header, then reserved zero |
 | 16–23, 24–31 | Inclusive maximum unsigned reference and version ordinal. A free page uses bytes 16–23 for its next page id. |
 | 32–used, leaf | Ordered posting stream |
@@ -307,16 +307,28 @@ through the directory in the caller’s recovery bracket.
 
 ### Bounds, maintenance and durability
 
-The first inline list exceeding 192 bytes moves to posting pages. Navigation
-binary-searches child maxima on (reference, ordinal), then decodes one bounded
-leaf. A predecessor check may require a second descent. One mutation takes
-O(dictionary height + posting height) page visits per term, including cascading
-splits. No call materializes a term’s whole external list. Leaf splits balance
-encoded bytes. Branch splits divide child entries. Empty children are unlinked
-and chained for term-local reuse. A one-child root can collapse in place.
-Nonempty nodes retain their split headroom. EnumerateTerms reads the dictionary
-value of each term and skips a term whose physical count is zero. With
-includeEmpty it returns the term, and a reader with a work limit counts it.
+A list stays inline up to 1,024 bytes, the longest value that the dictionary
+takes, and then moves to posting pages. Most words of a text occur in a few
+documents up to about a hundred, and a page of its own for such a list stays
+almost empty. For 50,000 texts of 50 words from a vocabulary of 100,000 words
+the index takes 38 MB. With a limit of 192 bytes it takes 111 MB.
+
+An inline list that grows keeps an eighth of its length free behind the stream.
+The next postings change the count and their own bytes in place, and the journal
+does not carry the whole entry for each of them. A posting behind the last one is
+appended without materializing the list. An entry of which more than half would
+be free takes its exact length. A sorted build leaves no room.
+
+Navigation in a tree binary-searches child maxima on (reference, ordinal), then
+decodes one bounded leaf. A predecessor check may require a second descent. One
+mutation takes O(dictionary height + posting height) page visits per term,
+including cascading splits. No call materializes a term’s whole external list.
+Leaf splits balance encoded bytes. Branch splits divide child entries. Empty
+children are unlinked and chained for term-local reuse. A one-child root can
+collapse in place. Nonempty nodes retain their split headroom. EnumerateTerms
+reads the dictionary value of each term and skips a term whose physical count is
+zero. With includeEmpty it returns the term, and a reader with a work limit
+counts it.
 
 A prune returns the pages of a term without postings to the storage, removes its
 dictionary entry, and unlinks a dictionary leaf that this empties. The
@@ -418,10 +430,19 @@ supplies (term bytes, reference, payload) in strict unsigned lexicographic
 order by term and then unsigned order by reference. The caller supplies at most
 `PostingIndex.MaxTerms` distinct terms per document. Indexing
 checks order across batch boundaries, key and payload sizes, and membership in
-the document stream. For consecutive document references the endpoints prove
-membership. Sparse references use the staged marker tree. Invalid input raises
-CK06108. A populated dictionary, a reattached handle or a second build attempt
-raises CK06109.
+the document stream. Invalid input raises CK06108. A populated dictionary, a
+reattached handle or a second build attempt raises CK06109.
+
+A model packs a page and a slot into a reference, so the references of one page are
+neighbors and there is a gap to the next page. `PostingReferenceSet` keeps them in
+memory: a group of 16 bytes, a number and 64 bits, for each 64 neighboring
+references with a document in ascending order. A binary search finds the group of a
+posting. A page of documents takes about 16 bytes, and 200,000 small documents take
+160 KB. The set asks the caller's `reserveMemory` for 256 groups at a time. After a
+refusal it covers the references up to there. For the references after them, and
+without the function, the build seeks every posting's document in the staged marker
+tree, which decodes half a leaf on average. References without any gap need no
+memory: the first, the last and their count prove membership.
 
 Calling `BulkBuild` validates the arguments. Its first `MoveNext` checks the
 target and reserves the handle for this build. A sequence left unenumerated
@@ -437,7 +458,7 @@ Their initial version ordinal, deletion stamp and undo floor are zero.
 Completed slabs are written left to right with at most 7,257 bytes of
 reference-delta records (90% of the 8,064 available bytes). Each posting branch
 holds up to 302 inclusive-maximum child edges. A term whose entire PLST state
-fits in 192 bytes stays inline. The format-3 B+tree dictionary also targets 90%
+fits in 1,024 bytes stays inline. The format-3 B+tree dictionary also targets 90%
 of usable node bytes including slots, links adjacent leaves in both directions,
 and uses the shortest distinguishing key prefix for each separator. End nodes
 at each level can be underfilled. Every finished page uses the existing codecs,
@@ -460,7 +481,7 @@ installed. Recovery reclaims the entire owner in bounded grants, including
 pages that no root reaches. A crash after publication reopens the complete tree.
 Stopping early or receiving an input error follows the same abandonment path.
 
-### Owner-page measurement, 2026-12-10
+### Owner-page measurement, 2026-12-26
 
 PostingSizeTests generated 100,000 documents with four weighted positions each
 from a 128-term Zipf(1) distribution, seed 1626. Deduplication within each
@@ -471,10 +492,10 @@ owner page on a four-vCPU Linux x86-64 KVM guest (Intel Xeon, .NET 11 Release).
 
 | Structure | Owner pages | Bytes per posting |
 | --- | ---: | ---: |
-| Posting dictionary, metadata, document markers and posting trees | 667 | 14.784 |
+| Posting dictionary, metadata, document markers and posting trees | 687 | 15.227 |
 | One B-tree entry per (term, reference) | 3,545 | 78.575 |
 
-The B-tree occupied 5.315 times as many bytes. Weighted-position payloads,
+The B-tree occupied 5.160 times as many bytes. Weighted-position payloads,
 document-length records and space left by splits limit the saving. Freezing
 shortens records on their existing pages. It does not repack a term into a new
 tree. Reading ten results allocated 38,256 bytes for the 55,703-posting list
@@ -487,7 +508,7 @@ With 4,800 references the same operations opened 16, 14 and 3 pages.
 
 `PostingIndex.OpenScan` and `FindTopK` take an explicit pinned snapshot and
 a `TextQuery`. Opening a positional or ranked scan asserts that the caller
-populated the index with the text writer helper. **Format 1 carries no payload
+populated the index with the text writer helper. **The format carries no payload
 encoding marker.** A model that needs to persist the encoding identity records
 it in its own catalog. Byte patterns can be valid
 under several caller conventions. The store continues to round-trip opaque bytes.

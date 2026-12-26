@@ -55,7 +55,7 @@ public sealed class PostingDirectoryTests
         {
             using (var handle = harness.Storage.OpenPageForWrite(corrupt, registrations[1].RootPageId))
             {
-                handle.Page.AsBodySpan()[4] = 3;
+                handle.Page.AsBodySpan()[4] = 4;
                 handle.MarkDirty();
             }
             corrupt.Commit();
@@ -72,8 +72,8 @@ public sealed class PostingDirectoryTests
         var failure = Should.Throw<IndexFormatException>(() => PostingIndexManager.Create(shared, registrations));
 
         // Assert: the second attempt can attach the first registration to the same directory.
-        failure.FoundVersion.ShouldBe(3);
-        failure.SupportedVersion.ShouldBe(2);
+        failure.FoundVersion.ShouldBe(4);
+        failure.SupportedVersion.ShouldBe(3);
         harness.Storage.Log.Length.ShouldBe(log);
         var retry = PostingIndexManager.Create(shared, [registrations[0]]);
         retry.TryGetIndex(PostingTestModel.Owner, PostingTestModel.Name, out _).ShouldBeTrue();

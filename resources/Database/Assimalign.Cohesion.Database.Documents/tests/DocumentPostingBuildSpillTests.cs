@@ -10,7 +10,9 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types.Text;
 
@@ -207,6 +209,32 @@ public sealed class DocumentPostingBuildSpillTests : IDisposable
         Directory.GetFiles(folder, "*.ctmp").ShouldBeEmpty();
         foreach (string text in new[] { "w1", "w1é*", "+w2 -w3", "tags:w4", "\"w5 w6\" OR data.body:w7", "missing" })
         { await DocumentSearchTests.CheckAsync(session, oracle, text); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Posting build: Should lend the memory that is left until the build ends")]
+    public void TryReserve_BudgetInUse_ShouldRefuseAndReleaseAtTheEnd()
+    {
+        // Arrange
+        var memory = new IndexBuildBudget(10_000, CancellationToken.None, limit => new InvalidOperationException(limit.ToString()));
+        memory.Charge(1_000);
+        var input = new DocumentPostingBuildInput(memory, null, CancellationToken.None);
+        input.AddDocument(7, 1);
+        input.Complete();
+        long free = memory.Free;
+
+        // Act
+        bool refused = input.TryReserve(free + 1);
+        bool taken = input.TryReserve(free);
+        bool more = input.TryReserve(1);
+
+        // Assert
+        free.ShouldBeInRange(1, 8_999);
+        refused.ShouldBeFalse();
+        taken.ShouldBeTrue();
+        more.ShouldBeFalse();
+        memory.Free.ShouldBe(0);
+        input.Dispose();
+        memory.Free.ShouldBe(9_000);
     }
 
     private int FileCount() => Directory.Exists(_temp) ? Directory.GetFiles(_temp, "*.ctmp").Length : 0;
