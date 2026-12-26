@@ -382,8 +382,7 @@ internal sealed partial class GraphPlanner
                 ValidateExpression(clause.Predicate);
                 if (correlation?.Owner is GqlPatternComprehensionExpression && clause.Predicate is { } collectionFilter)
                 {
-                    var filterKind = KnownFunctionKind(collectionFilter, false);
-                    if (filterKind != GraphFunctionKind.Unknown && (filterKind & GraphFunctionKind.Boolean) == 0)
+                    if (!CanBe(KnownFunctionKind(collectionFilter, false), GraphFunctionKind.Boolean))
                     { throw new GraphPlanningException("CG02013", ErrorMessages.BooleanRequired, collectionFilter.Location); }
                 }
                 bool selective = clause.Paths.Any(path => path.Selector is not null);
@@ -997,7 +996,7 @@ internal sealed partial class GraphPlanner
                 if (expression is not (GqlLiteralExpression or GqlParameterExpression))
                 {
                     if (MayReturn(expression, true) || MayReturn(expression, false) ||
-                        (KnownFunctionKind(expression, false) & (GraphFunctionKind.Date | GraphFunctionKind.Timestamp)) != 0)
+                        !CanBe(KnownFunctionKind(expression, false), ~(GraphFunctionKind.Date | GraphFunctionKind.Timestamp)))
                     { throw new GraphPlanningException(merging ? "CG03004" : "CG03003", merging ? ErrorMessages.MergePropertyInvalid : ErrorMessages.PropertyScalarRequired, expression.Location); }
                 }
                 if (!writes) { tokens.CheckProperty(property.Key); }
@@ -1126,7 +1125,7 @@ internal sealed partial class GraphPlanner
                             for (int i = 0; i < call.Arguments.Count; i++)
                             {
                                 var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
-                                if (kind != GraphFunctionKind.Unknown && (kind & registered.Parameters[i].Kind) == 0)
+                                if (!CanBe(kind, registered.Parameters[i].Kind))
                                 { throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, call.Name, i + 1), call.Arguments[i].Location); }
                             }
                         }
@@ -1140,8 +1139,9 @@ internal sealed partial class GraphPlanner
                     case GqlCastExpression cast:
                         function = cast;
                         if (!(cast.Target is >= GqlCastType.Int32 and <= GqlCastType.Timestamp)) { throw new GraphPlanningException("CG05001", ErrorMessages.CastValueInvalid, cast.Location); }
-                        if ((KnownFunctionKind(cast.Operand, ordering, iterators) & (GraphFunctionKind.Node | GraphFunctionKind.Relationship | GraphFunctionKind.Path | GraphFunctionKind.List | GraphFunctionKind.Map)) != 0 ||
-                            KnownFunctionKind(cast.Operand, ordering, iterators) == GraphFunctionKind.Boolean && cast.Target is GqlCastType.Int32 or GqlCastType.Int64 or GqlCastType.Float32 or GqlCastType.Float64 or GqlCastType.Decimal)
+                        if (!CanBe(KnownFunctionKind(cast.Operand, ordering, iterators),
+                            cast.Target is GqlCastType.Int32 or GqlCastType.Int64 or GqlCastType.Float32 or GqlCastType.Float64 or GqlCastType.Decimal
+                                ? GraphFunctionKind.Scalar & ~GraphFunctionKind.Boolean : GraphFunctionKind.Scalar))
                         { throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, "CAST", 1), cast.Location); }
                         pending.Push((cast.Operand, function));
                         break;
@@ -1345,7 +1345,7 @@ internal sealed partial class GraphPlanner
             // runtime numeric conversion (which also accepts/truncates floating values).
             if (bound is null or GqlParameterExpression) { return; }
             var kind = SliceBoundKind(bound, ordering, iterators);
-            if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.Integral) == 0 ||
+            if (!CanBe(kind, GraphFunctionKind.Integral) ||
                 bound is GqlLiteralExpression { Value: not null } literal && GraphValueComparer.IsNumber(literal.Value) &&
                 (Convert.ToDecimal(literal.Value, System.Globalization.CultureInfo.InvariantCulture) < int.MinValue ||
                  Convert.ToDecimal(literal.Value, System.Globalization.CultureInfo.InvariantCulture) > int.MaxValue))
@@ -1422,7 +1422,7 @@ internal sealed partial class GraphPlanner
         void ValidateReductionSource(GqlExpression expression, bool ordering, IReadOnlySet<string>? iterators)
         {
             var kind = KnownFunctionKind(expression, ordering, iterators);
-            if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.List) == 0)
+            if (!CanBe(kind, GraphFunctionKind.List))
             { throw new GraphPlanningException("CG02015", ErrorMessages.ReductionListRequired, expression.Location); }
         }
         void ValidateCollectionBody(string variable, GraphBindingShape element, GqlExpression body, GqlExpression? predicate,
@@ -1461,7 +1461,7 @@ internal sealed partial class GraphPlanner
                 if (predicate is not null)
                 {
                     var kind = KnownFunctionKind(predicate, ordering, inner);
-                    if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.Boolean) == 0)
+                    if (!CanBe(kind, GraphFunctionKind.Boolean))
                     { throw new GraphPlanningException("CG02013", ErrorMessages.BooleanRequired, predicate.Location); }
                 }
             }
@@ -1498,7 +1498,7 @@ internal sealed partial class GraphPlanner
                 if (expression.Predicate is not null)
                 {
                     var kind = KnownFunctionKind(expression.Predicate, ordering, inner);
-                    if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.Boolean) == 0)
+                    if (!CanBe(kind, GraphFunctionKind.Boolean))
                     { throw new GraphPlanningException("CG02013", ErrorMessages.BooleanRequired, expression.Predicate.Location); }
                 }
                 ValidateExpression(expression.Projection, ordering: ordering, variableScope: variableScope, iterators: inner, orderInput: orderInput);
@@ -1549,7 +1549,7 @@ internal sealed partial class GraphPlanner
                 else
                 {
                     var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
-                    if (kind == GraphFunctionKind.Unknown || (kind & GraphScalarFunctions.Argument(call.Function, i)) != 0) { continue; }
+                    if (CanBe(kind, GraphScalarFunctions.Argument(call.Function, i))) { continue; }
                 }
                 throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(call.Function), i + 1), call.Arguments[i].Location);
             }
@@ -1921,6 +1921,14 @@ internal sealed partial class GraphPlanner
     }
 
     private enum BindingKind { Node, Relationship, Path, Value }
+
+    // A union of kinds is refused only when none of its kinds fits. The value decides the rest at
+    // execution. NULL fits everywhere, so a column that is NULL in every row has no kind to refuse.
+    private static bool CanBe(GraphFunctionKind kind, GraphFunctionKind accepted)
+    {
+        kind &= ~GraphFunctionKind.Null;
+        return kind == GraphFunctionKind.Unknown || (kind & accepted) != 0;
+    }
 
     private static bool IsEntityKind(GraphFunctionKind kind)
         => (kind & (GraphFunctionKind.Node | GraphFunctionKind.Relationship)) != 0 &&
