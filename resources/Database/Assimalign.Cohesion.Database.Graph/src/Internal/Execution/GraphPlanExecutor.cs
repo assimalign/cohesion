@@ -18,7 +18,8 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal static partial class GraphPlanExecutor
 {
     internal static async ValueTask<DatabaseResult> ExecuteAsync(GraphDatabase database, GraphOperation operation,
-        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false)
+        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false,
+        GraphStatement? shared = null)
     {
         operation.EnsureActive();
         var error = statement.FirstError;
@@ -29,7 +30,7 @@ internal static partial class GraphPlanExecutor
         }
         if (statement.GqlExpression.Composite is not null)
         {
-            var composite = new GraphPlanner(database, operation.Context.Snapshot).PlanComposite(statement.GqlExpression, parameters, paths, token);
+            var composite = new GraphPlanner(database, operation.Context.Snapshot).PlanComposite(statement.GqlExpression, parameters, paths, token, shared);
             return await ExecuteCompositeAsync(database, operation, composite, token, paths, scalarsOnly).ConfigureAwait(false);
         }
         if (paths && statement.GqlExpression.CatalogSurface is not null)
@@ -42,7 +43,7 @@ internal static partial class GraphPlanExecutor
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), statement.GqlExpression.Location), GraphCompositeValues.ValidateParameterTypes);
             return GraphCatalogIntrospection.Execute(database, operation, statement.GqlExpression, surface, token);
         }
-        var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token);
+        var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token, shared);
         parameters = plan.Parameters;
         // Validate result shape before locking a writer, expanding a MATCH or applying mutations.
         long headerLength = 4;
@@ -63,7 +64,9 @@ internal static partial class GraphPlanExecutor
             }
             // Bindings have already been normalized and snapshotted. Re-normalizing would strip
             // another sigil from an unused key such as "$$unused" and can invent a collision.
-            plan = new GraphPlanner(database, operation.Context.Snapshot).PlanBody(statement.GqlExpression, plan.Parameters, paths, token);
+            var writing = new GraphPlanner(database, operation.Context.Snapshot);
+            plan = shared is null ? writing.PlanBody(statement.GqlExpression, plan.Parameters, paths, token)
+                : writing.PlanShared(statement.GqlExpression, plan.Parameters, paths, token, shared).Plan!;
         }
         operation.FunctionBindings = plan.FunctionBindings;
         operation.FunctionCancellation = token;

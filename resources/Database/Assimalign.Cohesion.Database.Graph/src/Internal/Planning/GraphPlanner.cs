@@ -19,6 +19,10 @@ internal sealed partial class GraphPlanner
     private readonly TransactionSnapshot _snapshot;
     private GraphParameters? _parameters;
     private bool _parsed;
+    // Whether the planning collects what a kept plan needs. Inner planners share it.
+    private bool _keeps;
+    // Whether the copy of a plan found something that only a full planning can handle.
+    private bool _refused;
     private Dictionary<GqlNamedFunctionCallExpression, GraphFunction>? _functions;
     // Lexical and correlated caches share one reference for ordinary statements.
     private object? _nativeExpressions;
@@ -48,10 +52,11 @@ internal sealed partial class GraphPlanner
     /// <param name="parameters">The named bindings; normalization and validation precede execution.</param>
     /// <param name="paths">Whether path-request projection shape takes precedence over duplicate column names.</param>
     /// <param name="token">Cancellation observed while validating and indexing expression structure.</param>
+    /// <param name="shared">The statement that keeps the plan for later executions, or null.</param>
     /// <returns>The plan.</returns>
     /// <exception cref="DatabaseException">The statement is invalid (<c>CG05001</c>, <c>CG03003</c>, <c>CG01015</c>).</exception>
     internal GraphPlan Plan(GqlQueryExpression query, IReadOnlyDictionary<string, object?>? parameters = null,
-        bool paths = false, CancellationToken token = default)
+        bool paths = false, CancellationToken token = default, GraphStatement? shared = null)
     {
         token.ThrowIfCancellationRequested();
         GraphParameters? bindings;
@@ -60,7 +65,7 @@ internal sealed partial class GraphPlanner
         {
             throw exception.At(query.Location);
         }
-        return PlanBody(query, bindings, paths, token);
+        return shared is null ? PlanBody(query, bindings, paths, token) : PlanShared(query, bindings, paths, token, shared).Plan!;
     }
 
     internal GraphPlan PlanBody(GqlQueryExpression query, GraphParameters? parameters, bool paths = false,
@@ -336,7 +341,7 @@ internal sealed partial class GraphPlanner
                     if (search.Kind == GqlSearchIndexKind.Vector)
                     {
                         ValidateVectorLiteral(search.Query, index);
-                        if (count > 4096) { throw new GraphPlanningException("CG02013", ErrorMessages.VectorLimit, search.Limit!.Location); }
+                        if (count > maxVectorLimit) { throw new GraphPlanningException("CG02013", ErrorMessages.VectorLimit, search.Limit!.Location); }
                     }
                     if (count > int.MaxValue) { throw new GraphPlanningException("CG02013", ErrorMessages.SearchType, search.Limit!.Location); }
                     int start = declarations.Count;
@@ -391,7 +396,7 @@ internal sealed partial class GraphPlanner
                 // an index anchor or a catalog-based matches-nothing shortcut.
                 if (!selective) { clauseMatchesNothing |= RequiresUnknownName(clause.Predicate); }
                 var anchors = new AnchorSources(_database, _snapshot, selective ? null : clause.Predicate, _parameters);
-                var pointInputs = !selective && clause.Predicate is not null && _database.Store.HasPointIndexes
+                var pointInputs = !selective && clause.Predicate is not null && (_keeps || _database.Store.HasPointIndexes)
                     ? new HashSet<string>(declarations.Take(firstDeclaration), StringComparer.Ordinal) : null;
                 var paths = new List<GraphPathPlan>();
                 foreach (var path in clause.Paths)
@@ -405,10 +410,10 @@ internal sealed partial class GraphPlanner
                         selection = new GraphPathSelectionPlan(selector, shape, path.Mode ?? GqlPathMode.Trail, startVariables, endVariables,
                             startVariables.Concat(endVariables).Where(boundVariables.Contains).Distinct(StringComparer.Ordinal).ToArray());
                     }
-                    var anchor = ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage);
-                    if (pointInputs is not null && anchor.Property is null && anchor.UnionLabels is null)
-                    { anchor = PointAnchor(anchor, shape, clause.Predicate!, pointInputs, boundVariables, token); }
-                    paths.Add(new GraphPathPlan(path, anchor) { Shape = shape, Selection = selection });
+                    var anchor = Anchor(shape, anchors, clause.Predicate, boundVariables, pointInputs, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage);
+                    paths.Add(_keeps
+                        ? new GraphSharedPathPlan(path, anchor, Names(boundVariables), pointInputs is null ? null : Names(pointInputs)) { Shape = shape, Selection = selection }
+                        : new GraphPathPlan(path, anchor) { Shape = shape, Selection = selection });
                     foreach (var binding in shape.Bindings())
                     { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); pointInputs?.Add(binding.Name); } }
                 }
@@ -521,7 +526,7 @@ internal sealed partial class GraphPlanner
                 if (item?.Expression is null || !(item.Direction is GqlSortDirection.Ascending or GqlSortDirection.Descending) || !(item.NullOrdering is GqlNullOrdering.Default or GqlNullOrdering.First or GqlNullOrdering.Last))
                 { throw new GraphPlanningException("CG05001", ErrorMessages.SortShapeInvalid, query.Location); }
                 ValidateExpression(item.Expression, allowAggregates: grouping is not null, ordering: true);
-                if (grouping is not null) { grouping.Scope.Validate(item.Expression, orderAliases, groupedExpressions, subplans: (_nativeExpressions as CorrelatedPlanningState)?.Subplans); }
+                if (grouping is not null) { grouping.Scope!.Validate(item.Expression, orderAliases, groupedExpressions, subplans: (_nativeExpressions as CorrelatedPlanningState)?.Subplans); }
                 int projectionIndex = item.Expression is GqlVariableExpression alias && orderAliases.TryGetValue(alias.Variable, out int aliased)
                     ? aliased : orderProjections.TryGetValue(item.Expression, out int projectedIndex) ? projectedIndex : -1;
                 sortKeys.Add(new GraphSortKeyPlan(item, projectionIndex));
@@ -769,19 +774,7 @@ internal sealed partial class GraphPlanner
             if (expression is not (GqlLiteralExpression or GqlParameterExpression))
             { throw new GraphPlanningException("CG05001", ErrorMessages.PageExpressionRequired, expression.Location); }
             ValidateExpression(expression);
-            object? value = GraphExpressionEvaluator.ParameterOrLiteral(expression, _parameters);
-            return value switch
-            {
-                byte number => number,
-                sbyte number when number >= 0 => number,
-                short number when number >= 0 => number,
-                ushort number => number,
-                int number when number >= 0 => number,
-                uint number => number,
-                long number when number >= 0 => number,
-                ulong number when number <= long.MaxValue => (long)number,
-                _ => throw new GraphPlanningException("CG02013", ErrorMessages.PageValueInvalid, expression.Location),
-            };
+            return PageNumber(expression) ?? throw new GraphPlanningException("CG02013", ErrorMessages.PageValueInvalid, expression.Location);
         }
 
         // Composite constructors and conditional result branches propagate possible entities
@@ -1958,7 +1951,9 @@ internal sealed partial class GraphPlanner
     // at every eligible position. Equality seeks win ties, then source-ordered node/type candidates.
     // Neo4j's labelScanLeafPlanner reads HasLabels selections for pattern nodes
     // (labelScanLeafPlanner.scala:45-46, :73-78).
-    private GraphAnchor ChooseAnchor(GraphPathShape shape, AnchorSources sources, IReadOnlySet<string> boundVariables, CancellationToken token, bool sourceOnly = false, bool merging = false)
+    // The scans of one label or type are added to scans, chosen or not, for the choice of a point index.
+    private GraphAnchor ChooseAnchor(GraphPathShape shape, AnchorSources sources, IReadOnlySet<string> boundVariables, CancellationToken token,
+        bool sourceOnly = false, bool merging = false, List<GraphAnchor>? scans = null)
     {
         for (int i = 0; i < (sourceOnly ? 1 : shape.Nodes.Count); i++)
         {
@@ -1984,6 +1979,7 @@ internal sealed partial class GraphPlanner
                 foreach (string candidate in labels)
                 {
                     long cost = _database.Store.EstimateLabelCount(candidate);
+                    scans?.Add(new GraphAnchor(i, candidate, null, null) { EstimatedRows = cost });
                     if (scan is null || cost < scanCost)
                     { scan = new GraphAnchor(i, candidate, null, null); scanCost = cost; }
                 }
@@ -2063,6 +2059,7 @@ internal sealed partial class GraphPlanner
             }
             if (edge.Direction is GqlPatternDirection.Undirected or GqlPatternDirection.LeftOrRight)
             { cost = cost > long.MaxValue / 2 ? long.MaxValue : cost * 2; }
+            scans?.Add(new GraphAnchor(i, null, null, null) { RelationshipTypes = types, EstimatedRows = cost });
             if (scan is null || cost < scanCost)
             { scan = new GraphAnchor(i, null, null, null) { RelationshipTypes = types }; scanCost = cost; }
         }
