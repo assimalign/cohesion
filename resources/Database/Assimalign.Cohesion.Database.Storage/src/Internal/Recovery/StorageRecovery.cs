@@ -102,19 +102,26 @@ internal static class StorageRecovery
         CancellationToken cancellationToken = default,
         StorageRecoveryBuffer? staged = null)
     {
+        var plan = GetPlan(journal, data.Length, protectedPages, cancellationToken);
+        Write(data, journal, plan, forceDurable, cacheCapacity, cancellationToken, staged);
+        return plan.ToResult();
+    }
+
+    // Planning was fused into initialization and is consumed here. It copies the page identities before
+    // it applies the recovery-specific exclusions of protected pages and of the file length.
+    internal static StorageRecoveryPlan GetPlan(StorageJournal journal, long dataLength, IReadOnlySet<long>? protectedPages,
+        CancellationToken cancellationToken)
+    {
         var analysis = journal.ReadRecoveryAnalysis(cancellationToken, out var replayToken);
-        long maxSequence = analysis.MaxSequence;
-        long checkpointLsn = analysis.CheckpointLsn;
-        var committed = analysis.Committed;
+        return new(analysis, GetPlans(analysis, dataLength, protectedPages, cancellationToken), replayToken);
+    }
 
-        // Planning was fused into initialization and consumed here. Copy identities before
-        // applying the recovery-specific protected-page and file-length exclusions.
-        var plans = GetPlans(analysis, data.Length, protectedPages, cancellationToken);
-
-        if (plans.Count == 0)
-        {
-            return new StorageRecoveryResult(maxSequence, checkpointLsn, new HashSet<long>());
-        }
+    // The part of recovery that changes the data file. Nothing before it does.
+    internal static void Write(StorageStream data, StorageJournal journal, StorageRecoveryPlan plan, bool forceDurable,
+        int cacheCapacity, CancellationToken cancellationToken, StorageRecoveryBuffer? staged)
+    {
+        var (analysis, plans, replayToken) = plan;
+        if (plans.Count == 0) { return; }
 
         // A process crash may leave verified frames only in the operating system's cache.
         // They must survive a power failure as soon as either replay path writes a page.
@@ -127,10 +134,9 @@ internal static class StorageRecovery
         staged?.Dispose();
         if (!written)
         {
-            Replay(data, journal, replayToken, plans, committed, cacheCapacity, cancellationToken);
+            Replay(data, journal, replayToken, plans, analysis.Committed, cacheCapacity, cancellationToken);
         }
         data.Flush(durable: forceDurable);
-        return new StorageRecoveryResult(maxSequence, checkpointLsn, new HashSet<long>(plans.Keys));
     }
 
     private static void Replay(StorageStream data, StorageJournal journal, object replayToken,

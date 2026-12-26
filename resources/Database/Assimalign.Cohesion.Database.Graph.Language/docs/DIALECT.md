@@ -1471,22 +1471,32 @@ DROP INDEX drops a named index of any method. SHOW INDEXES identifies the method
 
 A direct n.property string equality, CONTAINS, ENDS WITH or STARTS WITH on a required label in a MATCH AND
 chain can seek the text index; inline {p:'x'} equalities and MERGE use the same selection.
-The engine reads only the pattern's first trigram and always rechecks the stored value using
-the ordinal, case-sensitive predicate. There is no posting intersection: the index is only as
-selective as the pattern's first trigram. Each visible anchor posting costs one work unit,
-as a visible label posting does; extracting that anchor charges no work and reserves no
-memory for the rest of the pattern. A supplementary pair
-counts as one code point; combining sequences remain separate code points. A pattern shorter
-than three code points uses a plain label scan, including empty strings, with no prefilter
-on stored or statement-overlay rows. Parameters retain strict Unicode validation during
+The engine reads the postings of one trigram of the pattern and always rechecks the stored
+value using the ordinal, case-sensitive predicate. Every trigram of the pattern leads to every
+match in the same node order, so the engine can go on with a rarer one while it reads. It
+starts with the first. After 16 postings it counts what is left of up to 16 trigrams, spread
+evenly over the pattern, and goes on with the one that has the fewest left. A count stops at
+four times the postings read so far, and at 65,536. When every trigram has more left than
+that, the engine goes on with the same one and counts again each time it has read four times
+as many. A search that ends within 16 postings never counts, and neither does a pattern with
+one distinct trigram. There is no posting intersection. Each posting read costs one work unit,
+as a visible label posting does. Counting costs none, and a search never reads more postings
+than the pattern's first trigram has. Choosing the trigram reserves no memory.
+
+A supplementary pair counts as one code point; combining sequences remain separate code points.
+A pattern shorter than three code points uses a plain label scan, including empty strings, with
+no prefilter on stored or statement-overlay rows. Parameters retain strict Unicode validation during
 planning (CG03003). An in-process lone-surrogate literal is validated when evaluated
 (CG02013); an empty scan evaluates no literal. NULL and
 non-string values retain their ordinary predicate semantics and cannot supply a text seek.
 
 Parameters bind for each execution before anchor selection; execution checks the actual
 pattern again when opening the cursor. EXPLAIN reports TextIndexSeek or LabelScan for that
-binding. A seek reports the predicate, parameter flag, first-trigram anchor and mandatory
-stored-value recheck. Unseekable patterns retain the ordinary LabelScan candidate. FULLTEXT and VECTOR indexes support SEARCH and scoring.
+binding. A seek reports the predicate, parameter flag and mandatory stored-value recheck. It
+also reports the anchor rule (`anchor=rarest_trigram`) and the number of distinct trigrams the
+engine may count (`counted_trigrams`), because the choice falls while the search reads.
+Unseekable patterns retain the ordinary LabelScan candidate. FULLTEXT and VECTOR indexes
+support SEARCH and scoring.
 
 Stored values shorter than three code points contribute no tokens; longer values contribute
 at most N-2 distinct postings. This saves one key, posting and undo entry per short node

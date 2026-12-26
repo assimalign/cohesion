@@ -693,7 +693,8 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// The engine combines open and stored names, ignoring case when removing duplicates. It skips
     /// a name only when the open throws <see cref="DatabaseNotFoundException"/>, as after a drop
     /// or an unfinished creation of a declared database. An unfinished creation of an undeclared
-    /// database ends enumeration with the model's refusal. Other failures also propagate.
+    /// database ends enumeration with the model's refusal, except in the Key-Value model, which skips
+    /// it and names it in <see cref="FailedOpens"/>. Other failures also propagate.
     /// Opening a stored database can run recovery and may wait for another open. Use
     /// <see cref="OpenDatabases"/> for a snapshot of open instances without recovery or I/O.
     /// </remarks>
