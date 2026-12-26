@@ -1676,8 +1676,10 @@ indexed paths. Unqualified clauses can match different paths, while every phrase
 one path. Among snapshot-visible full-text indexes covering all the effective restrictions,
 the first in ordinal index-name order wins. The `index` option restricts this choice to
 that name. A failed lookup is an error even under OR or NOT. EXPLAIN shows `FullTextSearch`
-and the selected index. AND evaluates the remaining filter on candidates. OR and NOT test
-membership against the visible source, including documents with no postings.
+and the selected index. Under AND the statement reads the documents that the search finds, less
+those that an index or the ids of another condition leave out, and evaluates the remaining filter on
+them. Below OR and NOT the search is a test on the documents that the other conditions name, or on
+the collection, including documents with no postings.
 
 #### Query string
 
@@ -1873,8 +1875,10 @@ as the last id of the page before, the second statement reads the next page and 
 where OFFSET reads all documents up to the page.
 
 EXPLAIN shows `KeyRangeScan` with the limits. An index that finds fewer documents than the range
-holds is read instead, and `id_range=` on it shows that it keeps only ids of the range. LIKE, a
-condition below OR or NOT, and a limit with a function call or a subquery stay filters. The [engine
+holds is read instead, and `id_range=` on it shows that it keeps only ids of the range. A condition
+below OR or NOT, and a limit with a function call or a subquery stay filters. `LIKE 'ab%'` is a
+range as well, from `ab` up to `ac`, on the document id and on an indexed path. The pattern must
+begin with a text, and no document may change it. The [engine
 design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#reading-in-portions-and-ranges-of-ids-2323)
 says what a statement keeps in memory while it reads.
 

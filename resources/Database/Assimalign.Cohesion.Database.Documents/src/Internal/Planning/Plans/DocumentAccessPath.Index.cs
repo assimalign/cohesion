@@ -15,6 +15,9 @@ internal sealed record DocumentIndexPath(DocumentIndexMetadata Index, DocumentSe
     // The count of some values of a long list stands for all of them.
     internal bool IsSampled { get; init; }
 
+    // The start of a LIKE pattern is all that limits the entries.
+    internal bool IsPattern { get; init; }
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Documents.Internal.DocumentIndexPath _target;

@@ -156,6 +156,8 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
         {
             case DocumentScanPath:
                 return "scan" + DescribeRange(access);
+            case DocumentSearchPath search:
+                return "search beside " + Describe(search.Input);
             case DocumentIdentityPath identity:
                 return identity.Ids.Count == 0 ? "nothing" : "ids " + string.Join(",", identity.Ids);
             case DocumentDeferredPath deferred:

@@ -81,7 +81,9 @@ public sealed class DocumentSearchTests
         await CheckAsync(session, words, "tags:sky OR +title:blue -tags:black");
         await CheckAsync(session, words, "sky tags:red", "title");
         await CheckAsync(session, words, "+blue", index: "z", residual: " AND d.ok = true", keep: id => id is "a" or "c");
-        session.LastQueryDocumentsRead.ShouldBe(words.Evaluate("blue").Count);
+        // The search finds four documents, and the index on ok two.
+        words.Evaluate("blue").Count.ShouldBe(4);
+        session.LastQueryDocumentsRead.ShouldBe(2);
 
         var rows = await DocumentSubqueryTests.RowsAsync(session,
             "SELECT META().id AS id, SEARCH_SCORE() AS s FROM items d WHERE SEARCH(d,'blue') ORDER BY s DESC LIMIT 1");

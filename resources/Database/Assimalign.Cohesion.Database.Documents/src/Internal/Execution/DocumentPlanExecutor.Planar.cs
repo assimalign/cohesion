@@ -21,15 +21,18 @@ internal static partial class DocumentPlanExecutor
         DocumentOperation operation, DocumentSpatialRangePath path, DocumentSearchLimits limits, DocumentExpressionEvaluator evaluator,
         CancellationToken token)
     {
-        using var workspace = evaluator.Memory.Reserve();
         // Covering queue, up to 31 ranges per cell with ancestors, cursor batch
         // and one catalog lookup. The caller adopts the staged list on return.
-        workspace.Charge(64 * 1024);
+        const int searchBytes = 64 * 1024;
+        if (evaluator.Memory.Remaining < searchBytes) { return null; }
+        using var workspace = evaluator.Memory.Reserve();
+        workspace.Charge(searchBytes);
         SpatialKeyRange[] ranges;
         HashSet<ulong>? seen = null;
         if (path.Index.IsGeo)
         {
             var query = evaluator.GeoShape(path.Predicate);
+            if (evaluator.Memory.Remaining < query.Workspace) { return null; }
             workspace.Charge(query.Workspace);
             var grid = DocumentGeoShape.Grid;
             ranges = grid.Ranges(grid.Cover(query.Geography, query.Metres, token));
