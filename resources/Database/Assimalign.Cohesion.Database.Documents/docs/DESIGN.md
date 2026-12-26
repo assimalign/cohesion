@@ -756,7 +756,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, the document that indexes read during a write, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
 | `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
 | `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
@@ -4263,9 +4263,9 @@ content but compare equally in OQL and indexes. Signed zero compares equal to ze
 infinity are not JSON and are rejected. Timestamps and binary content have no implicit type;
 applications may encode them as ordinary strings or arrays.
 
-Validation occurs before any chunk write in `WriteContentAsync`. A malformed write creates no
-chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON bytes before
-reading property names for duplicate detection. Every backslash in parsed JSON belongs to
+`WriteContentAsync` takes a `DocumentImage`, whose content has passed the validation. A malformed
+write creates no chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON
+bytes before reading property names for duplicate detection. Every backslash in parsed JSON belongs to
 a string or name, so this check needs no decoded string allocation. `OpenWrite` takes the
 validated bytes and streams them to the chunk chain.
 `ReadContent` verifies the length, chain topology and complete checksum. It relies on the
@@ -4854,12 +4854,31 @@ returned. `SELECT *` returns the bytes as they were read. These still copy whole
 DELETE and MERGE give RETURNING the document that they have read. UPDATE, INSERT, UPSERT and MERGE
 parse a new image for it.
 
-Three access paths can read a document a second time. A nearest search in a spatial index reads the
-documents of its page again. A vector page that finds too few vectors, and an ordered index range
-that finds too many equal keys, give up, and the statement starts again without them.
+Three access paths of a SELECT can read a document a second time. A nearest search in a spatial
+index reads the documents of its page again. A vector page that finds too few vectors, and an
+ordered index range that finds too many equal keys, give up, and the statement starts again
+without them.
 
-**Index maintenance is not part of this.** A write reads and parses the old and the new image of a
-document again for each index of its collection (`DocumentCatalog.PrepareIndexChanges`).
+**All indexes of a collection share one parse of each image.** An image is the content of one
+version of a document (`DocumentImage`). The write takes the entries of all indexes from the same
+`JsonDocument` (`DocumentCatalog.PrepareIndexChanges`):
+
+| Image | Where it comes from |
+| --- | --- |
+| The new one | The write holds its bytes. `PutAsync` parses them to validate them, and the indexes use that parse. A statement validates all its documents before its first write, so it parses each once more for the indexes |
+| The one that is replaced or deleted | It is read from the storage and parsed once. A statement has read it before for its condition. Without an index nobody reads it again |
+
+The write reads one image after the other, and each goes back to its pool before the first index
+changes. So a write holds one parsed document at a time. The memory of its statement pays for its
+bytes and its JSON (CD05018), in addition to the contents that the statement holds. The tokens are
+counted for that only when a document of this length could be too large (`DocumentImage.MayExceed`).
+A document costs the same as the new and as the old image, so what fits into a write also fits when
+it is replaced or deleted. `PutAsync`, `DeleteAsync` and DROP COLLECTION have no such limit, unless
+the collection has a vector or a spatial index.
+
+The new image comes first. An index that refuses it reports that, even when the old image is
+damaged or does not fit in the memory. When a value of a UNIQUE index exists already, the message
+shows it, and the write reads the new document back for that.
 
 **Damage.** The checksum finds content that has changed since it was written. Content with the right
 checksum is wrong only when the engine wrote it wrong. A statement that needs the JSON reports

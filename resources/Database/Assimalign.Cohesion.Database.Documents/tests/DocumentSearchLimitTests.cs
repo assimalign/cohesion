@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -67,8 +68,8 @@ public sealed class DocumentSearchLimitTests
         DocumentText Analyze(int count)
         {
             string value = string.Join(" ", Enumerable.Range(0, count).Select(n => stem + n.ToString("D4")));
-            return DocumentTextAnalysis.Read(Encoding.UTF8.GetBytes("{\"t\":\"" + value + "\"}"), index,
-                CancellationToken.None, null);
+            using var document = JsonDocument.Parse("{\"t\":\"" + value + "\"}");
+            return DocumentTextAnalysis.Read(document.RootElement, index, CancellationToken.None, null);
         }
 
         // Each distinct term uses 1,024 bytes plus a position count and one position.

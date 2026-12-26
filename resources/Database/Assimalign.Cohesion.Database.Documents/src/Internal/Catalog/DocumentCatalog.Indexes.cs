@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -151,7 +152,7 @@ internal sealed partial class DocumentCatalog
             {
                 using var check = memory.Reserve();
                 check.Charge(128L + document.Name.Length * 2L);
-                KeysFor(document, metadata, out _, cancellationToken, check.Charge);
+                KeysFor(document, metadata, cancellationToken, check.Charge);
             }
         }
         bool buildSucceeded = false;
@@ -418,62 +419,103 @@ internal sealed partial class DocumentCatalog
 
     // What each index of the collection has to do when a document replaces the prior one. Either of
     // them can be missing. Without a prior document the prior location is zero.
-    private List<IndexChange> PrepareIndexChanges(Guid collectionId, DocumentCatalogEntry? document, DocumentCatalogEntry? priorDocument,
+    private List<IndexChange> PrepareIndexChanges(Guid collectionId, string documentId, DocumentImage? current, DocumentCatalogEntry? prior,
         ulong priorLocation, TransactionSnapshot snapshot, CancellationToken cancellationToken, long remainingMemory)
     {
-        var result = new List<IndexChange>();
-        IndexBuildBudget? maintenance = null;
-        long workspace = 0;
-        foreach (var metadata in GetIndexes(collectionId, snapshot))
+        var changes = new List<IndexChange>();
+        bool buildsStructures = false;
+        foreach (var definition in _indexDefinitions.Enumerate(collectionId, snapshot))
         {
-            if (metadata.Dimension != 0 || metadata.Spatial is not null)
-            {
-                maintenance ??= new IndexBuildBudget(Math.Min(remainingMemory, IndexBuildMemoryBudget),
-                    cancellationToken, static limit => new DocumentCatalogException("CD05018",
-                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
-                if (metadata.Spatial is not null)
-                {
-                    // Hold both key sets and undo receipts until application. The
-                    // content and DOM lease is released between extractions.
-                    maintenance.Charge(metadata.IsGeo ? 2048L * DocumentSpatialIndexOptions.GeoCoveringLimit : 2048L);
-                    result.Add(new IndexChange(metadata,
-                        SpatialKeys(priorDocument, metadata, maintenance, cancellationToken),
-                        SpatialKeys(document, metadata, maintenance, cancellationToken), priorLocation, false));
-                    continue;
-                }
-                long required = VectorWorkspace(metadata.Dimension);
-                if (required > workspace)
-                {
-                    maintenance.Charge(required - workspace);
-                    workspace = required;
-                }
-                result.Add(PrepareVectorChange(metadata, document, priorDocument, priorLocation, maintenance, cancellationToken));
-                continue;
-            }
-            if (metadata.AnalyzerId != 0)
-            {
-                result.Add(new IndexChange(metadata,
-                    priorDocument is { } before ? ReadText(before, metadata, cancellationToken) : null,
-                    document is { } after ? ReadText(after, metadata, cancellationToken) : null, priorLocation, false));
-                continue;
-            }
-            bool distinct = true;
-            var newKeys = document is { } current ? KeysFor(current, metadata, out distinct, cancellationToken) : [];
-            result.Add(new IndexChange(metadata,
-                priorDocument is { } old ? KeysFor(old, metadata, out _, cancellationToken) : new HashSet<IndexKey>(), newKeys,
-                priorLocation, metadata.IsUnique && !distinct));
+            var metadata = definition.Version.Record;
+            changes.Add(new IndexChange(metadata, null, null, priorLocation, false));
+            buildsStructures |= metadata.Dimension != 0 || metadata.Spatial is not null;
         }
-        return result;
+        if (changes.Count == 0)
+        {
+            current?.Dispose();
+            return changes;
+        }
+
+        // Vectors and cells have a limit in every write. The images alone have the one of their statement, and
+        // nobody counts what a short one takes.
+        long longest = Math.Max(current?.Length ?? 0, prior?.Length ?? 0);
+        var memory = !buildsStructures && !DocumentImage.MayExceed(longest, remainingMemory) ? null
+            : new IndexBuildBudget(buildsStructures ? Math.Min(remainingMemory, IndexBuildMemoryBudget) : remainingMemory,
+                cancellationToken, static limit => new DocumentCatalogException("CD05018",
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
+
+        // One parse of an image serves all indexes. The images follow each other, so a write holds one parsed
+        // document at a time. The new one comes first: an index that refuses it needs nothing of the old one.
+        long workspace = 0;
+        if (current is not null)
+        {
+            using var image = current;
+            using var held = memory?.Reserve();
+            Action<long>? reserve = held is null ? null : held.Charge;
+            foreach (ref var change in CollectionsMarshal.AsSpan(changes))
+            {
+                if (memory is not null) { ChargeChange(memory, change.Metadata, ref workspace); }
+                var entries = ReadEntries(image, documentId, change.Metadata, out bool distinct, reserve, memory, cancellationToken);
+                change = change with { After = entries, CheckUnique = change.Metadata.IsUnique && !distinct };
+            }
+        }
+        if (prior is { } stored)
+        {
+            using var image = OpenImage(stored);
+            using var held = memory?.Reserve();
+            Action<long>? reserve = held is null ? null : held.Charge;
+            foreach (ref var change in CollectionsMarshal.AsSpan(changes))
+            {
+                if (memory is not null && current is null) { ChargeChange(memory, change.Metadata, ref workspace); }
+                change = change with { Before = ReadEntries(image, documentId, change.Metadata, out _, reserve, memory, cancellationToken) };
+            }
+        }
+        return changes;
     }
 
-    private HashSet<IndexKey> SpatialKeys(DocumentCatalogEntry? document, DocumentIndexMetadata metadata,
-        IndexBuildBudget memory, CancellationToken token)
+    // What both images leave to a vector or spatial index, and its undo receipts, stay until the entries are
+    // applied. One vector is inserted at a time, so the indexes share the largest workspace.
+    private static void ChargeChange(IndexBuildBudget memory, DocumentIndexMetadata metadata, ref long workspace)
     {
-        if (document is not { } entry) { return []; }
-        using var extraction = memory.Reserve();
-        var keys = KeysFor(entry, metadata, out _, token, extraction.Charge);
-        // The fixed per-cell allowance covers eight-byte keys. Keep the
-        // variable identity suffix and its undo copy admitted after extraction.
+        if (metadata.Spatial is not null)
+        {
+            memory.Charge(metadata.IsGeo ? 2048L * DocumentSpatialIndexOptions.GeoCoveringLimit : 2048L);
+        }
+        else if (metadata.Dimension != 0)
+        {
+            long required = VectorWorkspace(metadata.Dimension);
+            memory.Charge(Math.Max(0, required - workspace) + 1024L + metadata.Dimension * 8L);
+            workspace = Math.Max(workspace, required);
+        }
+    }
+
+    // The content behind an entry. Its user disposes it.
+    internal DocumentImage OpenImage(DocumentCatalogEntry document)
+        => new(_storage, new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum));
+
+    // What an image contributes to an index: a vector or that it has none, the terms of its text, or keys.
+    // The reservation pays for the image and lasts as long as it does.
+    private object ReadEntries(DocumentImage image, string documentId, DocumentIndexMetadata metadata, out bool distinct,
+        Action<long>? reserve, IndexBuildBudget? memory, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        distinct = false;
+        if (metadata.Dimension != 0)
+        {
+            using var extraction = memory!.Reserve();
+            return ReadVector(image, metadata, reserve, extraction.Charge, cancellationToken);
+        }
+        if (metadata.AnalyzerId != 0) { return ReadText(image, metadata, reserve, null, cancellationToken); }
+        if (metadata.Spatial is null) { return ReadKeys(image, documentId, metadata, out distinct, reserve, null, cancellationToken); }
+
+        HashSet<IndexKey> keys;
+        using (var extraction = memory!.Reserve())
+        {
+            keys = ReadKeys(image, documentId, metadata, out _, reserve, extraction.Charge, cancellationToken);
+        }
+
+        // The fixed allowance of a cell covers a key of eight bytes. A longer key keeps the id of its
+        // document, and so does its undo copy.
         foreach (var key in keys)
         {
             if (key.Length > sizeof(ulong)) { memory.Charge(2L * (key.Length - sizeof(ulong))); }
@@ -481,19 +523,26 @@ internal sealed partial class DocumentCatalog
         return keys;
     }
 
-    private HashSet<IndexKey> KeysFor(DocumentCatalogEntry document, DocumentIndexMetadata metadata, out bool distinct,
-        CancellationToken cancellationToken, Action<long>? reserve = null)
+    // The keys of a document that an index build reads.
+    private HashSet<IndexKey> KeysFor(DocumentCatalogEntry document, DocumentIndexMetadata metadata, CancellationToken cancellationToken,
+        Action<long> reserve)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        reserve?.Invoke(32L + document.Length);
+        using var image = OpenImage(document);
         BeforeIndexKeysRead?.Invoke();
-        var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
+        return ReadKeys(image, document.Id, metadata, out _, reserve, reserve, cancellationToken);
+    }
+
+    // The first reservation pays for the image, the second one for what the keys need.
+    private HashSet<IndexKey> ReadKeys(DocumentImage image, string documentId, DocumentIndexMetadata metadata, out bool distinct,
+        Action<long>? reserveImage, Action<long>? reserve, CancellationToken cancellationToken)
+    {
         try
         {
-            return DocumentIndexKeys.Read(_storage.ReadContent(reference), metadata,
-                out distinct, cancellationToken, reserve, cellAt: PlanarCellAt, geoKeys: GeoKeys, documentId: document.Id);
+            return DocumentIndexKeys.Read(image.Read(reserveImage, cancellationToken), metadata, out distinct, cancellationToken, reserve,
+                cellAt: PlanarCellAt, geoKeys: GeoKeys, documentId: documentId);
         }
-        catch (Exception error) when (error is System.Text.Json.JsonException or FormatException)
+        catch (Exception error) when (error is JsonException or FormatException)
         {
             throw DocumentStorage.InvalidContent(error.Message);
         }
@@ -806,6 +855,8 @@ internal sealed partial class DocumentCatalog
         }
     }
 
+    private static readonly HashSet<IndexKey> _noKeys = [];
+
     // A tree carries key sets. A posting index carries complete analyzed documents,
     // including a length marker even for a document with no terms. A vector
     // change carries the narrowed point or the companion tree marker.
@@ -813,10 +864,10 @@ internal sealed partial class DocumentCatalog
         object? After, ulong OldLocation, bool CheckUnique)
     {
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        internal HashSet<IndexKey> OldKeys => (HashSet<IndexKey>)Before!;
+        internal HashSet<IndexKey> OldKeys => (HashSet<IndexKey>?)Before ?? _noKeys;
 
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        internal HashSet<IndexKey> NewKeys => (HashSet<IndexKey>)After!;
+        internal HashSet<IndexKey> NewKeys => (HashSet<IndexKey>?)After ?? _noKeys;
     }
 
     // The index manager's storage transaction for a context: the shared statement bracket the
