@@ -1167,7 +1167,8 @@ eight-level limit.
 
 A hash join that exceeds its memory grant without a temp directory reports CS05067
 for both column and computed keys. A build record too large for the cache also gives
-CS05067. Exhausting a configured statement temp quota gives CK05002.
+CS05067. A join on derived text or CHAR runs as a nested loop in these cases ("Text of
+derived inputs" below). Exhausting a configured statement temp quota gives CK05002.
 Correlated/lateral inputs, deferred collations, SQL/JSON,
 joined DML and application binary build cells retain their existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool.
 The probe operation itself never encodes payloads. Retained buffers of a normalized join tree,
@@ -1261,7 +1262,8 @@ Physical fields are not cumulative I/O. Joins never increment hash_spill_batches
 hash_spill_passes; these keep aggregation's meanings when aggregation also spills.
 
 Under ANALYZE, JoinStep reports its executed permission as hash_budget=spill_on_refusal or no_spill and
-hash_status=fitting or spilled for that build. Policy is recorded when a plan starts, separately
+hash_status=fitting, spilled or not_used for that build. A hash on derived text or CHAR is
+not_used when its step ran as a nested loop. Policy is recorded when a plan starts, separately
 from candidate work, so an unbuilt step has its real policy and zero-candidate actuals remain NULL.
 The policy dictionary is allocated only when a hash step records permission or status;
 join-free analysis scopes retain only the optional field, without an eager dictionary.
@@ -3670,9 +3672,11 @@ including arithmetic, CAST, CASE, COALESCE and function calls. Each operand must
 depend only on its own input and have a compatible comparison type and fixed
 collation. Compound conditions still require the non-throwing proof. CS05070
 refuses unsupported forms before reading either input, including inequality-only
-or OR-only conditions, subqueries, CHAR-only keys and derived text without a
-stored-codec Unicode guarantee. Eligible root hash joins can spill as described
-under SQ-L3b above. Merged USING keys can supply later joins or grouped inner subtrees. PostgreSQL optimizer/path/joinrels.c:1157-1180
+or OR-only conditions and subqueries. Text of a derived input can be a key. FULL
+does not check it first (see "Text of derived inputs" below): the hash of a value
+that no comparison accepts raises CS05060. Eligible root hash joins can spill as
+described under SQ-L3b above. Merged USING keys can supply later joins or grouped inner
+subtrees. PostgreSQL optimizer/path/joinrels.c:1157-1180
 likewise refuses FULL when it cannot produce a merge/hash path.
 
 Column-only equalities retain direct ordinal extraction; operand-analysis sets and expression
@@ -3808,9 +3812,9 @@ that input. Pushdown admits comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE ove
 columns, constants and supplied parameters only when every operand and operation is
 proven unable to raise an evaluation error. Comparisons require compatible types and a
 fixed collation; text comparisons require an index-backed collation. LIKE requires a
-validated constant/parameter pattern and escape. Text predicates over derived outputs
-remain residual because those values lack stored rows' valid-Unicode guarantee; unknown
-column types likewise provide no safety proof. Standard identity and widening numeric
+validated constant/parameter pattern and escape. A text predicate over a derived input waits
+until the executor has checked that input's text ("Text of derived inputs" below); unknown
+column types provide no safety proof. Standard identity and widening numeric
 casts qualify only without target modifiers; narrowing, text-to-number, domain and
 application casts do not. The only admitted calls are text LENGTH/CHAR_LENGTH/
 CHARACTER_LENGTH and the six captured transaction-clock forms. Volatility metadata alone
@@ -6878,11 +6882,12 @@ project reference or InternalsVisibleTo change is required.
   #1342 the fetch skipped on any `StorageException`, so a corrupt page dropped
   its rows from the result instead of failing the statement. A row the fetch
   returns is the table's, so one that does not decode fails the statement too
-  (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** At most
-  one version of the key is visible, so the seek asks the tree for that entry
-  (`BTreeIndex.TryFindVisible`): one descent, whatever the number of versions the key has. Only
-  when the row does not agree with its entry does the seek read the other entries of the key
-  through a cursor. Prefix ranges ride the
+  (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** The seek asks
+  the tree for the entry of the key (`BTreeIndex.TryFindVisible`): one descent, whatever the number
+  of versions the key has. The tree also tells whether the snapshot sees another entry of the key. A
+  snapshot older than the index can see two rows of a key, and so can a transaction that inserted a
+  key it still sees as a deleted row. The seek then reads all entries of the key through a cursor,
+  as it does when the row does not agree with its entry. Prefix ranges ride the
   codec's order preservation: every composite key starting with prefix `P`
   sorts in `[P, successor(P))`; bound inclusivity maps to prefix-successor
   arithmetic on the encoded component. Per-statement observability
@@ -9305,6 +9310,8 @@ The general lookup, a seek or a scan that reads and compares the rows, answers i
 
 - No unique index holds exactly the columns of the key. A parent key that the same statement
   introduces has no published index yet.
+- The snapshot sees more than one row of the key, because it is older than the index or because its
+  transaction inserted a key it still sees as a deleted row.
 - The statement itself replaces rows of the parent table, so its pending rows can take a key away or
   bring one. The search for a row that takes over a removed parent key is of this kind.
 - ALTER COLUMN TYPE rebuilds a table and checks the references of its rows again.
@@ -13219,9 +13226,49 @@ reverse to build the smaller estimated input. LEFT always preserves its written 
 Each later join step can build its own table once. NULL keys have no matches.
 Column keys retain the full ON check for all hash candidates. Computed keys use the
 stored comparison and residual checks described under SQ-L3b. Numeric, temporal,
-binary and collated string hashes use SqlValueComparer equality classes. CHAR keys,
-unproven compound conditions and unvalidated derived text retain the existing loop/probe path. Rewritten
+binary and collated string hashes use SqlValueComparer equality classes. A CHAR value
+compares and hashes as its text without trailing spaces, so CHAR and TEXT can be keys of
+one another. Unproven compound conditions retain the existing loop/probe path. Rewritten
 CTE definitions and references share one identity map; cached view plans are never mutated.
+
+#### Text of derived inputs
+
+Every comparison of a string with half of a surrogate pair fails with CS05060. Stored text
+cannot hold such a string. The text of a derived table, CTE, view, VALUES list or table
+function can, when it comes from a parameter, a literal or an application function. A hash
+join and a pushed restriction leave out comparisons that a nested loop makes, and the loop
+raises the error only when it reaches the value.
+
+The join holds all rows of its derived inputs before it reads the first pair. At that point
+`CheckDerivedText` reads the text columns that the hash steps and the waiting restrictions
+use, one time. UNNEST and the regular expression functions stream their rows, so it checks
+their arguments instead.
+
+- All text is valid: the hash steps stay, and each waiting restriction
+  (`SqlDerivedTextInput.TextFilter`) filters its input.
+- One value is not: all hash steps that read derived text run as nested loops, and the
+  restrictions stay in WHERE and ON only. The statement raises the error if it compares the
+  value, and gives its rows if it does not. `JoinAccessPaths` and the pair counts of EXPLAIN
+  ANALYZE show the loops. EXPLAIN shows the planned hash join.
+
+JSON_TABLE streams text that it takes out of a document. It cannot be checked before the
+first pair, so its text columns are no hash keys outside FULL, and their restrictions stay in
+WHERE and ON. In a derived table around JSON_TABLE they are ordinary rows. A join that has a
+LATERAL input compares its pairs, whatever the types of its columns.
+
+FULL has no nested loop, so it does not make the check. Its hash holds every row of the right
+input, and raises CS05060 for an invalid value there even when the left input is empty. An
+invalid value of the left input raises the error only when the right input has a row.
+
+A nested loop needs less memory than a hash where the hash cannot spill: it stages its inner
+rows, or reads the rows of a function again. So a join with a hash on derived text or CHAR
+that refuses with CS05067 before its first row starts again, with these steps as nested
+loops (`EnumerateTextJoinRowsAsync`). Every hash is complete before the first row, so no row
+is given twice.
+
+A hash join evaluates no key without a row on the other side. A key that can fail, such as
+`CAST(a.s AS INT) = b.id`, does not fail when the other input is empty. FULL evaluates the
+keys of its right input in any case.
 
 SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default 67108864
 (64 MiB), snapshotted with engine options. The engine supplies this value, or 1 MiB when the

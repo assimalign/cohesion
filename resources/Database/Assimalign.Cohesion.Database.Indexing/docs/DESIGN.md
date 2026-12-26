@@ -2481,6 +2481,23 @@ of the descent, or the entries of the key start on the leaf before, the walk goe
 One hold of the latch covers all entries of the key and takes no cancellation token: a key has as
 many as its versions that wait for pruning, and each costs a comparison of its key and its stamps.
 
+The overload with `out bool hasOthers` also tells whether the snapshot sees a second entry of the
+key. A unique index has one live entry of a key, but that does not limit what a snapshot sees:
+
+- A snapshot can be older than the index. The build compares the live rows only, and it also enters
+  the versions that older snapshots still see. Two of those versions can share a key.
+- A transaction with a fixed snapshot can insert a key that another transaction deleted after the
+  snapshot was taken. It then sees the deleted row and its own.
+
+A caller that wants every row of the key needs the answer; with `false`, one entry is all there is.
+The lookup reads the entries before the one it found only where a second one is possible. It stops
+at once when the index is unique, the entry has no deleter, the entry is not the snapshot owner's
+own write, and the snapshot sees the transaction that created the index. The writer of such an entry
+held the lock of the key, so whoever deleted the other entries had ended before, and a snapshot that
+sees the writer sees those deletions as well. A key with thousands of versions therefore costs one
+entry for a new snapshot. The index object keeps the sequence of its creator for this test. An index
+of an earlier run has none, because every snapshot is younger than it.
+
 `BTreeIndex.EstimateRange(IndexKeyRange)` answers how large a range is when `CountRange` would read
 too many leaves. Both bounds have a path from the root. The nodes on the paths tell how many
 children lie between them, and up to eight children, evenly spread over the range, are read to learn
