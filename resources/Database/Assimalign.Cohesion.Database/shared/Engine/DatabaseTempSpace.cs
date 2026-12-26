@@ -13,19 +13,20 @@ internal static class DatabaseTempSpace
     private const long mebibyte = 1024 * 1024;
 
     // Null keeps temporary data in memory, as an engine without a root keeps its databases.
-    internal static StorageTempSpace? Create(string? rootPath, string model, long databaseReserve, Func<int> countDatabases)
+    internal static StorageTempSpace? Create(string? rootPath, string model, long bufferPoolCapacity, long journalSizeLimit, Func<int> countDatabases)
         => rootPath is null ? null : StorageTempSpace.Create(Path.Combine(rootPath, ".cohesion-temp", model), null,
-            () => GetFreeSpaceFloor(databaseReserve, countDatabases()));
+            () => GetFreeSpaceFloor(bufferPoolCapacity, journalSizeLimit, countDatabases()));
 
     // Temporary files leave room for each open database's journal and buffer pool, and a quarter
-    // more. An engine that opens its first database counts as one.
-    internal static long GetFreeSpaceFloor(long databaseReserve, int databases)
+    // more. An engine that opens its first database counts as one. A journal without a limit leaves no
+    // room for temporary files.
+    internal static long GetFreeSpaceFloor(long bufferPoolCapacity, long journalSizeLimit, int databases)
     {
         try
         {
             checked
             {
-                long bytes = mebibyte + Math.Max(1, databases) * databaseReserve;
+                long bytes = mebibyte + Math.Max(1, databases) * (bufferPoolCapacity + journalSizeLimit);
                 return bytes + Math.Max(mebibyte, bytes / 4 + 1);
             }
         }

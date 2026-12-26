@@ -15,6 +15,8 @@ namespace Assimalign.Cohesion.Database.Types;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Types.DatabaseKeyReader.DebugView))]
 public ref struct DatabaseKeyReader
 {
+    private const int maxOffsetMinutes = 14 * 60;
+
     private static readonly UTF8Encoding _strictUtf8 = new(false, true);
 
     private readonly ReadOnlySpan<byte> _source;
@@ -41,7 +43,8 @@ public ref struct DatabaseKeyReader
     /// rows skip the component a dropped column left behind) walks past it without
     /// allocating its string or byte payload or parsing its digits. The component is
     /// checked as strictly as the typed read, including the tag, collation and UTF-8
-    /// for a string, escape sequences, terminator and length.
+    /// for a string, escape sequences, terminator and length. Only the typed read finds a decimal,
+    /// date or time that is outside the range of its type.
     /// </summary>
     /// <exception cref="DatabaseTypeException">
     /// The reader is at the end of the key, or the component is malformed or truncated.
@@ -246,6 +249,7 @@ public ref struct DatabaseKeyReader
     /// Consumes a decimal component.
     /// </summary>
     /// <returns>The decoded value.</returns>
+    /// <exception cref="DatabaseTypeException">The next component is missing, malformed, of another type or outside the range of its type.</exception>
     public decimal ReadDecimal()
     {
         Expect(DatabaseType.Decimal);
@@ -302,6 +306,7 @@ public ref struct DatabaseKeyReader
     /// Consumes a date component.
     /// </summary>
     /// <returns>The decoded value.</returns>
+    /// <exception cref="DatabaseTypeException">The next component is missing, malformed, of another type or outside the range of its type.</exception>
     public DateOnly ReadDate()
     {
         Expect(DatabaseType.Date);
@@ -311,6 +316,7 @@ public ref struct DatabaseKeyReader
     private DateOnly ReadDatePayload()
     {
         int dayNumber = (int)BinaryPrimitives.ReadUInt32BigEndian(TakeSpan(sizeof(int))) ^ int.MinValue;
+        if ((uint)dayNumber > (uint)DateOnly.MaxValue.DayNumber) { throw OutOfRange(DatabaseType.Date); }
         return DateOnly.FromDayNumber(dayNumber);
     }
 
@@ -318,6 +324,7 @@ public ref struct DatabaseKeyReader
     /// Consumes a time-of-day component.
     /// </summary>
     /// <returns>The decoded value.</returns>
+    /// <exception cref="DatabaseTypeException">The next component is missing, malformed, of another type or outside the range of its type.</exception>
     public TimeOnly ReadTime()
     {
         Expect(DatabaseType.Time);
@@ -327,6 +334,7 @@ public ref struct DatabaseKeyReader
     private TimeOnly ReadTimePayload()
     {
         long ticks = (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
+        if ((ulong)ticks > (ulong)TimeOnly.MaxValue.Ticks) { throw OutOfRange(DatabaseType.Time); }
         return new TimeOnly(ticks);
     }
 
@@ -334,6 +342,7 @@ public ref struct DatabaseKeyReader
     /// Consumes a date-time component.
     /// </summary>
     /// <returns>The decoded value.</returns>
+    /// <exception cref="DatabaseTypeException">The next component is missing, malformed, of another type or outside the range of its type.</exception>
     public DateTime ReadDateTime()
     {
         Expect(DatabaseType.DateTime);
@@ -344,6 +353,7 @@ public ref struct DatabaseKeyReader
     {
         long ticks = (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
         var kind = (DateTimeKind)Take();
+        if ((ulong)ticks > (ulong)DateTime.MaxValue.Ticks || kind > DateTimeKind.Local) { throw OutOfRange(DatabaseType.DateTime); }
         return new DateTime(ticks, kind);
     }
 
@@ -351,6 +361,7 @@ public ref struct DatabaseKeyReader
     /// Consumes a date-time-offset component.
     /// </summary>
     /// <returns>The decoded value.</returns>
+    /// <exception cref="DatabaseTypeException">The next component is missing, malformed, of another type or outside the range of its type.</exception>
     public DateTimeOffset ReadDateTimeOffset()
     {
         Expect(DatabaseType.DateTimeOffset);
@@ -361,8 +372,14 @@ public ref struct DatabaseKeyReader
     {
         long utcTicks = (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
         short offsetMinutes = (short)((short)BinaryPrimitives.ReadUInt16BigEndian(TakeSpan(sizeof(short))) ^ short.MinValue);
-        var offset = TimeSpan.FromMinutes(offsetMinutes);
-        return new DateTimeOffset(utcTicks + offset.Ticks, offset);
+        long localTicks = unchecked(utcTicks + (offsetMinutes * TimeSpan.TicksPerMinute));
+        if (offsetMinutes is < -maxOffsetMinutes or > maxOffsetMinutes
+            || (ulong)utcTicks > (ulong)DateTime.MaxValue.Ticks
+            || (ulong)localTicks > (ulong)DateTime.MaxValue.Ticks)
+        {
+            throw OutOfRange(DatabaseType.DateTimeOffset);
+        }
+        return new DateTimeOffset(localTicks, TimeSpan.FromMinutes(offsetMinutes));
     }
 
     /// <summary>
@@ -515,6 +532,13 @@ public ref struct DatabaseKeyReader
         }
 
         _position++;
+    }
+
+    // The bytes come from a file or a peer, so a value that its type cannot hold is a malformed
+    // key. .NET's own argument exceptions would pass every caller that expects a type exception.
+    private static DatabaseTypeException OutOfRange(DatabaseType type)
+    {
+        return new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.KeyComponentOutOfRange, type));
     }
 
     private byte Take()

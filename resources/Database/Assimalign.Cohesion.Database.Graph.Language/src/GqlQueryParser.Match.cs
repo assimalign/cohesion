@@ -278,7 +278,9 @@ public sealed partial class GqlQueryParser
             var token = _tokens[i];
             if (i > first && token.Type is not (TokenType.Dot or TokenType.RightParen or TokenType.RightBracket or TokenType.Comma) &&
                 !(token.Type == TokenType.LeftParen && _tokens[i - 1].Type == TokenType.Function) &&
-                _tokens[i - 1].Type is not (TokenType.Dot or TokenType.LeftParen or TokenType.LeftBracket)) { text.Append(' '); }
+                _tokens[i - 1].Type is not (TokenType.Dot or TokenType.LeftParen or TokenType.LeftBracket) &&
+                // An edge of either direction is one sign in two tokens, <- and >.
+                !(_tokens[i - 1].Type == TokenType.LeftArrow && token.Type == TokenType.GreaterThan)) { text.Append(' '); }
             // Scalar parsing splits a lexical <- into < and unary - in place. Restore the
             // comparison in its column name without inserting tokens (quadratic for chains).
             if (token.Type == TokenType.Minus && token.Start > 0 && _source[token.Start - 1] == '<') { text.Append("< "); }

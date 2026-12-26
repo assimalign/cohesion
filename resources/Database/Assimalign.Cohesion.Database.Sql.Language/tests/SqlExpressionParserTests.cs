@@ -147,6 +147,7 @@ public class SqlExpressionParserTests
         var expr = ParseWhere("x BETWEEN 1 AND 10");
         var between = expr.ShouldBeOfType<SqlBetweenExpression>();
         between.IsNegated.ShouldBeFalse();
+        between.IsSymmetric.ShouldBeFalse();
         between.Low.ShouldBeOfType<SqlLiteralExpression>();
         between.High.ShouldBeOfType<SqlLiteralExpression>();
     }
@@ -157,6 +158,23 @@ public class SqlExpressionParserTests
         var expr = ParseWhere("x NOT BETWEEN 1 AND 10");
         var between = expr.ShouldBeOfType<SqlBetweenExpression>();
         between.IsNegated.ShouldBeTrue();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Parser: BETWEEN SYMMETRIC is one node with the bounds as written")]
+    [InlineData("x BETWEEN SYMMETRIC 10 AND 1", false)]
+    [InlineData("x NOT BETWEEN SYMMETRIC 10 AND 1", true)]
+    public void Parse_BetweenSymmetric_ShouldKeepTheBoundsAsWritten(string predicate, bool isNegated)
+    {
+        // Act
+        var between = ParseWhere(predicate).ShouldBeOfType<SqlBetweenExpression>();
+
+        // Assert
+        between.IsSymmetric.ShouldBeTrue();
+        between.IsNegated.ShouldBe(isNegated);
+        between.Operand.ShouldBeOfType<SqlColumnReferenceExpression>().ColumnName.ShouldBe("x");
+        between.Low.ShouldBeOfType<SqlLiteralExpression>().Value.ShouldBe("10");
+        between.High.ShouldBeOfType<SqlLiteralExpression>().Value.ShouldBe("1");
+        between.Depth.ShouldBe(2);
     }
 
     [Fact]

@@ -23,4 +23,5 @@
   <data name="ArrayUnsupported" xml:space="preserve"><value>CV02017: The key-value model does not support SQL arrays or spatial values.</value></data>
   <data name="StatisticsResultInvalid" xml:space="preserve"><value>expected one row with nonnegative int64 entry_count and approximate_bytes</value></data>
   <data name="DiagnosticErrorExpected" xml:space="preserve"><value>Expected Error immediately after Diagnostics.</value></data>
+  <data name="ResultRowMalformed" xml:space="preserve"><value>Malformed key-value result row.</value></data>
 </root>

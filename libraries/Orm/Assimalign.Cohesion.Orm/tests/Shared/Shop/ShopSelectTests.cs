@@ -73,6 +73,55 @@ public abstract class ShopSelectTests
         _shop.Statements[1].ShouldNotContain("Note", Case.Insensitive);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Orm] - Select: Should return what C# returns, whether a variable decides a choice or the entity")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Select_VariableInAChoice_ReturnsWhatCSharpReturns(bool isKnown)
+    {
+        OrderStatus? status = isKnown ? OrderStatus.Paid : null;
+        CustomerLevel? level = isKnown ? CustomerLevel.Gold : null;
+        DateTime? day = isKnown ? new(2026, 2, 1) : null;
+        int? number = isKnown ? 3 : null;
+
+        await CompareOrdersAsync(o => (int)(isKnown ? status : o.Status)!.Value, o => (day ?? o.PlacedAt).Day);
+        await CompareOrdersAsync(o => (double)(isKnown ? 3 : o.Id) / (isKnown ? 2 : 4));
+        await CompareCustomersAsync(c => level.GetValueOrDefault(c.Level));
+        await CompareCustomersAsync(c => number ?? c.Orders!.Sum(o => o.Total));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return what C# returns when the value for null has another type")]
+    public async Task Select_ValueOfAnotherTypeForNull_ReturnsWhatCSharpReturns()
+    {
+        await CompareCustomersAsync(c => c.Orders!.Max(o => (int?)o.Id) ?? 1.5m, c => (c.Orders!.Max(o => (int?)o.Id) ?? 1.5m) + 1);
+        await CompareCustomersAsync(c => c.Orders!.Max(o => (int?)o.Id) ?? 1.5, c => (int?)c.Orders!.Max(o => (decimal?)o.Total) ?? 1.5);
+        await CompareCustomersAsync(c => c.Orders!.Max(o => (int?)o.Id).GetValueOrDefault(c.Id.Value));
+        await CompareCustomersAsync(c => (int?)c.Orders!.Max(o => (decimal?)o.Total) != null, c => (int?)c.Orders!.Max(o => (decimal?)o.Total) == null);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Orm] - Select: Should convert the values as C# does, also when the database has no such conversion")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Select_Conversion_ReturnsWhatCSharpReturns(bool isKnown)
+    {
+        await CompareOrdersAsync(o => (int)o.Total, o => (int)(isKnown ? o.Total : 5.5m), o => (int)(o.Id > 11 ? o.Total : 5.5m), o => (byte)(o.Id * 1000), o => (int)(o.Note == null ? 1.5 : o.Id));
+        await CompareOrdersAsync(o => o.PlacedAt, o => isKnown ? o.PlacedAt : DateTimeOffset.UnixEpoch);
+        await CompareOrdersAsync(o => $"{(int)o.Total:000}", o => ((long)o.Total).ToString(), o => (string)(EmailAddress)$"{o.Id}@EXAMPLE.org");
+        await CompareOrdersAsync(o => (OrderStatus)(o.Id % 3), o => (OrderStatus)(isKnown ? o.Id % 3 : o.Total));
+        await CompareOrdersAsync(o => (IComparable)o.Id, o => (IComparable?)o.Note);
+        // The type decides what null becomes.
+        await CompareOrdersAsync(o => (Tag)o.Note, o => (Tag)(isKnown ? o.Note : _label), o => (Tag)(o.Id > 11 ? o.Note : _label));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return what C# finds in an array")]
+    public async Task Select_Array_ReturnsWhatCSharpReturns()
+    {
+        string[] names = ["Ada", "Linus"];
+        int[] ids = [3, 2];
+
+        await CompareCustomersAsync(c => names.Contains("Ada"), c => names.Contains(_label), c => names.Contains(c.Name), c => c.Id.Value > ids.Min());
+        await CompareCustomersAsync(c => new { c.Name, Highest = ids.Max(), Id = ids.Contains(_three) ? c.Id.Value : 0 });
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should return entities and related entities")]
     public async Task Select_Entities_ReturnsWhatCSharpReturns()
     {
@@ -115,9 +164,31 @@ public abstract class ShopSelectTests
 
         Show(await orders.Select(o => o.Customer!.Name).ToListAsync()).ShouldBe("['Ada', 'Ada', 'Grace', null, ' alan ', ' alan ']");
         Show(await orders.Select(o => (int?)o.Customer!.Id.Value).ToListAsync()).ShouldBe("[1, 1, 2, null, 4, 4]");
+        (await orders.Select(o => (CustomerId?)o.Customer!.Id).ToListAsync()).Select(id => id?.Value).ShouldBe([1, 1, 2, null, 4, 4]);
         Show(await orders.Select(o => o.Customer!.Home!.City).ToListAsync()).ShouldBe("['London', 'London', null, null, null, null]");
         Show(await orders.Select(o => o.Customer!.Name ?? "nobody").ToListAsync()).ShouldBe("['Ada', 'Ada', 'Grace', 'nobody', ' alan ', ' alan ']");
         Show(await orders.Select(o => (double?)o.Lines!.Average(l => l.Quantity)).ToListAsync()).ShouldBe("[2, 1, 2, null, null, null]");
+        Show(await orders.Select(o => (double?)o.Lines!.Max(l => l.Quantity)).ToListAsync()).ShouldBe("[3, 1, 2, null, null, null]");
+        Show(await orders.Select(o => (long?)(int)o.Customer!.Profile!.Age!).ToListAsync()).ShouldBe("[36, 36, null, null, null, null]");
+        Show(await shop.Customers.OrderBy(c => c.Id).Take(3).Select(c => (string?)c.Email).ToListAsync()).ShouldBe("['ada@example.org', 'grace@example.org', null]");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Orm] - Select: Should return null for a value that is missing in a choice when the type allows it")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Select_MissingValueInAChoice_ReturnsNull(bool isKnown)
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        IOrmQuery<OrderEntity> orders = shop.Orders.OrderBy(o => o.Id);
+
+        // The first choice is made before the query is sent, unless the variable leaves it to the order.
+        Show(await orders.Select(o => (int?)(isKnown || o.Id > 0 ? o.Customer!.Id.Value : 0)).ToListAsync()).ShouldBe("[1, 1, 2, null, 4, 4]");
+        Show(await orders.Select(o => (CustomerLevel?)(isKnown || o.Id > 0 ? o.Customer!.Level : CustomerLevel.Basic)).ToListAsync()).ShouldBe("[Gold, Gold, Silver, null, Gold, Gold]");
+        Show(await orders.Select(o => (int?)(o.Customer!.Profile!.Age ?? o.Customer!.Id.Value)).ToListAsync()).ShouldBe("[36, 36, 2, null, 4, 4]");
+        Show(await orders.Select(o => (double?)(isKnown || o.Id > 0 ? o.Lines!.Max(l => l.Quantity) : 0)).ToListAsync()).ShouldBe("[3, 1, 2, null, null, null]");
+        Show(await orders.Select(o => (double?)(isKnown || o.Id > 0 ? o.Lines!.Average(l => l.Quantity) : 1.5) ?? 0.5).ToListAsync()).ShouldBe("[2, 1, 2, 0.5, 0.5, 0.5]");
+        Show(await orders.Select(o => o.Id + ": " + (isKnown || o.Id > 0 ? o.Lines!.Max(l => l.Quantity) : 0)).ToListAsync())
+            .ShouldBe("['10: 3', '11: 1', '12: 2', '13: ', '20: ', '21: ']");
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should name the value that is missing when the type does not allow null")]
@@ -128,6 +199,8 @@ public abstract class ShopSelectTests
         InvalidOperationException error = await Should.ThrowAsync<InvalidOperationException>(async () => await shop.Orders.Select(o => o.Customer!.Id.Value).ToListAsync());
 
         error.Message.ShouldBe("entity.Customer.Id.Value has no value in a result, and its type does not allow null. Select it as a type that does.");
+        (await Should.ThrowAsync<InvalidOperationException>(async () => await shop.Orders.Select(o => (long)o.Customer!.Profile!.Age!).ToListAsync()))
+            .Message.ShouldStartWith("entity.Customer.Profile.Age has no value in a result");
         (await shop.Orders.OrderBy(o => o.Id).Select(o => o.Customer == null ? 0 : o.Customer.Id.Value).ToListAsync()).ShouldBe([1, 1, 2, 0, 4, 4]);
 
         // The value is known to be missing before the query is sent, and only a result makes that an error.
@@ -161,6 +234,40 @@ public abstract class ShopSelectTests
         Show(busy).ShouldBe("[{ Name =  alan , Orders = 2 }, { Name = Ada, Orders = 2 }]");
         Show(streets).ShouldBe("['1 Main StAda', '2 Navy RdGrace', 'Linus', '1 Main St alan ', 'Main_St 3ALAN']");
         ShopData.Name(buyers).ShouldBe("Grace, null,  alan ,  alan ");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should calculate with what belongs to a page or to the results of a condition")]
+    public async Task Select_FunctionsAfterPageOrCondition_ReturnsWhatCSharpReturns()
+    {
+        CustomerId[] ids = [new(4), new(9), new(1)];
+        (Func<IOrmQuery<CustomerEntity>, IOrmQuery<CustomerEntity>> Query, Func<IEnumerable<CustomerEntity>, IEnumerable<CustomerEntity>> Known)[] starts =
+        [
+            (query => query, known => known),
+            (query => query.Take(2), known => known.Take(2)),
+            (query => query.Skip(1).Take(3), known => known.Skip(1).Take(3)),
+            (query => query.Skip(3), known => known.Skip(3)),
+            (query => query.Take(4).Where(c => c.Level != CustomerLevel.Gold).Take(1), known => known.Take(4).Where(c => c.Level != CustomerLevel.Gold).Take(1)),
+            (query => query.Where(c => c.Name != "Ada"), known => known.Where(c => c.Name != "Ada")),
+            (query => query.Where(c => c.Orders!.Count > 0 && c.Name != "Ada").Take(1), known => known.Where(c => c.Orders!.Count > 0 && c.Name != "Ada").Take(1)),
+            (query => query.Where(c => c.Id == new CustomerId(1)), known => known.Where(c => c.Id == new CustomerId(1))),
+            (query => query.Where(c => ids.Contains(c.Id)).Take(1), known => known.Where(c => ids.Contains(c.Id)).Take(1)),
+            (query => query.Where(c => c.Orders!.Any(o => o.Total > 10)).Where(c => ids.Contains(c.Id)), known => known.Where(c => c.Orders!.Any(o => o.Total > 10)).Where(c => ids.Contains(c.Id))),
+            (query => query.OrderBy(c => c.Orders!.Count).ThenBy(c => c.Id.Value).Skip(1).Take(3), known => known.OrderBy(c => c.Orders!.Count).ThenBy(c => c.Id.Value).Skip(1).Take(3))
+        ];
+
+        await CompareAllAsync(c => c.Orders!.Count);
+        await CompareAllAsync(c => new { c.Name, Orders = c.Orders!.Count, High = c.Orders!.Count(o => o.Total > 10), Sum = c.Orders!.Sum(o => o.Total), Last = c.Orders!.Max(o => (int?)o.Id) });
+        await CompareAllAsync(c => new { Customer = c, c.Referrer, HasOpen = c.Orders!.Any(o => o.Status == OrderStatus.Open) });
+        await CompareAllAsync(c => new { Lines = c.Orders!.Sum(o => o.Lines!.Count), Items = c.Orders!.Sum(o => o.Lines!.Sum(l => l.Quantity)) });
+        await CompareAllAsync(c => new { Own = c.Orders!.Count, Referred = c.Referrer == null ? -1 : c.Referrer.Referred!.Count });
+
+        async Task CompareAllAsync<T>(Expression<Func<CustomerEntity, T>> selector)
+        {
+            foreach (var start in starts)
+            {
+                await CompareAsync(shop => start.Query(shop.Customers.OrderBy(c => c.Id)), [.. start.Known(_shop.Customers)], selector);
+            }
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Select: Should refuse to filter by an object that only C# can create")]
@@ -210,4 +317,9 @@ public abstract class ShopSelectTests
     };
 
     public sealed record CustomerRow(object Id, string Name, object? Home, int Orders, bool HasOrders);
+
+    private readonly record struct Tag(string Text)
+    {
+        public static explicit operator Tag(string? text) => new(text ?? "none");
+    }
 }

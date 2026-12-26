@@ -8,10 +8,11 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentPlanner
 {
-    // Chooses the access of a plan again, now that the lists its subqueries supply have been read.
+    // Chooses the access of a plan again, now that subqueries have supplied the lists it waited for.
     internal DocumentStatementPlan ChooseAccess(DocumentStatementPlan plan, DocumentDeferredPath deferred) => plan switch
     {
-        DocumentPlan select => PlanAccess(deferred.Logical!, select.Collection, deferred.OuterNames, null),
+        DocumentPlan select when deferred.IsLimitedByJoin => select with { Access = ChooseLimitedAccess(select, deferred) },
+        DocumentPlan select => select with { Access = PlanAccess(deferred.Logical!, select.Collection, deferred.OuterNames, null).Access },
         DocumentUpdatePlan { Statement: var update } write => write with
         { Access = ChooseWriteAccess(write.Collection, update.Predicate, DocumentSourceName.Of(update.Collection, update.Alias)) },
         DocumentDeletePlan { Statement: var delete } write => write with
@@ -22,13 +23,14 @@ internal sealed partial class DocumentPlanner
     private DocumentAccessPath ChooseWriteAccess(DocumentCollectionMetadata collection, OqlExpression? predicate, string alias)
     {
         var access = ChooseAccess(collection.Id, predicate, alias, _catalog.GetIndexes(collection.Id, _snapshot), out _, out var lists);
-        return lists is null ? access : new DocumentDeferredPath(access, lists, null, null);
+        return lists is null ? access : new DocumentDeferredPath(access, lists, false, null, null);
     }
 
     // The ids that the predicate allows, where it names them. No id at all also stands for a predicate
     // that no document can match. Without a name the answer is null.
     private IReadOnlyList<string>? Identities(OqlExpression? predicate, string? alias)
     {
+        if (_outer is not null && IsNeverTrue(predicate)) { return []; }
         switch (predicate)
         {
             case OqlBinaryExpression { Operator: "AND" } and:
@@ -37,12 +39,13 @@ internal sealed partial class DocumentPlanner
                 return left is null || right is not null && right.Count < left.Count ? right : left;
             case OqlBinaryExpression { Operator: "=" } equality:
                 var constant = IsIdentity(equality.Left, alias) ? equality.Right : IsIdentity(equality.Right, alias) ? equality.Left : null;
-                if (constant is null || !IsConstant(constant) || !TryEvaluateBound(constant, alias, out var value)) { return null; }
+                if (constant is null || !IsKnown(constant) || !TryEvaluateBound(constant, alias, out var value)) { return null; }
                 return value is string id ? [id] : [];
             // The operand is a value that is read without an error, so an empty list decides the predicate.
             case OqlInExpression { Negated: false, Operand: OqlPathExpression or OqlMetaExpression } membership:
-                if (List(membership) is not { } list) { return null; }
-                if (IsIdentity(membership.Operand, alias)) { return list.Scalars.OfType<string>().ToArray(); }
+                bool isIdentity = IsIdentity(membership.Operand, alias);
+                if (!isIdentity && IsOuterList(membership) || List(membership) is not { } list) { return null; }
+                if (isIdentity) { return list.Scalars.OfType<string>().ToArray(); }
                 return list.Scalars.Length == 0 && list.Composites.Count == 0 ? [] : null;
             default:
                 return null;
@@ -83,12 +86,16 @@ internal sealed partial class DocumentPlanner
                 Tighten(ref lower, between.Lower, isInclusive: true, isLower: true);
                 Tighten(ref upper, between.Upper, isInclusive: true, isLower: false);
                 break;
+            case OqlLikeExpression like when IsIdentity(like.Operand, alias) && LikeRange(like, alias) is { } range:
+                lower = Tighter(lower, range.Lower, isLower: true);
+                if (range.Upper is { } end) { upper = Tighter(upper, end, isLower: false); }
+                break;
         }
 
         // No id matches a value of another kind. The predicate itself decides that.
         void Tighten(ref DocumentSeekBound? bound, OqlExpression value, bool isInclusive, bool isLower)
         {
-            if (!IsConstant(value) || !TryEvaluateBound(value, alias, out var limit) || limit is not string) { return; }
+            if (!IsKnown(value) || !TryEvaluateBound(value, alias, out var limit) || limit is not string) { return; }
             bound = Tighter(bound, new DocumentSeekBound(limit, isInclusive), isLower);
         }
     }
@@ -98,8 +105,9 @@ internal sealed partial class DocumentPlanner
 
     // The values of a list, when no document changes them. Null as well when the statement walks the
     // list because it has no room for a table.
-    private DocumentInList? List(OqlInExpression expression)
+    private DocumentInList? List(OqlInExpression expression, string? elementVariable = null)
     {
+        if (IsOuterList(expression)) { return OuterList(expression, elementVariable); }
         if (_inLists is not null && _inLists.TryGetValue(expression, out var prepared)) { return prepared; }
         // A statement reads its lists before it is planned. A planner on its own reads them here.
         return DocumentExpressionEvaluator.IsFixedList(expression)
@@ -117,21 +125,29 @@ internal sealed partial class DocumentPlanner
             if (conjunct is not OqlInExpression { Negated: false, Array: OqlSubqueryExpression subquery } membership ||
                 !_queries!.TryGetValue(subquery, out var query) || !query.CacheForStatement) { continue; }
             if (IsIdentity(membership.Operand, alias) || membership.Operand is OqlPathExpression path &&
-                !IsVariablePath(path, variables) && IndexPath(path, alias) is { } name && indexes.Any(index => Reaches(index, name)))
+                !IsVariablePath(path, variables) && IndexPath(path, alias) is { } name && ReachesAny(indexes, name, predicates))
             { (lists ??= []).Add(membership); }
         }
         return lists;
+    }
 
-        // An index can seek a key only when equalities fix all keys before it.
-        bool Reaches(DocumentIndexMetadata index, string name)
+    private static bool ReachesAny(IReadOnlyList<DocumentIndexMetadata> indexes, string path, List<(string Path, string Operator, object Value)> terms)
+    {
+        foreach (var index in indexes) { if (index.Paths.Count > 0 && Reaches(index, path, terms)) { return true; } }
+        return false;
+    }
+
+    // Whether an index can seek a key: equalities have to fix all keys before it. The key belongs to an
+    // element of an array when there are terms of the element.
+    private static bool Reaches(DocumentIndexMetadata index, string path, List<(string Path, string Operator, object Value)> terms,
+        List<(string Path, string Operator, object Value)>? elementTerms = null)
+    {
+        if (index.AnalyzerId != 0 || index.Dimension != 0 || index.Spatial is not null) { return false; }
+        foreach (var key in index.Keys)
         {
-            if (index.AnalyzerId != 0 || index.Dimension != 0 || index.Spatial is not null) { return false; }
-            foreach (var key in index.Paths)
-            {
-                if (key == name) { return true; }
-                if (!predicates.Exists(term => term.Path == key && term.Operator == "=")) { return false; }
-            }
-            return false;
+            if (key.ArraySource is null == elementTerms is null && key.Path == path) { return true; }
+            if ((key.ArraySource is null ? terms : elementTerms)?.Exists(term => term.Path == key.Path && term.Operator == "=") != true) { return false; }
         }
+        return false;
     }
 }

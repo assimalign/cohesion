@@ -23,10 +23,9 @@ the revision record. Both plans take their source and target hashes from the doc
 The optional statement receiver keeps the source and desired hashes and ordered operations
 available as a normal migration plan. The renderer validates the entire plan before invoking
 the receiver. One ALTER operation can lower to several statements. The renderer preserves
-named primary keys, emits CREATE and DROP DOMAIN, and can add a key to a table without one.
-The SQL dialect lacks primary-key removal, in-place domain redefinition and
-principal or grant DDL. Dropping or replacing a primary key, changing an existing
-domain under its own name, or declaring principals or grants fails before emission
+named primary keys, emits CREATE and DROP DOMAIN, and can add, drop or replace a primary key.
+The SQL dialect lacks in-place domain redefinition and principal or grant DDL. Changing an
+existing domain under its own name, or declaring principals or grants, fails before emission
 (`CS03105`). Required additions need a non-null literal default. SQL has no physical
 column-reorder operation. An order-only change produces an empty script plan. The SDK
 reports `COHDBSDK204` and leaves the latest baseline in place. When other changes accompany
@@ -45,6 +44,32 @@ existence guards. The renderer qualifies tables with `dbo`, quotes reserved name
 function names, and emits a named table constraint for each primary key. This assembly
 never opens a database. The add-on assembles the history record and reconciles receipts.
 Only the SQL engine binds statements to live objects and validates existing rows.
+
+### Changing a primary key (#2266)
+
+A key that the desired document renames, moves to other columns or removes is dropped and,
+when the document declares one, added again. A key change is Destructive, so a declaration
+without `AllowDestructiveChanges()` is refused (`CS03105`) with a text that names the key and
+its table. The dropped key travels as a `DropIndex` operation named for the key, which the
+renderer writes as `ALTER TABLE t DROP CONSTRAINT k`. The engine models a key as an index
+named for it, so the add-on's collision check already frees the name of a key that the plan
+drops, and no public operation kind was added. The engine refuses `DROP INDEX` on a key's
+index, which is why the statement is DROP CONSTRAINT. The new key stays the `AlterTable`
+operation (`ADD CONSTRAINT k PRIMARY KEY (...)`).
+
+The scheduler orders one table's key change as follows: the foreign keys that reference the
+old key, then the old key, then the column and type changes, then the new key, then the
+foreign keys again. A foreign key the document keeps is suspended and rebuilt like one whose
+parent unique index is replaced. The engine keeps a key column NOT NULL whatever the document
+declares, so the planner diffs key columns as NOT NULL on both sides. A column that joins the
+new key is made NOT NULL before the key is added. A column that leaves the old key becomes
+nullable after the old key is gone, and only when the desired document declares it nullable.
+
+Each statement commits on its own. When the new key meets NULL or duplicate values, the script
+stops at the column change or at ADD CONSTRAINT, and everything before it has committed: the
+foreign keys that referenced the old key and the old key itself are gone, and the columns that
+changed keep their change. The table then has no primary key until the data is corrected and
+the migration runs again. The retry resumes at the statement that failed.
 
 ## TYPE migration safety (#1447, SQ-A3)
 

@@ -134,7 +134,7 @@ internal sealed partial class SqlPlanExecutor
                 else
                 {
                     rows = plan.Inputs.Count == 0 ? RowValues(Scan(table, statement, cancellationToken))
-                        : RowValues(EnumerateRows(table, plan.Inputs[binding].Access, statement, cancellationToken));
+                        : RowValues(EnumerateRows(table, plan.Inputs[binding].Access, frame, statement, cancellationToken));
                 }
                 foreach (var row in rows) { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
             }

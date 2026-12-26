@@ -122,7 +122,8 @@
   <data name="SequencePersistedUnsupported" xml:space="preserve"><value>Sequence operations in persisted DEFAULT, CHECK, view and SQL function expressions are not supported.</value></data>
   <data name="ScriptPrincipalUnsupported" xml:space="preserve"><value>Cannot script principal '{0}' or its grants on '{1}'.</value></data>
   <data name="ScriptDomainUnsupported" xml:space="preserve"><value>Cannot redefine domain '{0}' under the same name.</value></data>
-  <data name="ScriptPrimaryKeyUnsupported" xml:space="preserve"><value>Cannot drop or replace primary key '{0}.{1}' through SQL.</value></data>
+  <data name="PrimaryKeyChangeRefused" xml:space="preserve"><value>Changing primary key '{0}' of table '{1}' is a destructive migration step and was refused. Call schema.AllowDestructiveChanges() in the database declaration to opt in.</value></data>
+  <data name="PrimaryKeyDropStep" xml:space="preserve"><value>drop primary key</value></data>
   <data name="ScriptColumnBackfill" xml:space="preserve"><value>Adding required column '{0}.{1}' needs a non-null literal default or a backfill.</value></data>
   <data name="ScriptDependencyCycle" xml:space="preserve"><value>Cannot order dependent migration operations for '{0}'.</value></data>
   <data name="ScriptInvalidExpression" xml:space="preserve"><value>Cannot render a single SQL expression for '{0}'. {1}</value></data>

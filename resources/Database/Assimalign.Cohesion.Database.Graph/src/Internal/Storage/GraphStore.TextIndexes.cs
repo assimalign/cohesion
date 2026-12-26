@@ -107,6 +107,7 @@ internal sealed partial class GraphStore
         BeforeIndexReclamation?.Invoke();
         lock (_indexRegistrySync)
         {
+            RefreshIndexes();
             int checks = Retirement.Checks;
             int remaining = IndexReclaimPageLimit;
             bool rebuild = false;
@@ -206,7 +207,7 @@ internal sealed partial class GraphStore
         }
     }
 
-    internal bool HasBudgetedIndexes => _vectors is not null || HasPointIndexes || HasTextIndexes;
+    internal bool HasBudgetedIndexes => HasVectorIndexes || HasPointIndexes || HasTextIndexes;
 
     internal bool HasTextIndexes
     {
@@ -235,19 +236,15 @@ internal sealed partial class GraphStore
             }
             yield break;
         }
-        var anchor = GraphTextTrigrams.Keys((string)value!, token).First();
         reserve(8192); // One bounded cursor batch, matching a visible label posting.
-        var index = ResolveIndex(definition.Id);
-        await using var cursor = index.OpenCursor(snapshot,
-            new IndexKeyRange(Composite(anchor, 0), Composite(anchor, ulong.MaxValue), true, true), cancellationToken: token);
-        while (await cursor.MoveNextAsync(token).ConfigureAwait(false))
+        await using var postings = new TextPostings(ResolveIndex(definition.Id), (string)value!, snapshot, visit);
+        while (await postings.MoveNextAsync(token).ConfigureAwait(false))
         {
-            visit();
-            if (ReadAt(cursor.CurrentEntryReference, snapshot)?.Record.Node is not { } node) { continue; }
-            // The first trigram never proves equality, position, multiplicity or order.
+            if (ReadAt(postings.Location, snapshot)?.Record.Node is not { } node) { continue; }
+            // One trigram never proves equality, position, multiplicity or order.
             // Always recheck the snapshot-visible stored value, including the label and identity.
-            if (node.Labels.Contains(label, StringComparer.Ordinal) &&
-                cursor.CurrentKey.Equals(Composite(anchor, node.Id)) && node.Properties.TryGetValue(property, out var actual) &&
+            if (node.Labels.Contains(label, StringComparer.Ordinal) && node.Id == postings.Node &&
+                node.Properties.TryGetValue(property, out var actual) &&
                 GraphTextTrigrams.Matches(actual, value, operation)) { yield return node; }
         }
     }

@@ -85,15 +85,16 @@ internal sealed partial class SqlPlanExecutor
         })
             && CanPipelineSelectRetention() && RetentionEligible(plan, RetentionCheck.Distinct);
 
-    private bool CanPipelineSelectRetention(SqlPlan? input = null)
+    private bool CanPipelineSelectRetention(SqlPlan? input = null, bool setsAside = false)
         => !_definitions.ForceSelectRetentionBasePath // Differential tests use the unchanged collectors.
             && RecursiveState is null // Recursive scratch retains its existing ownership and charges.
             && CanPipelineSource
             && SqlWindowMemory.For(_metrics) is null // A window's owner keeps its existing charges.
             // A JSON_TABLE cursor already owns a grant across each yield. Its
             // consumer can charge the same ledger as other streaming functions.
-            // Keep the existing staging rule for scalar-only JSON statements.
-            && (_metrics is null || !SqlJsonPathExecution.IsStatement(_metrics) ||
+            // A statement that set a share aside for its expressions keeps their room
+            // beside the retained output. Without one, scalar-only JSON statements stage.
+            && (_metrics is null || !SqlJsonPathExecution.IsStatement(_metrics) || setsAside || _metrics.Spill?.ExpressionReserve > 0 ||
                 input is SqlJoinPlan join && join.Bindings.Exists(binding => binding.Source.Derived?.Query is SqlRowScanPlan { JsonTable: not null }))
             && _subqueryValues is not { HasCorrelatedQueries: true }; // Row preparation must remain staged.
 
@@ -553,7 +554,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 // Existing joins drain all predicates. A function cursor closes immediately
-                // at the requested row count or on a consumer failure.
+                // at the requested row count or on a consumer failure, and EXISTS at its first row.
                 if (plan.Tree is null && !evaluator.Matches(plan.Where, source)) { continue; }
                 if (projectionFailure is not null) { continue; }
                 try
@@ -601,7 +602,8 @@ internal sealed partial class SqlPlanExecutor
                             { rows.Add(output); }
                         }
                         remaining--;
-                        if ((remaining == 0 || rows.Count == retainRows) && HasStreamingFunction(plan)) { break; }
+                        if ((remaining == 0 || rows.Count == retainRows) &&
+                            (ReferenceEquals(plan.Limit, SqlRowCount.FirstRow) || HasStreamingFunction(plan))) { break; }
                     }
                     else
                     {

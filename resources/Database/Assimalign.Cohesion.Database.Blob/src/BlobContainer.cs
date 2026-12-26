@@ -88,6 +88,7 @@ public sealed class BlobContainer
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
     /// <exception cref="DatabaseTransactionAbortedException">Another transaction changed the blob or its container after the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionDeadlockException">The explicit transaction and another one waited for each other, and this one was refused (retryable).</exception>
     public ValueTask<Stream> OpenWriteAsync(string name, BlobWriteOptions? options = null, CancellationToken cancellationToken = default)
         => OpenWriteCoreAsync(name, options, null, cancellationToken);
 
@@ -104,7 +105,7 @@ public sealed class BlobContainer
         var operation = await _database.BeginOperationAsync(_session, cancellationToken, expectedTransaction).ConfigureAwait(false);
         try
         {
-            await _database.LockWriterAsync(operation.Context, cancellationToken).ConfigureAwait(false);
+            await _database.LockBlobAsync(operation.Context, Name, name, cancellationToken).ConfigureAwait(false);
             EnsureContainer(operation.Context, writing: true);
             var previous = _database.Catalog.FindBlob(_container.Id, name, operation.Context.Snapshot);
             if (previous != _database.Catalog.FindBlob(_container.Id, name, _database.LatestSnapshot(operation.Context)))
@@ -117,15 +118,12 @@ public sealed class BlobContainer
                 throw DatabaseException.CreateBlobFailure("CB03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobContainerOpenWriteAsyncDatabase, name));
             }
 
-            var stream = _database.DataStorage.OpenWrite(_database.Coordinator, operation.Context, async content =>
+            var stream = _database.DataStorage.OpenWrite(_database.Coordinator, operation.Context, async (content, writeRest) =>
             {
                 operation.EnsureActive();
                 cancellationToken.ThrowIfCancellationRequested();
-                if (previous is not null)
-                {
-                    await _database.DataStorage.TombstoneContentAsync(_database.Coordinator, operation.Context,
-                        BlobDatabase.Content(previous.Value), cancellationToken).ConfigureAwait(false);
-                }
+                var removeRest = previous is null ? null : await _database.DataStorage.TombstoneContentAsync(_database.Coordinator,
+                    operation.Context, BlobDatabase.Content(previous.Value), cancellationToken).ConfigureAwait(false);
 
                 var now = DateTimeOffset.UtcNow;
                 // Physical sequence allocation shares the durable allocator with
@@ -133,7 +131,11 @@ public sealed class BlobContainer
                 // receive distinct tags and no tag repeats after a restart.
                 ulong etag = (ulong)_database.DataStorage.ReserveTransactionSequence();
                 await _database.Catalog.SaveBlobAsync(new BlobCatalogEntry(_container.Id, name, content.Length, contentType,
-                    etag, previous?.CreatedAt ?? now, now, content.Checksum, content.Head), operation.Context, cancellationToken).ConfigureAwait(false);
+                    etag, previous?.CreatedAt ?? now, now, content.Checksum, content.Head), operation.Context, cancellationToken, bracket =>
+                    {
+                        removeRest?.Invoke(bracket);
+                        return writeRest?.Invoke(bracket) ?? content.Head;
+                    }).ConfigureAwait(false);
                 await operation.CompleteAsync().ConfigureAwait(false);
             }, error => operation.AbortAsync(operation.TranslateFailure(error)), cancellationToken);
             return new BlobGuardedStream(stream, operation);
@@ -250,13 +252,14 @@ public sealed class BlobContainer
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
     /// <exception cref="DatabaseTransactionAbortedException">Another transaction changed the blob or its container after the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionDeadlockException">The explicit transaction and another one waited for each other, and this one was refused (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public ValueTask<bool> DeleteAsync(string name, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return _database.RunAsync(_session, async operation =>
         {
-            await _database.LockWriterAsync(operation.Context, cancellationToken).ConfigureAwait(false);
+            await _database.LockBlobAsync(operation.Context, Name, name, cancellationToken).ConfigureAwait(false);
             EnsureContainer(operation.Context, writing: true);
             var entry = _database.Catalog.FindBlob(_container.Id, name, operation.Context.Snapshot);
             if (entry != _database.Catalog.FindBlob(_container.Id, name, _database.LatestSnapshot(operation.Context)))
@@ -269,9 +272,9 @@ public sealed class BlobContainer
                 return false;
             }
 
-            await _database.DataStorage.TombstoneContentAsync(_database.Coordinator, operation.Context,
+            var removeRest = await _database.DataStorage.TombstoneContentAsync(_database.Coordinator, operation.Context,
                 BlobDatabase.Content(entry.Value), cancellationToken).ConfigureAwait(false);
-            await _database.Catalog.DeleteBlobAsync(_container.Id, name, operation.Context, cancellationToken).ConfigureAwait(false);
+            await _database.Catalog.DeleteBlobAsync(_container.Id, name, operation.Context, cancellationToken, removeRest).ConfigureAwait(false);
             return true;
         }, cancellationToken);
     }

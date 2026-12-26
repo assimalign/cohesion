@@ -187,7 +187,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
     /// Reopens a file set from the bytes its last storage left behind. A memory stream keeps its
     /// bytes after disposal, so this works for a storage the engine closed.
     /// </summary>
-    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
+    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
         if (OpenFailure?.Invoke() is { } failure) { throw failure; }
         string key = DatabaseFileNames.GetStorageName(databaseName);
@@ -211,7 +211,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
         }
 
         var storage = OpenExisting(databaseName, DataStream(files, key), JournalStream(files, key),
-            new StorageStream(files.Backup), null, resume);
+            new StorageStream(files.Backup), null, resume, cancellationToken);
         LastStorage = storage;
         if (resume) { ResumedStorage = storage; }
         return storage;

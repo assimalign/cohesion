@@ -119,7 +119,7 @@ internal sealed partial class SqlPlanner
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
             outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table);
 
-        var source = columns.MapToArray((column, index) => PassThrough(column.Name, index, columns, sourceScope));
+        var source = columns.MapToArray((column, index) => PassThrough(column.Name, index, columns, sourceScope, keepsLargeValue: true));
         var where = select.Where is null ? null : evaluator.BindPredicate(select.Where);
         SqlPlan input = bindings is not null
             ? PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, source, where, [], null, null, false) { Tree = tree })
@@ -127,7 +127,7 @@ internal sealed partial class SqlPlanner
                 ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
                 : table is null
                     ? new SqlConstantPlan(source, where, [], null, null, false, null)
-                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null));
+                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, where, evaluator));
 
         var keys = new SqlBoundKey[select.GroupBy.Count];
         for (int i = 0; i < keys.Length; i++)
@@ -458,7 +458,7 @@ internal sealed partial class SqlPlanner
             (SqlJsonFunctionExpression a, SqlJsonFunctionExpression b) => SqlPersistedExpression.SameJsonFunction(a, b),
             (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind && a.WithUniqueKeys == b.WithUniqueKeys,
             (SqlIsNullExpression a, SqlIsNullExpression b) => a.IsNegated == b.IsNegated,
-            (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated,
+            (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated && a.IsSymmetric == b.IsSymmetric,
             (SqlInExpression a, SqlInExpression b) => a.IsNegated == b.IsNegated &&
                 SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
             (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive && a.IsSimilar == b.IsSimilar,

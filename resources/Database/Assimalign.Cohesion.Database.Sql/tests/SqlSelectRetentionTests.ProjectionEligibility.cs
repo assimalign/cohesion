@@ -64,7 +64,8 @@ public sealed partial class SqlSelectRetentionTests
             failure.Diagnostics.ShouldContain(item => item.Code == "CS03076");
             (await Rows(session, "SELECT nextval('s')")).ShouldBe([[1L]]);
             (await Rows(session, "SELECT EXISTS(SELECT nextval('s') FROM t)")).ShouldBe([[true]]);
-            (await Rows(session, "SELECT nextval('s')")).ShouldBe([[5L]]);
+            // Nobody reads the output of EXISTS, so it takes no value from the sequence.
+            (await Rows(session, "SELECT nextval('s')")).ShouldBe([[2L]]);
         }
     }
 

@@ -114,7 +114,7 @@ internal sealed partial class SqlPlanner
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
             outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table);
 
-        var source = columns.MapToArray((column, index) => PassThrough(column.Name, index, columns, sourceScope));
+        var source = columns.MapToArray((column, index) => PassThrough(column.Name, index, columns, sourceScope, keepsLargeValue: true));
         var where = select.Where is null ? null : evaluator.BindPredicate(select.Where);
         SqlPlan input = bindings is not null
             ? PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, source, where, [], null, null, false) { Tree = tree })
@@ -122,7 +122,7 @@ internal sealed partial class SqlPlanner
                 ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
                 : table is null
                     ? new SqlConstantPlan(source, where, [], null, null, false, null)
-                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null));
+                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, where, evaluator));
 
         var keys = new SqlBoundKey[groupKeys.Count];
         for (int i = 0; i < keys.Length; i++)

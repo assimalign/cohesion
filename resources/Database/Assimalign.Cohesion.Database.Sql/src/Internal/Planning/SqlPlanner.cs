@@ -294,7 +294,11 @@ internal sealed partial class SqlPlanner
 
         ValidateWindowDefinitions(select, evaluator);
         if (HasWindows(select)) { return PlanWindowSelect(select, table, systemView, columns, bindings, evaluator, steps, outputOrdinals, tree); }
-        var projections = cached?.Projections ?? BindProjections(select.Columns, columns, evaluator, outputOrdinals);
+        bool ignoresOutput = OuterDependencies is SqlExistenceDependencies existence && ReferenceEquals(existence.Query, select);
+        var output = !ignoresOutput ? evaluator : new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
+            subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
+            outerScope: OuterScope, outerDependencies: [], relation: select.From[0].Table);
+        var projections = cached?.Projections ?? BindProjections(select.Columns, columns, output, outputOrdinals);
 
         var where = cached?.Comparisons is { } comparisons
             ? SqlPlanCache.BindComparisons(select.Where, comparisons, _parameters) : null;
@@ -304,43 +308,54 @@ internal sealed partial class SqlPlanner
             where = evaluator.BindPredicate(select.Where);
         }
 
-        var orderByProjections = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, evaluator);
+        var orderByProjections = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, output);
         CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
         for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], evaluator, _subqueryTypes, orderByProjections); }
         foreach (var orderBy in select.OrderBy)
         {
-            ValidateExpression(orderBy.Expression, evaluator, _subqueryTypes, orderByProjections);
+            ValidateExpression(orderBy.Expression, output, _subqueryTypes, orderByProjections);
         }
 
         // Ordering keys that name an output by alias or position read it from the slots that
         // follow the source row during one-pass projection/key evaluation; every other
         // key reads the source row. Only outputs and fixed keys are retained.
-        var ordering = BindSelectOrdering(select, evaluator, projections, orderByProjections, columns.Count);
+        var ordering = BindSelectOrdering(select, output, projections, orderByProjections, columns.Count);
+        bool distinct = select.IsDistinct;
+        var limit = BindCount(select.Limit, LimitClause(select));
+        if (ignoresOutput)
+        {
+            limit ??= SqlRowCount.FirstRow;
+            projections = [new SqlProjection("exists", null, null, DatabaseType.Boolean) { Value = new SqlBoundConstant(true) }];
+            orderByProjections = new();
+            ordering = [];
+            distinct = false;
+        }
 
         if (bindings is not null)
         {
             return PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, projections,
-                where, ordering, BindCount(select.Limit, LimitClause(select)),
-                BindCount(select.Offset, "OFFSET"), select.IsDistinct,
+                where, ordering, limit,
+                BindCount(select.Offset, "OFFSET"), distinct,
                 orderByProjections) { Tree = tree });
         }
 
         if (systemView is not null)
         {
             return new SqlSystemViewPlan(systemView, projections, where, ordering,
-                BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"),
-                select.IsDistinct, orderByProjections);
+                limit, BindCount(select.Offset, "OFFSET"),
+                distinct, orderByProjections);
         }
 
-        return new SqlSelectPlan(
+        var plan = new SqlSelectPlan(
             table!,
             projections,
             where,
             ordering,
-            BindCount(select.Limit, LimitClause(select)),
+            limit,
             BindCount(select.Offset, "OFFSET"),
-            select.IsDistinct,
+            distinct,
             SelectOrderedAccessPath(table!, select, projections, ordering, where, evaluator), orderByProjections);
+        return ordering.Count == 0 ? plan : WithNearest(plan, select, evaluator);
     }
 
     /// <summary>Resolves a read source and requests the statement's one catalog image at binding time.</summary>
@@ -417,7 +432,8 @@ internal sealed partial class SqlPlanner
 
     /// <summary>A projection that passes a source column through, with the collation <c>DISTINCT</c> compares it under.</summary>
     private SqlProjection PassThrough(string name, int ordinal, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator scope, bool merged = false, bool explicitName = false, Location? location = null)
+        SqlExpressionEvaluator scope, bool merged = false, bool explicitName = false, Location? location = null,
+        bool keepsLargeValue = false)
     {
         var output = merged ? scope.MergedColumn(ordinal) : null;
         var column = output?.Column ?? columns[ordinal];
@@ -432,7 +448,7 @@ internal sealed partial class SqlPlanner
             Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2, location), column),
             ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
-            HasUnresolvedResult = column.HasUnresolvedResult,
+            HasUnresolvedResult = column.HasUnresolvedResult, KeepsLargeValue = keepsLargeValue,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
         };
     }
@@ -503,7 +519,7 @@ internal sealed partial class SqlPlanner
         out Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>? predicates)
     {
         predicates = null;
-        if (_queryScopes?.DeferQueryEvaluation == true || ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || conjuncts.Count == 0 || _commonTableState?.BindingUnused == true)
+        if (ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || conjuncts.Count == 0 || _commonTableState?.BindingUnused == true)
         {
             return SqlScanPath.Instance;
         }
@@ -540,7 +556,7 @@ internal sealed partial class SqlPlanner
         Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>> predicates, IReadOnlyList<SqlCatalogIndex>? indexes = null,
         IReadOnlyList<SqlBoundExpression>? restrictions = null, int offset = 0)
     {
-        if (_queryScopes?.DeferQueryEvaluation == true || ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || predicates.Count == 0 && restrictions is null || _commonTableState?.BindingUnused == true)
+        if (ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || predicates.Count == 0 && restrictions is null || _commonTableState?.BindingUnused == true)
         {
             return SqlScanPath.Instance;
         }
@@ -726,7 +742,7 @@ internal sealed partial class SqlPlanner
             return;
         }
 
-        if (expression is SqlBetweenExpression { IsNegated: false } between &&
+        if (expression is SqlBetweenExpression { IsNegated: false, IsSymmetric: false } between &&
             UnwrapCollation(between.Operand) is SqlColumnReferenceExpression)
         {
             TryAddPredicate(table, between.Operand, SqlBinaryOperator.GreaterOrEqual, between.Low, predicates, scope: scope);
@@ -789,7 +805,8 @@ internal sealed partial class SqlPlanner
         bool columnOnLeft = true, SqlExpressionEvaluator? scope = null)
     {
         var evaluator = scope ?? new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken);
-        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, evaluator, indexBound: true))
+        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, evaluator, indexBound: true) ||
+            _queryScopes?.DeferQueryEvaluation == true && !IsWrittenValue(comparand))
         {
             return;
         }

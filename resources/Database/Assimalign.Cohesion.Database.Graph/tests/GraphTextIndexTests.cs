@@ -249,7 +249,7 @@ public sealed class GraphTextIndexTests
         if (build) { await session.ExecuteAsync("INSERT (:N {k:1,p:$pattern})", Bind(value), CancellationToken.None); }
         else { await session.ExecuteAsync("CREATE TEXT INDEX text_p FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None); }
         var request = GraphQueryRequest.FromGql(build ? "CREATE TEXT INDEX text_p FOR (n:N) ON (n.p)" : "INSERT (:N {k:1,p:$pattern})", Bind(value),
-            work ? new GraphQueryLimits { WorkUnits = 100 } : new GraphQueryLimits { MemoryBytes = 64 * 1024 });
+            work ? new GraphQueryLimits { WorkUnits = build ? 1 : 100 } : new GraphQueryLimits { MemoryBytes = 64 * 1024 });
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(request, CancellationToken.None));
@@ -271,7 +271,7 @@ public sealed class GraphTextIndexTests
     [InlineData(false)] [InlineData(true)]
     public async Task Execute_WorkExhaustion_ShouldRestoreTreeAndRowsAsync(bool update)
     {
-        // Arrange: 1500 units refuse backfill before allocation, or an update during old-token removal.
+        // Arrange: one unit refuses the build before allocation, and 1500 an update during old-token removal.
         await using var engine = GraphDatabaseEngine.Create("text-partial", Quiet());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -279,7 +279,7 @@ public sealed class GraphTextIndexTests
         await session.ExecuteAsync("INSERT (:N {k:1,p:$pattern})", Bind(value), CancellationToken.None);
         if (update) { await session.ExecuteAsync("CREATE TEXT INDEX text_p FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None); }
         var request = GraphQueryRequest.FromGql(update ? "MATCH (n:N) SET n.p=$pattern" : "CREATE TEXT INDEX text_p FOR (n:N) ON (n.p)",
-            Bind(new string('z', 1024)), new GraphQueryLimits { WorkUnits = 1500 });
+            Bind(new string('z', 1024)), new GraphQueryLimits { WorkUnits = update ? 1500 : 1 });
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(request, CancellationToken.None));

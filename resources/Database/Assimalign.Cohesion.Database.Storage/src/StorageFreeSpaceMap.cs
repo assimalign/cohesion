@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Assimalign.Cohesion.Database.Storage;
 
@@ -15,10 +16,10 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// and return to the free list.
 /// </para>
 /// <para>
-/// Every member is serialized by one lock. Allocation, page releases and scans'
-/// allocation checks run on different threads — concurrent storage transactions, and
-/// readers beside an engine's single writer — and an unsynchronized allocator can hand
-/// the same page to two transactions.
+/// Every change is serialized by one lock. Allocation and page releases run on different
+/// threads, and an unsynchronized allocator can hand the same page to two transactions.
+/// <see cref="IsAllocated"/>, which every page read by id asks first, takes no lock: it reads
+/// one bit that each change sets or clears while it holds the lock.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("StorageFreeSpaceMap")]
@@ -28,11 +29,15 @@ public sealed class StorageFreeSpaceMap
     private readonly object _sync = new();
     private readonly Queue<long> _freeQueue = new();
     private readonly HashSet<long> _freeSet = new();
-    private readonly HashSet<long> _reserved = new();
     // Retain generations across reuse while a bracket can hold an earlier lookup.
     // Storage resets these at quiescence under its transaction lock (#1273).
     private readonly Dictionary<long, long> _freeGenerations = new();
     private long _nextPageId;
+    // One bit per page id, set while the page is allocated. An id below _nextPageId that has no
+    // bit and is not in _freeSet is reserved. Written under _sync only and read without it.
+    // Growth copies the words into a longer array and publishes that one, so an array a reader
+    // still holds stops changing and answers for the moment it was replaced.
+    private ulong[] _allocated = new ulong[64];
 
     internal StorageFreeSpaceMap()
     {
@@ -88,7 +93,15 @@ public sealed class StorageFreeSpaceMap
 
     internal void Publish(PageId pageId)
     {
-        lock (_sync) { _reserved.Remove((long)pageId); }
+        long id = (long)pageId;
+
+        lock (_sync)
+        {
+            if (id < _nextPageId && !_freeSet.Contains(id))
+            {
+                SetLocked(id, allocated: true);
+            }
+        }
     }
 
     private PageId Allocate(bool publish)
@@ -102,13 +115,13 @@ public sealed class StorageFreeSpaceMap
                 // Entries may be stale when MarkAllocated reclaimed the id during reopen.
                 if (_freeSet.Remove(recycled))
                 {
-                    if (!publish) { _reserved.Add(recycled); }
+                    if (publish) { SetLocked(recycled, allocated: true); }
                     return (PageId)recycled;
                 }
             }
 
             long allocated = _nextPageId++;
-            if (!publish) { _reserved.Add(allocated); }
+            if (publish) { SetLocked(allocated, allocated: true); }
             return (PageId)allocated;
         }
     }
@@ -130,10 +143,10 @@ public sealed class StorageFreeSpaceMap
                 throw new StorageIOException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageFreeSpaceMapFreeStorageIO, id));
             }
 
-            _reserved.Remove(id);
             added = _freeSet.Add(id);
             if (added)
             {
+                SetLocked(id, allocated: false);
                 _freeGenerations[id] = _freeGenerations.GetValueOrDefault(id) + 1;
                 _freeQueue.Enqueue(id);
             }
@@ -150,14 +163,18 @@ public sealed class StorageFreeSpaceMap
     /// </summary>
     /// <param name="pageId">The identifier of the page to check.</param>
     /// <returns><c>true</c> if the page is allocated; otherwise, <c>false</c>.</returns>
+    /// <remarks>
+    /// The answer held at one moment during the call. Another thread can free the page, or
+    /// take it again, before the caller acts on it.
+    /// </remarks>
     public bool IsAllocated(PageId pageId)
     {
         long id = (long)pageId;
+        ulong[] words = Volatile.Read(ref _allocated);
 
-        lock (_sync)
-        {
-            return id >= 0 && id < _nextPageId && !_freeSet.Contains(id) && !_reserved.Contains(id);
-        }
+        // A negative id is past every array as an unsigned word index.
+        ulong word = (ulong)id >> 6;
+        return word < (ulong)words.Length && (Volatile.Read(ref words[word]) & (1UL << (int)id)) != 0;
     }
 
     /// <summary>Captures an allocated page's free generation before a writer pins it.</summary>
@@ -167,7 +184,7 @@ public sealed class StorageFreeSpaceMap
         lock (_sync)
         {
             generation = _freeGenerations.GetValueOrDefault(id);
-            return id >= 0 && id < _nextPageId && !_freeSet.Contains(id) && !_reserved.Contains(id);
+            return IsAllocated(pageId);
         }
     }
 
@@ -180,7 +197,7 @@ public sealed class StorageFreeSpaceMap
         long id = (long)pageId;
         lock (_sync)
         {
-            return id >= 0 && id < _nextPageId && !_freeSet.Contains(id) && !_reserved.Contains(id)
+            return IsAllocated(pageId)
                 && _freeGenerations.GetValueOrDefault(id) == generation;
         }
     }
@@ -191,6 +208,30 @@ public sealed class StorageFreeSpaceMap
         lock (_sync)
         {
             _freeGenerations.Clear();
+        }
+    }
+
+    private void SetLocked(long id, bool allocated)
+    {
+        long word = id >> 6;
+        if (word >= _allocated.Length)
+        {
+            var longer = new ulong[Math.Max(word + 1, 2L * _allocated.Length)];
+            _allocated.CopyTo(longer, 0);
+            Volatile.Write(ref _allocated, longer);
+        }
+
+        ulong bit = 1UL << (int)id;
+        ulong current = _allocated[word];
+        Volatile.Write(ref _allocated[word], allocated ? current | bit : current & ~bit);
+    }
+
+    // The ids it passes over read as allocated.
+    private void ExtendLocked(long id)
+    {
+        while (_nextPageId <= id)
+        {
+            SetLocked(_nextPageId++, allocated: true);
         }
     }
 
@@ -205,12 +246,11 @@ public sealed class StorageFreeSpaceMap
 
         lock (_sync)
         {
-            if (id >= _nextPageId)
+            ExtendLocked(id);
+            if (_freeSet.Remove(id))
             {
-                _nextPageId = id + 1;
+                SetLocked(id, allocated: true);
             }
-
-            _freeSet.Remove(id);
         }
     }
 
@@ -225,13 +265,11 @@ public sealed class StorageFreeSpaceMap
 
         lock (_sync)
         {
-            if (id >= _nextPageId)
-            {
-                _nextPageId = id + 1;
-            }
-
+            ExtendLocked(id);
             if (_freeSet.Add(id))
             {
+                SetLocked(id, allocated: false);
+
                 // Opening has no active transactions: generation zero is sufficient.
                 _freeQueue.Enqueue(id);
             }

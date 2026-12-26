@@ -1,3 +1,5 @@
+using System;
+
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -23,13 +25,22 @@ internal sealed partial class DocumentStorage : Assimalign.Cohesion.Database.Sto
 
     // Recovery needs the policy before its first flush. The engine defers checkpointing
     // until it has read the transaction records that truncation would discard.
-    // A read-only data stream gives a recovered probe that refuses mutations (#1744).
-    public static DocumentStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability)
+    // The check reads the recovered pages before recovery writes them, so a file it refuses stays as it was.
+    public static DocumentStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen,
+        StorageCommitDurability? durability, Action<DocumentStorage>? validate = null)
     {
         var storage = new DocumentStorage(data, journal, backup);
-        storage.ConfigureCommitDurability(durability, nameof(DocumentStorage));
-        storage.OpenExisting(checkpointOnOpen);
-        return storage;
+        try
+        {
+            storage.ConfigureCommitDurability(durability, nameof(DocumentStorage));
+            storage.OpenExisting(checkpointOnOpen, validate: validate is null ? null : () => validate(storage));
+            return storage;
+        }
+        catch
+        {
+            storage.Dispose();
+            throw;
+        }
     }
 
     private sealed class DebugView

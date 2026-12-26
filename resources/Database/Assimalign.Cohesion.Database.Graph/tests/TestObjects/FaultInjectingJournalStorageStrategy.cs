@@ -181,7 +181,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : GraphStorageStrateg
     /// </summary>
     internal Exception? OpenFailure { get; set; }
 
-    public override GraphStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+    public override GraphStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability)
     {
         if (OpenFailure is { } failure) { throw failure; }
         Files files;
@@ -190,13 +190,6 @@ internal sealed class FaultInjectingJournalStorageStrategy : GraphStorageStrateg
             if (!_databases.TryGetValue(databaseName.ToString(), out var closed))
             {
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
-            }
-
-            if (readOnly)
-            {
-                return GraphStorage.Open(DatabaseMemoryFiles.ReadOnly(closed.Data),
-                    DatabaseMemoryFiles.ReadOnly(closed.Journal, LoseUnconfirmedJournalOnReopen ? closed.Journal.ConfirmedLength : null),
-                    DatabaseMemoryFiles.ReadOnly(closed.Backup), checkpointOnOpen: false);
             }
 
             var journal = Copy(closed.Journal, new FaultInjectingStream());
@@ -210,8 +203,8 @@ internal sealed class FaultInjectingJournalStorageStrategy : GraphStorageStrateg
             _databases[databaseName.ToString()] = files;
         }
 
-        return GraphStorage.Open(DataStream(files, databaseName.ToString()), JournalStream(files, databaseName.ToString()),
-            new StorageStream(files.Backup), checkpointOnOpen: false, durability);
+        return OpenExisting(databaseName, DataStream(files, databaseName.ToString()), JournalStream(files, databaseName.ToString()),
+            new StorageStream(files.Backup), durability);
     }
 
     public override void DropStorage(DatabaseName databaseName)

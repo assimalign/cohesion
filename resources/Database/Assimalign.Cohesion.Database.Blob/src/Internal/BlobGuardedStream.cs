@@ -13,8 +13,9 @@ namespace Assimalign.Cohesion.Database.Blob.Internal;
 /// <remarks>
 /// A read that fails once the operation started (a canceled ReadAsync, a checksum mismatch, a
 /// storage error) fails the operation, so inside an explicit transaction it aborts the
-/// transaction like any other failed operation (#1225). An upload's failures reach the operation
-/// through the storage stream's own abort callback.
+/// transaction like any other failed operation (#1225). A read during which the operation ends
+/// reports that end instead and leaves the operation as it is. An upload's failures reach the
+/// operation through the storage stream's own abort callback.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("BlobGuardedStream")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.Internal.BlobGuardedStream.DebugView))]
@@ -22,7 +23,7 @@ internal sealed class BlobGuardedStream : Stream
 {
     private readonly Stream _inner;
     private readonly BlobOperation _operation;
-    private bool _disposed;
+    private volatile bool _disposed;
     private bool _readFailed;
 
     /// <summary>
@@ -94,35 +95,43 @@ internal sealed class BlobGuardedStream : Stream
     public override int Read(Span<byte> buffer)
     {
         CheckReadable();
+        int count;
         try
         {
-            return _inner.Read(buffer);
+            count = _inner.Read(buffer);
         }
         catch (Exception error)
         {
+            CheckEnd(buffer);
             _readFailed = true;
             var reported = _operation.TranslateFailure(error);
             _operation.AbortAsync(reported).AsTask().GetAwaiter().GetResult();
             if (ReferenceEquals(reported, error)) { throw; }
             throw reported;
         }
+        CheckEnd(buffer);
+        return count;
     }
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         CheckReadable();
+        int count;
         try
         {
-            return await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            count = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
+            CheckEnd(buffer.Span);
             _readFailed = true;
             var reported = _operation.TranslateFailure(error);
             await _operation.AbortAsync(reported).ConfigureAwait(false);
             if (ReferenceEquals(reported, error)) { throw; }
             throw reported;
         }
+        CheckEnd(buffer.Span);
+        return count;
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -175,6 +184,15 @@ internal sealed class BlobGuardedStream : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
     private void Check() { ObjectDisposedException.ThrowIf(_disposed, this); _operation.EnsureActive(); }
+
+    // The operation can end on another thread during a read, and the version purge may then take the content
+    // or give its place to another blob. Neither the bytes nor the error of that read say anything about the blob.
+    private void CheckEnd(Span<byte> buffer)
+    {
+        if (!_disposed && !_operation.HasEnded) { return; }
+        buffer.Clear();
+        Check();
+    }
 
     // A refused read (an ended operation, an upload stream) is not a failure of the
     // operation and leaves it as it is.

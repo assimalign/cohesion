@@ -8,6 +8,11 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>A bound row count, initialized once for each execution of a relation.</summary>
 internal sealed record SqlRowCount(SqlBoundExpression? Expression, string Clause, Location? Location, long Count = 0)
 {
+    /// <summary>
+    /// The limit of a query that EXISTS runs: its first row decides, so nothing after it is read.
+    /// </summary>
+    internal static readonly SqlRowCount FirstRow = new(null, "LIMIT", null, 1);
+
     internal SqlRowCount Initialize(SqlExpressionEvaluator evaluator)
     {
         if (Expression is null) { return this; }

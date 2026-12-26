@@ -9,6 +9,7 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
 - `BTreeCursor` — incremental forward/reverse scans with bounded owned key/payload batches and cancellation (sealed)
 - `BTreeIndexManager` / `IndexDefinition` — create/drop/open per logical database, and the
   registrations a catalog persists (sealed; `BTreeIndexManager.Create`)
+- `BTreeIndex.BulkBuild` loads a new, unpublished tree from entries in ascending order, from the leaves up. Each advance of the returned sequence writes eight full leaves in one storage transaction, and exhausting it installs the tree. The caller sorts the entries and commits the index afterwards with a waiting commit. [Sorted B-tree build](DESIGN.md#sorted-b-tree-build)
 - `PostingIndexManager` — full-text structure registration in the shared maintenance directory
 - `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
 - `PostingIndex.BulkBuild` fills a new, unpublished index from sorted document lengths and term/reference postings. Work begins on the first move of the single-use sequence. Each yielded batch has committed at most 64 inputs. Exhausting the sequence installs the complete dictionary and counters. The model must confirm the remaining build records with a waiting commit on the same storage before exposing the index. Early disposal leaves the owner covered by its abandonment intent. [Sorted posting build](DESIGN.md#sorted-posting-build)
@@ -83,9 +84,12 @@ D3's transient probes use this surface; estimates and SQL-specific cost heuristi
 ## Lookup of one key and estimate of a range (#1535)
 
 BTreeIndex.TryFindVisible(TransactionSnapshot, key, out entryReference) finds the entry of one key
-that a snapshot sees in one descent, without a cursor. BTreeIndex.EstimateRange(IndexKeyRange)
-estimates the entries of a range from at most ten pages on each level of the tree, for ranges that
-CountRange cannot count within its page limit. The caller keeps its snapshot pinned for a lookup.
+that a snapshot sees in one descent, without a cursor. An overload also tells whether the snapshot
+sees another entry of the key. That is possible in a unique index too: for a snapshot older than
+the index, and for a transaction that inserted a key it still sees as another row.
+BTreeIndex.EstimateRange(IndexKeyRange) estimates the entries of a range from at most ten pages on
+each level of the tree, for ranges that CountRange cannot count within its page limit. The caller
+keeps its snapshot pinned for a lookup.
 
 ## Error and construction conventions (#1470)
 

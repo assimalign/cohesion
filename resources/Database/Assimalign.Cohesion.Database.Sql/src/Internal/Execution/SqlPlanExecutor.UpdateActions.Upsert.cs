@@ -43,7 +43,8 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var write in writes)
                 {
-                    AddReturned(batch, returned, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                    AddReturned(batch, returned, batch is null ? ProjectReturning(write.Values, returning!, evaluator, cancellationToken)
+                        : ProjectRow(write.Values, returning!, evaluator, cancellationToken));
                 }
             }
             return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>

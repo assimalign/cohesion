@@ -24,8 +24,12 @@ internal sealed partial class SqlPlanExecutor
             yield break;
         }
         var owner = statement.ExecutionSession;
-        bool spills = lazily && CanExecuteSpillSelect(plan, owner, cancellationToken);
-        if (spills) { statement = statement.WithSession(owner!); }
+        bool spills = lazily && CanExecuteSpillSelect(plan, owner);
+        if (spills)
+        {
+            statement = statement.WithSession(owner!);
+            SqlJsonPathExecution.SetAside(statement.Metrics, owner!);
+        }
         var parent = _subqueryValues;
         List<SqlSubqueryValues>? frames = null;
         try

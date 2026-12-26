@@ -37,9 +37,11 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
 
     public DocumentCollection Items { get; }
 
-    public static async Task<DocumentAccessFixture> CreateAsync(DocumentDatabaseEngineOptions? options = null)
+    public static Task<DocumentAccessFixture> CreateAsync(DocumentDatabaseEngineOptions? options = null)
+        => OpenAsync(DocumentDatabaseEngine.Create("access", options ?? new()));
+
+    public static async Task<DocumentAccessFixture> OpenAsync(DocumentDatabaseEngine engine)
     {
-        var engine = DocumentDatabaseEngine.Create("access", options ?? new());
         var database = await engine.CreateDatabaseAsync("access", CancellationToken.None);
         var session = await database.CreateSessionAsync(CancellationToken.None);
         return new DocumentAccessFixture(engine, database, session, await session.CreateCollectionAsync("items", CancellationToken.None));
@@ -115,6 +117,7 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
         return Describe((plan is DocumentNestedPlan nested ? nested.Root : plan) switch
         {
             DocumentPlan query => query.Access,
+            DocumentJoinPlan { Input: DocumentPlan first } => first.Access,
             DocumentUpdatePlan update => update.Access,
             DocumentDeletePlan delete => delete.Access,
             var other => throw new InvalidOperationException(other.GetType().Name),
@@ -156,6 +159,8 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
         {
             case DocumentScanPath:
                 return "scan" + DescribeRange(access);
+            case DocumentSearchPath search:
+                return "search beside " + Describe(search.Input);
             case DocumentIdentityPath identity:
                 return identity.Ids.Count == 0 ? "nothing" : "ids " + string.Join(",", identity.Ids);
             case DocumentDeferredPath deferred:

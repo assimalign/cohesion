@@ -18,15 +18,14 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// <summary>The execution-diagnostic corpus exercises both SQL execution boundaries (#1653).</summary>
 public sealed class SqlExecutionDiagnosticConformanceTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - CREATE INDEX refuses a chunk exceeding its statement grant and retains the table (#1808)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - CREATE INDEX refuses a run exceeding its statement grant and retains the table (#1808)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ExecuteAsync_IndexBuildExceedsGrant_ShouldRefuseWithoutPublication(bool unique)
     {
-        // Arrange: IX-S1 deliberately adds CS05067 at G=4,096 B, no temp quota.
-        // Commit 1eefed274 completed this build without charging its workspace (#1808).
+        // Arrange: the first entry reserves 3,120 bytes.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        await using var engine = SqlDatabaseEngine.Create("index-budget", new() { StatementMemoryBudget = 4096 });
+        await using var engine = SqlDatabaseEngine.Create("index-budget", new() { StatementMemoryBudget = 3_119 });
         var database = await engine.CreateDatabaseAsync("app", guard.Token);
         await using var session = await database.CreateSessionAsync(guard.Token);
         await session.ExecuteAsync("CREATE TABLE items(v INT)", cancellationToken: guard.Token);
@@ -44,16 +43,16 @@ public sealed class SqlExecutionDiagnosticConformanceTests
         database.IsOffline.ShouldBeFalse();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - IX-S1 pins its deliberate chunk-workspace refusal boundaries (#1808)")]
-    [InlineData(1, 0, 4096L, false)]
-    [InlineData(1, 0, 6927L, false)]
-    [InlineData(1, 0, 6928L, true)]
-    [InlineData(64, 4000, 262144L, false)]
-    [InlineData(64, 4000, 555408L, true)]
-    public async Task ExecuteAsync_IndexChunkBoundary_ShouldEnforceBuildBudget(int count, int width, long grant, bool completes)
+    [Theory(DisplayName = "Cohesion Test [Sql] - CREATE INDEX needs the memory of its keys, not of its rows (#1808)")]
+    [InlineData(1, 0, 3119L, false, 0L)]
+    [InlineData(1, 0, 3120L, true, 3120L)]
+    [InlineData(64, 0, 3120L, true, 3120L)]
+    [InlineData(64, 4000, 262144L, true, 3120L)]
+    [InlineData(200, 0, 262144L, true, 13384L)]
+    public async Task ExecuteAsync_IndexRunBoundary_ShouldEnforceBuildBudget(int count, int width, long grant, bool completes, long peak)
     {
-        // Arrange: no temp space/quota. Commit 1eefed274 completed every build here.
-        await using var engine = SqlDatabaseEngine.Create("index-chunk-boundary", new() { StatementMemoryBudget = grant });
+        // Arrange: no temp space/quota. The first array of entries takes 2,072 bytes, the first array of keys 1,048.
+        await using var engine = SqlDatabaseEngine.Create("index-run-boundary", new() { StatementMemoryBudget = grant });
         TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
@@ -64,7 +63,7 @@ public sealed class SqlExecutionDiagnosticConformanceTests
         if (completes)
         {
             (await session.ExecuteAsync("CREATE INDEX ix ON items(v)")).Status.ShouldBe(DatabaseResultStatus.Success);
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(grant);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(peak);
             database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
         }
         else

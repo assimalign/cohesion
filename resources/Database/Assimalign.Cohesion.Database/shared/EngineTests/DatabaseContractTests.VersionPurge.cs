@@ -136,17 +136,13 @@ public sealed partial class DatabaseContractTests
             for (int i = 0; i < 3; i++)
             {
                 var record = RecordVersionStamp.WithDeleter(new byte[64], writer.Sequence);
-                var (page, slot) = InsertTombstone(storage, bracket, 127, record);
+                var (page, slot) = InsertRecord(storage, bracket, 127, record);
                 coordinator.VersionStore.RecordTombstoned(writer.Sequence, page, slot);
             }
             return 0;
         }, default);
         await coordinator.CommitAsync(writer, default);
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "InsertRecord")]
-    private static extern (PageId, int) InsertTombstone(Storage.Storage storage, StorageTransaction bracket,
-        ulong owner, ReadOnlySpan<byte> bytes);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_VersionVisitLimit")]
     private static extern void SetVisitLimit(TransactionCoordinator coordinator, int value);

@@ -491,7 +491,8 @@ statement snapshot, own writes, cancellation and work/memory budgets. EXISTS is 
 WHERE, CASE, projections, ORDER BY, comprehensions and list predicates.
 
 Full query bodies (RETURN, WITH, NEXT, UNION, CALL, ordering, paging and writes), parenthesized
-EXISTS, COUNT/COLLECT blocks and bare pattern predicates are CK00001. Empty/unbraced EXISTS
+EXISTS, COUNT/COLLECT blocks and bare pattern predicates are CK00001. `(n.total) - [5, 6][0]` is
+no pattern: it subtracts an element of a list. Empty/unbraced EXISTS
 uses CG00013; incompatible static/runtime pattern arguments use CG01019/CG02016. A malformed
 hand-built body or absent bound subplan uses CG05027. EXPLAIN includes SemiApply/AntiSemiApply,
 the inner plan and correlated names. These scalar results use existing InMemory/TCP framing.
@@ -534,7 +535,9 @@ subpath assignments and nested quantifiers remain named CK00001. Inline WHERE fo
 Subpath parsing uses CG00009 on stack exhaustion, with no separate text nesting cap; direct AST
 nesting beyond 128, cycles and repeated path instances in one walk are CG05001.
 
-A NULL binding in a later pattern matches nothing. Property access, labeled predicates and
+A NULL binding in a later pattern matches nothing. A property map in MATCH compares as `=` does:
+`(n {p: NULL})`, or a parameter or row value that is NULL, matches nothing, not even an element that
+stores an explicit NULL. Use `WHERE n.p IS NULL` for those. Property access, labeled predicates and
 ordinary comparisons over NULL yield NULL/UNKNOWN; IS NULL is TRUE. RETURN expressions and
 DISTINCT reuse the existing exact numeric and NULL rules. DELETE ignores NULL and counts only
 entities actually deleted. INSERT with a NULL endpoint fails with CG03003 and rolls back.
@@ -611,10 +614,11 @@ EXPLAIN exposes SelectPaths, PathSearch, ElementPrefilter, PathPrefilter and Pos
 including the count unit, partition, mode, order and configured work/state/output ceilings.
 Selectors and inline predicates execute in process and over InMemory/TCP with the existing
 CG05004 work/64-hop and CG05020 retained-memory refusals. No partial selection is returned on
-exhaustion. ANY SHORTEST and SHORTEST k stop at their path quota, including within a tie;
-element-local searches use filtered breadth-first distances and lazy identity-ordered witnesses.
-Longer lengths retain mode histories and respect quantifier minimums. Path-level predicates
-retain the accounted history search. ALL SHORTEST and counted length groups must finish the
+exhaustion. ANY SHORTEST and SHORTEST k stop at their path quota, including within a tie.
+Every end of one start shares the search of a shortest selector, unless a hop reads a variable of
+the end. Longer lengths retain mode histories and respect quantifier minimums. A predicate on the
+path, or a hop that reads a variable of another hop, needs whole paths: each endpoint pair then has
+its own search. ALL SHORTEST and counted length groups must finish the
 complete selected tie group and can refuse combinatorial output. ANY stops only
 when no lower identity prefix can improve its witness. An unbounded WALK with infinitely many
 lexicographically improving cyclic paths can exhaust the backstop even for ANY; ALL similarly
@@ -1471,55 +1475,66 @@ DROP INDEX drops a named index of any method. SHOW INDEXES identifies the method
 
 A direct n.property string equality, CONTAINS, ENDS WITH or STARTS WITH on a required label in a MATCH AND
 chain can seek the text index; inline {p:'x'} equalities and MERGE use the same selection.
-The engine reads only the pattern's first trigram and always rechecks the stored value using
-the ordinal, case-sensitive predicate. There is no posting intersection: the index is only as
-selective as the pattern's first trigram. Each visible anchor posting costs one work unit,
-as a visible label posting does; extracting that anchor charges no work and reserves no
-memory for the rest of the pattern. A supplementary pair
-counts as one code point; combining sequences remain separate code points. A pattern shorter
-than three code points uses a plain label scan, including empty strings, with no prefilter
-on stored or statement-overlay rows. Parameters retain strict Unicode validation during
+The engine reads the postings of one trigram of the pattern and always rechecks the stored
+value using the ordinal, case-sensitive predicate. Every trigram of the pattern leads to every
+match in the same node order, so the engine can go on with a rarer one while it reads. It
+starts with the first. After 16 postings it counts what is left of up to 16 trigrams, spread
+evenly over the pattern, and goes on with the one that has the fewest left. A count stops at
+four times the postings read so far, and at 65,536. When every trigram has more left than
+that, the engine goes on with the same one and counts again each time it has read four times
+as many. A search that ends within 16 postings never counts, and neither does a pattern with
+one distinct trigram. There is no posting intersection. Each posting read costs one work unit,
+as a visible label posting does. Counting costs none, and a search never reads more postings
+than the pattern's first trigram has. Choosing the trigram reserves no memory.
+
+A supplementary pair counts as one code point; combining sequences remain separate code points.
+A pattern shorter than three code points uses a plain label scan, including empty strings, with
+no prefilter on stored or statement-overlay rows. Parameters retain strict Unicode validation during
 planning (CG03003). An in-process lone-surrogate literal is validated when evaluated
 (CG02013); an empty scan evaluates no literal. NULL and
 non-string values retain their ordinary predicate semantics and cannot supply a text seek.
 
 Parameters bind for each execution before anchor selection; execution checks the actual
 pattern again when opening the cursor. EXPLAIN reports TextIndexSeek or LabelScan for that
-binding. A seek reports the predicate, parameter flag, first-trigram anchor and mandatory
-stored-value recheck. Unseekable patterns retain the ordinary LabelScan candidate. FULLTEXT and VECTOR indexes support SEARCH and scoring.
+binding. A seek reports the predicate, parameter flag and mandatory stored-value recheck. It
+also reports the anchor rule (`anchor=rarest_trigram`) and the number of distinct trigrams the
+engine may count (`counted_trigrams`), because the choice falls while the search reads.
+Unseekable patterns retain the ordinary LabelScan candidate. FULLTEXT and VECTOR indexes
+support SEARCH and scoring.
 
-Stored values shorter than three code points contribute no tokens; longer values contribute
-at most N-2 distinct postings. This saves one key, posting and undo entry per short node
-version without changing any statement's rows. Build and text write extraction consume work per code point,
-and postings reserve memory before retaining keys/undo state. For a present string with L code
-points and K distinct trigrams, a build costs 1+L+K work units per node (the label visit,
-extraction and insertion). A SET costs one label visit plus L_old+L_new for each maintained
-text index. An unrelated SET n.seen=true pays the same extraction and token maintenance,
-because the indexed value moves to a new stored version. Extraction reserves 128 bytes plus
-256 bytes per distinct token; staged rows, keys and backfill buffers add their own charges. The defaults remain 1,000,000
-work units and 256 MiB. Exhaustion fails atomically with CG05004 or CG05020. A long string is
-indexed in full or its statement is refused, never silently omitted from an otherwise indexed
-row. In particular a value of more than 1,000,000 code points exceeds the default work grant.
-Old snapshots keep removed tokens and dropped trees until their snapshot pins
-release. A Snapshot writer maintains dropped exact trees too: it reads its own writes and
-still refuses a point or vector value with CG03003.
-Maintenance then persists a retirement receipt and frees at most 64 owner pages
-per pass, deleting the receipt after its final batch. Reopen resumes pending reclamation.
-With one initial p property per node and the default grants, measured adjacent pass/refusal
-boundaries are:
+Stored values shorter than three code points contribute no tokens; longer values contribute at most
+N-2 distinct postings. This saves one key, posting and undo entry per short node version without
+changing any statement's rows. A build costs two work units per node, the label visit and the value,
+and reserves the memory of its trigrams and their nodes as it reads. A write consumes work per code
+point, and its postings reserve memory before retaining keys/undo state. For a present string with L
+code points, a SET costs one label visit plus L_old+L_new for each maintained text index. An
+unrelated SET n.seen=true pays the same extraction and token maintenance, because the indexed value
+moves to a new stored version. Extraction for a write reserves 128 bytes plus 256 bytes per distinct
+token; staged rows and keys add their own charges. The defaults remain 1,000,000 work units and 256
+MiB. Exhaustion fails atomically with CG05004 or CG05020. A long string is indexed in full or its
+statement is refused, never silently omitted from an otherwise indexed row. In particular a write of
+more than 1,000,000 code points to an indexed property exceeds the default work grant. Old snapshots
+keep removed tokens and dropped trees until their snapshot pins release. A Snapshot writer maintains
+dropped exact trees too: it reads its own writes and still refuses a point or vector value with
+CG03003. Maintenance then persists a retirement receipt and frees at most 64 owner pages per pass,
+deleting the receipt after its final batch. Reopen resumes pending reclamation. With one initial p
+property per node and the default grants, measured adjacent pass/refusal boundaries are:
 
 | Statement and values | Text: first refused row count | Exact: first refused row count |
 | --- | --- | --- |
 | MATCH (n:N) SET n.p='abcde', from p='vwxyz' | 82,545 (CG05020) | 141,133 (CG05020) |
 | MATCH (n:N) SET n.seen=true, 40 code points / 38 distinct trigrams | 12,346 (CG05004) | 130,817 (CG05020) |
-| CREATE TEXT INDEX / CREATE INDEX, 20 code points / 18 distinct trigrams | 25,642 (CG05004) | 500,001 (CG05004) |
+| CREATE TEXT INDEX / CREATE INDEX, 20 code points / 18 distinct trigrams | 500,001 (CG05004) | 500,001 (CG05004) |
 
 These posting costs are an exception to the general 100,000-row envelope; row width, repeated
-trigrams and other retained state change the boundary. Build insertion work is charged before
-any index page allocation, so a work refusal leaves no abandoned build pages.
-Exact and text builds apply at most 64 postings in each durable bracket while retaining
-their logical writer reservation through final publication (#1808). Failed or cancelled
-builds retire committed chunks in the live process after their creator releases its pin.
+trigrams and other retained state change the boundary. A build charges two units per node, whatever
+the length of its value. A text build keeps its trigrams and their nodes in memory until it has read
+every node, so long texts reach the memory grant first (CG05020): 200,000 English paragraphs of 408
+characters on average take 255 of the default 256 MiB.
+Both charges come before any index page allocation, so a refusal leaves no abandoned build pages.
+Exact and text builds write their sorted entries in batches of eight pages while retaining
+their logical writer reservation through final publication. Failed or cancelled
+builds retire committed batches in the live process after their creator releases its pin.
 Retirement yields to size/interval checkpoints and pending checkpoint requests. These GQL
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
@@ -1569,7 +1584,9 @@ raise CG02013.
 A non-negated labeled predicate in a MATCH clause's top-level AND chain supplies required node
 labels when its label expression is a pure conjunction: `MATCH (n) WHERE n:Keep RETURN n` and
 `MATCH (n) WHERE n IS LABELED Keep RETURN n` anchor like `(n:Keep)`. Required labels also enable
-property index seeks with inline or conjunctive WHERE equalities. Bound entities take precedence,
+property index seeks with inline or conjunctive WHERE equalities. The value can be a constant, a
+parameter or an expression over the variables of earlier clauses and earlier paths, such as
+`UNWIND $edges AS e MATCH (a:N {k: e.from})`. Bound entities take precedence,
 then the smallest candidate estimate across property seeks, required labels,
 pure pattern unions and fixed relationship-type anchors chooses the access path. Ties prefer
 an exact equality seek, then node candidates in source order, then relationship candidates
@@ -1722,7 +1739,10 @@ including Boolean and list aliases referenced beneath shadowing collection itera
 
 Reduce propagates a conservative union of seed and body result kinds through accumulator
 feedback. A union containing no Boolean is CG02013 in a predicate, and one containing no list
-is CG02015 as a source, including empty inputs and EXPLAIN. Unknown kinds retain runtime
-validation. Reduce shape/type planning observes cancellation and a fixed statement cap of
-65,536 visited nodes or closure steps, with structured CG05026 on exhaustion. This planning
-cap is independent of the execution memory/work limits.
+is CG02015 as a source, including empty inputs and EXPLAIN. CAST, function arguments and slice
+bounds follow the same rule: planning refuses a union only when none of its kinds fits, and the
+value decides otherwise. `CAST(reduce(a = [1], x IN [1] | 5) AS STRING)` is '5'. NULL has no kind,
+so a column that is NULL in every operand of a composite is accepted wherever the literal NULL is.
+Unknown kinds retain runtime validation. Reduce shape/type planning observes cancellation and a
+fixed statement cap of 65,536 visited nodes or closure steps, with structured CG05026 on
+exhaustion. This planning cap is independent of the execution memory/work limits.

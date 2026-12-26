@@ -329,7 +329,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         SqlTestCatalog.HasIntent(recovered, retired).ShouldBeFalse();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Open: one storage open, a recovered view only for replay and no cached I/O")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Open: one storage open, one recovery and no cached I/O")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task OpenDatabaseAsync_ColdThenCached_ShouldOpenOnceAsync(bool dirty)
@@ -353,7 +353,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         snapshot.OpeningDataRead = (offset, count) =>
         {
             ++reads;
-            // Each storage open reads the two halves of page zero. The generation
+            // A storage open reads the two halves of page zero. The generation
             // check reads only the individual slots and cannot satisfy this probe.
             if (offset == 0 && count == Page.Size / 2) { ++headers; }
         };
@@ -370,7 +370,7 @@ public sealed class SqlRecoveryFenceTests : IDisposable
         cached.ShouldBeSameAs(opened);
         reads.ShouldBe(coldReads);
         snapshot.OpenCount.ShouldBe(1);
-        headers.ShouldBe(dirty ? 2 : 1);
+        headers.ShouldBe(1);
         engine.GetStorageSnapshot().ShouldHaveSingleItem().ShouldBeSameAs(opened.DataStorage);
         if (!dirty)
         {

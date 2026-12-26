@@ -90,7 +90,14 @@ public sealed class DocumentContentFailureConcurrencyTests
                     var failure = await writing.WaitAsync(ceiling.Token);
                     failure.ShouldNotBeNull();
                     if (cancel) { failure.ShouldBeAssignableTo<OperationCanceledException>(); cancellations++; }
-                    else { failure.ShouldBeOfType<InvalidOperationException>(); failures++; }
+                    else
+                    {
+                        // The end is the error, and the failure of the write goes along with it.
+                        var ended = failure.ShouldBeOfType<DatabaseException>();
+                        ended.Diagnostics[0].Code.ShouldBe(endKind == 2 ? "CK07004" : "CK04002");
+                        ended.InnerException.ShouldBeOfType<InvalidOperationException>();
+                        failures++;
+                    }
                     if (ending is not null) { await ending.WaitAsync(ceiling.Token); }
                 }
                 finally { database.DataStorage.BeforeContentChunkWrite = null; }

@@ -159,9 +159,15 @@ internal sealed partial class SqlExpressionEvaluator
                 cancellationToken: cancellationToken, sharedColumns: sharedColumns,
                 functions: transactionStart is { } instant ? SqlFunctionEnvironment.Standard.At(instant) : null);
 
-    /// <summary>Transfers an owned column, or detaches a binary value retained by a join loop.</summary>
+    /// <summary>
+    /// Transfers an owned column, or detaches a binary value retained by a join loop or remembered
+    /// by a row that is stored apart from it.
+    /// </summary>
     internal object? DeliverColumn(object?[] row, int ordinal)
-        => _sharedColumns is not null && _sharedColumns[ordinal] ? SqlBinaryValue.CopyShared(row[ordinal]) : row[ordinal];
+    {
+        object? value = row[ordinal];
+        return value is SqlLargeValue || _sharedColumns is not null && _sharedColumns[ordinal] ? SqlBinaryValue.CopyShared(value) : value;
+    }
 
     /// <summary>Gets the statement's materialized subquery values, which a deferred collation reads.</summary>
     internal SqlSubqueryValues? SubqueryValues => _subqueryValues;
@@ -304,10 +310,10 @@ internal sealed partial class SqlExpressionEvaluator
                 return EvaluateOuter((SqlBoundOuterColumn)expression, copySharedBinary);
             case SqlBoundExpressionKind.Grouping:
                 var grouping = (SqlBoundGrouping)expression;
-                return _subqueryValues!.FindScope(grouping.Scope).Row![grouping.Ordinal];
+                return SqlLargeValue.Read(_subqueryValues!.FindScope(grouping.Scope).Row![grouping.Ordinal]);
             case SqlBoundExpressionKind.Column:
                 int columnOrdinal = ((SqlBoundColumn)expression).Ordinal;
-                return copySharedBinary ? DeliverColumn(row, columnOrdinal) : row[columnOrdinal];
+                return copySharedBinary ? DeliverColumn(row, columnOrdinal) : SqlLargeValue.Read(row[columnOrdinal]);
             case SqlBoundExpressionKind.VirtualColumn:
                 var generated = (SqlBoundVirtualColumn)expression;
                 // Null-extension suppresses even a constant or non-strict expression.
@@ -340,7 +346,8 @@ internal sealed partial class SqlExpressionEvaluator
                 var result = EvaluateCall(call, row);
                 return Deliver(call.ReturnsJsonbElement ? call.Function.JsonbElementResult(result) : result, copySharedBinary);
             case SqlBoundExpressionKind.Slot:
-                return Deliver(row[((SqlBoundSlot)expression).Ordinal], copySharedBinary);
+                object? slot = row[((SqlBoundSlot)expression).Ordinal];
+                return copySharedBinary ? SqlBinaryValue.CopyShared(slot) : SqlLargeValue.Read(slot);
             case SqlBoundExpressionKind.Parameter:
                 return Deliver(((SqlBoundParameter)expression).Value, copySharedBinary);
             case SqlBoundExpressionKind.Unary:
@@ -351,7 +358,10 @@ internal sealed partial class SqlExpressionEvaluator
                 return EvaluateBooleanTest((SqlBoundBooleanTest)expression, row);
             case SqlBoundExpressionKind.IsNull:
                 var isNull = (SqlBoundIsNull)expression;
-                return Box(EvaluateCore(isNull.Operand, row) is null != isNull.IsNegated);
+                // The row itself tells whether a stored column is null, whatever the value's size.
+                object? tested = isNull.Operand.Kind == SqlBoundExpressionKind.Column ? row[((SqlBoundColumn)isNull.Operand).Ordinal]
+                    : EvaluateCore(isNull.Operand, row);
+                return Box(tested is null != isNull.IsNegated);
             case SqlBoundExpressionKind.Sequence:
                 var sequence = (SqlBoundSequence)expression;
                 object? name = sequence.Arguments.Length == 0 ? null : EvaluateCore(sequence.Arguments[0], row);
@@ -1122,6 +1132,14 @@ internal sealed partial class SqlExpressionEvaluator
             ? lowValue : EvaluateCore(expression.HighOperand, row);
         object? lower = EvaluateCore(expression.Low, row);
         object? upper = EvaluateCore(expression.High, row);
+        if (expression.IsSymmetric)
+        {
+            // Each bound can be the lower one, so neither comparison decides alone and an unknown one leaves the result unknown.
+            int? first = lowValue is null || lower is null ? null : Compare(lowValue, lower, expression.LowCollation.Resolve(_subqueryValues));
+            int? second = highValue is null || upper is null ? null : Compare(highValue, upper, expression.HighCollation.Resolve(_subqueryValues));
+            if (first is null || second is null) { return null; }
+            return Box((first >= 0 && second <= 0 || first <= 0 && second >= 0) != expression.IsNegated);
+        }
 
         // A false comparison decides the conjunction even if its peer is unknown.
         bool? aboveLow = lowValue is null || lower is null ? null

@@ -194,10 +194,10 @@ public sealed class DocumentUpdateTests
         (await ValuesAsync(session, "SELECT amount FROM items WHERE amount >= 2 ORDER BY name")).ShouldBe([2m, 6m, 4m]);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - UPDATE: a committed concurrent writer aborts every earlier update")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - UPDATE: a committed concurrent writer takes back every earlier update, and a single statement begins again")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Execute_ConcurrentWriter_ShouldAbortWithoutPartialChangesAsync(bool explicitTransaction)
+    public async Task Execute_ConcurrentWriter_ShouldAbortOrBeginAgainWithoutPartialChangesAsync(bool explicitTransaction)
     {
         // Arrange: the statement waits for b's writer after it has frozen its candidates.
         await using var engine = DocumentDatabaseEngine.Create("update", new());
@@ -214,13 +214,16 @@ public sealed class DocumentUpdateTests
         pending.IsCompleted.ShouldBeFalse();
         // Act
         await blocking.CommitAsync(timeout.Token);
-        await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
         // Assert
-        if (transaction is not null)
+        if (transaction is null)
         {
-            transaction.State.ShouldBe(TransactionState.Faulted);
-            await transaction.RollbackAsync(timeout.Token);
+            (await pending).AffectedCount.ShouldBe(3);
+            (await ValuesAsync(session, "SELECT amount FROM items WHERE amount >= 2 ORDER BY name")).ShouldBe([12m, 18m, 14m]);
+            return;
         }
+        await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
+        transaction.State.ShouldBe(TransactionState.Faulted);
+        await transaction.RollbackAsync(timeout.Token);
         (await ValuesAsync(session, "SELECT amount FROM items WHERE amount >= 2 ORDER BY name")).ShouldBe([2m, 8m, 4m]);
     }
 

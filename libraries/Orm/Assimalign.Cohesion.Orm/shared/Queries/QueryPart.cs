@@ -162,6 +162,8 @@ internal sealed partial class QueryPart
 
     private void Translate(IReadOnlyList<QueryStep> steps)
     {
+        List<Expression> conditions = [];
+        List<(Expression Key, bool IsDescending)> order = [];
         foreach (QueryStep step in steps)
         {
             if (Select.HasPage && step is QueryStep.Where or QueryStep.OrderBy)
@@ -176,30 +178,28 @@ internal sealed partial class QueryPart
                     break;
 
                 case QueryStep.Where where:
-                    Items.AddCondition(ExpressionSubstitution.Apply(where.Predicate, Shape));
+                    conditions.Add(ExpressionSubstitution.Apply(where.Predicate, Shape));
                     break;
 
-                case QueryStep.OrderBy order:
-                    if (order.IsFirst)
+                case QueryStep.OrderBy orderBy:
+                    if (orderBy.IsFirst)
                     {
+                        order.Clear();
                         Select.Order.Clear();
                     }
 
-                    Expression key = ExpressionSubstitution.Apply(order.Key, Shape);
-                    if (!Items.TryEvaluate(key, out _))
-                    {
-                        Select.Order.Add((Items.TranslateOrder(key).OrderText, order.IsDescending));
-                    }
-
+                    order.Add((ExpressionSubstitution.Apply(orderBy.Key, Shape), orderBy.IsDescending));
                     break;
 
                 case QueryStep.Skip skip:
+                    AddRows();
                     int skipped = GetCount(skip.Count);
                     Select.Skip += skipped;
                     Select.Take = Select.Take is { } rest ? Math.Max(0, rest - skipped) : null;
                     break;
 
                 case QueryStep.Take take:
+                    AddRows();
                     int taken = GetCount(take.Count);
                     Select.Take = Math.Min(Select.Take ?? taken, taken);
                     break;
@@ -220,12 +220,29 @@ internal sealed partial class QueryPart
             }
         }
 
+        AddRows();
         QueryProjection projection = new(this);
         Expression result = projection.Translate(Shape);
         if (Values.Count != 1 || !projection.IsValue(result))
         {
             Create = Expression.Lambda<Func<object?[], object?>>(Expression.Convert(result, typeof(object)), projection.Values)
                 .Compile(preferInterpretation: true);
+        }
+
+        // All conditions come before the order, which can need related entities too.
+        void AddRows()
+        {
+            Items.AddConditions(conditions);
+            foreach ((Expression key, bool isDescending) in order)
+            {
+                if (!Items.TryEvaluate(key, out _))
+                {
+                    Select.Order.Add((Items.TranslateOrder(key).OrderText, isDescending));
+                }
+            }
+
+            conditions.Clear();
+            order.Clear();
         }
     }
 

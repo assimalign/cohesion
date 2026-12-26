@@ -399,6 +399,10 @@ public sealed partial class DocumentCatalogTests
 
     private static async Task<List<IndexKey>> ReadRawKeysAsync(DocumentStorage storage, DocumentIndexMetadata metadata, TransactionSnapshot snapshot,
         CancellationToken cancellationToken = default)
+        => (await ReadRawEntriesAsync(storage, metadata, snapshot, cancellationToken)).ConvertAll(entry => entry.Key);
+
+    private static async Task<List<(IndexKey Key, ulong Reference)>> ReadRawEntriesAsync(DocumentStorage storage, DocumentIndexMetadata metadata,
+        TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         using var registrations = storage.GetUnitIterator(1);
         long root = 0;
@@ -415,9 +419,9 @@ public sealed partial class DocumentCatalogTests
             ExistingIndexes = [new BTreeIndexRegistration(metadata.ObjectId, new IndexDefinition(metadata.Name), root)]
         });
         manager.TryGetIndex(metadata.ObjectId, metadata.Name, out var tree).ShouldBeTrue();
-        var result = new List<IndexKey>();
+        var result = new List<(IndexKey Key, ulong Reference)>();
         await using var cursor = tree.OpenCursor(snapshot, new IndexKeyRange(null, null, true, true), cancellationToken: cancellationToken);
-        while (await cursor.MoveNextAsync(cancellationToken)) { result.Add(cursor.CurrentKey); }
+        while (await cursor.MoveNextAsync(cancellationToken)) { result.Add((cursor.CurrentKey, cursor.CurrentEntryReference)); }
         return result;
     }
 }

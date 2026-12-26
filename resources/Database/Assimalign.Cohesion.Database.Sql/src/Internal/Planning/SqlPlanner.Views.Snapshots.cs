@@ -105,6 +105,17 @@ internal sealed partial class SqlPlanner
     private IReadOnlyList<SqlCatalogIndex> ReadIndexes(ulong objectId)
         => ViewImageState is { } image ? image.Snapshot.GetIndexes(objectId) : _catalog.GetIndexes(objectId);
 
+    private bool TryReadIndex(ulong objectId, string name, out SqlCatalogIndex index)
+    {
+        if (ViewImageState is not { } image) { return _catalog.TryGetIndex(objectId, name, out index!); }
+        foreach (var candidate in image.Snapshot.GetIndexes(objectId))
+        {
+            if (candidate.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) { index = candidate; return true; }
+        }
+        index = null!;
+        return false;
+    }
+
     [global::System.Diagnostics.DebuggerDisplay("ViewImageDirectory")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanner.ViewImageDirectory.DebugView))]
     private sealed class ViewImageDirectory

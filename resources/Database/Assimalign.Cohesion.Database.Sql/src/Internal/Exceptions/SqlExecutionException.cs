@@ -36,8 +36,8 @@ internal sealed class SqlExecutionException : DatabaseException
     internal const string DeadlockCode = "CS04065";
     internal const string DuplicateFunctionCode = "CS03065";
     internal const string InsufficientPrivilegeCode = "CS03066";
-    internal static SqlExecutionException DeferredForeignKeyBudget(long budget)
-        => new("CS05098", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeferredForeignKeyBudgetExceeded, budget));
+    internal static SqlExecutionException ConstraintModeBudget(long budget)
+        => new("CS05098", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConstraintModeBudgetExceeded, budget));
 
     internal const string StatementMemoryBudgetCode = "CS05067";
     internal const string DmlMultipleSourceMatchesCode = "CS05068";
@@ -60,6 +60,9 @@ internal sealed class SqlExecutionException : DatabaseException
 
     internal static SqlExecutionException StatementMemoryBudget(long budget)
         => new(StatementMemoryBudgetCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementMemoryBudgetExceeded, budget));
+
+    internal static SqlExecutionException RequestMemory(long limit)
+        => new(StatementMemoryBudgetCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RequestMemoryExceeded, limit));
 
     internal static SqlExecutionException SpillRowBudget(long length, long budget)
     {

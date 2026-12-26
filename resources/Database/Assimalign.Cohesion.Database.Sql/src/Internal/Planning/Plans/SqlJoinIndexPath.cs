@@ -18,6 +18,11 @@ internal record SqlJoinIndexPath(
 {
     internal IReadOnlyList<SqlJoinIndexPath>? Alternatives { get; set; }
 
+    /// <summary>
+    /// The index for the two tables in the other order, kept where the first one has a key of an enclosing row.
+    /// </summary>
+    internal SqlJoinIndexPath? Reverse { get; init; }
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Sql.Internal.SqlJoinIndexPath _target;

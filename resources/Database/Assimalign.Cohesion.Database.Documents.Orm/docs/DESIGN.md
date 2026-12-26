@@ -131,9 +131,9 @@ share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the
 
 ### One request for a query and everything it includes
 
-Each relationship to load is a `SELECT` of its own, and `UNION ALL` makes one request of all of them. Every result is an array that
-starts with the number of its part. The context puts the documents together by their ids. This is the query for the gold
-customers with their orders:
+Each relationship to load is a `SELECT` of its own, and `UNION ALL` makes one request of all of them. Every result is an
+array that starts with the number of its part. The context puts the documents together by their ids. This is the query
+for the gold customers with their orders:
 
 ```sql
 (SELECT RAW [0, META(t0).id, t0] FROM "customers" AS t0 WHERE t0."level" = @p0) UNION ALL
@@ -149,18 +149,47 @@ customers with their orders:
 
 - **A reference is followed only when the query needs more than the id.** `o.Customer!.Id == id` compares the field of
   the order, so an index on it helps. `o.Customer!.Name == name` is a `LEFT JOIN`.
-- **A related list is grouped once.** For `Any`, `Count` and the other functions of `c.Orders`, the orders are grouped
+- **A related list is grouped once.** For `Count`, `Sum` and the other functions of `c.Orders`, the orders are grouped
   by their reference, and the groups lead to the customers. When each customer looked for its own group instead, the
-  engine gave up at 5,000 customers (`CD05020`).
-- **A known key starts the query.** `FROM [@p0] AS k JOIN "customers" AS t0 ON META(t0).id = k` reads one document. A
-  condition on the id would read all of them.
+  engine gave up at 5,000 customers (`CD05020`). All functions of the list share the groups.
+- **`Any` and `All` need no groups.** The id of the customer is one of the references of the orders, or it is not:
+
+  ```sql
+  SELECT RAW [t0."name"] FROM "customers" AS t0
+  WHERE META(t0).id IN (SELECT DISTINCT RAW t0."customerId" FROM "orders" AS t0 WHERE t0."total" > @p0)
+  ```
+
+  The engine evaluates this list once for the statement, and finds each id by its hash. `DISTINCT` keeps the list small:
+  it has one value for each customer, and not one for each order.
+- **A known key is a condition on the id.** `WHERE META(t0).id = @p0` reads one document, and `IN @p0` only those of the
+  list. The same ids find what belongs to them, so an `Include` does not read the customers a second time.
+
+### The documents come first, and then what belongs to them
+
+This works [as in
+SQL](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#the-rows-come-first-and-then-what-belongs-to-them). A
+page of 20 customers with the number of their orders finds the ids of these 20, and groups only the orders that refer to
+one of them:
+
+```sql
+SELECT RAW [t0."name", COALESCE(g.a0, 0)] FROM (SELECT x.k AS k, MAX(x.a0) AS a0 FROM (
+    (SELECT k AS k FROM (SELECT RAW META(t0).id FROM "customers" AS t0 ORDER BY t0."name" LIMIT @p0) AS k) UNION ALL
+    (SELECT t0."customerId" AS k, COUNT(*) AS a0 FROM "orders" AS t0
+     WHERE t0."customerId" IN (SELECT RAW META(t0).id FROM "customers" AS t0 ORDER BY t0."name" LIMIT @p0)
+     GROUP BY t0."customerId")) AS x GROUP BY x.k) AS g
+JOIN "customers" AS t0 ON META(t0).id = g.k ORDER BY t0."name"
+```
+
+**The ids are found twice**, because OQL has no name for a result. Both times they are the same ones: a statement reads
+one state of the database, and the engine sorts documents with the same value by their ids. A condition stands in the
+statement once more, for the documents themselves.
 
 ### What is missing counts as `null`
 
 OQL tells a `null` from a field that is not there. The context does not: a condition finds both, and a save removes the
 field instead of storing a `null`. An order takes them for the same as well. Only a property of the entity itself is
-sorted as it is stored, so that an index can serve the order: a document with a stored `null` comes after those without
-the field.
+sorted as it is stored, so that [an index](#what-it-costs) can serve the order: a document with a stored `null` comes
+after those without the field.
 
 **A reference to a document that is gone counts as `null` too**, as nothing in the database prevents it. `o.Customer ==
 null` looks for the document and not at the field. The key that the reference has can still be read, as in
@@ -177,9 +206,10 @@ another way:
   order of the dates. A `DateTime` without a time zone is taken for UTC, and all of them come back in UTC.
 - **The parts of a date are calculated from its characters.** `o.PlacedAt.Year == 2026` reads every document, and
   `o.PlacedAt >= start && o.PlacedAt < end` can use an index.
-- **Every number is a decimal.** The sum of several `double` values can differ from the one in C# in the last digit. A
-  `double` that does not fit is refused by the save. The database would round it, and store `1E-30` as `0`. A `float` is
-  stored with the digits that it prints, so `0.1f` equals the `double` `0.1` in the database, and not in C#.
+- **Every number is a decimal.** An average, or the sum of several `double` values, can differ from the one in C# in the
+  last digits. A `double` that does not fit is refused by the save. The database would round it, and store `1E-30` as
+  `0`. A `float` is stored with the digits that it prints, so `0.1f` equals the `double` `0.1` in the database, and not
+  in C#.
 - **A number does not become a text.** A reference to a number therefore has no order: the text `10` comes before `9`.
 
 ### Values are read strictly
@@ -266,28 +296,49 @@ A missing required value is `ValueMissing`, and it is found before anything is s
 
 ## What it costs
 
-Measured on 2026-12-24 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
+Measured on 2026-12-26 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
 
 | Work | With the client | With a context |
 | --- | --- | --- |
-| Find a document by its key | 0.04 ms with `GetAsync`, 0.13 ms in OQL | 0.25 ms |
-| Insert a document | 0.09 ms with `PutAsync`, 0.12 ms in OQL | 0.36 ms |
-| Find a document, change a field and save | | 0.7 ms |
-| A page of 20 out of 3,000, with three conditions, a join and an order | 23 ms | 23 ms |
-| Read 1,000 documents | 7.7 ms | 14 ms |
-| Read 10,000 documents of three collections | 70 ms in three queries | 270 ms in one |
+| Find a document by its key | 0.03 ms with `GetAsync`, 0.10 ms in OQL | 0.15 ms |
+| Insert a document | 0.07 ms with `PutAsync`, 0.10 ms in OQL | 0.21 ms |
+| Find a document, change a field and save | | 0.47 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 15 ms | 16 ms |
+| Read 1,000 documents | 5.4 ms | 11 ms |
+| Read 10,000 documents of three collections | 48 ms in three queries | 280 ms in one |
 
-- **The field of every reference should have an index**, and a discriminator too. Out of 3,000 orders, a customer with
-  its three orders took 0.5 ms with an index and 12 ms without one. The context creates no index.
-- **An `Include` for several entities reads the whole related collection**, also with an index, because the engine
-  compares a field with a list of ids document by document. [#2321](https://github.com/assimalign/cohesion/issues/2321)
-  changes that. The same customer with the lines of its orders took 28 ms.
-- **A query without an index fails on a large collection.** The engine counts every document that it reads against the
-  64 MiB of a statement, and answers with `CD05018`. With documents of 60 bytes, 220,000 of them still worked and
-  240,000 failed. An order without a condition failed at 50,000, also with `Take(1)`.
-  [#2323](https://github.com/assimalign/cohesion/issues/2323) changes that.
-- **A save compares about 800 entities in a millisecond.** With 10,000 loaded entities a single change takes 12 ms, so a
-  long job should create a new context now and then.
+What a query with related entities costs depends on the indexes. These are for 5,000 customers with 15,000 orders:
+
+| Query | No index | An index on the references | And one on the order of the page |
+| --- | --- | --- | --- |
+| One customer, with the number of its orders | 31 ms | 0.5 ms | |
+| A page of 20 customers by name, with the number of their orders | 63 ms | 29 ms | 1.5 ms |
+| A page of 20 customers by name, with their orders and the lines of these | 180 ms | 47 ms | 4.8 ms |
+| A page of 20 orders by total and id, with the name of the customer | 41 ms | 42 ms | 0.8 ms |
+| All customers, with the number of their orders | 220 ms | 220 ms | |
+| All customers by a condition that each of them meets, with the number of their orders | 260 ms | 290 ms | |
+
+- **The field of every reference should have an index**, and a discriminator too. The context creates no index.
+- **A filter on a related entity needs an index on the field that it compares**, beside the one on the reference.
+  `Where(o => o.Customer!.Name == name)` then reads that customer and its orders, and not every order.
+- **A page needs an index that serves its order**, and that one has to contain every document. Without `INCLUDE MISSING`
+  it leaves out the documents without a name, and the engine sorts all documents instead. For an order of two fields the
+  index has to be unique, and both fields go in the same direction:
+
+  ```sql
+  CREATE INDEX byName ON customers (name INCLUDE MISSING)
+  CREATE UNIQUE INDEX byTotal ON orders (total INCLUDE MISSING, id)
+  ```
+
+- **A result has to fit into the memory of a statement.** That is 64 MiB (`StatementMemoryBudget`), and the engine
+  answers a larger one with `CD05018`. With documents of 55 bytes, a query for all of them worked for 100,000 and failed
+  for 200,000. All customers with the number of their orders worked for 50,000 customers with 150,000 orders, and failed
+  for twice as many. A page keeps only its own documents, so it works for any number of them. The first 20 of 600,000
+  took 1 s without an index, and 0.9 ms with one.
+- **A condition that keeps every document is the expensive one**, as in the last line. The query finds the ids first,
+  and then they exclude nothing. It can take twice as long as without this step.
+- **A save compares about 1,000 entities in a millisecond.** With 10,000 loaded entities a single change takes 12 ms, so
+  a long job should create a new context now and then.
 
 ## AOT posture
 
@@ -304,6 +355,9 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
   so a save could compare it.
 - **An enum that is stored by its name.** It is a number, and the builder has no verb for anything else.
 - **A condition on the class**, as in `Where(n => n is EmailNotificationEntity)`.
+- **The count of a list behind a reference, for thousands of documents**, as in `o.Customer!.Orders!.Count`. The engine
+  compares each order with each group. 2,850 orders worked, and 7,350 failed with `CD05020`. It is the same for `Sum` and
+  the other functions with a value. `Any` and `All` do not compare, and a page has few documents.
 - A key of several values that the class keeps itself. The reference is always one field, `pupilId`. A `PupilSchool` and
   a `PupilNumber` beside `Pupil` are stored next to it, so the document holds the key twice. A value object `PupilId` is
   refused, because it would be the same field, unless `HasField` gives the reference another name. Leave them out of the

@@ -155,7 +155,7 @@ public sealed class GqlShortestSelectorSearchTests
             }
             return true;
         }, CancellationToken.None);
-        budget.SelectorPairs.ShouldBe(1);
+        budget.SelectorPairs.ShouldBe(0); // The search is refused before it meets the first end.
         budget.SelectorStates.ShouldBeGreaterThan(0);
         budget.SelectorCandidates.ShouldBe(0);
         budget.Memory.RetainedBytes.ShouldBe(0);

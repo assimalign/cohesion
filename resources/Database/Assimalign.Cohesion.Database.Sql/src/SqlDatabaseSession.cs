@@ -86,6 +86,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private readonly IsolationLevel _isolationLevel = IsolationLevel.Snapshot;
     private SqlStatementMetrics? _lastStatementMetrics;
     private (ulong Definition, ulong Storage)? _failedGeneration;
+    private bool _failedDuringPublication;
     private TimeSpan? _statementTimeout;
     private CancellationTokenSource? _statementTimer;
     private CancellationToken _statementCallerToken;
@@ -598,10 +599,18 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private bool CanRebind(SqlQueryRequest request, SqlStatementMetrics? previousMetrics)
     {
         if (SelfCommitted(request, previousMetrics)) { return false; }
-        // Twice in the same catalog means the transaction still sees a retired owner.
+        // Twice in the same catalog means the transaction still sees a retired owner. If a
+        // publication was not over at the first failure, the second snapshot cannot see what it
+        // replaces. The second attempt then waits for the publisher's lock, and a third one decides.
         var generation = _database.Catalog.BindingGeneration;
-        if (_failedGeneration == generation) { return false; }
+        if (_failedGeneration == generation)
+        {
+            if (!_failedDuringPublication) { return false; }
+            _failedDuringPublication = false;
+            return true;
+        }
         _failedGeneration = generation;
+        _failedDuringPublication = _database.Catalog.IsPublishingReplacement;
         return true;
     }
 
@@ -732,23 +741,24 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     var scope = new SqlStatementContext(transaction.Context, _coordinator, _provisioningSchema,
                         _database.Name.ToString(), transaction.CatalogSnapshot, transactionStart: transaction.TransactionStart, resultPreparation: ResultPreparation);
                     _lastStatementMetrics = scope.Metrics;
-                    if (request.Statement.SqlExpression is SqlCreateFunctionExpression replacement)
-                    {
-                        return await StageReplacementAsync(transaction, request, replacement, scope, lockMark, cancellationToken).ConfigureAwait(false);
-                    }
-                    var result = await ExecuteDataOrExplainAsync(request, scope, cancellationToken,
-                        !transaction.HasPrivateBindings && request.IsSessionText && _provisioningSchema is null && scriptReceipt is null
-                            ? _database.PlanCache : null).ConfigureAwait(false);
-                    // A host can end this transaction directly while a leaf batch is being read.
-                    // Publish the materialized result only while its owner's stamps still apply.
-                    if (_lastStatementMetrics!.UsedCoveredAccess && !transaction.CanPublishRead)
+                    var result = request.Statement.SqlExpression is SqlCreateFunctionExpression replacement
+                        ? await StageReplacementAsync(transaction, request, replacement, scope, lockMark, cancellationToken).ConfigureAwait(false)
+                        : await ExecuteDataOrExplainAsync(request, scope, cancellationToken,
+                            !transaction.HasPrivateBindings && request.IsSessionText && _provisioningSchema is null && scriptReceipt is null
+                                ? _database.PlanCache : null).ConfigureAwait(false);
+                    // The transaction or the database can end on another thread while the statement runs.
+                    // Its rows, counts and affected rows are complete only if neither has begun to end.
+                    if (!transaction.CanPublishResult)
                     {
                         return await RefuseEndedReadAsync(result, transaction.CreateStatementRefusal()).ConfigureAwait(false);
                     }
                     return result;
                 }
-                catch (Exception exception) when (exception is TransactionDeadlockException || SqlDatabase.IsStorageFailure(exception))
+                // One catch for the three cases: another catch variable would allocate on every statement.
+                catch (Exception exception) when (exception is TransactionDeadlockException || SqlDatabase.IsStorageFailure(exception)
+                    || transaction.EndedBefore(exception))
                 {
+                    if (transaction.EndedBefore(exception)) { throw DatabaseFailure.ReportEnd(transaction.CreateStatementRefusal(), exception); }
                     if (SqlDatabase.IsStorageFailure(exception))
                     {
                         throw transaction.RecordStorageFailure(_database.TranslateFailure(exception));
@@ -952,7 +962,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             var result = await ExecuteDataOrExplainCoreAsync(request, scope, cancellationToken).ConfigureAwait(false);
             result = await scope.PrepareResultAsync(result, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (CurrentTransaction is { CanPublishRead: false } transaction)
+            if (CurrentTransaction is { CanPublishResult: false } transaction)
             { return await RefuseEndedReadAsync(result, transaction.CreateStatementRefusal()).ConfigureAwait(false); }
             await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
             return result;
@@ -971,7 +981,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 // Remove any late grant after the coordinator's final release.
                 _coordinator.LockManager.ReleaseAll(context.Sequence);
             }
-            else if (!_database.IsOffline)
+            // A rollback or a close that has begun takes the scope back with the transaction.
+            else if (!_database.IsOffline && !_database.IsClosed && CurrentTransaction is not { CanPublishResult: false })
             {
                 await _coordinator.RollbackToSavepointAsync(context, marker).ConfigureAwait(false);
                 await _coordinator.ReleaseSavepointAsync(context, marker).ConfigureAwait(false);
@@ -1129,7 +1140,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     {
         if (snapshotPin?.State == TransactionState.Active && !_database.IsOffline)
         {
-            await _coordinator.RollbackAsync(snapshotPin, CancellationToken.None).ConfigureAwait(false);
+            try { await _coordinator.RollbackAsync(snapshotPin, CancellationToken.None).ConfigureAwait(false); }
+            // The close of the database ends the pin itself. It must not replace the statement's outcome.
+            catch (ObjectDisposedException) when (_database.IsClosed) { }
         }
     }
 
@@ -1143,7 +1156,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     {
         if (context.State == TransactionState.Active && !_database.IsOffline)
         {
-            await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
+            try { await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false); }
+            // The close of the database ends the transaction itself. It must not replace the statement's outcome.
+            catch (ObjectDisposedException) when (_database.IsClosed) { }
         }
     }
 

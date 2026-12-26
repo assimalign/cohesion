@@ -66,6 +66,25 @@ internal static class DatabaseFailure
             : reported;
     }
 
+    // A statement whose transaction or database another thread ended reports that end. Its own failure only says
+    // what the content the end took back made of it, damage included. The failures below stay true all the same:
+    // the caller, a deadlock or a limit of the transaction stopped the statement, it already reports the end, or the
+    // outcome is on disk. A refused undo is none of them, because the end has closed the savepoints.
+    internal static bool StaysTrueAfterEnd(Exception error)
+        => error is OperationCanceledException or OutOfMemoryException
+            or DatabaseException { Diagnostics: [{ Code: "CK04002" or "CK04005" or "CK04006" or "CK07004" or "CS04005" or "CV04101" }, ..] }
+            or Transactions.TransactionLockTimeoutException or Transactions.TransactionAbortedException
+            or Transactions.TransactionCommitUnconfirmedException or DatabaseTransactionAbortedException
+            or DatabaseTransactionCommitUnconfirmedException or DatabaseOfflineException
+            || Find<StorageOfflineException>(error) is not null || Find<Transactions.TransactionUndoLimitException>(error) is not null;
+
+    // The error that reports the end carries the statement's own failure, so that a defect it shows is not lost. A
+    // storage or damage failure stays out: the callers search the inner failures for one and would report that instead.
+    // Real damage is found again by the next statement that reads it. An end that names its own cause keeps that.
+    internal static Exception ReportEnd(Exception end, Exception error)
+        => end is DatabaseException { InnerException: null } refusal && refusal.GetType() == typeof(DatabaseException) && !IsStorageFailure(error)
+            ? new DatabaseException(refusal.Message, refusal.Diagnostics, error) : end;
+
     internal static bool IsCorruption(Exception error)
         => Find<DatabaseCorruptionException>(error) is not null
             || StorageCorruptionException.Find(error) is not null || Find<IndexCorruptionException>(error) is not null;

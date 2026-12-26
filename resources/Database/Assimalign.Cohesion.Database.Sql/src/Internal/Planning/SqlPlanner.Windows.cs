@@ -468,10 +468,10 @@ internal sealed partial class SqlPlanner
         var ordering = BindSelectOrdering(select, outputScope, projections, orderSlots, columns.Count + slots.Count);
         if (select.Where is not null) { ValidatePredicate(select.Where, scope, "WHERE", _subqueryTypes); }
         var where = select.Where is null ? null : scope.BindPredicate(select.Where);
-        var source = columns.MapToArray((column, i) => PassThrough(column.Name, i, columns, scope));
+        var source = columns.MapToArray((column, i) => PassThrough(column.Name, i, columns, scope, keepsLargeValue: true));
         SqlPlan input = bindings is not null ? PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, source, where, [], null, null, false) { Tree = tree })
             : view is not null ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
-            : table is not null ? new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, HasOuterAccessScope ? scope : null))
+            : table is not null ? new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, where, scope))
             : new SqlConstantPlan(source, where, [], null, null, false, null);
         return new SqlWindowAggregatePlan(input, columns, bindings, columns.Count, groups, projections, ordering,
             BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"), select.IsDistinct, orderSlots);

@@ -343,7 +343,10 @@ internal static class KeyComponentEncoding
         }
 
         string text = string.Create(CultureInfo.InvariantCulture, $"{digits[0]}.{(digits.Length > 1 ? digits.ToString(1, digits.Length - 1) : "0")}E{exponent}");
-        decimal magnitude = decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (!decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal magnitude))
+        {
+            throw new DatabaseTypeException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyComponentOutOfRange, DatabaseType.Decimal));
+        }
         return negative ? -magnitude : magnitude;
     }
 

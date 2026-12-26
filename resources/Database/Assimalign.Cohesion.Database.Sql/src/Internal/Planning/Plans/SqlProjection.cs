@@ -42,8 +42,8 @@ internal sealed record SqlProjection(string Name, int? ColumnOrdinal, SqlExpress
     // Share a byte for these independent type facts. Projections are also
     // allocated for every pass-through column and copied when binding groups.
     [System.Flags]
-    private enum TypeFlags : byte { None = 0, Nullable = 1, Unresolved = 2 }
-    private readonly TypeFlags _typeFlags = TypeFlags.Nullable;
+    private enum TypeFlags : byte { None = 0, Nullable = 1, Unresolved = 2, KeepsLargeValue = 4 }
+    private TypeFlags _typeFlags = TypeFlags.Nullable;
 
     /// <summary>Whether this output depends on an application call with no element type.</summary>
     internal bool HasUnresolvedResult
@@ -60,6 +60,18 @@ internal sealed record SqlProjection(string Name, int? ColumnOrdinal, SqlExpress
     {
         get => (_typeFlags & TypeFlags.Nullable) != 0;
         init => _typeFlags = value ? _typeFlags | TypeFlags.Nullable : _typeFlags & ~TypeFlags.Nullable;
+    }
+
+    /// <summary>
+    /// Gets or sets whether a pass-through output hands on the row's marker for a value stored
+    /// outside the row (<see cref="SqlLargeValue"/>) and not the value. Only the planner sets it, for
+    /// rows that stay inside the statement: the input of a grouping or a window, a derived table, a
+    /// view and a CTE. A row that leaves the statement always holds its values.
+    /// </summary>
+    internal bool KeepsLargeValue
+    {
+        get => (_typeFlags & TypeFlags.KeepsLargeValue) != 0;
+        set => _typeFlags = value ? _typeFlags | TypeFlags.KeepsLargeValue : _typeFlags & ~TypeFlags.KeepsLargeValue;
     }
 
     private sealed class DebugView

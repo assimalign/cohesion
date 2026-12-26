@@ -36,7 +36,7 @@ internal sealed partial class SqlPlanner
     // cannot prove that the preserved input contains only matching rows.
     private SqlJoinPlan PlanPartialJoinAccess(SqlJoinPlan plan)
     {
-        if (_queryScopes?.DeferQueryEvaluation == true || ViewDefinitionBinding is not null) { return plan; }
+        if (ViewDefinitionBinding is not null) { return plan; }
         bool partial = false;
         for (int i = 0; i < plan.Bindings.Count; i++)
         {

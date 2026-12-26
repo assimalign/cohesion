@@ -159,6 +159,7 @@ internal sealed partial class SqlPlanner
                     if (columns.Count != view.Columns.Count || columns.Where((column, index) => !SameViewOutput(column, view.Columns[index])).Any())
                     { throw new SqlPlanningException("CS01009", ErrorMessages.ViewContractChanged); }
                     child.WindowUsage = window.Usage;
+                    KeepLargeValues(child);
                     return new ViewPlan(child, columns, planner.ViewDefinitionBinding.SystemRelations, planner._commonTableState?.HasRecursion == true,
                         planner.UsesSqlFunctions, nesting.Measured, window.Tables);
                 });

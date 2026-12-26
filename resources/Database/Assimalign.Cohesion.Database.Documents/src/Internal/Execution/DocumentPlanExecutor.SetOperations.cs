@@ -56,26 +56,19 @@ internal static partial class DocumentPlanExecutor
         bool needsInputValue = needsValue || plan.Query.Operation != OqlSetOperation.Union || !plan.Query.IsAll || plan.Query.OrderBy.Count > 0 || plan.Shape == DocumentSetResultShape.Document;
         var memory = operation.GetStatementMemory(cancellationToken);
         using var distinctMemory = memory.Reserve();
-        SortedSet<JsonElement>? seen = null;
+        var equality = new DocumentValueEquality(cancellationToken, () => nested.ConsumeWork(cancellationToken));
+        HashSet<JsonElement>? seen = null;
         if (!plan.Query.IsAll)
         {
             distinctMemory.Charge(128);
-            seen = new SortedSet<JsonElement>(Comparer<JsonElement>.Create((left, right) =>
-            {
-                nested.ConsumeWork(cancellationToken);
-                return DocumentExpressionEvaluator.Compare(left, right, cancellationToken);
-            }));
+            seen = new HashSet<JsonElement>(equality);
         }
         using var rightMemory = memory.Reserve();
-        SortedDictionary<JsonElement, StrongBox<long>>? rightCounts = null;
+        Dictionary<JsonElement, StrongBox<long>>? rightCounts = null;
         if (plan.Query.Operation != OqlSetOperation.Union)
         {
             rightMemory.Charge(128);
-            rightCounts = new SortedDictionary<JsonElement, StrongBox<long>>(Comparer<JsonElement>.Create((left, right) =>
-            {
-                nested.ConsumeWork(cancellationToken);
-                return DocumentExpressionEvaluator.Compare(left, right, cancellationToken);
-            }));
+            rightCounts = new Dictionary<JsonElement, StrongBox<long>>(equality);
             await foreach (var row in StreamQueryRowsAsync(database, operation, plan.Right, parameters, nested, true, cancellationToken).ConfigureAwait(false))
             {
                 nested.ConsumeWork(cancellationToken);

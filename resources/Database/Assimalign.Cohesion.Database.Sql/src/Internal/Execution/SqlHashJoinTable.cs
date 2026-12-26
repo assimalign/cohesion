@@ -271,6 +271,7 @@ internal sealed class SqlHashJoinTable : IDisposable
         DatabaseGeography geography => 24 + SqlSpatial.RetainedBytes(geography.Geometry),
         DatabaseGeometry geometry => SqlSpatial.RetainedBytes(geometry),
         SqlArray array => array.Size,
+        SqlLargeValue => SqlLargeValue.RetainedBytes,
         SqlJsonbValue jsonb => 32L + ((24L + jsonb.Text.Length + 7) & ~7L) + ((24L + jsonb.Key.Length + 7) & ~7L),
         // CHAR retains both its padded payload and its trimmed comparison text.
         // Charge both conservatively even when the strings happen to be identical.

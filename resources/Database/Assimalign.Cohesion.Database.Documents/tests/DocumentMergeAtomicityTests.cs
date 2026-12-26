@@ -119,21 +119,13 @@ public sealed class DocumentMergeAtomicityTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: a commit after staging gives the same conflict as the corresponding plain mutation")]
-    [InlineData("INSERT", "INSERT", IsolationLevel.Snapshot)]
-    [InlineData("INSERT", "INSERT", IsolationLevel.ReadCommitted)]
-    [InlineData("INSERT", "INSERT", null)]
-    [InlineData("UPDATE", "UPDATE", IsolationLevel.Snapshot)]
-    [InlineData("UPDATE", "UPDATE", IsolationLevel.ReadCommitted)]
-    [InlineData("UPDATE", "UPDATE", null)]
-    [InlineData("DELETE", "UPDATE", IsolationLevel.Snapshot)]
-    [InlineData("DELETE", "UPDATE", IsolationLevel.ReadCommitted)]
-    [InlineData("DELETE", "UPDATE", null)]
-    [InlineData("UPDATE", "DELETE", IsolationLevel.Snapshot)]
-    [InlineData("UPDATE", "DELETE", IsolationLevel.ReadCommitted)]
-    [InlineData("UPDATE", "DELETE", null)]
+    [Theory(DisplayName = "Cohesion Test [Documents] - MERGE: a commit after staging gives the same conflict as the corresponding plain mutation at SNAPSHOT")]
+    [InlineData("INSERT", "INSERT")]
+    [InlineData("UPDATE", "UPDATE")]
+    [InlineData("DELETE", "UPDATE")]
+    [InlineData("UPDATE", "DELETE")]
     public async Task ExecuteAsync_WriterAfterDecisions_ShouldAbortThenReadFreshSnapshot(
-        string stagedAction, string committedAction, IsolationLevel? isolation)
+        string stagedAction, string committedAction)
     {
         // Arrange: run each command against its own copy of the same pre-commit state.
         string matched = stagedAction == "DELETE" ? "DELETE" : "UPDATE SET t.n = t.n + 1";
@@ -180,7 +172,7 @@ public sealed class DocumentMergeAtomicityTests
             // Hold the writer lock with an uncommitted change. Both readers still see the original image.
             await using var competing = await writer.BeginTransactionAsync(token);
             (await writer.ExecuteAsync(competingCommand, cancellationToken: token)).AffectedCount.ShouldBe(1);
-            await using var first = isolation is { } level ? await reader.BeginTransactionAsync(level, token) : null;
+            await using var first = await reader.BeginTransactionAsync(IsolationLevel.Snapshot, token);
             using var resume = new ManualResetEventSlim();
             var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             int gates = 0;
@@ -215,11 +207,8 @@ public sealed class DocumentMergeAtomicityTests
             }
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await attempt.WaitAsync(token));
             if (isMerge) { gates.ShouldBe(1); }
-            if (first is not null)
-            {
-                first.State.ShouldBe(TransactionState.Faulted);
-                await first.RollbackAsync(token);
-            }
+            first.State.ShouldBe(TransactionState.Faulted);
+            await first.RollbackAsync(token);
 
             (await items.GetAsync(writer, "x", token)).ShouldBeNull();
             var surviving = await DocumentSubqueryTests.RowsAsync(writer, "SELECT n FROM items");
@@ -228,11 +217,11 @@ public sealed class DocumentMergeAtomicityTests
 
             if (isMerge)
             {
-                // Retry in the same mode: both lookups run again, including the absent key whose insert rolled back.
-                await using var retry = isolation is { } retryLevel ? await reader.BeginTransactionAsync(retryLevel, token) : null;
+                // Retry in a new transaction: both lookups run again, including the absent key whose insert rolled back.
+                await using var retry = await reader.BeginTransactionAsync(IsolationLevel.Snapshot, token);
                 (await reader.ExecuteAsync(merge, cancellationToken: token)).AffectedCount.ShouldBe(2);
                 reader.LastQueryKeyLookups.ShouldBe(2);
-                if (retry is not null) { await retry.CommitAsync(token); }
+                await retry.CommitAsync(token);
                 var rows = await DocumentSubqueryTests.RowsAsync(writer, "SELECT META().id, n FROM items ORDER BY META().id");
                 string[] expectedKeys = stagedAction == "DELETE" ? ["x"] : ["a", "x"];
                 rows.Select(row => row.GetString(0)).ShouldBe(expectedKeys);

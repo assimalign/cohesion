@@ -125,7 +125,7 @@ internal sealed class SqlOutputSpool : IDisposable
             SqlSortSpillMetrics.RecordOutput(_metrics, _statement);
             SqlRowCollector.ObserveSpill?.Invoke("output-spool");
             var result = new SqlSpilledResultSet(columns, _statement, _run, offset, limit, _owner,
-                _budget, _maximumDecoded, ownsStatement: !_shared, stageResult: _metrics.IsStageResult, internalResult: _metrics.IsInternalResult);
+                _budget, _maximumDecoded, _metrics.LargeValueSources, ownsStatement: !_shared, stageResult: _metrics.IsStageResult, internalResult: _metrics.IsInternalResult);
             _transferred = true; result.CaptureMetrics(_metrics); return result;
         }
         catch (StorageTempException failure) { throw SqlSpilledResultSet.Translate(failure); }
@@ -150,7 +150,7 @@ internal sealed class SqlOutputSpool : IDisposable
             var buffer = new byte[_run.MaximumRecordLength];
             while (ReadNext(reader, buffer, token, out int length))
             {
-                if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, length), out var row))
+                if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, length), _metrics.LargeValueSources, out var row))
                 { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
                 yield return row;
             }

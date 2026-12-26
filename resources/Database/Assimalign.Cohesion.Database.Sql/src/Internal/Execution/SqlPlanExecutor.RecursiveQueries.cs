@@ -374,7 +374,7 @@ internal sealed partial class SqlPlanExecutor
         IEnumerable<object?[]> rows = plan switch
         {
             SqlConstantPlan => new[] { Array.Empty<object?>() },
-            SqlSelectPlan select => RowValues(EnumerateRows(select.Table, select.Access, statement, cancellationToken)),
+            SqlSelectPlan select => RowValues(EnumerateRows(select.Table, select.Access, frame, statement, cancellationToken)),
             SqlSystemViewPlan system => ReadCorrelatedSystemRelation(system.View, statement, cancellationToken),
             _ => [],
         };

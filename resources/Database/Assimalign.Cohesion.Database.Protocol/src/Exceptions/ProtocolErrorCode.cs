@@ -19,7 +19,10 @@ public enum ProtocolErrorCode : ushort
     /// <summary>Authentication failed.</summary>
     AuthenticationFailed = 2,
 
-    /// <summary>The session principal is not authorized for the operation.</summary>
+    /// <summary>
+    /// The server knows the caller, and the database has no principal for it, so the login is refused.
+    /// A request that needs a higher role is an <see cref="ExecutionFailure"/>.
+    /// </summary>
     NotAuthorized = 3,
 
     /// <summary>The requested database does not exist.</summary>

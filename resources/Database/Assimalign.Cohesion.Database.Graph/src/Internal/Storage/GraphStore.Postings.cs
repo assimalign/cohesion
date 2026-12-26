@@ -48,7 +48,7 @@ internal sealed partial class GraphStore
     // It decides whether the range is short enough to count.
     private (long Live, bool IsExact) CountPostings(ulong indexId, Guid token, CancellationToken cancellationToken)
     {
-        if (!_indexes.TryGetIndex(indexId, treeName, out var index)) { return (0, true); }
+        if (!Indexes.TryGetIndex(indexId, treeName, out var index)) { return (0, true); }
         var range = PostingRange(token);
         long estimate = index.EstimateRange(range);
         if (estimate > PostingCountLimit) { return (estimate, false); }

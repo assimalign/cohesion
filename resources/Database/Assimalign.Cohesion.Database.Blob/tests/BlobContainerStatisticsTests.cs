@@ -125,7 +125,7 @@ public sealed class BlobContainerStatisticsTests
     private static ValueTask<bool> SaveEmptyBlobAsync(BlobDatabaseSession session, Guid id, string name, DateTimeOffset time, CancellationToken token)
         => session.Database.RunAsync(session, async operation =>
         {
-            await session.Database.LockWriterAsync(operation.Context, token);
+            await session.Database.LockDatabaseAsync(operation.Context, token);
             await session.Database.Catalog.SaveBlobAsync(new BlobCatalogEntry(id, name, 0, null, 1, time, time, 0, 0), operation.Context, token);
             return true;
         }, token);

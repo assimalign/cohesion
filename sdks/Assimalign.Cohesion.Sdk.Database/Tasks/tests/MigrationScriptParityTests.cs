@@ -135,9 +135,16 @@ public sealed class MigrationScriptParityTests
             Schema(new("Orders", "Row", [id with { CustomType = "BIGINT" }], null, [], [])), "CS02055");
         MigrationSql.VerifyFile("pseudo-type", null,
             Schema(new("Orders", "Row", [id with { CustomType = "ANYELEMENT" }], null, [], [])), "CS03105");
-        MigrationSql.VerifyFile("remove key", keyed, plain, "CS03105");
-        MigrationSql.VerifyFile("replace key", keyed,
-            Schema(new("Orders", "Row", [id], new("new_pk", ["Id"]), [], [])), "CS03105");
+        var unkeyed = new SqlCompiledSchema(plain.Format, plain.Name, false, [], plain.Tables, []);
+        var rekeyed = new SqlCompiledSchema(plain.Format, plain.Name, false, [],
+            [new("Orders", "Row", [id], new("new_pk", ["Id"]), [], [])], []);
+        MigrationSql.VerifyFile("remove key without opt-in", keyed, unkeyed, "CS03105");
+        MigrationSql.VerifyFile("replace key without opt-in", keyed, rekeyed, "CS03105");
+        foreach (var desired in new[] { unkeyed, rekeyed })
+        {
+            Should.Throw<SqlSchemaMigrationException>(() => SqlSchemaMigrationPlanner.PlanForScript(keyed, desired)).Message
+                .ShouldStartWith("Changing primary key 'pk' of table 'Orders' is a destructive migration step and was refused.");
+        }
         MigrationSql.VerifyFile("key without opt-in", plain,
             new(plain.Format, plain.Name, false, [], keyed.Tables, []), "CS03105");
         MigrationSql.VerifyFile("reserved domain", null,
@@ -148,6 +155,22 @@ public sealed class MigrationScriptParityTests
         MigrationSql.VerifyFile("unchanged principal", before, after, "CS03105");
         MigrationSql.VerifyFile("sequence predicate", null,
             Schema(new("Orders", "Row", [id], null, [new("ix", ["Id"], Predicate: "nextval('s') > 0")], [])), "CS03074");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - A removed or replaced primary key writes the statements the add-on runs (#2266)")]
+    public void Execute_KeyChange_ShouldMatchScript()
+    {
+        // Arrange
+        CompiledSchemaColumn id = new("Id", DatabaseType.Int32, false);
+        var keyed = Schema(new("Orders", "Row", [id], new("pk", ["Id"]), [], []));
+
+        // Act
+        string[] replaced = MigrationSql.VerifyFile("replace key", keyed, Schema(new("Orders", "Row", [id], new("new_pk", ["Id"]), [], [])));
+        string[] removed = MigrationSql.VerifyFile("remove key", keyed, Schema(new("Orders", "Row", [id], null, [], [])));
+
+        // Assert
+        replaced.ShouldBe(["ALTER TABLE dbo.Orders DROP CONSTRAINT pk;", "ALTER TABLE dbo.Orders ADD CONSTRAINT new_pk PRIMARY KEY (Id);"]);
+        removed.ShouldBe(["ALTER TABLE dbo.Orders DROP CONSTRAINT pk;"]);
     }
 
     private static SqlCompiledSchema Schema(CompiledSchemaTable? table = null)

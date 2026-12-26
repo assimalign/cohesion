@@ -1,11 +1,15 @@
 using System;
 using System.Linq;
+using System.Security.Claims;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Client;
+using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
@@ -143,6 +147,24 @@ public class SqlClientTests
 
         // Act / Assert
         Should.Throw<ArgumentException>(() => result[0].GetInt32("missing"));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - Errors: a caller without a principal gets no connection")]
+    public async Task ConnectAsync_CallerWithoutPrincipal_ShouldMapNotAuthorized()
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(
+            configureServer: options => options.Authenticator = new AcceptingAuthenticator());
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlClientException>(async () =>
+            await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout()));
+
+        // Assert
+        failure.Kind.ShouldBe(SqlClientErrorKind.NotAuthorized);
+        failure.Code.ShouldBe(ProtocolErrorCode.NotAuthorized);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07107");
+        failure.ConnectionUsable.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - Errors: statement failures map to a SQL error kind and keep the connection usable")]
@@ -327,6 +349,12 @@ public class SqlClientTests
         {
             Settings = new DatabaseConnectionSettings { Database = "app" }, // no factory
         }));
+    }
+
+    private sealed class AcceptingAuthenticator : DatabaseAuthenticator
+    {
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+            => ValueTask.FromResult<ClaimsPrincipal?>(new(new ClaimsIdentity([new Claim("sub", "svc-app")], "Test")));
     }
 
     // Overrides one hook; the base's empty bodies cover the other two.

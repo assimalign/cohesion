@@ -80,8 +80,11 @@ public sealed partial class GraphDatabase
         catch (Exception error)
         {
             // An explicit transaction records the error its caller sees as the cause of its abort.
-            var reported = TranslateFailure(error);
-            await operation.AbortAsync(reported).ConfigureAwait(false);
+            // If another thread ended the transaction, the session or the database meanwhile, that end is the error.
+            var reported = TranslateFailure(operation.FindEnd(error) ?? error);
+            try { await operation.AbortAsync(reported).ConfigureAwait(false); }
+            // The close of the database ends the transaction itself. It must not replace the statement's outcome.
+            catch (ObjectDisposedException) when (IsClosed) { }
             if (ReferenceEquals(reported, error)) { throw; }
             throw reported;
         }

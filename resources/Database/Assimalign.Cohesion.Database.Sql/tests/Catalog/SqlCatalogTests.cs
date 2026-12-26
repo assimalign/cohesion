@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 /// </summary>
 public partial class SqlCatalogTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Format 51 refuses unknown record kinds at open")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Format 53 refuses unknown record kinds at open")]
     [InlineData(16)]
     [InlineData(17)]
     [InlineData(18)]
@@ -382,7 +382,7 @@ public partial class SqlCatalogTests
     public async Task Open_StampedTableWithoutPrimaryIndex_ShouldRefuseInconsistentMetadata()
     {
         var (catalog, harness) = OpenFresh();
-        await catalog.SetRecordSpaceFormatVersionAsync(51);
+        await catalog.SetRecordSpaceFormatVersionAsync(53);
         await catalog.CreateTableAsync("dbo", "t", [Column("id", DatabaseType.Int64, nullable: false)], ["id"]);
 
         var failure = Should.Throw<SqlCatalogException>(() => Reopen(harness));

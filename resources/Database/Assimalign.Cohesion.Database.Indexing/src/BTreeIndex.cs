@@ -97,6 +97,7 @@ public sealed partial class BTreeIndex
     private readonly long _rootPageId;
     private readonly Func<TransactionSequence>? _pruneBound;
     private readonly BTreePruneQueue? _pruneQueue;
+    private readonly TransactionSequence? _creator; // Null for an index of an earlier run: every snapshot is younger.
     private Separator? _nextPruneBoundary;
 
     internal BTreeIndex(
@@ -108,7 +109,8 @@ public sealed partial class BTreeIndex
         long rootPageId,
         Func<TransactionSequence>? pruneBound = null,
         StoragePageLatch? structureLatch = null,
-        BTreePruneQueue? pruneQueue = null)
+        BTreePruneQueue? pruneQueue = null,
+        TransactionSequence? creator = null)
     {
         _storage = storage;
         _transactionSource = transactionSource;
@@ -120,6 +122,7 @@ public sealed partial class BTreeIndex
         _latch = structureLatch ?? BTreeLatches.Get(storage, rootPageId);
         _pruneBound = pruneBound;
         _pruneQueue = pruneQueue;
+        _creator = creator;
     }
 
     /// <summary>

@@ -103,7 +103,7 @@ internal static class SqlTreeDump
                 builder.Append(')');
                 break;
             case SqlBetweenExpression between:
-                builder.Append("Between(").Append(between.IsNegated).Append(", ");
+                builder.Append("Between(").Append(between.IsNegated).Append(", ").Append(between.IsSymmetric).Append(", ");
                 Append(builder, between.Operand);
                 builder.Append(", ");
                 Append(builder, between.Low);

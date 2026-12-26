@@ -40,7 +40,7 @@ public sealed partial class GqlQueryParser
             if (!Failed && (Current.Type == TokenType.RightArrow || Current.Type == TokenType.LeftArrow &&
                 (_tokens[_position + 1].Type == TokenType.LeftBracket || _tokens[_position + 1].Type == TokenType.Minus &&
                     Current.End == _tokens[_position + 1].Start && _tokens[_position + 2].Type == TokenType.LeftParen) || Current.Type == TokenType.Minus &&
-                _tokens[_position + 1].Type is TokenType.RightArrow or TokenType.LeftBracket))
+                _tokens[_position + 1].Type is TokenType.RightArrow or TokenType.LeftBracket) && !SubtractsListElement(_position + 1))
             { Unsupported("BARE PATTERN PREDICATE", Current); }
         }
         else if (StartsLabeledPredicate()) { left = ParseLabeledPredicate(); }
@@ -116,6 +116,21 @@ public sealed partial class GqlQueryParser
             compared |= precedence == 5;
         }
         return left;
+    }
+
+    // After a group, -[ also begins the subtraction of a list element, as in (n.total) - [1, 2][0].
+    // The brackets of a relationship are followed by the rest of its arrow and never by a bracket.
+    private bool SubtractsListElement(int index)
+    {
+        if (_tokens[index].Type != TokenType.LeftBracket) { return false; }
+        int depth = 0;
+        for (int i = index; i < _tokens.Count; i++)
+        {
+            if (_tokens[i].Type == TokenType.LeftBracket) { depth++; }
+            else if (_tokens[i].Type == TokenType.RightBracket && --depth == 0)
+            { return i + 1 < _tokens.Count && _tokens[i + 1].Type == TokenType.LeftBracket; }
+        }
+        return false;
     }
 
     private GqlExpression ParseOperand()
