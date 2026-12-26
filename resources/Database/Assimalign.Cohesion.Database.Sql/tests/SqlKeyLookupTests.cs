@@ -112,6 +112,79 @@ public sealed class SqlKeyLookupTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should return every row of a key that an old snapshot sees twice")]
+    [InlineData("CREATE UNIQUE INDEX uq ON c (id)")]
+    [InlineData("CREATE UNIQUE INDEX uq ON c (id DESC)")]
+    [InlineData("CREATE UNIQUE INDEX uq ON c (id) WHERE id > 0")]
+    [InlineData("ALTER TABLE c ADD CONSTRAINT uq PRIMARY KEY (id)")]
+    [InlineData("ALTER TABLE c ADD CONSTRAINT uq UNIQUE (id)")]
+    public async Task ExecuteAsync_SnapshotOlderThanTheUniqueIndex_ShouldFindBothRows(string create)
+    {
+        // Arrange: the rows that share a key go before the index comes, but the snapshot still sees them.
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await using var old = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE c (id INT NOT NULL, name TEXT)");
+        await session.ExecuteAsync("CREATE TABLE d (id INT, c INT)");
+        await session.ExecuteAsync("INSERT INTO c VALUES (1, 'a'), (1, 'b'), (2, 'c')");
+        await session.ExecuteAsync("INSERT INTO d VALUES (10, 1), (20, 2)");
+        await old.ExecuteAsync("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        await old.ExecuteAsync("SELECT * FROM c");
+        await session.ExecuteAsync("DELETE FROM c WHERE id = 1");
+        await session.ExecuteAsync("INSERT INTO c VALUES (1, 'd')");
+        await session.ExecuteAsync(create);
+
+        // Act and assert
+        (await SqlPartialIndexTests.Rows(session, "SELECT name FROM c WHERE id = 1")).ShouldHaveSingleItem()[0].ShouldBe("d");
+        foreach (var (sought, scanned) in new[]
+        {
+            ("SELECT name FROM c WHERE id = 1 ORDER BY name", "SELECT name FROM c WHERE id + 0 = 1 ORDER BY name"),
+            ("SELECT name FROM c WHERE id = 2", "SELECT name FROM c WHERE id + 0 = 2"),
+            ("SELECT id FROM c WHERE id = 1", "SELECT id FROM c WHERE id + 0 = 1"),
+            ("SELECT COUNT(*) FROM c WHERE id = 1", "SELECT COUNT(*) FROM c WHERE id + 0 = 1"),
+            ("SELECT d.id, c.name FROM d JOIN c ON c.id = d.c WHERE d.id = 10 ORDER BY 2", "SELECT d.id, c.name FROM d JOIN c ON c.id + 0 = d.c WHERE d.id = 10 ORDER BY 2"),
+            ("SELECT c.name, d.id FROM c JOIN d ON d.c = c.id WHERE c.id = 1 ORDER BY 1", "SELECT c.name, d.id FROM c JOIN d ON d.c = c.id WHERE c.id + 0 = 1 ORDER BY 1"),
+            ("SELECT id, (SELECT COUNT(*) FROM c WHERE c.id = d.c) FROM d ORDER BY id", "SELECT id, (SELECT COUNT(*) FROM c WHERE c.id + 0 = d.c) FROM d ORDER BY id"),
+        })
+        {
+            var expected = await SqlPartialIndexTests.Rows(old, scanned);
+            (await SqlPartialIndexTests.Rows(old, sought)).ShouldBe(expected, sought);
+        }
+        (await SqlPartialIndexTests.Rows(old, "SELECT name FROM c WHERE id = 1 ORDER BY name")).Select(static row => row[0]).ShouldBe(["a", "b"]);
+        old.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("seek:uq");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should return the row a snapshot sees beside its own new row of the key")]
+    [InlineData(1)]
+    [InlineData(40)]
+    public async Task ExecuteAsync_KeyInsertedAgainInAnOldSnapshot_ShouldFindBothRows(int freed)
+    {
+        // Arrange: the places of the rows before key 41 are free, so the new row stands before or after the old one.
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await using var old = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, val INT)");
+        await session.ExecuteAsync("INSERT INTO t SELECT g, 0 FROM generate_series(1, 80) AS g");
+        await session.ExecuteAsync($"DELETE FROM t WHERE id <= {freed}");
+        await old.ExecuteAsync("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        await old.ExecuteAsync("SELECT COUNT(*) FROM t");
+        await session.ExecuteAsync("DELETE FROM t WHERE id = 41");
+
+        // Act
+        await old.ExecuteAsync("INSERT INTO t VALUES (41, 1)");
+        var sought = await SqlPartialIndexTests.Rows(old, "SELECT id, val FROM t WHERE id = 41 ORDER BY val");
+        var scanned = await SqlPartialIndexTests.Rows(old, "SELECT id, val FROM t WHERE id + 0 = 41 ORDER BY val");
+        await old.ExecuteAsync("COMMIT");
+        var after = await SqlPartialIndexTests.Rows(session, "SELECT id, val FROM t WHERE id = 41");
+
+        // Assert
+        sought.ShouldBe(scanned);
+        sought.Select(static row => row[1]).ShouldBe([0, 1]);
+        after.ShouldHaveSingleItem()[1].ShouldBe(1);
+    }
+
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should check a foreign key by one entry whatever the shape of the parent's key")]
     [InlineData("id INT NOT NULL, note TEXT, CONSTRAINT pk PRIMARY KEY (id)", "id", "a INT", "7", "8", "pk")]
     [InlineData("a INT, b INT, note TEXT, CONSTRAINT uq UNIQUE (a, b)", "a, b", "a INT, b INT", "7, 1", "1, 7", "uq")]
@@ -392,6 +465,33 @@ public sealed class SqlKeyLookupTests
 
         // Assert
         failure.ShouldBeAssignableTo<DatabaseException>().Diagnostics.Single().Code.ShouldBe(code);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should refuse a parent key when a snapshot sees it twice and one of its rows is gone")]
+    [InlineData("(1, 'a'), (1, 'b')", "a", "CS04005")]
+    [InlineData("(1, 'a'), (1, 'b')", "b", "CS04005")]
+    [InlineData("(1, 'a'), (2, 'b')", "b", null)]
+    public async Task ExecuteAsync_SnapshotSeesTheParentKeyTwice_ShouldCheckBothRows(string rows, string deleted, string? code)
+    {
+        // Arrange: the unique index comes after the snapshot, when one row of key 1 is left.
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await using var old = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE parent (id INT NOT NULL, note TEXT)");
+        await session.ExecuteAsync($"INSERT INTO parent VALUES {rows}");
+        await old.ExecuteAsync("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        await old.ExecuteAsync("SELECT * FROM parent");
+        await session.ExecuteAsync($"DELETE FROM parent WHERE note = '{deleted}'");
+        await session.ExecuteAsync("ALTER TABLE parent ADD CONSTRAINT uq UNIQUE (id)");
+        await session.ExecuteAsync("CREATE TABLE child (id INT, parent INT REFERENCES parent (id))");
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => old.ExecuteAsync("INSERT INTO child VALUES (1, 1)").AsTask());
+
+        // Assert
+        (failure as DatabaseException)?.Diagnostics.Single().Code.ShouldBe(code);
+        (failure is null).ShouldBe(code is null);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should not find a parent that the same statement deletes")]
