@@ -192,17 +192,6 @@ public sealed partial class OqlQueryParser
         return index;
     }
 
-    private bool HasWindowSuffix()
-    {
-        if (_callPairs.Length == 0) { return false; }
-        for (int index = 1; index + 1 < _tokens.Count; index++)
-        {
-            if (IsWord(_tokens[index], "OVER") && IsWindowTarget(index + 1) && FollowsCall(WindowSuffixStart(index)))
-            { return true; }
-        }
-        return false;
-    }
-
     private bool FollowsCall(int index) => index > 0 && index <= _callPairs.Length &&
         _tokens[index - 1].Type == TokenType.RightParen && _callPairs[index - 1] > 0;
 
@@ -234,14 +223,20 @@ public sealed partial class OqlQueryParser
         for (int index = 0; index < _tokens.Count; index++)
         {
             if (_tokens[index].Type == TokenType.LeftParen) { openings.Push(index); }
-            else if (_tokens[index].Type == TokenType.RightParen && openings.TryPop(out int opening) && opening > 0 &&
-                _tokens[opening - 1].Type is TokenType.Identifier or TokenType.QuotedIdentifier or TokenType.Function)
+            else if (_tokens[index].Type == TokenType.RightParen && openings.TryPop(out int opening) &&
+                IsCallName(opening - 1))
             {
                 _callPairs[index] = opening + 1;
                 _callPairs[opening] = index + 1;
             }
         }
     }
+
+    // Only a function's name matters here, so VALUES, UNNEST, USING and OVER need no case of their own.
+    // INTO names the collection its column list belongs to.
+    private bool IsCallName(int index) => index > 0 &&
+        _tokens[index].Type is TokenType.Identifier or TokenType.QuotedIdentifier or TokenType.Function &&
+        !IsWord(_tokens[index - 1], "INTO");
 
     private bool IsWindowFrame() => Is("ROWS") || Is("RANGE") || Is("GROUPS") || Is("EXCLUDE");
 

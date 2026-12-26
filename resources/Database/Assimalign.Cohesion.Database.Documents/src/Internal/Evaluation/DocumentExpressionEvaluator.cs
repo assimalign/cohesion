@@ -76,6 +76,7 @@ internal sealed partial class DocumentExpressionEvaluator
                 OqlMetaExpression meta => ReadMetadata(meta, document),
                 OqlArrayExpression or OqlObjectExpression => Construct(expression, document, group),
                 OqlPathExpression path => ReadPath(path, document),
+                OqlNavigationExpression step => Navigate(step, document, group),
                 OqlUnaryExpression unary => Unary(unary.Operator, Evaluate(unary.Operand, document, group)),
                 OqlBinaryExpression binary => Binary(binary, document, group),
                 OqlInExpression membership => In(membership, document, group),
@@ -148,7 +149,8 @@ internal sealed partial class DocumentExpressionEvaluator
                 foreach (var child in DocumentPlanner.PredicateChildren(membership)) { ValidateInputs(child); }
                 PrepareList(membership);
                 break;
-            case OqlComprehensionExpression or OqlQuantifiedExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
+            case OqlComprehensionExpression or OqlQuantifiedExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression or
+                OqlNavigationExpression:
                 foreach (var child in DocumentPlanner.PredicateChildren(expression)) { ValidateInputs(child); }
                 break;
             case OqlLiteralExpression { Value: JsonElement json } literal:
@@ -351,7 +353,7 @@ internal sealed partial class DocumentExpressionEvaluator
     internal bool KeepsArray(OqlExpression collection, DocumentNestedExecutionContext? nested)
         => collection is OqlParameterExpression ||
            collection is OqlSubqueryExpression subquery && nested is not null && nested.KeepsResult(subquery) ||
-           collection is OqlArrayExpression && _state?.Constructors is { } constructors &&
+           collection is (OqlArrayExpression or OqlObjectExpression) && _state?.Constructors is { } constructors &&
            constructors.TryGetValue((collection, _constructorMaxDepth), out var entry) && entry.Constant;
 
     private object? FirstValue(OqlComprehensionExpression expression, JsonElement array, object? value,

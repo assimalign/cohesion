@@ -1174,6 +1174,33 @@ estimate and rollback boundary. Ordinary SELECT retains its existing memory poli
 DocumentQueryTests.Comprehensions, OqlExecutionConformanceTests and DocumentComprehensionWireTests
 cover values, nested scopes, grouping, registered calls, cancellation and both transports.
 
+#### Steps into a value (#1817)
+
+OqlNavigationExpression reads a member, an element or a slice of the value of any expression;
+the [dialect](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#steps-into-a-value-1817)
+has the rules. DocumentExpressionEvaluator.Navigation.cs holds them once. The evaluator of a plain
+statement and the one that runs subqueries both walk a chain of steps from its first operand and
+share Member, Element and Slice. A slice copies the bytes of its elements, separators included,
+without reading them.
+
+**What a part keeps.** A part of a parsed buffer keeps the whole buffer. A row keeps the document
+that a path reads, and the statement keeps its parameters, constants and cached subqueries, so a
+part of those is not copied. A part of any other value, such as a call result, a slice or the
+rows of a correlated subquery, is copied when it is an object or an array and leaves its chain. A
+group key, a sort key or a DISTINCT value then holds the part and not what it was read from.
+
+**Memory and work.** Beside a subquery, a chain is one bracket in the statement's memory: the
+operand, the positions and the slices in between are charged while they are read, and the part
+alone stays charged to its consumer. (SELECT RAW COUNT(*) FROM d.items i)[0] in a filter over a
+collection therefore holds one result at a time. Each step takes one unit of the work budget
+there, as every other node does.
+
+**Planning.** A chain over constants is constant, so d.n = @list[0] and d.n IN [[1, 2], [3]][0]
+seek an index. A chain that holds a subquery is a residual filter: it neither adds a bound nor
+changes the access that the other conjuncts choose, and EXPLAIN lists its subquery as in any other
+expression. Two chains are one group key when they take equal steps from equal operands. A column
+without an alias is named after the last member.
+
 #### Set-operation execution (#1803, OQ-S1 and OQ-S2)
 
 Every supported compound operand retains standalone implicit-source alias and nested-subquery
