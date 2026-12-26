@@ -672,6 +672,16 @@ in the current-transactions gauge but move none of the begin, commit or rollback
 emit no Verbose kernel lifecycle events. A real explicit rollback still counts. Read-only pins
 append no lifecycle records (#1280); registered statement snapshots are outside this change.
 
+**A download whose transaction ends during a read reports the end.** The content stays only as long
+as the transaction runs. When another thread ends it, the version purge can take the content while
+the read takes its chunks, and a rollback takes back the content that the transaction wrote itself.
+The chunks are then gone, or their places hold another blob. `BlobGuardedStream` therefore checks
+after every read, before it hands out the bytes or the error, whether the operation has ended
+(`BlobOperation.HasEnded`). If so, it clears the caller's buffer, and the caller gets what a read
+after the end gets: `CK04002`, `CK07004` for a closed session, or an `ObjectDisposedException` for a
+closed database or stream. A rollback and the disposal of the database count from their start,
+because the kernel keeps the transaction active while it takes back the changes.
+
 **A writer locks what it changes.** It keeps the lock until its transaction ends, and another
 writer waits for it only when it changes the same thing. An upload therefore stops no other upload
 for as long as it takes, and the commits of several clients can share one flush of the journal.
@@ -796,9 +806,9 @@ records the reference-engine evidence (PostgreSQL, Neo4j, RavenDB) both engines 
    because the blob exists and `Overwrite` is false, a snapshot conflict, an upload stream whose
    chunk write, publication or cancellation fails after it persisted chunks, a canceled wait for
    a lock, a read stream whose read fails (a canceled `ReadAsync`, a checksum mismatch, a
-   storage error), and a stream whose disposal fails. Failures that come before an operation
-   starts leave the transaction unchanged: argument validation (a null, empty or whitespace name,
-   an invalid read buffer), a read on an operation that already ended, `ExecuteAsync` (Blob has no
+   storage error), and a stream whose disposal fails. These failures leave the transaction
+   unchanged: argument validation (a null, empty or whitespace name, an invalid read buffer), a read
+   on an operation that already ended or that ends during the read, `ExecuteAsync` (Blob has no
    statement language), and the refusal of a second concurrent operation on the session.
 6. Autocommit operations are unaffected: a failure ends only its own operation transaction.
 7. A rollback or commit observes its cancellation token only before it starts, and one that has
