@@ -1345,7 +1345,7 @@ instead acquires its transaction snapshot at the first query. READ COMMITTED ref
 per statement. A temporary begin-horizon pin starts before the truncate gate; the transaction
 context and catalog capture still share the gate with publication. The pin lasts until the first
 admitted data statement or transaction end, protecting an early switch to Snapshot. READ COMMITTED
-releases its begin catalog reference at that first statement. Even a DDL interlock refusal closes
+releases its begin catalog reference at that first statement. Even a refused DDL statement closes
 configuration. SET acquires no data locks and creates no further pins. Default BEGIN, auto-commit,
 DISCARD ALL and pooled reuse retain Snapshot. Typed isolation APIs still accept Snapshot and
 ReadCommitted and refuse Serializable.
@@ -1480,10 +1480,11 @@ literal or parameter names to limit blocking to their referenced objects.
 ALTER, RESTART, DROP and DROP SCHEMA CASCADE take conflicting Exclusive grants and
 wait until every holder commits, rolls back or closes. ALTER/DROP also wait for unrelated definition
 DDL, including CREATE VIEW and DROP SCHEMA, within the session lock timeout (CS04044).
-Sequence object grants precede their metadata lease. DROP SCHEMA takes sequence grants,
-table grants, then its definition lease; definition holders never wait for object grants.
-Compatible non-definition table/CTAS leases may precede object grants without blocking sequence
-metadata admission. Descriptions are resolved after locking and metadata admission;
+Sequence object grants precede their shared definition lease. DROP SCHEMA takes sequence grants,
+table grants, then its exclusive definition lease. Definition statements never wait for object
+grants under the lease. A transaction that has replaced a function keeps the lease until it
+ends, and a deadlock with it is reported as CS04065. Shared table/CTAS leases may precede object
+grants without blocking sequence DDL. Descriptions are resolved after locking and the lease;
 a concurrent ALTER cannot fail a running nextval. Deadlock detection,
 lock timeouts and cancellation use the ordinary engine paths. An explicit transaction
 retains sequence locks after a failed statement under the existing lock contract.
@@ -2009,9 +2010,9 @@ row set. Conversion, domain, budget, cancellation and storage failures before
 publication leave no table. Crash recovery sees no table or the complete table, and reclaims
 abandoned owners. SQL remains format 29; existing kind-14 reclamation records suffice.
 
-CTAS holds the shared metadata lease for its entire source query and build, following CREATE
-INDEX's precedent. Other sessions' CREATE/DROP of views, functions, domains and schemas fail
-immediately during that lease. Its statement epoch also delays reclamation of owners retired
+CTAS holds the shared definition lease for its entire source query and build, following CREATE
+INDEX's precedent. Other sessions' CREATE/DROP of views, functions, domains and schemas wait
+until that lease ends. Its statement epoch also delays reclamation of owners retired
 meanwhile. Source reads retain their single statement snapshot while table DML/DDL runs concurrently.
 References: local PostgreSQL src/backend/commands/createas.c:90-109,167-185,242-283,342-349
 (SELECT n completion), src/backend/rewrite/rewriteHandler.c:1301-1312 (domain default fallback)
@@ -7796,8 +7797,10 @@ An explicit transaction may stage one replacement of an existing SQL function. Q
 in that transaction see the staged body. COMMIT publishes it to other sessions.
 ROLLBACK or ROLLBACK TO a savepoint preceding the replacement discards it.
 Data changes, SET CONSTRAINTS and other definition changes must run separately
-(`CS04003`). A conflicting catalog change reports `CS04064`. Retry the replacement
-in a new transaction.
+(`CS04003`). Staging takes the database's exclusive definition lease, which the transaction
+keeps until it ends, so other sessions' DDL waits for it and cannot change the catalog under
+the staged body. A deadlock on the lease reports `CS04065`; retry the replacement in a new
+transaction.
 
 **Scalar queries** use `RETURN (SELECT ...)` as the complete body. CREATE binds the
 query to its relations and columns and resolves calls to specific overloads. An aggregate

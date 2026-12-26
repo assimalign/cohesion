@@ -1654,11 +1654,11 @@ reader disposal happen outside every coordinator apply bracket and data page lat
 existing object-lock -> apply-gate -> page-latch order is unchanged; temp calls require no
 page latch or apply bracket. EN-C2 admission parks a later bracket and resumes that batch
 once, without repeating source evaluation or already committed brackets. Both fitting and
-spilled CTAS retain the shared metadata lease while parked, and declared scripts retain
+spilled CTAS retain the shared definition lease while parked, and declared scripts retain
 the apply lease. Checkpoints need neither lease; admission release services pending
-checkpoint work after the physical bracket ends. Definition DDL refuses at metadata
-admission (CREATE VIEW does so before reaching journal admission); unrelated table DDL
-can acquire a compatible metadata lease but still observes the journal admission policy.
+checkpoint work after the physical bracket ends. Other DDL waits for journal admission first,
+then definition DDL waits for the exclusive lease; unrelated table DDL can take a compatible
+lease but still observes the journal admission policy.
 
 The CTAS [durability rules](#ddl-durability-in-one-journal) apply to spilled copies too.
 Fault-storage images at every write, flush and length change converge to
@@ -2962,8 +2962,8 @@ The planner reuses its existing scopeless-cache slot for optional sequence metad
 planning and execution therefore preserve the existing Release allocation guards.
 Sequence-dependent ordering checks use static loops so sequence-free execution allocates no closure.
 ALTER/RESTART/DROP take Exclusive
-grants before waiting for a non-definition metadata lease, re-resolve by object identity and then publish.
-The lease wait honors cancellation and the session lock timeout (CS04044).
+grants before they wait for the shared definition lease, re-resolve by object identity and then
+publish. The lease wait honors cancellation and the session lock timeout (CS04044).
 Unrelated CREATE INDEX leases remain compatible. CREATE guards check occupied relations before
 option validation under `_writer`. DROP/ALTER IF EXISTS skip disappearance while
 waiting. DROP SCHEMA locks sequences before tables. Waits enter the existing deadlock graph, and transaction/timeout cleanup
@@ -2972,17 +2972,43 @@ grants, covering a host rollback between acquisitions for function S grants and 
 DDL X grants. An end observed after a sequence grant refuses before publication. Failed statements retain prior
 explicit-transaction sequence grants as other locks do.
 
-Sequence ALTER/DROP take ordered sequence X grants before the non-definition lease.
-DROP SCHEMA takes sequence X, table X, then its definition lease; ordinary conflicting admission
-refuses, while a provisioning step already owns its complete object reservation before waiting.
-CREATE/DROP VIEW, FUNCTION, DOMAIN and CREATE SCHEMA take a definition lease and never wait for
-object grants under it. Ordinary table DDL and CTAS may acquire object grants under non-definition
-leases; those leases are compatible with sequence DDL's lease. Thus a sequence metadata wait is
-blocked only by a definition holder that cannot wait back on its object grants. Deferred apply
-and rewrite steps reserve their table grants before metadata admission. Neither catalog
-monitor spans a sequence lock wait. Locks retained by earlier transaction statements can still
-form genuine cycles; the lock manager detects them. setval uses the same durable
-counter record and invalidates unused reservations; session updates occur only after that commit.
+The definition lease is a lock of the database's lock manager on one reserved resource, so its
+waits take part in fair queueing, the lock timeout, cancellation and deadlock detection. Ordinary
+DDL takes it shared and a statement that rewrites definitions (CREATE or DROP of a view,
+function, domain or type, ALTER TYPE, CREATE or DROP SCHEMA) takes it exclusive. Statements that
+conflict on it wait for each other; none refuses. Each statement takes it as its own
+transaction and keeps it until that transaction ends.
+
+Most statements take the lease before they bind and before any object lock. Their transaction is
+read committed, and the statement snapshot is taken after the grant, so a statement that waited
+reads and binds the catalog and the rows committed before it was granted. Sequence ALTER/DROP
+take ordered sequence X grants first, then the shared lease. DROP SCHEMA takes sequence X, table X,
+then the exclusive lease, so its wait for a writer holds no lease. Such a caller asks for the
+lease while it holds object locks, and it goes ahead of a queued request that waits for it. A
+provisioning step already owns its complete object reservation before it waits. CREATE/DROP
+VIEW, FUNCTION, DOMAIN and CREATE SCHEMA never wait for
+object grants under the lease. Ordinary table DDL and CTAS may wait for object grants under the
+shared lease, which is compatible with sequence DDL's lease.
+
+CREATE OR REPLACE FUNCTION in an explicit transaction takes the exclusive lease when it stages
+the replacement and keeps it until the transaction ends, so its COMMIT holds it already. Other
+definition statements wait for a transaction that has replaced a function until it ends.
+Ordinary DDL waits for it too, because the lease is exclusive. The checks that report CS04064
+when the catalog changed under a staged replacement stay, for a change made without the lease.
+
+A deadlock on the lease needs a caller that waits for the lease while it holds object locks, and
+a lease holder that waits for one of those locks. DROP SCHEMA and sequence DDL are such callers,
+and so is a transaction that stages a replacement after it has locked a table: a DDL statement
+that holds the shared lease and waits for that table closes the cycle. The lock manager picks the
+requester that closes the cycle as the victim (CS04065), and the victim can be sent again. The
+deadlock message names the SQL definitions of the database. ROLLBACK TO a savepoint before the
+replacement gives the lease back, as it does for a table lock. Ordinary DDL in an explicit
+transaction is refused with CS04003 before it asks for the lease. Rewrite steps take the shared
+lease before their table grants. Deferred apply steps reserve their table grants first.
+Neither catalog monitor spans a sequence lock wait. Locks retained by earlier transaction
+statements can still form genuine cycles; the lock manager detects them. setval uses the same
+durable counter record and invalidates unused reservations; session updates occur only after
+that commit.
 SQL allocation resolves the stable ObjectId after locking and calls SQ-S1 with that current incarnation. No second
 allocator, public interface, shipped visibility grant, project reference or disk format bump is added.
 The statement Ready payload changes to two bytes, as specified in Protocol DESIGN.
@@ -10442,7 +10468,8 @@ separates function catalogs so an older or private environment cannot seed a new
 An explicit transaction may stage one replacement of an existing function alongside reads.
 The transaction's memory undo entry restores the old bindings on rollback to a preceding
 savepoint. Full rollback discards the private environment. COMMIT checks the catalog
-generation again under definition admission. A competing publication fails with CS04064.
+generation again under definition admission. A competing publication fails with CS04064. The
+staging holds the exclusive lease, so only a change made without the lease can compete.
 If the base definitions retire, the next data statement also reports that conflict. Between
 statements no reader pin protects the tables in the retired image.
 Mixing the replacement with data writes, SET CONSTRAINTS or a second replacement reports
@@ -11423,9 +11450,9 @@ The session's DDL/metadata lease precedes reserved owner X, the coordinator appl
 data page latches. Reservation and [catalog publication](#catalog-publication) take place
 outside data apply and page latches. Source reads use the fixed statement snapshot and
 ordinary retained read owners.
-The shared metadata lease spans the entire query and build, as it does for CREATE INDEX. Other
-sessions' CREATE/DROP of views, functions, domains and schemas therefore fail immediately while
-CTAS runs. Unrelated table DDL remains concurrent. The statement epoch spans reservation, source
+The shared definition lease spans the entire query and build, as it does for CREATE INDEX.
+Other sessions' CREATE/DROP of views, functions, domains and schemas therefore wait until the
+CTAS ends. Unrelated table DDL remains concurrent. The statement epoch spans reservation, source
 disposal, exceptions and cancellation cleanup; it also delays reclamation of other owners retired
 while this statement remains active.
 
@@ -11601,10 +11628,13 @@ before reservation. The public operation repeats the name lookup and acquires th
 Maintenance takes fail-fast admission. Session DDL is excluded for the operation. Ordinary
 readers retain their snapshot layouts. Writers rebind after waiting. A transaction that still
 sees the retired owner gets CS04006 and needs a fresh snapshot for that statement. The lock
-and latch order in SqlPlanExecutor.RewriteTableAsync is fail-fast schema admission, source-table
-X before queueing, fail-fast EnterMetadata on the worker, then reserved-table X and data apply.
-EnterMetadata must not wait while source-table X is held: definition DDL can own metadata
-while waiting for that table. Reservation and [catalog publication](#catalog-publication)
+and latch order in SqlPlanExecutor.RewriteTableAsync is fail-fast schema admission, the
+shared definition lease, owned sequence X and source-table X, all before queueing, then
+reserved-table X and data apply. The worker takes nothing it has to wait for. A wait for the
+lease holds no table lock, honors cancellation and the engine lock timeout (CS04044), and a
+deadlock is reported as CS04065. While the rewrite waits for a transaction that has replaced a
+function, that transaction's COMMIT is refused under the schema apply rule and the transaction
+ends, which gives the lease back. Reservation and [catalog publication](#catalog-publication)
 run outside the data apply gate and tree/page latches.
 Database disposal cancels
 queued work, claims it if the pump stopped, and joins in-flight cleanup before storage closes.

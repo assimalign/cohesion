@@ -31,7 +31,7 @@ internal sealed partial class SqlPlanExecutor
         }
         if (plan.Source is null) { throw new SqlDefinitionChangedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementTableChanged, plan.Schema, plan.Name)); }
 
-        // Lock/latch order: session DDL admission -> metadata lease -> reserved owner X
+        // Lock/latch order: session DDL admission -> definition lease -> reserved owner X
         // -> coordinator apply gate -> data page latches. Take the catalog writer for
         // reservation and publication outside data applies and latches. Source SELECT uses
         // the statement's pinned MVCC snapshot; joins retain source IS locks. The epoch

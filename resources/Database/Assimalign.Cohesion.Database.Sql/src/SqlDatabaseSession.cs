@@ -383,12 +383,6 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         {
             if (IsSelfCommitting(request) && CurrentTransaction is null)
             {
-                if (_ddlLockOwner is null && request.Statement.SqlExpression is not (SqlAlterSequenceExpression or SqlDropSequenceExpression))
-                {
-                    if (IsDefinition(request) || request.Statement.SqlExpression is SqlDropSchemaExpression)
-                    { _database.DdlInterlock.CheckDefinitionAdmission(_database.Name.ToString()); }
-                    else { _database.DdlInterlock.CheckForDefinition(_database.Name.ToString()); }
-                }
                 // Wait before taking any DDL lease or object grant. Keep the
                 // pause awaiter out of the state saved by every suspended query.
                 var admission = _database.Catalog.WaitForAdmissionAsync(cancellationToken);
@@ -587,11 +581,9 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             ? ExecuteMetadataStatementAsync(request, cancellationToken, scriptReceipt)
             : ExecuteStatementCoreAsync(request, cancellationToken, scriptReceipt);
 
-    internal static Action? DefinitionLeaseEntered { get; set; }
-
+    // Each attempt is its own auto-commit transaction, which takes the definition lease again.
     private async ValueTask<DatabaseResult> ExecuteMetadataStatementAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
-        using var metadata = await EnterMetadataStatementAsync(request, cancellationToken).ConfigureAwait(false);
         var previousMetrics = _lastStatementMetrics;
         while (true)
         {
@@ -620,35 +612,13 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         ResultPreparation?.Reset();
     }
 
+    // A statement that rewrites definitions takes the definition lease exclusive; other DDL
+    // takes it shared. A drop of a definition checks dependencies against a stable directory.
     private static bool IsDefinition(SqlQueryRequest request)
         => request.Statement.SqlExpression
             is SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
                 or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression
-                or SqlCreateSchemaExpression or SqlCreateViewExpression or SqlDropViewExpression;
-
-    private async ValueTask<IDisposable?> EnterMetadataStatementAsync(SqlQueryRequest request, CancellationToken cancellationToken)
-    {
-        // Sequence DDL uses its object grants; unrelated metadata leases remain compatible.
-        if (request.Statement.SqlExpression is SqlAlterSequenceExpression or SqlDropSequenceExpression)
-        { return null; }
-        // DROP SCHEMA takes its definition lease in the executor, after sequence and table locks.
-        if (request.Statement.SqlExpression is SqlDropSchemaExpression)
-        {
-            if (_ddlLockOwner is null) { _database.DdlInterlock.CheckDefinitionAdmission(_database.Name.ToString()); }
-            return null;
-        }
-        bool definition = IsDefinition(request);
-        var metadata = _ddlLockOwner is not null
-            ? await _database.DdlInterlock.EnterMetadataAsync(definition, cancellationToken).ConfigureAwait(false)
-            : _database.DdlInterlock.EnterMetadata(_database.Name.ToString(), definition);
-        try { if (definition) { DefinitionLeaseEntered?.Invoke(); } }
-        catch
-        {
-            metadata.Dispose();
-            throw;
-        }
-        return metadata;
-    }
+                or SqlCreateSchemaExpression or SqlDropSchemaExpression or SqlCreateViewExpression or SqlDropViewExpression;
 
     private async ValueTask<DatabaseResult> ExecuteStatementCoreAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
@@ -727,9 +697,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 await transaction.StartDataStatementAsync().ConfigureAwait(false);
                 // Fence the transaction before any definition work, including
                 // staged function replacements and refused DDL attempts.
+                // A refused DDL attempt returns here before it requests the definition lease.
                 if (IsSelfCommitting(request)) { transaction.HasPrivateBindings = true; }
-                using var metadata = IsSelfCommitting(request)
-                    ? await EnterMetadataStatementAsync(request, cancellationToken).ConfigureAwait(false) : null;
                 SqlSystemViews.EnsureReadOnly(request.Statement.SqlExpression);
                 if (request.Statement.SqlExpression is SqlTruncateExpression)
                 {
@@ -827,7 +796,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         TransactionContext context;
         try
         {
-            context = await _coordinator.BeginAsync(_isolationLevel, cancellationToken).ConfigureAwait(false);
+            // DDL waits for the definition lease before it binds, so its transaction is read
+            // committed and its statement snapshot is captured after the grant.
+            context = await _coordinator.BeginAsync(IsSelfCommitting(request) ? IsolationLevel.ReadCommitted : _isolationLevel,
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (_database.TranslateFailure(exception) is var offline && !ReferenceEquals(offline, exception))
         {
@@ -835,12 +807,23 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             throw offline;
         }
 
+        TransactionContext? definitionPin = null;
         try
         {
+            if (IsSelfCommitting(request))
+            {
+                // The lease comes before the statement binds and before its object locks. DROP
+                // SCHEMA and ALTER or DROP SEQUENCE take it in the executor after their object
+                // locks, so their wait for a writer never holds the lease.
+                if (request.Statement.SqlExpression is not (SqlDropSchemaExpression or SqlAlterSequenceExpression or SqlDropSequenceExpression))
+                {
+                    await SqlDdlInterlock.EnterDefinitionsAsync(_coordinator.LockManager, context.Sequence, IsDefinition(request),
+                        _database.Name.ToString(), cancellationToken).ConfigureAwait(false);
+                }
+                definitionPin = await _coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false);
+            }
             var scope = new SqlStatementContext(context, _coordinator, _provisioningSchema,
-                _database.Name.ToString(), null, _ddlLockOwner, ProvisioningProgress, scriptReceipt, transactionStart, _database.DdlInterlock, ResultPreparation,
-                IsSelfCommitting(request)
-                    ? LockTimeout ?? _database.Engine.EngineOptions.LockTimeout : TimeSpan.Zero);
+                _database.Name.ToString(), null, _ddlLockOwner, ProvisioningProgress, scriptReceipt, transactionStart, ResultPreparation);
             _lastStatementMetrics = scope.Metrics;
             var cache = request.IsSessionText && _provisioningSchema is null && scriptReceipt is null
                 ? _database.PlanCache : null;
@@ -885,6 +868,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             await RollbackAutoCommitAsync(context).ConfigureAwait(false);
             throw;
         }
+        finally
+        {
+            if (definitionPin is not null) { await ReleaseSnapshotPinAsync(definitionPin).ConfigureAwait(false); }
+        }
     }
 
     // Only spilled results need an owner if publication or commit fails after evaluation.
@@ -918,15 +905,19 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         SqlCreateFunctionExpression create, SqlStatementContext scope, LockStatementMark mark, CancellationToken cancellationToken)
     {
         var definitions = _database.Definitions;
-        definitions.EnsureDefinitions(cancellationToken);
-        var planner = new SqlPlanner(_database.Catalog, SqlQueryExecutor.NormalizeParameters(request.Parameters),
-            definitions.Functions, cancellationToken, scope);
-        _ = planner.Plan(create, scope.Snapshot, expressionNestingLimit: _parserOptions.ExpressionNestingLimit);
-        scope.Metrics.IsPlanned = true;
-        var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions);
-        ulong generation = _database.Catalog.DdlGeneration;
         try
         {
+            // The transaction keeps the exclusive lease until it ends, so its COMMIT already
+            // holds it. A failed staging attempt gives it back with its other grants.
+            await SqlDdlInterlock.EnterDefinitionsAsync(_coordinator.LockManager, transaction.Context.Sequence,
+                definition: true, _database.Name.ToString(), cancellationToken).ConfigureAwait(false);
+            definitions.EnsureDefinitions(cancellationToken);
+            var planner = new SqlPlanner(_database.Catalog, SqlQueryExecutor.NormalizeParameters(request.Parameters),
+                definitions.Functions, cancellationToken, scope);
+            _ = planner.Plan(create, scope.Snapshot, expressionNestingLimit: _parserOptions.ExpressionNestingLimit);
+            scope.Metrics.IsPlanned = true;
+            var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions);
+            ulong generation = _database.Catalog.DdlGeneration;
             var prepared = executor.PrepareReplacement(create, scope.WithSession(this), cancellationToken);
             var result = await scope.PrepareResultAsync(new SqlQueryResult(DatabaseResultStatus.Success, 0), cancellationToken).ConfigureAwait(false);
             new SqlFunctionReplacement(_database, transaction, generation, prepared.Previous, prepared.Replacement, prepared.Candidate)

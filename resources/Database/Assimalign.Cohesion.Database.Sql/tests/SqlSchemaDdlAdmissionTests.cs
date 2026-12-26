@@ -11,6 +11,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -50,22 +51,49 @@ public sealed class SqlSchemaDdlAdmissionTests
         database.IsOffline.ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Deferred metadata admission waits cancellably for a definition lease")]
-    public async Task EnterMetadataAsync_DefinitionLease_ShouldCancelAndAdmitAfterRelease()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Definition lease waits cancellably for an exclusive holder")]
+    public async Task EnterDefinitionsAsync_ExclusiveHolder_ShouldCancelAndAdmitAfterRelease()
     {
         // Arrange
-        var interlock = new SqlDdlInterlock();
-        using var definition = interlock.EnterMetadata("db", definition: true);
+        var locks = new LockManager();
+        var holder = new TransactionSequence(1);
+        var waiter = new TransactionSequence(2);
+        await SqlDdlInterlock.EnterDefinitionsAsync(locks, holder, definition: true, "db", CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
 
         // Act
-        var waiting = interlock.EnterMetadataAsync(definition: false, cancellation.Token).AsTask();
+        var waiting = SqlDdlInterlock.EnterDefinitionsAsync(locks, waiter, definition: false, "db", cancellation.Token).AsTask();
         waiting.IsCompleted.ShouldBeFalse();
         cancellation.Cancel();
 
         // Assert
         await Should.ThrowAsync<OperationCanceledException>(async () => await waiting);
-        definition.Dispose();
-        using var admitted = await interlock.EnterMetadataAsync(definition: false, CancellationToken.None);
+        locks.ReleaseAll(holder);
+        await SqlDdlInterlock.EnterDefinitionsAsync(locks, waiter, definition: false, "db", CancellationToken.None);
+        await SqlDdlInterlock.EnterDefinitionsAsync(locks, holder, definition: false, "db", CancellationToken.None);
+        locks.TryAcquire(new TransactionSequence(3), SqlDdlInterlock.DefinitionResource, LockMode.Exclusive).ShouldBeFalse();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Definition lease deadlock names the definitions of the database")]
+    public async Task EnterDefinitionsAsync_DeadlockVictim_ShouldNameDatabaseDefinitions()
+    {
+        // Arrange: the shared holder waits for a table the exclusive requester holds.
+        var locks = new LockManager();
+        var statement = new TransactionSequence(1);
+        var transaction = new TransactionSequence(2);
+        await locks.AcquireAsync(transaction, LockResource.Object(42), LockMode.Exclusive);
+        await SqlDdlInterlock.EnterDefinitionsAsync(locks, statement, definition: false, "sales", CancellationToken.None);
+        var tableWait = locks.AcquireAsync(statement, LockResource.Object(42), LockMode.Shared).AsTask();
+        tableWait.IsCompleted.ShouldBeFalse();
+
+        // Act
+        var failure = await Should.ThrowAsync<TransactionDeadlockException>(async () =>
+            await SqlDdlInterlock.EnterDefinitionsAsync(locks, transaction, definition: true, "sales", CancellationToken.None));
+
+        // Assert
+        failure.Message.ShouldContain("SQL definitions of database sales");
+        failure.Message.ShouldNotContain(ulong.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        locks.ReleaseAll(transaction);
+        await tableWait;
     }
 }
