@@ -82,7 +82,7 @@ public sealed partial class DatabaseContractTests
         string root = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            string directory = await CaptureUnfinishedAsync(root, CancellationToken.None, writes: 1_000);
+            string directory = await CaptureUnfinishedAsync(root, [], CancellationToken.None, writes: 1_000);
             var image = (Data: File.ReadAllBytes(Path.Combine(directory, DataSet + ".dat")), Journal: File.ReadAllBytes(Path.Combine(directory, DataSet + ".log")));
             image.Journal.Length.ShouldBeGreaterThan(2 * Page.Size);
             return image;

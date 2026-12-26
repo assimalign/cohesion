@@ -304,4 +304,10 @@
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
   <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve the files and restore the complete set from backup.</value></data>
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The Documents engine is {0}.</value></data>
+  <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
+  <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
+  <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

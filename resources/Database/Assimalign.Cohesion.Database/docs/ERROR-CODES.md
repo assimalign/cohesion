@@ -85,6 +85,7 @@ immediately. The 30-second test timeout names the file and last error.
 | CK07104 | A TCP listener requires TLS but its options supply no server certificate |
 | CK07105 | The bound listener still reports a file handle. Hand over a listening TCP or Unix domain socket |
 | CK07106 | The request needs a higher role than the session's principal has |
+| CK07107 | The database has no principal for the caller. The server refuses the login |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
@@ -334,7 +335,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03106 | A migration plan has a mismatched source hash or an invalid operation payload |
 | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
 | CS03201 | Declared script checksum, target, ownership or receipt is inconsistent |
-| CS03202 | Verification found an incomplete or missing script receipt |
+| CS03202 | Verification found an incomplete or missing script receipt, or a declared principal that is not stored as it is declared |
 | CS03203 | Declared script contains transaction control |
 | CS03204 | A declared script statement was refused |
 | CS03206 | A supplier returned invalid script declarations or a duplicate name. |
@@ -627,7 +628,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | CG03015 | Unknown full-text analyzer |
 | CG03016 | Verify found a missing database, an unfinished creation or files that prevent opening the database. |
-| CG03017 | Verify found a pending named script or a callback returned statements |
+| CG03017 | Verify found a pending named script, a callback returned statements, or a declared principal is not stored as it is declared |
 | CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
 | CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
 | CG03101 | Graph schema declaration — duplicate node label, relationship type or index name, missing edge endpoint, or unsupported property type |

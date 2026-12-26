@@ -11,7 +11,6 @@ using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 
 // Deviates from RootNamespace to bind the shared engine tests to this model.
@@ -56,8 +55,13 @@ public sealed partial class DatabaseContractTests
     // Whether the session ends after a failed request.
     private static bool EndsAfterFailure => false;
 
-    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
-        => ((GraphDatabaseServer)server).AcceptedRole = role;
+    private static void AddPrincipals(GraphDatabaseBuilder database, DeclaredPrincipal[] principals)
+    {
+        foreach (var principal in principals)
+        {
+            database.AddPrincipal(principal.Name, principal.Role, principal.Choose);
+        }
+    }
 
     private static bool EndsResponse(ProtocolMessageType type) => type == ProtocolMessageType.Ready;
 

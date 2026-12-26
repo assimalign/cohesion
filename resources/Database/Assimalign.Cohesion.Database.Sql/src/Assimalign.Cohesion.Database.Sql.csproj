@@ -22,6 +22,7 @@
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Execution" Module="Parameters" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="Engine" />
+        <CohesionSharedSource Include="Assimalign.Cohesion.Database.Security" Module="CallerClaims" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottle" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Core" Module="ComponentIntegration" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Storage" Module="JournalFormat" />

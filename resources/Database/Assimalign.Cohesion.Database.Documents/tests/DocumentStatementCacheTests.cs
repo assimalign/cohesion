@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -416,10 +417,22 @@ public sealed class DocumentStatementCacheTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var token = timeout.Token;
         await using var listener = new InMemoryConnectionListener();
-        await using var engine = await DocumentDatabaseEngine.CreateBuilder("wire").AddDatabase("documents").AddDatabase("others")
-            .AddServer(options => options.Listener = listener).BuildAsync(token);
-        var server = (DocumentDatabaseServer)engine.Servers.Single();
-        await server.StartAsync(token);
+        await using var readers = new InMemoryConnectionListener();
+        await using var engine = await DocumentDatabaseEngine.CreateBuilder("wire")
+            .AddDatabase("documents", database => database
+                .AddPrincipal("app", DatabaseRole.Reader, principal => principal.FromExternal("tests", "reader")))
+            .AddDatabase("others")
+            .AddServer(options => options.Listener = listener)
+            .AddServer(options =>
+            {
+                options.Listener = readers;
+                options.Authenticator = new ReaderAuthenticator();
+            }).BuildAsync(token);
+        foreach (var server in engine.Servers)
+        {
+            await server.StartAsync(token);
+        }
+
         var database = await engine.OpenDatabaseAsync("documents", token);
         var others = await engine.OpenDatabaseAsync("others", token);
         await using var session = await database.CreateSessionAsync(token);
@@ -446,8 +459,7 @@ public sealed class DocumentStatementCacheTests
         others.Statements.Find(text).ShouldNotBeSameAs(kept);
 
         // A statement that one caller left is refused to a caller without the role.
-        server.AcceptedRole = DatabaseRole.Reader;
-        await TestWire.ConnectAsync(listener, "documents", async channel =>
+        await TestWire.ConnectAsync(readers, "documents", async channel =>
             (await ExecuteAsync(channel, text, """{"low":0,"count":2}""", "CK07106")).ShouldBeNull(), token);
 
         // Returns null when the server refuses the statement.
@@ -485,5 +497,13 @@ public sealed class DocumentStatementCacheTests
             next = ((i + 1) % 50).ToString("D4", CultureInfo.InvariantCulture),
         }));
         return fixture;
+    }
+
+    // Every caller is the one that the database knows as a reader.
+    private sealed class ReaderAuthenticator : DatabaseAuthenticator
+    {
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal,
+            ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+            => ValueTask.FromResult<ClaimsPrincipal?>(new(new ClaimsIdentity([new Claim("sub", "reader", null, "tests")], "Test")));
     }
 }

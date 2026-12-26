@@ -318,7 +318,7 @@ public sealed class DatabaseEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database", Case.Sensitive);
-        for (int id = 1; id <= 34; id++)
+        for (int id = 1; id <= 37; id++)
         {
             manifest.ShouldContain($"value=\"{id}\"", Case.Sensitive);
         }

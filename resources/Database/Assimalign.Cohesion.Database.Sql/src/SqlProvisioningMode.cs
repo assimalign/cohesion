@@ -7,14 +7,15 @@ namespace Assimalign.Cohesion.Database.Sql;
 public enum SqlProvisioningMode : byte
 {
     /// <summary>
-    /// Creates a missing database and runs each outstanding script from its committed prefix.
-    /// This is the default.
+    /// Creates a missing database, stores the declared principals and runs each outstanding script
+    /// from its committed prefix. This is the default.
     /// </summary>
     Apply = 0,
 
     /// <summary>
-    /// Requires an existing database and matching completed receipts for the declared scripts.
-    /// Suppliers run, but the engine executes no script statements.
+    /// Requires an existing database, each declared principal stored as it is declared, and matching
+    /// completed receipts for the declared scripts. Suppliers run, but the engine executes no script
+    /// statements.
     /// </summary>
     Verify = 1,
 }

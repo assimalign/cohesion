@@ -10,7 +10,9 @@ objects. Create an engine with `BlobDatabaseEngine.Create(name, options)`; a nul
 and a path selects durable files. `AddBlobEngine(name, engine => ...)` captures
 construction through the root `IDatabaseApplicationBuilder` and returns that builder.
 At Build the callback configures the sealed `BlobDatabaseEngineBuilder`: its `Options` (copied at
-build), the databases and containers it declares with `AddDatabase(name, configure)`, a server
+build), the databases it declares with `AddDatabase(name, configure)`, each with its containers and
+the [principals](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+that may use it through a server, a server
 from options (`AddServer(options => ...)`), and deferred
 nested worker and server factories typed over `BlobDatabaseEngine`. The application owns the
 resulting engine and its nested components. The feature has no Hosting reference.
@@ -26,7 +28,8 @@ builder.Services.AddBlobEngine("BookstoreBlobEngine", engine =>
 });
 ```
 
-The build opens or creates each declared database and provisions its containers before the server
+The build opens or creates each declared database, stores its principals and provisions its
+containers before the server
 starts. Declared containers belong to the database's schema and are locked against runtime drop.
 An existing container keeps its blobs when adopted. Removing a declaration releases its container
 to ad hoc ownership and preserves its data.

@@ -134,8 +134,10 @@ var result = await session.ExecuteAsync("SELECT o.customer.name FROM orders o WH
 `AddDocumentsEngine(name, engine => ...)` captures engine construction on the root
 `IDatabaseApplicationBuilder` and returns that application builder. During Build,
 the callback configures the sealed `DocumentDatabaseEngineBuilder`: its `Options` (copied at
-build), the databases it declares (`AddDatabase(name)`: opened or created by the build, never
-dropped while declared), and deferred worker and server factories typed over
+build), the databases it declares (`AddDatabase(name, configure)`: opened or created by the build,
+never dropped while declared, with the
+[principals](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+that may use them through a server), and deferred worker and server factories typed over
 `DocumentDatabaseEngine`. The application owns the resulting
 engine and its nested components. The model has no Hosting dependency. Standalone Create
 remains available. All five built-in workers start with engine creation and stop when the

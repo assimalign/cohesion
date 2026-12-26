@@ -3606,7 +3606,8 @@ persisted databases not yet open in memory. Root-builder `AddGraphEngine` captur
 engine factory without Hosting dependencies. Engine packages ship in the App.Database framework;
 Graph.Client ships separately as a NuGet-only package, with all solution, CI and release-inventory
 entries. Model security policies and replication are outside the engine. The graph server uses the shared authenticator rather than adding
-graph-specific authentication contracts, and the shared role check: every request needs the owner's
+graph-specific authentication contracts, and the shared principals and role check: a caller's role
+comes from the principals that the database stores, and every request needs the owner's
 role ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
 No reflection or runtime code generation is used.
 
@@ -4020,6 +4021,7 @@ builds. Standalone programs obtain the same builder from `GraphDatabaseEngine.Cr
 - `Options` holds engine settings. Build checks a copy and parses all named scripts before creating anything.
 - `AddDatabase(name, configure)` reserves a database name before calling the optional
   configuration callback. The call refuses invalid names and duplicates ignoring case.
+  The callback's `GraphDatabaseBuilder` takes the principals, the scripts and the provisioning mode.
   A callback failure releases that declaration. The engine refuses to drop declared databases.
 - `AddServer(Action<GraphDatabaseServerOptions>)` creates a `GraphDatabaseServer` over the
   engine from options the callback configures, and disposes the listener the options carry when
@@ -4062,6 +4064,12 @@ before hashing because a C# raw string uses its source file's line endings.
 Spaces and comments count. Before any callback or statement for a database, the
 build checks every registered name against its record. Different text fails the
 build (CG03019). Removing a registration leaves its record in place.
+
+After that check and before the first script, Apply stores the declared
+[principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database).
+A build that refuses a script's changed text therefore changes no principal. When a script
+fails later, the new principals stay. Verify stores nothing. It refuses, by name, a declared
+principal that is not stored exactly as it is declared (CG03017).
 
 Named scripts and callbacks run in registration order. A recorded script is skipped.
 A pending one runs even on an empty graph. Verify refuses it by name (CG03017).
@@ -4206,7 +4214,7 @@ four servers.
 | 14 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -4248,8 +4256,9 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
-open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot
+open or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+database stands for. `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame; the handshake timeout and the session-close failures were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
@@ -4556,6 +4565,10 @@ and coordinator. The store has
 no independent disposal or background workers. All identities are reserved from the
 kernel's durable transaction-sequence namespace, so rollback and restart do not reuse
 an identity.
+
+The same storage holds the database's
+[principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database),
+under the owner that every engine reserves for them.
 
 The Graph root owns query planning, label/type validation and session scoping.
 The Catalog component owns schema metadata. The Storage component owns physical graph records and their

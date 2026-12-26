@@ -96,11 +96,17 @@
   <data name="RootModeChangeFailed" xml:space="preserve">
     <value>This account cannot change the mode of engine root directory '{0}' from {1} to 0700. Use 0700 or 0750, with no group write and no access to others. Point RootPath at a new subdirectory, which the engine creates with mode 0700, or make this account the directory's owner and run chmod 700 "{0}".</value>
   </data>
-  <data name="DatabaseContainerConfigurationEnded" xml:space="preserve"><value>Blob container declarations are frozen after the database configuration callback ends.</value></data>
+  <data name="DatabaseConfigurationEnded" xml:space="preserve"><value>The declarations of a Blob database are frozen after its configuration callback ends.</value></data>
   <data name="DatabaseContainerAlreadyDeclared" xml:space="preserve"><value>Blob database '{0}' already declares container '{1}'.</value></data>
   <data name="UndoLedgerLimit" xml:space="preserve"><value>{0} Commit in smaller transactions.</value></data>
   <data name="DatabaseFilesBusy" xml:space="preserve"><value>Database '{0}' cannot be accessed because another engine or process is using or creating it. Close it there and retry.</value></data>
   <data name="DatabaseFilesNoExclusiveLocks" xml:space="preserve"><value>Database '{0}' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync on an engine that does not declare the database, then start this engine again.</value></data>
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
   <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve the files and restore the complete set from backup.</value></data>
+  <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
+  <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
+  <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

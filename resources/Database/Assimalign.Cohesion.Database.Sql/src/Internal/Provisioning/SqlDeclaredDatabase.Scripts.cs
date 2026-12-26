@@ -139,7 +139,7 @@ internal sealed partial class SqlDeclaredDatabase
     }
 
     private static SqlScriptException IncompleteReceipt(string name)
-        => new("CS03202", string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure5, name));
+        => new(SqlProvisioningCodes.Unverified, string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseValidateScriptsAsyncFailure5, name));
 
     private async ValueTask ApplyScriptsAsync(SqlDatabase database, CancellationToken cancellationToken)
     {
