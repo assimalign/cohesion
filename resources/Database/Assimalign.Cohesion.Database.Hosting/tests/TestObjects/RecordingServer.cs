@@ -44,6 +44,8 @@ internal sealed class RecordingServer : DatabaseServer
 
     internal Exception? StopException { get; set; }
 
+    internal void EndListener(Exception failure) => ReportListenerFailure(failure);
+
     protected override Task StartCoreAsync(CancellationToken cancellationToken)
     {
         _log.Add($"{_name}:start");

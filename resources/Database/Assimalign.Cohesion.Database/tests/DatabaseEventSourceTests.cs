@@ -1200,6 +1200,34 @@ public sealed class DatabaseEventSourceTests
         events[2].Payload.ShouldBe([engineName, nameof(EngineModel.Sql), nameof(TestServer), typeof(InvalidOperationException).FullName, "bind failed"]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report a failed listener once, and every stop of a started server, also one that failed (#2316)")]
+    public async Task StopAsync_FailedListenerOrStop_ShouldReportTheFailureAndTheStop()
+    {
+        // Arrange
+        string engineName = "event-source-" + Guid.NewGuid().ToString("N");
+        await using var engine = new TestEngine(engineName);
+        var server = new TestServer(engine);
+        var unreleased = new TestServer(engine) { StopFailure = new InvalidOperationException("release failed") };
+        using var recorder = new DatabaseEventRecorder(EventLevel.Informational);
+
+        // Act
+        await server.StartAsync();
+        server.EndListener(new InvalidOperationException("accept failed"));
+        server.EndListener(new InvalidOperationException("later"));
+        await Should.ThrowAsync<InvalidOperationException>(async () => await server.StopAsync());
+        await unreleased.StartAsync();
+        await Should.ThrowAsync<InvalidOperationException>(async () => await unreleased.StopAsync());
+
+        // Assert
+        recorder.Events.ShouldNotContain(e => e.EventId == 0, "EventSource reported an instrumentation error.");
+        var events = recorder.Events.Where(e => Equals(Payload(e, "engineName"), engineName)).ToArray();
+        events.Select(e => e.EventName).ShouldBe(["ServerStarted", "ServerListenerFailed", "ServerStopped", "ServerStarted", "ServerStopped"]);
+        events[1].EventId.ShouldBe(37);
+        events[1].Level.ShouldBe(EventLevel.Error);
+        events[1].PayloadNames.ShouldBe(["engineName", "model", "serverType", "exceptionType", "exceptionMessage"]);
+        events[1].Payload.ShouldBe([engineName, nameof(EngineModel.Sql), nameof(TestServer), typeof(InvalidOperationException).FullName, "accept failed"]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should end a pass the engine's stop cancelled with a Cancelled stop, and no failure")]
     public void RunIteration_PassCancelled_ShouldWriteACancelledStop()
     {

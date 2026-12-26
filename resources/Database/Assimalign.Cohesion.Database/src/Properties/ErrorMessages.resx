@@ -16,6 +16,7 @@
   <data name="ServerAuthenticatorRequired" xml:space="preserve"><value>The {0} server for engine '{1}' cannot listen on {2} without an authenticator. Listen on loopback or set an authenticator in the server options. To accept every caller explicitly, set Authenticator to DatabaseAuthenticator.AllowAll.</value></data>
   <data name="ServerSocketAddressUnknown" xml:space="preserve"><value>The {0} server for engine '{1}' cannot determine the address of the inherited socket. Hand over a listening TCP or Unix domain socket.</value></data>
   <data name="ServerEndPointAlreadySet" xml:space="preserve"><value>The server's bound address was already recorded.</value></data>
+  <data name="ServerListenerReleased" xml:space="preserve"><value>The listener was released while its server was running.</value></data>
   <data name="ServerSessionLimitInvalid" xml:space="preserve"><value>CK08002: {0} server for engine '{1}': MaxSessions must be positive.</value></data>
   <data name="ServerTimeoutInvalid" xml:space="preserve"><value>CK08003: {0} server for engine '{1}': {2} must be {3}.</value></data>
   <data name="ServerTimeoutPositiveFinite" xml:space="preserve"><value>positive and finite, and at most 4,294,967,294 milliseconds</value></data>

@@ -1144,7 +1144,7 @@ ordinary storage transaction contention is retried as busy.
   storage I/O (fsync, page writes, checkpoint), which has no async fast path.
 - **Server *contracts* live here — and they are the only area-wide server
   requirement; servers are per-model, each model package carrying its own copy
-  of the server machinery** (owner decision 2026-07-14, settled on review of
+  of the session machinery** (owner decision 2026-07-14, settled on review of
   the second model server's extraction evidence). A server fronts exactly
   **one** engine — `DatabaseServer.Engine` is singular — so
   model-specific wire behavior has a home. Each model ships its own
@@ -1152,8 +1152,9 @@ ordinary storage transaction contention is retried as busy.
   `IDatabaseServer`/`IDatabaseServerContext`/`IDatabaseServerSession` implementations until
   phase 6 of the concrete-types plan) in its model package (`SqlDatabaseServer` in `Database.Sql`,
   `KeyValueDatabaseServer` in `Database.KeyValuePair`), with the machinery
-  (accept loop, session state machine and frame pump, guardrails, two-phase
-  drain) internal to that package. The placement history is deliberate
+  (session state machine and frame pump, guardrails) internal to that package.
+  The accept loop and the two-phase drain are
+  [shared source](#a-listener-that-fails-under-a-running-server-2316). The placement history is deliberate
   evidence discipline: the shared base that briefly existed at n=1 was folded
   into `Database.Sql` with an extraction trigger recorded; the second model
   server fired it and the proven core was extracted into a shared
@@ -1333,7 +1334,8 @@ as `DatabaseException`, so the inversion changed no live wire mapping.
 - Servers: `StartAsync`/`StopAsync` on `DatabaseServer` — "running" lives on
   the per-model server (and the application composing servers), never on the
   engine. Stop drains gracefully within the server's drain budget; disposal
-  stops the server.
+  stops the server. A listener that fails under a running server is final
+  ([below](#a-listener-that-fails-under-a-running-server-2316)).
 - Sessions: disposing rolls back any active transaction (owned by the
   `DatabaseSession` base; sessions must never commit implicitly on dispose).
 - Transactions: disposing an uncommitted transaction rolls it back.
@@ -1444,7 +1446,7 @@ forwards, so keywords scope out-of-process tools only.
 | 17 | `WorkerGiveUpFailed` | Error | — | `workerName`, `workerKind`, `database`, `exceptionType`, `exceptionMessage` | `RecordGiveUpFailure`: the leaf's `TakeDatabaseOfflineCore` threw (event 1 is written too, as before) |
 | 18 | `ServerStarted` | Informational | — | `engineName`, `model`, `serverType` | `DatabaseServer.StartAsync` |
 | 19 | `ServerStartFailed` | Error | — | `engineName`, `model`, `serverType`, `exceptionType`, `exceptionMessage` | the terminal failed start: a bind failure, Blob's engine-wide refusal; never for a canceled start, which leaves the server stopped as well |
-| 20 | `ServerStopped` | Informational | — | `engineName`, `model`, `serverType`, `durationMilliseconds` | `DatabaseServer.StopAsync` of a server that ran; one that never started stops silently |
+| 20 | `ServerStopped` | Informational | — | `engineName`, `model`, `serverType`, `durationMilliseconds` | `DatabaseServer.StopAsync` of a server that ran, also when the stop throws; one that never started stops silently |
 | 21 | `ServerSessionNegotiated` | Verbose | `Sessions` | `sessionId`, `protocolVersion` | `DatabaseServerSession.SetNegotiatedVersion` |
 | 22 | `ServerSessionAuthenticated` | Informational | — | `sessionId`, `principal` (the name of the caller's identity, or the name from the startup frame when it has none; cut to 256 characters and marked `...`, because an accepting authenticator need not bound it, and the servers cut the claimed name the same way), `role` (`DatabaseRole` name) | `DatabaseServerSession.SetAuthenticatedPrincipal` |
 | 23 | `SessionOpened` | Verbose | `Sessions` | `engineName`, `database`, `sessionNumber` | the `DatabaseSession` constructor |
@@ -1461,6 +1463,7 @@ forwards, so keywords scope out-of-process tools only.
 | 34 | `EngineDisposeFailed` | Error | — | `engineName`, `model`, `failureCount`, `exceptionType`, `exceptionMessage` (the first failure collected) | `DatabaseEngine.DisposeAsync`, before event 7 |
 | 35 | `WorkerLaneDelayed` | Warning | — | `workerName`, `workerKind`, `database`, `reason`, `elapsedSeconds` | Stuck admission slot or capacity deferral; at most once per second per database |
 | 36 | `WorkerLaneDisposalWaiting` | Warning | — | `workerName`, `workerKind`, `database`, `elapsedSeconds` | Once per second for each running lane while disposal joins it |
+| 37 | `ServerListenerFailed` | Error | — | `engineName`, `model`, `serverType`, `exceptionType`, `exceptionMessage` | `DatabaseServer.ReportListenerFailure`, once: the listener of a running server failed, or was released under it |
 
 `consecutiveFailures` counts failed passes of that database since owner decision 25: a pass that
 reports several failures of one database counts once, and the count is what
@@ -1696,6 +1699,28 @@ The server records the bound address once, before accepting connections. Hosting
 read `DatabaseServer.EndPoint` to find the port assigned to a TCP listener configured
 with port zero. The setter rejects null and a second assignment. The address remains
 available after the server stops.
+
+## A listener that fails under a running server (#2316)
+
+A listener recovers by itself from what passes: a client that reset its queued connection, or a
+process without a free file descriptor. An exception that escapes `AcceptAsync` therefore means
+that the listener accepts nothing more. So does an accept that ends with a cancellation or an
+aborted connection while nobody stopped the server: someone released the listener under it.
+
+- **The server keeps the failure.** `DatabaseServer.Fault` is null until then and never changes
+  back. Hosting reads it for `database.accepting`, so a server that accepts nothing is not ready.
+- **Event 37 (`ServerListenerFailed`)** gives the reason when it happens, not at the stop.
+- **The accepted sessions keep running.** Their connections do not need the listener.
+- **Nothing restarts the listener.** A server owns one listener that the application created, and
+  cannot create another. A restart of the application binds again.
+- **The stop is complete.** `StopAsync` ends the sessions within the drain time, releases the
+  listener and writes event 20. Then it throws `Fault`, once. A later stop returns.
+
+`shared/Engine/DatabaseServerAcceptLoop.cs` holds the accept loop and the two-phase drain, which
+every model needs in the same form. The model's server supplies what differs: how it takes over a
+connection, which work is open, and how it aborts its sessions. The leaf reports a failure
+through the protected `ReportListenerFailure`. A cancellation becomes a
+`ConnectionAbortedException` there, so the stop that throws it does not look canceled.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

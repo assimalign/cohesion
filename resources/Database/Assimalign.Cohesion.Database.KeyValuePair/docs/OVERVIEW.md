@@ -63,9 +63,10 @@ keys order by unsigned lexicographic byte comparison.
   in [COMMANDS.md](COMMANDS.md), parsed by the internal `ExecuteCommandTextAsync` wire entry so the
   wire protocol's Execute message serves the model with zero protocol changes.
 - `KeyValueDatabaseServer` (+ `KeyValueDatabaseServerOptions`) — the model's
-  wire-protocol server, carrying its own full copy of the server machinery
+  wire-protocol server, carrying its own copy of the session machinery
   (servers are per-model and each model package owns its copy — owner decision
-  2026-07-14; see DESIGN.md for the placement history).
+  2026-07-14; see DESIGN.md for the placement history). The accept loop and the drain are
+  shared source of the root.
 - A failed journal or data fsync takes the database offline.
   Every later operation, in process and over the server, is refused with
   `DatabaseOfflineException` (`CV06102`) until `OpenDatabaseAsync` reopens it and recovery

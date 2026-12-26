@@ -47,13 +47,7 @@ public sealed class GraphDatabaseServer : DatabaseServer
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource> _rejections = new();
     private readonly ConcurrentDictionary<Guid, GraphDatabaseServerSession> _sessions = new();
 
-    // Soft stop ends the accept loop and cancels idle/handshake reads so sessions
-    // close at the next frame boundary; hard abort cancels in-flight executions
-    // and tears connections down. StopCoreAsync escalates from the first to the
-    // second when the drain budget lapses.
-    private CancellationTokenSource? _softStopSource;
-    private CancellationTokenSource? _hardAbortSource;
-    private Task? _acceptTask;
+    private DatabaseServerAcceptLoop? _acceptLoop;
 
     private GraphDatabaseServer(GraphDatabaseEngine engine, GraphDatabaseServerOptions options)
         : base(engine)
@@ -115,9 +109,6 @@ public sealed class GraphDatabaseServer : DatabaseServer
     /// <inheritdoc />
     protected override async Task StartCoreAsync(CancellationToken cancellationToken)
     {
-        var softStopSource = new CancellationTokenSource();
-        var hardAbortSource = new CancellationTokenSource();
-
         try
         {
             // The address can change before bind. An inherited socket reveals its address only after bind.
@@ -132,8 +123,6 @@ public sealed class GraphDatabaseServer : DatabaseServer
             // catastrophic one after endpoint acquisition, must attempt the
             // server's terminal listener cleanup before propagating. The base
             // leaves the server stopped, so a later stop has nothing to release.
-            softStopSource.Dispose();
-            hardAbortSource.Dispose();
             try
             {
                 await _listener.DisposeAsync().ConfigureAwait(false);
@@ -147,9 +136,7 @@ public sealed class GraphDatabaseServer : DatabaseServer
             throw;
         }
 
-        _softStopSource = softStopSource;
-        _hardAbortSource = hardAbortSource;
-        _acceptTask = AcceptLoopAsync(_softStopSource.Token, _hardAbortSource.Token);
+        _acceptLoop = new DatabaseServerAcceptLoop(_listener, ServeAsync, ReportListenerFailure);
     }
 
     /// <inheritdoc />
@@ -157,97 +144,53 @@ public sealed class GraphDatabaseServer : DatabaseServer
     {
         try
         {
-            if (_acceptTask is not null)
+            if (_acceptLoop is not null)
             {
-                _softStopSource!.Cancel();
-
-                try
-                {
-                    await _acceptTask.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // The accept loop observed the stop signal mid-accept.
-                }
-
-                // Order: root lifecycle gate -> join accept -> join pumps and rejections.
-                // Pumps and rejection cleanup never acquire the lifecycle gate.
-                // Graceful drain: session pumps never fault (they own their
-                // errors), so awaiting their completions cannot throw.
-                Task drain = Task.WhenAll(_sessions.Values.Select(session => session.Completion).Concat(_rejections.Values.Select(completion => completion.Task)).ToArray());
-                Task lapsed = Task.Delay(_options.ShutdownDrainTimeout, cancellationToken);
-
-                if (await Task.WhenAny(drain, lapsed).ConfigureAwait(false) != drain)
-                {
-                    _hardAbortSource!.Cancel();
-
-                    int aborted = 0;
-                    foreach (GraphDatabaseServerSession session in _sessions.Values)
-                    {
-                        session.Abort();
-                        aborted++;
-                    }
-
-                    GraphDatabaseEventSource.Log.SessionsAborted(_engine, aborted, _options.ShutdownDrainTimeout);
-                }
-
-                await drain.ConfigureAwait(false);
+                await _acceptLoop.StopAsync(GetAcceptedWork, AbortSessions, _options.ShutdownDrainTimeout, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
         {
             // Listener release follows accept-loop and session drain so no
             // live server work can race the terminal transport disposal.
-            try
-            {
-                await _listener.DisposeAsync().ConfigureAwait(false);
-            }
-            finally
-            {
-                _softStopSource?.Dispose();
-                _hardAbortSource?.Dispose();
-                _softStopSource = null;
-                _hardAbortSource = null;
-                _acceptTask = null;
-            }
+            await _listener.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    private async Task AcceptLoopAsync(CancellationToken softStop, CancellationToken hardAbort)
+    // Session pumps never fault (they own their errors), and a rejection always completes.
+    private IEnumerable<Task> GetAcceptedWork()
+        => _sessions.Values.Select(session => session.Completion).Concat(_rejections.Values.Select(completion => completion.Task));
+
+    private void AbortSessions()
     {
-        while (!softStop.IsCancellationRequested)
+        int aborted = 0;
+        foreach (GraphDatabaseServerSession session in _sessions.Values)
         {
-            IDuplexConnection connection;
-
-            try
-            {
-                connection = await _listener.AcceptAsync(softStop).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (ConnectionAbortedException)
-            {
-                // The listener was released while shutdown was ending the accept loop.
-                break;
-            }
-
-            int activeSessions = _sessions.Count;
-            if (activeSessions >= _options.MaxSessions)
-            {
-                GraphDatabaseEventSource.Log.SessionRejected(_engine, GraphDatabaseEventSource.RejectReason.SessionLimit, activeSessions, _options.MaxSessions);
-                Guid rejectionId = Guid.NewGuid();
-                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                // Register before starting I/O; stop joins these after the accept loop exits.
-                _rejections.TryAdd(rejectionId, completion);
-                _ = RejectAsync(connection, rejectionId, completion, hardAbort);
-                continue;
-            }
-
-            var session = new GraphDatabaseServerSession(this, connection, _options, _engine, _authenticator);
-            await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
+            session.Abort();
+            aborted++;
         }
+
+        GraphDatabaseEventSource.Log.SessionsAborted(_engine, aborted, _options.ShutdownDrainTimeout);
+    }
+
+    // Starts the work of one accepted connection. The accept loop waits for this method before the
+    // next accept.
+    private async ValueTask ServeAsync(IDuplexConnection connection, CancellationToken softStop, CancellationToken hardAbort)
+    {
+        int activeSessions = _sessions.Count;
+        if (activeSessions >= _options.MaxSessions)
+        {
+            GraphDatabaseEventSource.Log.SessionRejected(_engine, GraphDatabaseEventSource.RejectReason.SessionLimit, activeSessions, _options.MaxSessions);
+            Guid rejectionId = Guid.NewGuid();
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Register before starting I/O; stop joins these after the accept loop exits.
+            _rejections.TryAdd(rejectionId, completion);
+            _ = RejectAsync(connection, rejectionId, completion, hardAbort);
+            return;
+        }
+
+        var session = new GraphDatabaseServerSession(this, connection, _options, _engine, _authenticator);
+        await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
     }
 
     internal bool TryRegisterSession(GraphDatabaseServerSession session, int activeSessions)

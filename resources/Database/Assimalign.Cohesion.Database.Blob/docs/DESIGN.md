@@ -1138,8 +1138,9 @@ exchange may finish, including transaction publication and its acknowledgement. 
 ShutdownDrainTimeout expires (or the Stop token is canceled after shutdown starts), the server
 cancels active operations and aborts every remaining connection, then awaits cleanup before
 releasing its listener. Authentication and idle timers may be infinite; shutdown drain and peer-close linger must be positive and finite.
-An unexpected accept-loop failure is rethrown by Stop only after accepted sessions and rejection
-work have drained or been aborted and the listener has been released.
+A [listener failure](../../Assimalign.Cohesion.Database/docs/DESIGN.md#a-listener-that-fails-under-a-running-server-2316)
+is thrown by Stop only after accepted sessions and rejection work have drained or been aborted
+and the listener has been released.
 
 Every upload runs inside an explicit existing engine transaction. After validating TransferStart,
 the server opens the session-bound destination using its content type and overwrite flag. It

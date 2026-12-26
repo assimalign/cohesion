@@ -42,6 +42,8 @@ internal sealed class TestServer : DatabaseServer
 
     internal void Bind(EndPoint endPoint) => SetEndPoint(endPoint);
 
+    internal void EndListener(Exception failure) => ReportListenerFailure(failure);
+
     protected override Task StartCoreAsync(CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _starts);

@@ -8,8 +8,8 @@ Without an authenticator, both listeners accept every caller on loopback only. S
 `Build()` fails with [CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel).
 
 Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
-Hosting's health observations cover each engine and database, plus the database.accepting host
-accept gate. Offline databases are Unhealthy. Active maintenance can report Degraded with
+Hosting's health observations cover each engine and database, plus the database.accepting
+accept gate, which a failed listener makes Unhealthy. Offline databases are Unhealthy. Active maintenance can report Degraded with
 progress details. Each check evaluates only its engine, or the host accept gate,
 without opening or waiting for databases. Stored databases never attempted by this process are
 absent from health in every model. Failed stored opens remain Unhealthy through immutable

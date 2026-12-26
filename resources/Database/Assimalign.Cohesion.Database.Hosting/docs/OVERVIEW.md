@@ -106,7 +106,8 @@ Use `/healthz` for the full report. Web.Health selects the two Ready checks for 
 one Live check for `/livez`. Other paths return 404.
 
 - `database` aggregates engine and database health. `database.accepting` requires the outer host
-  to reach `Started` after every server binds. The lower of the two statuses determines readiness.
+  to reach `Started` after every server binds, and every server's listener to keep accepting. The
+  lower of the two statuses determines readiness.
 - `database.process` reports Unhealthy only if the outer host has failed or completed disposal
   while HTTP still answers. It stays Healthy during startup and orderly drain. Liveness does
   not measure worker progress.
