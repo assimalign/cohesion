@@ -2062,6 +2062,8 @@ internal sealed partial class SqlPlanExecutor
     {
         if (!_catalog.TryGetIndex(plan.Table.ObjectId, plan.IndexName, out var metadata))
         {
+            // The live catalog lists no index of a table that was replaced after the plan.
+            EnsureSameIdentity(plan.Table, ReadCurrentTable(plan.Table));
             if (plan.IfExists)
             {
                 if (statement.ScriptReceipt is { } publication)
