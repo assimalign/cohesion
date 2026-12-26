@@ -27,7 +27,7 @@ public abstract class ShopContextTests
         await using IOrmContext shop = _shop.CreateShop();
 
         List<CustomerEntity>[] results = await Task.WhenAll(Enumerable.Range(0, 20)
-            .Select(i => Task.Run(async () => await shop.Customers.OrderBy(c => c.Id).Include(c => c.Orders, o => o.Include(o => o.Lines)).ToListAsync())));
+            .Select(i => Task.Run(async () => await shop.Customers.OrderBy(c => c.Id).Include(c => c.Orders).ThenInclude(o => o.Lines).ToListAsync())));
 
         results.ShouldAllBe(result => result.SequenceEqual(results[0]));
         results[0].Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 10, Order 11", "Order 12", "", "Order 20, Order 21", ""]);

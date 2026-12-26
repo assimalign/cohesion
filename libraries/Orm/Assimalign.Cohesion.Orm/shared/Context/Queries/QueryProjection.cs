@@ -82,20 +82,20 @@ internal sealed class QueryProjection
         }
 
         QueryNode node = Part.Items.Translate(expression);
+        bool isRequired = expression.Type.IsValueType && Nullable.GetUnderlyingType(expression.Type) is null;
         if (node is ConstantNode constant)
         {
-            return Expression.Constant(constant.Value, expression.Type);
+            return constant.Value is null && isRequired ? Expression.Convert(GetMissing(expression), expression.Type)
+                : Expression.Constant(constant.Value, expression.Type);
         }
 
         Expression value = Expression.ArrayIndex(Values, Expression.Constant(Part.Values.Count));
         Part.Values.Add(GetReader(node, expression));
-        if (expression.Type.IsValueType && Nullable.GetUnderlyingType(expression.Type) is null)
-        {
-            value = Expression.Coalesce(value, Expression.Call(Expression.Constant(_missing.Target), _missing.Method, Expression.Constant(expression.ToString())));
-        }
-
-        return Expression.Convert(value, expression.Type);
+        return Expression.Convert(isRequired ? Expression.Coalesce(value, GetMissing(expression)) : value, expression.Type);
     }
+
+    private static MethodCallExpression GetMissing(Expression expression)
+        => Expression.Call(Expression.Constant(_missing.Target), _missing.Method, Expression.Constant(expression.ToString()));
 
     private bool IsObject(Expression expression) => expression switch
     {

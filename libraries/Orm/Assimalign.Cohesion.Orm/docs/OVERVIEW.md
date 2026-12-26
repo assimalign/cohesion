@@ -243,13 +243,36 @@ var query = from u in db.Users
 List<UserRow> rows = await query.ToListAsync();
 ```
 
-A query has `Where`, `OrderBy`, `ThenBy` and their descending forms, `Skip`, `Take`, `Include` and `Select`. It is
-sent by `ToListAsync` or `FirstOrDefaultAsync`, or one result at a time by `await foreach` over
-`AsAsyncEnumerable()`.
+A query has `Where`, `OrderBy`, `ThenBy` and their descending forms, `Skip`, `Take` and `Select`, and as long as its
+results are entities also `Include`. It is sent by `ToListAsync` or `FirstOrDefaultAsync`, or one result at a time by
+`await foreach` over `AsAsyncEnumerable()`.
 
 `Add`, `Update` and `Remove` only note a change, and `SaveChangesAsync` stores everything together, or nothing. As in
 Entity Framework, `Add` takes along the related entities that are new, and an entity that was loaded needs no
 `Update`. A save that fails throws an `OrmException` with a `Code`, such as `AlreadyExists` or `StillReferenced`.
+
+### Related entities
+
+`Include` names a relationship to load with the results, and `ThenInclude` goes on from the entities that it loaded. For
+a list, the lambda can also say which of them to load:
+
+```csharp
+// A notification with its user, and with the five newest notifications of this user.
+UserNotificationEntity? notification = await db.Notifications
+    .Where(n => n.Id == id)
+    .Include(n => n.User)
+    .ThenInclude(u => u.Notifications!.OrderByDescending(other => other.Id).Take(5))
+    .FirstOrDefaultAsync();
+```
+
+- **The lambda of a list can use** `Where`, `OrderBy`, `ThenBy` and their descending forms, `Skip` and `Take`. Any other
+  call throws an `ArgumentException`, and so does a filter that uses the entity with the list.
+- **A path is one `Include`.** `Include(n => n.User!.Notifications)` loads the user and the notifications.
+- **Every `Include` starts at the entity of the query.** To load two relationships below the same list, name the list
+  twice, each time with another `ThenInclude`. It is loaded once, and only one of the calls can have its filter.
+- **Only `ThenInclude` is about the related entities.** A `Where` or `Take` after an `Include` is for the results.
+- **After a `Select` there is no `Include`**, also when it selects entities. The same goes for a method of your own that
+  returns an `IOrmQuery<T>`. Let it take and return an `IOrmNavigationQuery<T>` instead.
 
 ## Public surface
 
@@ -268,7 +291,9 @@ Entity Framework, `Add` takes along the related entities that are new, and an en
 | `IOrmTypeMember`, `IOrmEntityNavigation` | A value of a type, and one direction of a relationship |
 | `IOrmContext` | A unit of work: the sets of one database, and one save for all of them |
 | `IOrmEntitySet<T>` | Finds an entity by its key, and notes what to add, update and remove |
-| `IOrmQuery<T>` | A query: filter, order, page, include and select |
+| `IOrmQuery<T>` | A query: filter, order, page and select |
+| `IOrmNavigationQuery<T>` | A query for entities, which can also load what they relate to: `Include` |
+| `IOrmNavigationQuery<T, TNavigation>` | The same query after an `Include`, which can go on from there: `ThenInclude` |
 | `IOrmQuerySet<T>` | A set that can be queried, for a database with a query language |
 | `OrmException`, `OrmErrorCode` | A save that failed, and the reason in the same words for every database |
 

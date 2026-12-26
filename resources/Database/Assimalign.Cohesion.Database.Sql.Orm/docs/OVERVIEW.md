@@ -62,7 +62,7 @@ List<UserEntity> users = await db.Users
     .Where(u => u.Info!.Surname == surname && u.Notifications!.Any())
     .OrderBy(u => u.Info!.GivenName)
     .Take(20)
-    .Include(u => u.Notifications, notifications => notifications.OrderByDescending(n => n.Id).Take(5))
+    .Include(u => u.Notifications!.OrderByDescending(n => n.Id).Take(5))
     .ToListAsync();
 ```
 
@@ -93,7 +93,8 @@ List<UserRow> rows = await db.Users
 ```
 
 A result has the entity itself only without a `Select`, or when `Select` returns it. Only then does `Include` load
-something.
+something. [`Include` and `ThenInclude`](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md#related-entities)
+are the same for every database.
 
 **What is missing counts as `null`.** `n.User!.Info!.Surname != "Ada"` is true for a notification without a user. C#
 would throw there, and Entity Framework does the same as here.
@@ -148,7 +149,7 @@ the entity and save again. A query that fails throws the `SqlClientException` of
 | --- | --- |
 | `AddDbContext`, `IDbContextFactory<T>`, `AddPooledDbContextFactory` | One `SqlClient`, and `new UserContext(client)` |
 | `DbSet<T>` is an `IQueryable<T>` | `IOrmQuerySet<T>` with a LINQ of its own. `Count`, `Any`, `First`, `join` and `group` of a whole query are not here yet |
-| `ThenInclude` | The second argument of `Include`, which can also filter, order and limit |
+| The filter of an included list can be repeated | It is given once, and other calls name the list alone |
 | Lazy loading, `Load` | `Include`, or a query for the related entities |
 | Relationships are found by convention | Each is declared once |
 | One query at a time in a context | Queries of one context can run together, but not with a save |

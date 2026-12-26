@@ -98,9 +98,9 @@ internal sealed partial class QueryPlan
         Parts.Add(part);
 
         // As in other mappers, a relationship is only loaded when the query returns the entity that has it.
-        foreach (QueryStep.Include include in part.HasEntity ? part.Includes : [])
+        foreach ((EntityLink link, List<QueryStep> steps) in part.HasEntity ? part.Includes : [])
         {
-            Add(new QueryPart(Parts.Count, part, include));
+            Add(new QueryPart(Parts.Count, part, link, steps));
         }
     }
 

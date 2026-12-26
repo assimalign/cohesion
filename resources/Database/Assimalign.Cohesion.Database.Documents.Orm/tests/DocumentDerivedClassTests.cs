@@ -79,7 +79,7 @@ public class DocumentDerivedClassTests : IAsyncLifetime
         await using AlertContext context = new(_database.Client);
         _database.Statements.Clear();
 
-        List<InboxEntity> inboxes = await context.Inboxes.OrderBy(i => i.Id).Include(i => i.Alerts, a => a.OrderByDescending(a => a.Id)).ToListAsync();
+        List<InboxEntity> inboxes = await context.Inboxes.OrderBy(i => i.Id).Include(i => i.Alerts!.OrderByDescending(a => a.Id)).ToListAsync();
 
         inboxes.Select(inbox => string.Join(", ", inbox.Alerts!.Select(Describe))).ShouldBe(
             ["11 TextAlertEntity 555-0100, 10 MailAlertEntity ada@example.org", "12 MailAlertEntity ", ""]);

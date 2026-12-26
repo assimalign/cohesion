@@ -115,7 +115,7 @@ public class DocumentKeyTests
 
         note!.Text.ShouldBe("Wrap it");
         (await notes.FindAsync([new object[] { _cart, "a" }, "gift"])).ShouldBeNull();
-        (await notes.Include(n => n.Item, i => i.Include(i => i.Cart)).ToListAsync()).ShouldHaveSingleItem().ShouldBeSameAs(note);
+        (await notes.Include(n => n.Item).ThenInclude(i => i.Cart).ToListAsync()).ShouldHaveSingleItem().ShouldBeSameAs(note);
         note.Item!.Quantity.ShouldBe(2);
         note.Item.Cart!.Id.ShouldBe(_cart);
         (await notes.Where(n => n.Item == note.Item && n.Kind == "gift").ToListAsync()).ShouldBe([note]);

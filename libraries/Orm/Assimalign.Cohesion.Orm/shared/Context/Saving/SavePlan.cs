@@ -15,12 +15,25 @@ namespace Assimalign.Cohesion.Orm.Internal;
 /// </remarks>
 internal sealed partial class SavePlan
 {
+    // The entities that lead to one which they did not lead to before.
+    private readonly HashSet<EntityChange> _connected = [];
+
     public SavePlan(UnitOfWork work)
     {
         Work = work;
-        FindChanges();
-        EntityChange[] related = [.. Changes.Values.Where(change => change.References.Count > 0 && change.State != EntityState.Removed)];
-        Array.ForEach(related, change => change.Settle());
+        // An entity that was only taken away from another one can turn out to be removed. A removed entity gets no new
+        // relationships, so the changes are then found again without them.
+        HashSet<object> removed = new(ReferenceEqualityComparer.Instance);
+        EntityChange[] related;
+        do
+        {
+            FindChanges(removed);
+            related = [.. Changes.Values.Where(change => change.References.Count > 0 && change.State != EntityState.Removed)];
+            Array.ForEach(related, change => change.Settle());
+            removed.UnionWith(related.Where(change => change.State == EntityState.Removed).Select(change => change.Entity));
+        }
+        while (related.Any(change => change.State == EntityState.Removed && _connected.Contains(change)));
+
         Array.ForEach(related, change => change.SetForeignKeys());
         foreach (EntityChange change in Changes.Values)
         {
@@ -82,8 +95,11 @@ internal sealed partial class SavePlan
             .Union(Pairs.Values.Select(pair => pair.Owner)).Count();
     }
 
-    private void FindChanges()
+    private void FindChanges(HashSet<object> removed)
     {
+        Changes.Clear();
+        Pairs.Clear();
+        _connected.Clear();
         Queue<EntityChange> queue = [];
         foreach (EntityEntry entry in Work.Entries.Values)
         {
@@ -101,6 +117,11 @@ internal sealed partial class SavePlan
         EntityChange Note(EntityEntry entry)
         {
             EntityChange change = new(entry);
+            if (removed.Contains(entry.Entity))
+            {
+                change.State = EntityState.Removed;
+            }
+
             Changes.Add(entry.Entity, change);
             queue.Enqueue(change);
             return change;
@@ -131,6 +152,7 @@ internal sealed partial class SavePlan
             foreach (object item in change.State == EntityState.Removed ? [] : current.Except(stored, same)!)
             {
                 EntityMap map = link.Target.GetMap(item);
+                _connected.Add(change);
                 Connect(change, link, Changes.TryGetValue(item, out EntityChange? related) ? related
                     : isKnown ? Note(new EntityEntry(map, item, EntityState.Added))
                     : throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RelatedEntityUnknown,

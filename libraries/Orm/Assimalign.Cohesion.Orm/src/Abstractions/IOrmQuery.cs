@@ -28,37 +28,6 @@ public interface IOrmQuery<T>
     IOrmQuery<T> Where(Expression<Func<T, bool>> predicate);
 
     /// <summary>
-    /// Loads one related entity in the same request.
-    /// </summary>
-    /// <typeparam name="TOther">The related entity class.</typeparam>
-    /// <param name="relationship">The property to load.</param>
-    /// <param name="query">An optional nested query that can only include further relationships.</param>
-    /// <returns>A new query that includes the relationship.</returns>
-    /// <exception cref="ArgumentException">
-    /// The selector does not name a relationship property of the entity, or the nested query does
-    /// more than include further relationships. Filtering, ordering and limiting are available
-    /// only in the nested query for a collection.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">The query already has a <see cref="Select{TResult}"/>.</exception>
-    IOrmQuery<T> Include<TOther>(Expression<Func<T, TOther?>> relationship, Func<IOrmQuery<TOther>, IOrmQuery<TOther>>? query = null)
-        where TOther : class, IOrmEntity<TOther>;
-
-    /// <summary>
-    /// Loads a collection of related entities in the same request.
-    /// </summary>
-    /// <typeparam name="TOther">The related entity class.</typeparam>
-    /// <param name="relationship">The property to load.</param>
-    /// <param name="query">An optional nested query that can include further relationships and filter, order and limit the related entities.</param>
-    /// <returns>A new query that includes the relationship.</returns>
-    /// <exception cref="ArgumentException">
-    /// The selector does not name a relationship property of the entity. Put filtering, ordering
-    /// and limiting in the nested query and keep the selector to the property itself.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">The query already has a <see cref="Select{TResult}"/>.</exception>
-    IOrmQuery<T> Include<TOther>(Expression<Func<T, IEnumerable<TOther>?>> relationship, Func<IOrmQuery<TOther>, IOrmQuery<TOther>>? query = null)
-        where TOther : class, IOrmEntity<TOther>;
-
-    /// <summary>
     /// Sorts the results in ascending order.
     /// </summary>
     /// <typeparam name="TKey">The type of the sort key.</typeparam>

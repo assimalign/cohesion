@@ -58,6 +58,13 @@ internal sealed partial class EntityMap
     public EntityLink GetLink(IOrmEntityNavigation navigation) => Links.First(link => link.Navigation == navigation);
 
     /// <summary>
+    /// Finds a relationship by the name of its property.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <returns>The relationship, or <see langword="null"/> when no property of this name leads to another entity.</returns>
+    public EntityLink? FindLink(string name) => Links.FirstOrDefault(link => link.Index >= 0 && link.Navigation.Name == name);
+
+    /// <summary>
     /// Finds a stored value by the path of its property.
     /// </summary>
     /// <param name="path">The path, such as <c>Info.Surname</c>.</param>

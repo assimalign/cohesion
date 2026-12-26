@@ -16,11 +16,16 @@ internal abstract record QueryStep
 
     internal sealed record OrderBy(LambdaExpression Key, bool IsDescending, bool IsFirst) : QueryStep;
 
-    internal sealed record Skip(int Count) : QueryStep;
+    internal sealed record Skip(Expression Count) : QueryStep;
 
-    internal sealed record Take(int Count) : QueryStep;
+    internal sealed record Take(Expression Count) : QueryStep;
 
     internal sealed record Select(LambdaExpression Selector) : QueryStep;
 
-    internal sealed record Include(EntityLink Link, IReadOnlyList<QueryStep> Steps) : QueryStep;
+    /// <summary>
+    /// Loads a relationship.
+    /// </summary>
+    /// <param name="Path">The relationships that lead from the entity of the query to the related one.</param>
+    /// <param name="Filter">The calls on the list with the related entities.</param>
+    internal sealed record Include(EntityLink[] Path, IReadOnlyList<QueryStep> Filter) : QueryStep;
 }

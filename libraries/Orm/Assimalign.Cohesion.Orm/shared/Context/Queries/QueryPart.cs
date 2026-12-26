@@ -9,7 +9,7 @@ using System.Linq.Expressions;
 namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
-/// Translates a query, or the nested query of an <c>Include</c>, and reads its rows. Each database adds how it finds the
+/// Translates a query, or what it includes of a relationship, and reads the rows. Each database adds how it finds the
 /// related entities, and what a row has of an entity.
 /// </summary>
 internal sealed partial class QueryPart
@@ -26,13 +26,14 @@ internal sealed partial class QueryPart
     }
 
     /// <summary>
-    /// Translates the nested query of an <c>Include</c>.
+    /// Translates what a query includes of a relationship.
     /// </summary>
     /// <param name="index">The position of this part in the statement.</param>
     /// <param name="parent">The part with the entities that have the relationship.</param>
-    /// <param name="include">The relationship and the calls on the nested query.</param>
-    public QueryPart(int index, QueryPart parent, QueryStep.Include include)
-        : this(AddRelated(parent, include.Link), include.Steps, index, parent, include.Link)
+    /// <param name="link">The relationship.</param>
+    /// <param name="steps">The calls on the related entities.</param>
+    public QueryPart(int index, QueryPart parent, EntityLink link, IReadOnlyList<QueryStep> steps)
+        : this(AddRelated(parent, link), steps, index, parent, link)
     {
     }
 
@@ -71,7 +72,10 @@ internal sealed partial class QueryPart
 
     public QuerySelect Select => Items.Select;
 
-    public List<QueryStep.Include> Includes { get; } = [];
+    /// <summary>
+    /// Gets the relationships to load with the entity, each with the calls on the related entities.
+    /// </summary>
+    public OrderedDictionary<EntityLink, List<QueryStep>> Includes { get; } = [];
 
     /// <summary>
     /// Gets whether the results have the entity, which they do not have after some calls of <c>Select</c>.
@@ -198,21 +202,29 @@ internal sealed partial class QueryPart
 
                     break;
 
-                case QueryStep.Skip { Count: var count }:
-                    Select.Skip += count;
-                    Select.Take = Select.Take is { } rest ? Math.Max(0, rest - count) : null;
+                case QueryStep.Skip skip:
+                    int skipped = GetCount(skip.Count);
+                    Select.Skip += skipped;
+                    Select.Take = Select.Take is { } rest ? Math.Max(0, rest - skipped) : null;
                     break;
 
-                case QueryStep.Take { Count: var count }:
-                    Select.Take = Math.Min(Select.Take ?? count, count);
+                case QueryStep.Take take:
+                    int taken = GetCount(take.Count);
+                    Select.Take = Math.Min(Select.Take ?? taken, taken);
                     break;
 
                 case QueryStep.Select select:
                     Shape = ExpressionSubstitution.Apply(select.Selector, Shape);
                     break;
 
-                case QueryStep.Include include:
-                    Includes.Add(include);
+                case QueryStep.Include { Path: var path, Filter: var filter }:
+                    // A relationship is loaded once, with everything that the query includes below it.
+                    if (!Includes.TryGetValue(path[0], out List<QueryStep>? related))
+                    {
+                        Includes.Add(path[0], related = []);
+                    }
+
+                    related.AddRange(path.Length == 1 ? filter : [new QueryStep.Include(path[1..], filter)]);
                     break;
             }
         }
@@ -225,4 +237,7 @@ internal sealed partial class QueryPart
                 .Compile(preferInterpretation: true);
         }
     }
+
+    // As in C#, a negative number skips or takes nothing.
+    private static int GetCount(Expression count) => Math.Max(0, (int)QueryTranslator.Evaluate(count)!);
 }

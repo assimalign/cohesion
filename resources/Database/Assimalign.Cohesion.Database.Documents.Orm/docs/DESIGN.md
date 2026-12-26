@@ -131,7 +131,7 @@ share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the
 
 ### One request for a query and everything it includes
 
-Each `Include` is a `SELECT` of its own, and `UNION ALL` makes one request of all of them. Every result is an array that
+Each relationship to load is a `SELECT` of its own, and `UNION ALL` makes one request of all of them. Every result is an array that
 starts with the number of its part. The context puts the documents together by their ids. This is the query for the gold
 customers with their orders:
 
@@ -143,7 +143,7 @@ customers with their orders:
 
 - **Why not a row for each customer with an array of orders in it.** The engine would compare every customer with the
   orders of all of them. For 100 customers that took twice the time.
-- **Why not a request for each `Include`.** Each one takes a round trip, and somebody can change the data in between.
+- **Why not a request for each relationship.** Each one takes a round trip, and somebody can change the data in between.
 
 ### Documents are joined by their id only
 

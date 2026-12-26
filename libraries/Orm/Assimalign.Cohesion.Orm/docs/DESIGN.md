@@ -247,14 +247,35 @@ different without foreign keys.
   `await foreach`. What follows it runs in memory, and the call says so.
 - **Nothing falls back to memory.** An expression that the database cannot evaluate is refused when the query is
   sent.
-- **`Include` takes a nested query.** It can include further, and for a list it can also filter, order and limit
-  what is loaded. Entity Framework has `ThenInclude` for the first part. Something that is not an entity does
-  not compile as an `Include`.
-- **One `Include` for one entity and for a list**, as in Entity Framework. The price is a compiler message: for a
-  mistake in the nested query of a list it can say that `List<Order>` has no `Status`, although the query is
-  about an `Order`.
 - **The cost.** A library that works on an `IQueryable<T>`, such as the projections of HotChocolate, needs an
   adapter.
+
+### `Include` has an interface of its own
+
+A query for entities is an `IOrmNavigationQuery<T>` (decided 2026-12-25). It adds `Include` to everything that
+`IOrmQuery<T>` has, and what `Include` returns adds `ThenInclude`:
+
+```csharp
+public interface IOrmNavigationQuery<T> : IOrmQuery<T>                          // Include
+public interface IOrmNavigationQuery<T, TNavigation> : IOrmNavigationQuery<T>   // ThenInclude
+public interface IOrmQuerySet<T> : IOrmEntitySet<T>, IOrmNavigationQuery<T>
+```
+
+- **An `Include` that could not load anything does not compile.** `Where`, `OrderBy`, `Skip` and `Take` of an
+  `IOrmNavigationQuery<T>` return one again, and `Select` returns an `IOrmQuery<T>`. Something that is not an entity
+  cannot be included.
+- **`Include` and `ThenInclude` are those of Entity Framework**, with the filter of a list in the lambda. Before, the
+  second argument of `Include` was a query for the related entities. It could load two relationships of a list without
+  naming the list twice, but nobody would look for it there.
+- **The type of the results stays.** `ThenInclude` returns an `IOrmNavigationQuery<T, TNested>`, and `T` is still the
+  entity of the query. The second type only says where the next `ThenInclude` goes on.
+- **A list has one filter.** It is loaded once, also when several calls name it. Entity Framework accepts the same
+  filter again. Here a second one is refused, so that nobody has to compare two filters to know what is loaded.
+- **The filter knows only the items**, as in Entity Framework. They lead back to their entity where it is needed, as in
+  `c.Orders!.Where(o => o.Note == o.Customer!.Name)`.
+- **What the compiler lets through is refused early.** For the compiler the property is a list of .NET, with every
+  operator that LINQ has for one. An operator that has no meaning there throws when `Include` is called, and not when
+  the query is sent.
 
 ### A set is not always a query
 

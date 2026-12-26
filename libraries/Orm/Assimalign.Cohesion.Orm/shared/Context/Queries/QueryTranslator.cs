@@ -33,6 +33,19 @@ internal sealed partial class QueryTranslator
     /// Evaluates an expression that uses no entity, such as a variable.
     /// </summary>
     /// <param name="expression">The expression.</param>
+    /// <returns>Its value.</returns>
+    public static object? Evaluate(Expression expression) => expression switch
+    {
+        ConstantExpression constant => constant.Value,
+        // A variable is a field of a class that the compiler creates.
+        MemberExpression { Member: FieldInfo field, Expression: { } owner } when Evaluate(owner) is { } target => field.GetValue(target),
+        _ => Expression.Lambda<Func<object?>>(Expression.Convert(expression, typeof(object))).Compile(preferInterpretation: true)()
+    };
+
+    /// <summary>
+    /// Evaluates an expression unless it uses an entity.
+    /// </summary>
+    /// <param name="expression">The expression.</param>
     /// <param name="value">Its value.</param>
     /// <returns>Whether the expression has a value before the query is sent.</returns>
     public bool TryEvaluate(Expression expression, out object? value)
@@ -122,20 +135,7 @@ internal sealed partial class QueryTranslator
         }
     }
 
-    private bool UsesRow(Expression expression)
-    {
-        RowFinder finder = new(Rows.Select(row => row.Item));
-        finder.Visit(expression);
-        return finder.IsFound;
-    }
-
-    private static object? Evaluate(Expression expression) => expression switch
-    {
-        ConstantExpression constant => constant.Value,
-        // A variable is a field of a class that the compiler creates.
-        MemberExpression { Member: FieldInfo field, Expression: { } owner } when Evaluate(owner) is { } target => field.GetValue(target),
-        _ => Expression.Lambda<Func<object?>>(Expression.Convert(expression, typeof(object))).Compile(preferInterpretation: true)()
-    };
+    private bool UsesRow(Expression expression) => ParameterFinder.IsUsed(expression, Rows.Select(row => row.Item));
 
     /// <summary>
     /// Gets how the database writes an operator or a member of C#.
@@ -216,7 +216,7 @@ internal sealed partial class QueryTranslator
             return source.GetValue(slot);
         }
 
-        if (map.Links.FirstOrDefault(link => link.Index >= 0 && link.Navigation.Name == path) is { } link)
+        if (map.FindLink(path) is { } link)
         {
             return link.IsCollection ? new CollectionNode(member.Expression!, source, link) : new EntityNode(source.GetReference(link));
         }
@@ -538,25 +538,4 @@ internal sealed partial class QueryTranslator
 
     private static ValueNode EnsureOrdered(ValueNode value, Expression whole) => !value.Mapping.Stored.IsName ? value
         : throw new NotSupportedException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NameOrdered, whole));
-
-    /// <summary>
-    /// Finds out whether an expression uses an entity of the query.
-    /// </summary>
-    private sealed class RowFinder : ExpressionVisitor
-    {
-        public RowFinder(IEnumerable<ParameterExpression> rows)
-        {
-            Rows = rows;
-        }
-
-        public IEnumerable<ParameterExpression> Rows { get; }
-
-        public bool IsFound { get; private set; }
-
-        protected override Expression VisitParameter(ParameterExpression node)
-        {
-            IsFound |= Rows.Contains(node);
-            return node;
-        }
-    }
 }

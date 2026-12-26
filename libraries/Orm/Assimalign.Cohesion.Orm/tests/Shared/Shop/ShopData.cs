@@ -38,8 +38,8 @@ public abstract class ShopData : IAsyncLifetime
     {
         await using IOrmContext shop = CreateShop();
         Customers = await shop.Customers.OrderBy(c => c.Id).Include(c => c.Profile).Include(c => c.Referred).Include(c => c.Orders).ToListAsync();
-        Products = await shop.Products.OrderBy(p => p.Sku).Include(p => p.Topics, t => t.Include(t => t.Products)).ToListAsync();
-        Orders = await shop.Orders.OrderBy(o => o.Id).Include(o => o.Lines, l => l.Include(l => l.Product)).ToListAsync();
+        Products = await shop.Products.OrderBy(p => p.Sku).Include(p => p.Topics).ThenInclude(t => t.Products).ToListAsync();
+        Orders = await shop.Orders.OrderBy(o => o.Id).Include(o => o.Lines).ThenInclude(l => l.Product).ToListAsync();
         Lines = await shop.Lines.OrderBy(l => l.Order!.Id).ThenBy(l => l.Number).ToListAsync();
     }
 

@@ -96,7 +96,10 @@ internal sealed partial class OrderEntity
 
 // Its key is the order and a number, and the product is also a property.
 [OrmEntity]
-internal sealed partial record OrderLineEntity(OrderEntity? Order, int Number, int Quantity, string ProductSku, ProductEntity? Product);
+internal sealed partial record OrderLineEntity(OrderEntity? Order, int Number, int Quantity, string ProductSku, ProductEntity? Product)
+{
+    public ProductEntity? Product { get; set; } = Product;
+}
 
 [OrmEntity]
 internal sealed partial class ProductEntity

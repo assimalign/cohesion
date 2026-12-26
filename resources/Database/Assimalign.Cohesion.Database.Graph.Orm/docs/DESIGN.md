@@ -111,7 +111,7 @@ RETURN p, r
 
 - **Why not a row for each user with a list of notifications in it.** A list in a result holds at most 65,536 values,
   and 15,000 notifications with four properties are more. The list was faster by a fifth at most.
-- **Why not a statement for each `Include`.** Each one takes a round trip, and somebody can change the data in between.
+- **Why not a statement for each relationship.** Each one takes a round trip, and somebody can change the data in between.
 
 ### A query starts where the database finds few nodes
 

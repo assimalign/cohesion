@@ -200,8 +200,8 @@ refused while a query runs. Otherwise it could store half of a change.
 
 ### One statement for a query and everything it includes
 
-Each `Include` is a table expression, and the rows of all of them follow each other in one `UNION ALL`. The context puts
-them together by their keys. The alternatives cost more:
+Each relationship to load is a table expression, and the rows of all of them follow each other in one `UNION ALL`. The
+context puts them together by their keys. The alternatives cost more:
 
 - A join repeats every user for each notification, and multiplies two lists of the same user.
 - A subquery for each user finds no index in this engine and reads the related table again every time. For a page of 50
@@ -285,6 +285,8 @@ that name different entities are refused.
 - **What leaves a relationship** loses its foreign key. If that is part of its key, as with the lines of an order, the
   entity is removed. If it is required, the save is refused. Entity Framework 6 had this rule. Entity Framework Core
   removes the entity in both cases, and nothing in the code says so.
+- **A removed entity adds nothing.** A new product that only a removed line refers to is not stored, whether the line left
+  its order or `Remove` named it.
 - **A list that was not loaded cannot be compared.** A changed many-to-many list of an entity from `Update` is refused,
   because the save would not know which rows to delete.
 

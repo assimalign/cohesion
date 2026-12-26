@@ -182,7 +182,7 @@ internal static class Program
         CustomerEntity ada = (await shop.Customers
             .Where(c => c.Name == "Ada")
             .Include(c => c.Profile)
-            .Include(c => c.Orders, orders => orders.OrderByDescending(o => o.Id).Include(o => o.Lines, lines => lines.Include(l => l.Product, product => product.Include(p => p.Categories))))
+            .Include(c => c.Orders!.OrderByDescending(o => o.Id)).ThenInclude(o => o.Lines).ThenInclude(l => l.Product).ThenInclude(p => p.Categories)
             .FirstOrDefaultAsync())!;
         ProductEntity book = ada.Orders![1].Lines![0].Product!;
 
@@ -206,7 +206,7 @@ internal static class Program
     private static async Task CheckChangesAsync(SqlClient client)
     {
         await using ShopContext shop = new(client);
-        CustomerEntity ada = (await shop.Customers.Include(c => c.Profile).Include(c => c.Orders, orders => orders.OrderBy(o => o.Id).Include(o => o.Lines)).Where(c => c.Id == _ada).FirstOrDefaultAsync())!;
+        CustomerEntity ada = (await shop.Customers.Include(c => c.Profile).Include(c => c.Orders!.OrderBy(o => o.Id)).ThenInclude(o => o.Lines).Where(c => c.Id == _ada).FirstOrDefaultAsync())!;
         CustomerEntity grace = (await shop.Customers.FindAsync([_grace]))!;
         ProductEntity book = (await shop.Products.Include(p => p.Categories).Where(p => p.Sku == "BOOK").FirstOrDefaultAsync())!;
 
