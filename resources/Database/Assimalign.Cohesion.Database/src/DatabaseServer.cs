@@ -97,7 +97,7 @@ public abstract class DatabaseServer : IAsyncDisposable
     /// <param name="cancellationToken">Cancellation token for the start.</param>
     /// <returns>A task that completes once the server is accepting.</returns>
     /// <exception cref="DatabaseException">The listener needs an explicit authenticator (CK07103)
-    /// or reports only a file handle after binding (CK07105).</exception>
+    /// or, for passwords, TLS (CK07109), or it reports only a file handle after binding (CK07105).</exception>
     /// <exception cref="ObjectDisposedException">The server was stopped, or a start of it failed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the start began.</exception>
     public async Task StartAsync(CancellationToken cancellationToken = default)

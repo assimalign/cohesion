@@ -243,6 +243,7 @@ public sealed partial class DatabaseContractTests
 
         internal DatabaseEngine Engine { get; private set; } = null!;
         internal DatabaseServer Server { get; private set; } = null!;
+        internal InMemoryConnectionListener Listener => _listener;
 
         /// <summary>
         /// Completes when the storage is inside the open.
@@ -252,7 +253,7 @@ public sealed partial class DatabaseContractTests
         internal bool Running => _running;
         internal Exception? Failure { get; set; }
 
-        internal static async Task<SlowOpenHost> StartAsync(TimeSpan authenticationTimeout, DatabaseAuthenticator? authenticator, CancellationToken token)
+        internal static async Task<SlowOpenHost> StartAsync(TimeSpan authenticationTimeout, DatabaseAuthenticator? authenticator, CancellationToken token, bool acceptPasswords = false)
         {
             var host = new SlowOpenHost(Directory.CreateTempSubdirectory().FullName);
             var strategy = new HeaderReadStrategy(await CreateFilesAsync(host._root), block: 0) { Enabled = false, OnWritableOpen = _ => host.Stop() };
@@ -260,6 +261,7 @@ public sealed partial class DatabaseContractTests
             {
                 options.Listener = host._listener;
                 options.Authenticator = authenticator;
+                options.AcceptPasswords = acceptPasswords;
                 options.AuthenticationTimeout = authenticationTimeout;
             });
             builder.Options.StorageStrategy = strategy;

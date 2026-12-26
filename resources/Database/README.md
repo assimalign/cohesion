@@ -3,10 +3,13 @@
 Five independent Cohesion database engines — **SQL**, **Documents**, **Graph**, **Blob**, and **KeyValuePair** — share one durable OLTP kernel (storage, write-ahead logging, transactions, indexing). A hosted database is an ordinary customer-owned `Sdk.Database` executable whose `Program.cs` composes its engines, code-first schema, servers, and provisioning. See the [area design](../../docs/resources/Database/DESIGN.md) for the architecture, requirements, and decision log.
 
 A model server requires a configured listener. For TCP, configure it with Database.Tcp's
-`Listen(endpoint)` or [`Listen(endpoint, tlsOptions)`](Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md#listen-over-tls).
-Without an authenticator, both listeners accept every caller on loopback only. Set `server.Authenticator` for any other address, including wildcards, or
-`Build()` fails with [CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel).
-With an authenticator of your own, declare who may use a database with
+`Listen(endpoint)` or
+[`Listen(endpoint, tlsOptions)`](Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md#listen-over-tls).
+Without an authenticator, both listeners accept every caller on loopback only. For any other
+address, including wildcards, set `server.Authenticator`, or `server.AcceptPasswords` on a TLS
+listener. Otherwise `Build()` fails with
+[CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel). With either of them, declare who
+may use a database with
 [`database.AddPrincipal(...)`](Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database).
 Any other caller is refused.
 
