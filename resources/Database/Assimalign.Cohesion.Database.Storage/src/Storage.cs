@@ -1992,9 +1992,24 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         HashSet<long>? excluded = null;
         while (true)
         {
-            if (currentWritePage is not null
-                && (!needsMeasurement || MeasureRecordCandidate(owner, currentWritePage.Value, generation, ownerId, data.Length))
-                && TryTouchPage(owner, currentWritePage.Value, out var currentHandle, generation, skipLocked: true))
+            StoragePageHandle? currentHandle = null;
+            if (currentWritePage is { } target)
+            {
+                try
+                {
+                    if (!needsMeasurement || MeasureRecordCandidate(owner, target, generation, ownerId, data.Length))
+                    {
+                        TryTouchPage(owner, target, out currentHandle, generation, skipLocked: true);
+                    }
+                }
+                catch (StorageCorruptionException)
+                {
+                    // A damaged page has no room for a record. The reads of its own records report it.
+                    lock (_ownerLock) { _recordFreeBytes.Measure((long)target, 0, nestedWriter: false); }
+                }
+            }
+
+            if (currentHandle is not null)
             {
                 handle = currentHandle;
                 try
@@ -2019,7 +2034,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     {
                         break;
                     }
-                    if (skip) { (excluded ??= new()).Add((long)currentWritePage.Value); }
+                    if (skip) { (excluded ??= new()).Add((long)handle.Id); }
                     handle.Dispose();
                 }
                 catch

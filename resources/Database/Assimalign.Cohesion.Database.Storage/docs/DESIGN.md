@@ -1121,7 +1121,8 @@ object ids, so a table scan stops decoding the whole database.
   it returns. Rollback invalidates restored hints without decoding damaged pre-images
   during exception cleanup. The next read-pin probe validates them normally. An
   overflowing insert after reopen or rollback therefore creates O(1) pre-images and
-  full-page journal images even when it must read N full candidates.
+  full-page journal images even when it must read N full candidates. A candidate that is
+  damaged counts as full, so an insert goes on to another page and does not read it again.
 - **Reuse evidence and limits.** `StorageFreeBytesTests` keeps 1,024 live 500-byte
   records and performs 384 insert-before-purge replacements across partly full older
   pages. After each 32 replacements, twelve samples remain at 67 pages after a seed

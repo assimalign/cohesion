@@ -408,7 +408,7 @@ internal sealed class TransactionEventSource : EventSource
     /// </summary>
     /// <param name="storage">The database's storage.</param>
     /// <param name="versionsPurged">The versions and index entries the pass reclaimed or undid.</param>
-    /// <param name="versionsWaiting">The deleted versions that still wait to be reclaimed.</param>
+    /// <param name="versionsWaiting">The deleted versions known to wait for their removal.</param>
     /// <param name="startTimestamp">The <see cref="Stopwatch.GetTimestamp"/> taken when the pass began.</param>
     [NonEvent]
     public void VersionPurgePass(Storage.Storage storage, long versionsPurged, long versionsWaiting, long startTimestamp)

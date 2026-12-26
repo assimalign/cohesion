@@ -59,6 +59,7 @@ public sealed class TransactionCheckpointInterlock
     private CancellationTokenSource? _pauseCancellation;
     private CancellationTokenSource? _offlineCancellation;
     private int _closed;
+    private int _blocked;
 
     // Tests compare the same workload with and without the T3-27 backstop. The
     // size-due release checkpoint (EN-C1) is deliberately unaffected.
@@ -458,7 +459,7 @@ public sealed class TransactionCheckpointInterlock
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                if (drain) { _gate.Wait(cancellationToken); }
+                if (drain) { if (!_gate.Wait(0)) { Block(cancellationToken); } }
                 else if (!_gate.Wait(0)) { WaitUntilAvailable(cancellationToken); }
             }
             catch (OperationCanceledException exception) when (!drain && ObservePause() is not null)
@@ -532,8 +533,26 @@ public sealed class TransactionCheckpointInterlock
     {
         CancellationToken closing = OfflineCancellation();
         using var linked = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token, closing) : null;
-        try { _gate.Wait(linked?.Token ?? closing); }
+        try { Block(linked?.Token ?? closing); }
         catch (OperationCanceledException) { ThrowIfClosed(); token.ThrowIfCancellationRequested(); throw; }
+    }
+
+    private void Block(CancellationToken token)
+    {
+        Interlocked.Increment(ref _blocked);
+        try { _gate.Wait(token); }
+        finally { Interlocked.Decrement(ref _blocked); }
+    }
+
+    /// <summary>
+    /// Gives a blocked thread up to a millisecond to take the gate. The semaphore hands the gate to a
+    /// task that waits, but a thread has to wake up and take it, so maintenance that comes back at once
+    /// would always be first.
+    /// </summary>
+    internal void LetBlockedThreadEnter()
+    {
+        if (Volatile.Read(ref _blocked) == 0) { return; }
+        SpinWait.SpinUntil(() => _gate.CurrentCount == 0 || Volatile.Read(ref _blocked) == 0, millisecondsTimeout: 1);
     }
 
     private async Task WaitUntilAvailableAsync(CancellationToken token)
@@ -568,7 +587,7 @@ public sealed class TransactionCheckpointInterlock
         {
             CancellationToken pausing = PauseCancellation();
             using var linked = token.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(token, pausing) : null;
-            try { _gate.Wait(linked?.Token ?? pausing); }
+            try { Block(linked?.Token ?? pausing); }
             catch (OperationCanceledException)
             {
                 ThrowIfClosed();

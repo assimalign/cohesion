@@ -21,7 +21,7 @@ using LedgerEntryKind = Assimalign.Cohesion.Database.Transactions.Internal.UndoL
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("RecordSpaceVersionStore")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Transactions.RecordSpaceVersionStore.DebugView))]
-public sealed class RecordSpaceVersionStore : VersionStore
+public sealed partial class RecordSpaceVersionStore : VersionStore
 {
     // A logical transaction can span a streamed object larger than RAM. Physical
     // undo/reclamation must bound the page pre-images a storage bracket retains independently of it.
@@ -254,7 +254,8 @@ public sealed class RecordSpaceVersionStore : VersionStore
 
     /// <summary>
     /// Gets the number of in-flight ledger entries plus retained prunable
-    /// versions (test observability: "version-store size").
+    /// versions (test observability: "version-store size"). Versions deleted before the open
+    /// count from when the search has found them.
     /// </summary>
     public int TrackedVersionCount
     {
@@ -379,7 +380,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// The transaction has committed, so a temporary file that cannot be read back does not
     /// fail it. The storage reports the failure. The engine can also close the files: nothing
     /// waits for this read, because the commit is over. The tombstones the store did not get to
-    /// keep their space until the next open, whose scan finds every committed tombstone.
+    /// keep their space until the storage is opened again, whose search finds them.
     /// </remarks>
     internal void OnCommitted(TransactionSequence writer)
     {
@@ -469,12 +470,17 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// reclamation for the whole record space: the pass would throw at it every time, roll back
     /// the candidates batched with it and never reach the ones after it (#1342).
     /// </para>
+    /// <para>
+    /// The search for versions that were deleted before the open ends first, so that this call
+    /// reclaims those as well.
+    /// </para>
     /// </remarks>
     protected override async ValueTask<long> PruneCoreAsync(TransactionSequence oldestActive, CancellationToken cancellationToken)
     {
+        await SearchAsync(int.MaxValue, finish: true, cancellationToken).ConfigureAwait(false);
         StartPruneRound();
         var visit = await PruneRoundAsync(oldestActive, int.MaxValue, cancellationToken).ConfigureAwait(false);
-        visit.Failure?.Throw();
+        (visit.Failure ?? TakeSearchFailure())?.Throw();
         return visit.Pruned;
     }
 
@@ -657,7 +663,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
             // Only a writer with a ledger can have tombstones to forget, and a transaction that wrote
             // nothing (a read-committed statement's snapshot pin, #1363) must not pay a scan of every
             // committed tombstone the purge has not reclaimed yet. Committed writers alone enter the
-            // prunable set (OnCommitted, ScrubRecovered), and a deferred undo's retry re-adds its
+            // prunable set (OnCommitted, ScrubRecovered, SearchPage), and a deferred undo's retry re-adds its
             // ledger before it runs again.
             _ledger.Remove(writer.Value, out entries);
         }
@@ -709,7 +715,9 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// one stamped — the in-memory ledger died with the previous process, so the
     /// record space itself is the source of targets. Also seeds the prunable set
     /// with the committed tombstones the pass encounters, so pre-restart garbage
-    /// is reclaimed by the purge worker. The caller scrubs indexes separately through its model-specific index manager.
+    /// is reclaimed by the purge worker. An open with no such writer skips this pass
+    /// and leaves the tombstones to <see cref="SearchAsync"/>.
+    /// The caller scrubs indexes separately through its model-specific index manager.
     /// </summary>
     /// <remarks>
     /// During exclusive recovery, visit every allocated Data page in physical order,

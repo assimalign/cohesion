@@ -508,7 +508,7 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
 
 `TransactionRecovery.Analyze`, `TransactionCoordinator.AnalyzeAndScrub` and `CompleteRecovery`
 accept cancellation. Verification observes it between frames and checkpoint entries.
-Classification checks each summary and anchor identity. The scrub checks before each
+Classification checks each summary and anchor identity. A scrub checks before each
 page, slot and mutation batch. Once a batch starts, it runs to completion.
 `CompleteRecovery` checks before the atomic checkpoint. Scrub commits may precede
 cancellation. A caller must preserve the classification journal until all recovery stages
@@ -1455,7 +1455,8 @@ deleter before deleting the record. Index undo stays in recorded order.
 
 The queue holds chunks of 512 locations in commit order. Each chunk remembers its oldest
 deleter. The bound can exclude the whole chunk without a visit to each location. There is no
-copy of the backlog. Opening the store adds the surviving tombstones during the recovery scan.
+copy of the backlog. The tombstones of an earlier process are not in the queue. "The search for
+old deletions" below says who adds them.
 
 `RunVersionPurgePass` starts a round with the current queue length. Each of those locations
 gets one turn. Late arrivals and entries put back wait for the next round. The first visit
@@ -1496,6 +1497,47 @@ ledger's reads go through the storage the store brackets, not through
 `TransactionRecordSpace.Read`: classifying a location needs the page header and
 the free-space map, which the record-space seam does not expose, and every
 record space reads the same slotted record the storage returns.
+
+### The search for old deletions
+
+A row that was deleted before the database was opened still takes space, and only its page says so.
+An open reads all pages for that only when recovery has a writer to undo: one that was unfinished,
+that rolled back after the last checkpoint, or that the checkpoint's writer list names. The records
+of such a writer can be in any page, and no statement may run before they are gone. That scan
+(`ScrubRecovered`) queues the old tombstones too.
+
+Every other open reads no record. This covers a clean close, and a crash that found only committed
+writers. `AnalyzeAndScrub` notes the length of the file and the recovered floor (`StartSearch`), and
+the version purge searches the pages later, while statements run:
+
+- `HasVersionSearchWork` tells the worker that pages are left. The worker begins with its first full
+  pass, one maintenance interval after the open. A visit reads at most 256 pages and starts a round
+  of removals when it found something. The next visit follows after 25 ms. A process that ends
+  before the search does begins again at the first page.
+- `RunVersionPurgePass` ends the search before it removes anything, so its count covers every old
+  version. An undo that fails in the same pass does not stop it. The workers call the pass with
+  `finishSearch: false`.
+- A hold of the apply gate ends after 16 pages, or with the page during which 1 ms has passed. A
+  page that is not in memory is read inside the hold. Between two holds a thread that waits for the
+  gate has up to 1 ms to take it. The gate hands itself to a waiting task, but not to a thread. A
+  visit of the worker stops while new writers are paused for a checkpoint.
+- A page is read under the rules of a removal. At that moment it must be allocated and be a data
+  page, and its owner is read with it. The search takes only tombstones below the recovered floor.
+  The deleters above it belong to this process, and their tombstones are in the ledger or the queue.
+  A page that was freed and used again holds nothing below the floor. Pages behind the noted end
+  came after the open.
+
+**Damage.** A damaged data page does not stop an open that has no writer to undo. A read of its rows
+fails with `CK06003`. All other rows stay readable, and new rows go to other pages. The search skips
+such a page and throws the error of the first one. Storage event 16 names every page whose checksum
+fails. The error waits for the next purge when this one is canceled or has a failure of its own. An
+open that has to undo a writer reads every page, so it refuses a damaged one: the page could hold
+versions of that writer.
+
+An I/O error or a page cache in which every frame is pinned may pass. The first three such failures
+of a search each end their visit, which throws the error, and the next visit reads the same page
+again. After that the search skips these pages as well, so a broken sector cannot stop it. The space
+of a skipped page comes back when a later process searches it.
 
 ### Ending a transaction under a running statement
 
@@ -1786,10 +1828,11 @@ The recovery sequence preserves the journal until all its consumers finish.
 2. Attach the engine's persisted indexes.
 3. `AnalyzeAndScrub` classifies the verified journal summary together with the storage's
    checkpoint anchor (`Storage.CheckpointActiveTransactions`, the writer list the last
-   checkpoint wrote into the file header before it truncated the journal), removes
-   records created by unproven writers, clears their tombstones, and seeds surviving
-   committed tombstones for pruning. It then reserves a storage sequence as the
-   recovered floor, above every pre-restart stamp.
+   checkpoint wrote into the file header before it truncated the journal). With an unproven
+   writer it reads every page, removes the records that writer created, clears its tombstones
+   and seeds surviving committed tombstones for pruning. Without one it reads no page ("The
+   search for old deletions"). It then reserves a storage sequence as the recovered floor,
+   above every pre-restart stamp.
 4. The engine scrubs its attached indexes with that same plan in a durable
    storage bracket.
 5. `CompleteRecovery` checkpoints after both purges, before sessions can begin.
@@ -2121,7 +2164,7 @@ events check `EventKeywords.None`.
 | 11 | `UndoDeferred` | Warning | — | `database`, `transactionSequence`, `exceptionType`, `exceptionMessage` | `TransactionManager`, when an abort's undo failed: the writer keeps its locks until a retry completes it |
 | 12 | `DeferredUndoCompleted` | Informational | — | `database`, `transactionSequence`, `undone` | `TransactionManager`, when a retry completed a deferred undo and released the writer |
 | 13 | `AbortRecordWriteFailed` | Warning | — | `database`, `transactionSequence`, `exceptionType`, `exceptionMessage` | `TransactionManager`, when the advisory abort record could not be appended (swallowed before this source) |
-| 14 | `RecoveryAnalyzed` | Informational | — | `database`, `committed`, `aborted`, `maxSequence` | `TransactionCoordinator.AnalyzeAndScrub`, after the scrub |
+| 14 | `RecoveryAnalyzed` | Informational | — | `database`, `committed`, `aborted`, `maxSequence` | `TransactionCoordinator.AnalyzeAndScrub`, at its end |
 | 15 | `CheckpointDeferred` | Verbose | Checkpoints | `database` | `TransactionCoordinator.TryCheckpoint`, when a statement held the apply gate (owner decision 23) |
 | 16 | `DeferredCheckpointSkipped` | Verbose | Checkpoints | `database`, `reason` (`BracketOpen`: the request stays; `StorageOffline`: it is dropped) | the deferred checkpoint a statement runs as it ends |
 | 17 | `DeferredCheckpointFailed` | Warning | — | `database`, `exceptionType`, `exceptionMessage` | the same, when it failed; the next `TryCheckpoint` throws the failure and its worker reports it (root event 1) |
@@ -2228,7 +2271,8 @@ engine mode). A Debug build also allocates the async state machine, which the co
 class there, so the test checks the bound only in an optimized build; CI tests Release. A wait
 arms the `LockWaitBlocked` timer only while a listener takes the source's warnings.
 Only a listener taking event 18 enables visit timing. `versionsWaiting` counts queued row
-versions, including pinned ones and arrivals for the next round.
+versions, including pinned ones and arrivals for the next round. It does not count old deletions
+on pages that nobody has searched.
 
 ## Version directory of a catalog
 
@@ -2319,9 +2363,10 @@ of the database. `PruneBound` combines the active sequences, the snapshot minima
 transactions and the recovered floor, all under the manager lock. The manager lock
 never waits for coordinator apply or log gates.
 
-`RunVersionPurgePass` retries undo and makes the first row visit. It then takes the apply gate
-and calls the index pruner with the safe bound and cancellation token. SQL, KeyValuePair,
-Documents and Graph bind their current manager, including after catalog reattachment.
+`RunVersionPurgePass` retries undo, searches for old deletions and makes the first row visit. It
+then takes the apply gate and calls the index pruner with the safe bound and cancellation token.
+SQL, KeyValuePair, Documents and Graph bind their current manager, including after catalog
+reattachment.
 The sweep looks at up to 64 leaves. Blob has no B+Tree manager. `ContinueVersionPurge`
 works on rows alone. The index maintenance worker processes queued leaves separately.
 

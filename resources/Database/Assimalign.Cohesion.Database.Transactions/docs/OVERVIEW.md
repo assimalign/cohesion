@@ -30,7 +30,9 @@ memory and storage stays at format 5. See DESIGN for failure recovery and cancel
 
 The coordinator's record ledger supports streamed model records: logical rollback,
 pruning, and recovery scrub use bounded physical mutation batches, while lifecycle
-analysis streams the shared journal instead of retaining page-image payloads.
+analysis streams the shared journal instead of retaining page-image payloads. An open reads the
+record pages only when a writer has to be undone. After every other open the version purge searches
+them for old deletions while the database is in use.
 
 A transaction's end closes it to statements: once a commit, rollback or abort claims
 the end, the coordinator applies no further bracket of it, the end waits for the bracket

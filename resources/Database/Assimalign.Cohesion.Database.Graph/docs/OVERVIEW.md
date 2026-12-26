@@ -255,8 +255,8 @@ Owner-zero pages remain available to the graph catalog through the low-level rec
 
 Two B+Trees lead from the identity of a node or relationship to its record. Opening a graph reads
 the index definitions and one record for each label and type in use, and memory after open does not
-grow with the number of elements. A damaged element behind a valid page checksum fails where a query
-reads it, not at open, unless open reads that element for a name.
+grow with the number of elements. A damaged element or element page fails where a query reads it,
+not at open, unless open reads that element for a name or has a writer to undo.
 
 See [DESIGN.md](DESIGN.md) for the binary format, adjacency costs, numeric index
 semantics, transaction lifecycle, recovery sequence and current limits.

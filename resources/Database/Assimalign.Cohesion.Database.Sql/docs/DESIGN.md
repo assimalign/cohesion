@@ -3268,8 +3268,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 The completion-pacing regression holds a real completed lane through `AfterDatabase`, then
@@ -7065,7 +7066,9 @@ project reference or InternalsVisibleTo change is required.
 
   `SqlDatabase` binds the definitions, creates the coordinator and attaches
   the indexes before transaction recovery. It scrubs uncommitted rows and
-  purges the same writers from the indexes. An established database completes
+  purges the same writers from the indexes. Without an uncommitted writer it
+  reads no row, so a damaged data page fails the reads of its rows with
+  `CK06003` and not the open. An established database completes
   recovery when the journal or checkpoint has outstanding work. A resumed
   creation instead checkpoints after its marker. Only the flush worker can
   see a provisional storage. Checkpoint signals, size triggers and journal
@@ -7463,8 +7466,8 @@ project reference or InternalsVisibleTo change is required.
   (`Database.Transactions` DESIGN.md). On every database
   open the coordinator runs `TransactionRecovery.Analyze` over the recovered
   journal (the storage strategy defers the open-time checkpoint for exactly
-  this) and scrubs every unproven writer's stamps out of the record space —
-  the open-time bulk form of `VersionStore.PurgeWriterAsync`, one pass
+  this). When there is an unproven writer, it scrubs the stamps of all of them out of the record
+  space. That is the open-time bulk form of `VersionStore.PurgeWriterAsync`, one pass
   instead of one scan per writer because the in-memory ledger died with the
   process; the checkpoint worker checkpoints each database *through the
   coordinator*, so truncating checkpoint records carry in-flight logical
