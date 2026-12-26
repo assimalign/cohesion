@@ -1198,18 +1198,19 @@ Unordered RAW/typed-column UNION ALL consumers pass cells directly, building a c
 when a parent needs it for equality, ordering or whole-document output. Each left distinct insertion
 uses one set probe before charging a new key; duplicates need no key reservation or size estimate.
 A failed charge aborts the statement, so an uncharged inserted key cannot outlive the refusal.
-INTERSECT/EXCEPT first build a right-side sorted count dictionary with the same comparator.
+INTERSECT/EXCEPT first build a right-side count dictionary with the same equality.
 It reserves 128 bytes plus 192 bytes and the JSON ownership/token estimate per distinct key;
 ALL increments an Int64 counter without retaining repeated frames. Keys are cloned before the
 borrowed input advances. INTERSECT ALL decrements counts while yielding the earliest left
 matches; EXCEPT ALL decrements counts while discarding matched left occurrences. Distinct forms
 use right membership and the left distinct set to keep only the first qualifying representative.
 The right dictionary retains keys until operator completion, even after counts reach zero.
-Mutable count boxes let duplicates and ALL decrements use one comparison walk; only a new key
+Mutable count boxes let duplicates and ALL decrements use one lookup; only a new key
 needs lookup followed by insertion. The existing per-key reservation covers the count box.
 Right evaluation precedes left evaluation; LIMIT 0 returns before either source or dictionary opens.
-UNION keeps first representatives in input order using the existing grouping structural comparator
-on complete row values. Named MISSING members are omitted before comparison; RAW MISSING is NULL.
+UNION keeps first representatives in input order using the equality of grouping
+([Equal values](#equal-values-are-found-by-their-hash)) on complete row values. Named MISSING
+members are omitted before comparison; RAW MISSING is NULL.
 Different arity or member order needs no special rejection. The equality set reserves 128 bytes,
 then 160 bytes plus the existing JSON ownership/token estimate per independent retained key.
 Compound sorting separately owns row values, cells, keys and stable ordinals. Result retention
@@ -1442,8 +1443,8 @@ The exact rational decides root overflow; if floating conversion crosses the dec
 interface, visibility grant or dependency is needed; local native configuration carries the
 statement memory counter and constructor depth without exposing implementation state publicly.
 
-The evaluator applies DISTINCT before Add, using grouping comparison with cancellation through
-structural comparisons. It keeps one set per call and group, deduplicates 1 and 1.0 and
+The evaluator applies DISTINCT before Add, using the equality of grouping with cancellation inside
+arrays and objects. It keeps one set per call and group, deduplicates 1 and 1.0 and
 structurally equal objects regardless of member order. MIN and MAX need no set.
 ARRAY_AGG returns independently owned JSON through the ordinary constructor writer; no input-order
 promise is made. Equal native aggregates of a select share one state. Each appearance of a
@@ -1453,7 +1454,7 @@ SATISFIES evaluation; aggregate arguments still disable nested aggregates.
 EXPLAIN names aggregate kinds/quantifiers on Group without calling an accumulator or reading data.
 PostgreSQL src/backend/executor/nodeAgg.c:888-906 also removes DISTINCT duplicates before the
 transition function; src/backend/utils/adt/float.c:2937-2955 explains why stable online moments
-avoid naive floating squared-sum subtraction. Cohesion uses its own grouping comparator and exact
+avoid naive floating squared-sum subtraction. Cohesion uses its own equality of grouping and exact
 integer squared-sum subtraction, where cancellation loses no digits; no reference-engine code was copied.
 
 The operation-owned counter applies StatementMemoryBudget to compound equality/sort/output state, catalog identities and sort staging,
@@ -4560,6 +4561,12 @@ DISTINCT collect:
 | What an aggregate keeps | MIN and MAX their value. ARRAY_AGG 96, and 64 and the value for each element. DISTINCT 64 and the value for each distinct value |
 | The first row | The same as any row that is kept, when an expression reads it |
 
+**The order of the groups.** A row finds its group by the hash of its keys. The groups are sorted by
+their keys once, after the last row and before the first of them has its turn. Rows arrive in the
+order of their ids, so keys that grow with the ids are in order already, and one pass over the
+groups finds that out. The order is the one that ORDER BY gives the keys, and a group shows the keys
+of its first row.
+
 **Which expressions read a group.** Planning gives a slot to every expression that is a key or an
 aggregate (`DocumentGrouping`). HAVING, the projections and ORDER BY ask the group for these values
 and do not evaluate them again. A function or a subquery in a key therefore runs once for each row.
@@ -4592,6 +4599,31 @@ reads the value, so HAVING, CASE and COALESCE can leave it out. The budgets of t
 exception (CD05018, CD05020 and CD05024): the statement ends when an aggregate uses one up, also
 when nothing would read the value. The error points to that aggregate. An error in a key ends the
 statement when the row arrives, before the next document is read.
+
+### Equal values are found by their hash
+
+GROUP BY, DISTINCT, DISTINCT in an aggregate, UNION, INTERSECT and EXCEPT have one question in
+common: was there an equal value before? `DocumentValueEquality` answers it for hash tables. Two
+values are equal when the order of all values gives them the same place, so the order of a sort and
+the equality of a group cannot disagree:
+
+| Value | Equal | Hash |
+| --- | --- | --- |
+| A number | Whatever its digits, exponent or type: `1`, `1.0` and `1e0` | Its digits without the zeros at the end |
+| A text | The same characters, escaped or not | Its characters |
+| An array | Equal items in one order | Its items |
+| An object | Equal members in any order | The sum over its members |
+| NULL, MISSING, TRUE, FALSE | Only itself | One number for each |
+
+Digits and characters go through the keyed hash of the runtime. Its key is new for each process, so
+a client cannot store documents whose values all have one hash and make a statement slow that way.
+A text inside an array or an object is hashed as it is written and decoded only when it has an
+escape. A number there is hashed by its digits and converted only when it has an exponent. Two parts
+of documents that are written in the same way are equal without a comparison of their values.
+
+The memory that a statement is charged for a group, a distinct value or a row includes its slot in
+the hash table. The work limit of the set operations counts comparisons and no hashes, so a new
+value is free and a repeated one counts once.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 
