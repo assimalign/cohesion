@@ -280,7 +280,7 @@ internal sealed partial class SqlPlanExecutor
             EnsureLatestVersion(table, row.PageId, row.SlotIndex, statement.Transaction.Sequence);
             if (ReadVersionStamps(table, row.PageId, row.SlotIndex).Writer != row.Writer)
             {
-                throw new TransactionAbortedException(string.Format(CultureInfo.CurrentCulture,
+                throw new SqlWriteConflictException(string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name));
             }
         }

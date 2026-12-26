@@ -158,7 +158,7 @@ internal sealed partial class SqlPlanExecutor
                     if (plan.DoUpdate || !SqlRowCodec.TryReadStamps(record.Span, table.ObjectId, out var writer, out _))
                     { oldValues = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out writer, out _); }
                     if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted && !statement.Snapshot.IsVisible(writer))
-                    { throw SnapshotConflict(); }
+                    { throw SnapshotConflict(row); }
                     if (!plan.DoUpdate) { continue; }
                     if (affected.Contains(reference)) { throw new SqlPlanningException("CS05036", ErrorMessages.UpsertRepeatedRow); }
                     var scope = new object?[oldValues.Length * 2];
@@ -344,8 +344,8 @@ internal sealed partial class SqlPlanExecutor
             throw;
         }
 
-        TransactionAbortedException SnapshotConflict() => new(string.Format(CultureInfo.CurrentCulture,
-            _upsertSnapshotConflict, table.Schema, table.Name));
+        SqlWriteConflictException SnapshotConflict(LockResource row) => new(string.Format(CultureInfo.CurrentCulture,
+            _upsertSnapshotConflict, table.Schema, table.Name), plan.DoUpdate ? row : null);
     }
 
     private IEnumerable<(object?[] Values, IndexKey[] Keys)> PrepareUpsert(SqlCatalogTable table, List<SqlLiveIndex> indexes,

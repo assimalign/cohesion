@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlDmlSeekCollection.Name)]
 public sealed class SqlDmlSourceConcurrencyTests
 {
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Joined DML: snapshot lock races retain first-updater-wins and release resources (#1714)")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Joined DML: lock races follow the isolation level and release resources (#1714)")]
     public async Task ExecuteAsync_AssociationThenRowLockWait_ShouldExerciseCommitRollbackCancellationAndDisposal()
     {
         // Arrange
@@ -55,8 +55,17 @@ public sealed class SqlDmlSourceConcurrencyTests
                 if (outcome == 0)
                 {
                     await holder.CommitAsync(timeout.Token);
-                    await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
-                    ProbeReleasedSource();
+                    if (isolation == IsolationLevel.Snapshot)
+                    {
+                        await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
+                        ProbeReleasedSource();
+                    }
+                    else
+                    {
+                        // The row has another key now, so the statement that began again finds none.
+                        await using var result = (await pending).ShouldBeAssignableTo<DatabaseResultSet>();
+                        result.AffectedCount.ShouldBe(0);
+                    }
                     await transaction.RollbackAsync(timeout.Token);
                 }
                 else if (outcome == 1)

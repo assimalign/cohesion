@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlDmlSeekCollection.Name)]
 public sealed class SqlDmlSeekConcurrencyTests
 {
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - DML seek: snapshot lock races retain first-updater-wins and release resources (#1274)")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - DML seek: lock races follow the isolation level and release resources (#1274)")]
     public async Task ExecuteAsync_SeekThenRowLockWait_ShouldExerciseCommitRollbackCancellationAndDisposal()
     {
         // Arrange
@@ -50,7 +50,8 @@ public sealed class SqlDmlSeekConcurrencyTests
                 if (outcome == 0)
                 {
                     await holder.CommitAsync(timeout.Token);
-                    await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
+                    if (isolation == IsolationLevel.Snapshot) { await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending); }
+                    else { (await pending).AffectedCount.ShouldBe(1); }
                     await transaction.RollbackAsync(timeout.Token);
                 }
                 else if (outcome == 1)

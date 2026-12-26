@@ -3452,7 +3452,7 @@ new target columns, while DELETE RETURNING uses the old target columns.
 
 Target rows take sorted exclusive locks before constraint preparation. The apply gate rechecks
 every collected target's original location and writer before writes; a concurrent committed
-change fails with the existing first-updater-wins transaction conflict rather than following a
+change is a [write conflict](#a-statement-begins-again); a try never follows a
 replacement row. Snapshot retention prevents reclamation while collection waits. The existing
 UPDATE final-state, domain, CHECK, foreign-key, unique-index and DELETE cascade helpers enforce
 constraints; all effects and RETURNING preparation stay in the existing statement undo bracket.
@@ -6873,8 +6873,9 @@ predicate and ordered WHEN clauses are reevaluated against the latest target. A 
 produces both a BY SOURCE candidate (source columns NULL) and a BY TARGET candidate (target
 columns NULL); a deleted MATCHED target produces only BY TARGET. An original BY SOURCE row
 never becomes MATCHED, and its concurrent deletion removes the candidate. Competing INSERTs
-retain ordinary unique enforcement without rescanning or ON CONFLICT arbitration. Snapshot
-retains the retryable DatabaseTransactionAbortedException, now with existing CS04064. These
+retain ordinary unique enforcement without rescanning or ON CONFLICT arbitration. A transaction at
+Snapshot retains the retryable DatabaseTransactionAbortedException with CS04064, and a single
+statement [begins again](#a-statement-begins-again). These
 choices follow PostgreSQL executor/nodeModifyTable.c:3557-3598,3621-3744. Only modifying
 reselected direct actions enter repeated-target detection. Scalar assignments reevaluate on EPQ;
 independent action subqueries retain their statement cache (executor/nodeSubplan.c:1094-1113).
@@ -7751,10 +7752,9 @@ project reference or InternalsVisibleTo change is required.
   check would admit write skew), apply, and commit the bracket *non-durably*
   (the transaction's commit record owns durability through journal ordering; a
   statement-level failure still rolls the bracket back physically). A target
-  tombstoned by a concurrently *committed* transaction fails the statement
-  with the retryable conflict — **first-updater-wins**; under `ReadCommitted`
-  this is deliberately stricter than PostgreSQL's re-evaluation (the statement
-  aborts rather than re-targeting the new version — retry is the policy). A
+  tombstoned by a concurrently *committed* transaction is a write conflict,
+  **first-updater-wins**. In a transaction at `Snapshot` it fails the statement.
+  Everywhere else [the statement begins again](#a-statement-begins-again). A
   cascade finds its child rows in latest state, not through the snapshot, so
   under `Snapshot` (and `Serializable`) a cascade that reaches a child version
   the transaction's snapshot does not see fails the same way
@@ -7775,6 +7775,70 @@ project reference or InternalsVisibleTo change is required.
   design).
 - **One storage per database.** The storage strategy gives the same file set to
   the engine on disk and in memory.
+
+### A statement begins again
+
+A statement that waited for a row often has a snapshot that is older than what the writer before
+it commits. It used to be refused then, and its caller had to send it again. The engine does that
+itself now, and the caller sees what the statement would have done a moment later.
+
+```mermaid
+flowchart TD
+    Start["Take a snapshot, lock the rows"] --> Check{"A row changed after the snapshot?"}
+    Check -->|no| Write["Write, return the result"]
+    Check -->|yes| Back["Take back what the statement did"]
+    Back --> Row["Lock the row, follow it to its latest version"]
+    Row --> Start
+    Row -->|"10 tries"| Error["Report the conflict"]
+```
+
+- **Which statements.** A statement outside an explicit transaction, and one at READ COMMITTED,
+  where each statement reads a new state anyway: DML in every form, and `SELECT ... FOR UPDATE` and
+  `FOR SHARE`. A transaction at SNAPSHOT, the default of `BEGIN`, has shown its caller the old state,
+  so there the conflict stays an error. DDL keeps the retry of its own (`SqlDefinitionChangedException`).
+- **Which failures.** `SqlWriteConflictException`, which every check of a row against the snapshot
+  throws, and a deadlock (below). Another abort by the kernel, a constraint, a timeout and a
+  cancellation end the statement as before.
+- **Nothing has left the statement.** The checks run before the first row or count goes out.
+- **It keeps its place.** A single statement keeps its transaction and reads through a newer committed
+  snapshot. A statement at READ COMMITTED captures a new one, as each statement does. Before the next
+  try it gives back the locks of the lost one, locks the row that it lost and follows
+  `RowVersionLinks` to the version that is current. The old pin holds these versions until then. It keeps
+  the lock of that row, so no later statement can overtake it there, and a statement that writes one
+  row needs two tries.
+- **It holds one version at a time on that way.** A new statement goes straight to the latest version. A
+  waiter that kept the old version too would hold back everybody behind it, and new statements would pass
+  them all: with 8 clients on one row, some of them waited for seconds.
+- **The other locks go first**, because the transaction that has the row can need one of them, such as
+  the key of the same row in a unique index. That would be a deadlock at every conflict.
+- **It ends.** A statement that writes many rows can lose another row in each try. After 10 tries
+  that lost a row, or 10 that met a deadlock, it reports the error as before.
+- **The row it keeps can close a cycle of locks.** Statements usually lock the rows of a table in
+  the order of their places. A purge frees places, so the newest version of a row can lie behind
+  rows that another statement locks after it. Two statements that change the same rows can then
+  wait for each other.
+- **The victim of a cycle begins again too**, whichever side it is. It gives back everything the
+  statement locked, which opens the cycle. Only a lock that its transaction took in an earlier
+  statement can keep the cycle closed. So in an explicit transaction a second deadlock in a row
+  ends the statement with `CS04065`. A transaction at SNAPSHOT can still be the victim, and keeps
+  the error.
+- **When it fails in the end, it holds no lock of its own.** That includes the rows it waited for. Only an
+  ordinary cancellation keeps the locks for the transaction, as it did before.
+- **It stays in its transaction.** When a rollback or a close ends the transaction during the wait, the
+  statement reports that end. It never goes on as a statement of its own.
+- `NOWAIT` and `SKIP LOCKED` begin again without a wait for the row.
+- **What it costs.** A statement without a conflict pays a few assignments. The state lives in the session,
+  so no statement allocates for it. A transaction with deferred foreign keys keeps one more reference.
+- **Limits.** One timeout and one cancellation cover all tries. Each try starts with the whole memory
+  budget. A function of the application can run again for a row, and the numbers a sequence gave to a
+  lost try are skipped.
+- **Another error can take the place of the conflict**, because the next try judges the new state: a row
+  that another transaction inserted is a duplicate (`CS03037`), and a parent it deleted is missing
+  (`CS03039`).
+
+A deferred foreign key of a single statement is checked against the snapshot of the last try.
+`SqlBeginAgainTests` commits the changes of another session from a function that the statement calls, and
+lets 8 clients add 1 to the same rows without a lost update.
 
 ### SELECT row locking
 
@@ -7822,10 +7886,11 @@ successful statements. Its application controls transaction length.
 
 After acquiring the requested rows, the executor enters the storage apply
 gate for a synchronous check of the latest writer and deleter stamps. The
-snapshot pin protects the original slots. A concurrent committed move or
-deletion fails with retryable CS04064, even at READ COMMITTED. No successor
-is substituted. The gate closes before projection or wire preparation. The
-read opens no storage write bracket and creates no durable transaction record.
+snapshot pin protects the original slots. After a concurrent committed move or
+deletion the statement begins again and chooses its rows anew. In a transaction at
+SNAPSHOT it fails with CS04064. No successor is substituted. The gate closes before
+projection or wire preparation. The read opens no storage write bracket and creates
+no durable transaction record.
 
 The session encloses execution and final wire preparation in a kernel
 savepoint. Rolling back this scope on failure, cancellation or timeout
@@ -9737,7 +9802,7 @@ the snapshot does not see fails the statement with the retryable `TransactionAbo
 transaction N, which this transaction's snapshot does not see (first-updater-wins). Retry the
 transaction."), which the session surfaces as `DatabaseTransactionAbortedException`. The walk
 runs in phase one, before the apply bracket opens, so the failed statement wrote nothing: an
-explicit transaction stays active, and an auto-commit statement rolls back. The writer is
+explicit transaction stays active, and an auto-commit statement begins again. The writer is
 usually decided by then: the parent row's lock waited for it, and an aborted writer's versions
 are undone before its locks release. The exception is a statement whose snapshot holds a
 parent version that a committed transaction has since replaced: child writers lock the
@@ -9766,11 +9831,10 @@ the crosscheck does not see as updated (`src/backend/access/heap/heapam.c:2970-2
 `ExecDelete` raises that as `ERRCODE_T_R_SERIALIZATION_FAILURE`, "could not serialize access
 due to concurrent update" (`src/backend/executor/nodeModifyTable.c:1735-1738`). A child
 inserted after the snapshot fails that crosscheck too, and fails here. The engine's policy is
-already first-updater-wins with retry, so the cascade reuses that conflict rather than adding
-a serialization-failure kind. Auto-commit runs at `Snapshot`, the session default, so an
-auto-commit `DELETE` whose cascade waited for a child writer that began before it fails with
-the conflict as well, where PostgreSQL's auto-commit default, READ COMMITTED, would delete the
-new version.
+already first-updater-wins, so the cascade reuses that conflict rather than adding
+a serialization-failure kind. Auto-commit runs at `Snapshot` too, but an auto-commit `DELETE`
+whose cascade waited for a child writer [begins again](#a-statement-begins-again) and deletes the
+new version, as PostgreSQL does at READ COMMITTED.
 
 **The defect it closes.** Until #1370 the cascade deleted the newer version anyway. The apply
 removed its index entries through `BTreeIndex.DeleteAsync`, which matched each entry through
@@ -9786,9 +9850,10 @@ the Sql model no longer deletes a version its snapshot does not see, so the inde
 backstop for any write path that deletes a version it found in latest state.
 
 `SqlCascadeSnapshotConflictTests` is the regression guard. At `Snapshot`, the #1363 repro and a
-concurrent child insert, in an explicit transaction and in auto-commit, fail first-updater-wins,
+concurrent child insert fail first-updater-wins in an explicit transaction,
 leave the parent, every child and the child's primary-key entry live, and succeed on retry,
-after which the deleted keys can be inserted again. A grandchild the writer updated or
+after which the deleted keys can be inserted again. In auto-commit the statement begins again and
+deletes the newer child version. A grandchild the writer updated or
 inserted fails the same way one level down, naming the grandchild's table. A deleter whose
 snapshot holds a replaced parent version fails at once on a child still in flight, without
 claiming a commit, whether that writer then commits or rolls back. The read-committed form
