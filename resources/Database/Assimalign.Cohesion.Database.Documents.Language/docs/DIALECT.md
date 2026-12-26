@@ -88,6 +88,10 @@ Wire command validation and response serialization failures also abort explicit 
 size failure retains CD05016 before later statements receive CD04101.
 OQL CREATE/DROP COLLECTION/INDEX in an explicit transaction gives CD04105 and aborts it,
 including conditional no-ops. C# collection operations retain their existing transaction contract.
+
+A write that another transaction overtook gives CD04102 in a transaction at SNAPSHOT and aborts it.
+Outside a transaction and at READ COMMITTED the statement begins again by itself on the new state, so
+a function of the application that it calls can run twice.
 SAVEPOINT, RELEASE and ROLLBACK TO follow the named-scope contract above; SET TRANSACTION
 remains CK00001. EXPLAIN accepts no
 transaction control. Unsupported isolation spellings are CD00002.
@@ -1377,7 +1381,7 @@ DROP INDEX [IF EXISTS] name ON collection execute. Indexes have 1..32 distinct o
 root bracket-string names such as ['x.y'], nested members and integer array subscripts work.
 UNIQUE is a Cohesion extension in SQL spelling and remains reserved elsewhere (SELECT UNIQUE(a)
 is CK00001). Conditional creation skips an existing name regardless of its definition.
-An absent conditional DROP is a no-op; existing schema ownership and snapshot conflicts still refuse.
+An absent conditional DROP is a no-op; existing schema ownership still refuses.
 Unconditional duplicate creation fails with CD03024; an absent unconditional DROP fails with
 CD01025. An encoded composite key beyond 1024 bytes fails with CD02026. An encoded index
 definition beyond the 8,092-byte catalog record limit fails with CD03026 before any posting

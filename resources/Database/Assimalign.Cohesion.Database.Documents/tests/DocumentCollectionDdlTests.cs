@@ -160,11 +160,11 @@ public sealed class DocumentCollectionDdlTests
         await Should.ThrowAsync<DatabaseException>(async () => await session.GetCollectionAsync("items", CancellationToken.None));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Collection DDL: autocommit snapshot conflicts precede catalog checks and conditional no-ops")]
-    [InlineData("CREATE COLLECTION x")]
-    [InlineData("CREATE COLLECTION IF NOT EXISTS x")]
-    [InlineData("DROP COLLECTION IF EXISTS x")]
-    public async Task Execute_CollectionChangedWhileWaiting_ShouldCheckConflictBeforeNoOpAsync(string statement)
+    [Theory(DisplayName = "Cohesion Test [Documents] - Collection DDL: an autocommit statement that waited begins again and sees the changed catalog")]
+    [InlineData("CREATE COLLECTION x", "CD03010", "x:Adhoc")]
+    [InlineData("CREATE COLLECTION IF NOT EXISTS x", null, "x:Adhoc")]
+    [InlineData("DROP COLLECTION IF EXISTS x", null)]
+    public async Task Execute_CollectionChangedWhileWaiting_ShouldSeeTheChangeAsync(string statement, string? code, params string[] expected)
     {
         // Arrange: the writer's open C# transaction holds the lock while OQL captures its snapshot.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -183,13 +183,13 @@ public sealed class DocumentCollectionDdlTests
 
         // Act
         await transaction.CommitAsync(timeout.Token);
-        var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending.WaitAsync(timeout.Token));
+        var failure = await Record.ExceptionAsync(async () => await pending.WaitAsync(timeout.Token));
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04102");
-        failure.Message.ShouldStartWith("Collection 'x' changed after this transaction's snapshot", Case.Sensitive);
+        if (code is null) { failure.ShouldBeNull(); }
+        else { failure.ShouldBeAssignableTo<DatabaseException>()!.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code); }
         old.CurrentTransaction.ShouldBeNull();
-        (await CollectionsAsync(old)).ShouldBe(["x:Adhoc"]);
+        (await CollectionsAsync(old)).ShouldBe(expected);
         Success(await old.ExecuteAsync("CREATE COLLECTION IF NOT EXISTS x", cancellationToken: timeout.Token));
     }
 

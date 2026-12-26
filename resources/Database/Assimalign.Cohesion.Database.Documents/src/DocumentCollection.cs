@@ -111,7 +111,7 @@ public sealed class DocumentCollection
     /// (<c>CD02032</c>) or maintenance beyond the statement memory budget (<c>CD05018</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The document, the collection or its indexes changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">In a transaction at SNAPSHOT: the document, the collection or its indexes changed since its snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit statement's commit record could not be confirmed durable.</exception>
     /// <exception cref="DocumentConstraintViolationException">A UNIQUE index rejects a duplicate valued scalar key or a non-scalar component.</exception>
     public ValueTask<Document> PutAsync(DocumentDatabaseSession session, DocumentId id, ReadOnlyMemory<byte> content, DocumentVersion? expectedVersion = null, CancellationToken cancellationToken = default)
@@ -120,16 +120,17 @@ public sealed class DocumentCollection
         // Capture caller memory before any await; subsequent mutations cannot alter stored bytes.
         var bytes = content.ToArray();
         return _database.RunAsync(ValidateSession(session), operation =>
-            WriteAsync(operation.Context, id, bytes, expectedVersion, insertOnly: false, cancellationToken), cancellationToken);
+            WriteAsync(operation, id, bytes, expectedVersion, insertOnly: false, cancellationToken), cancellationToken);
     }
 
     // The caller already owns its session operation. All writes share the lock, conflict,
     // version, content and index-maintenance path without entering a second operation.
-    internal async ValueTask<Document> WriteAsync(TransactionContext context, DocumentId id, byte[] bytes,
+    internal async ValueTask<Document> WriteAsync(DocumentOperation operation, DocumentId id, byte[] bytes,
         DocumentVersion? expectedVersion, bool insertOnly, CancellationToken cancellationToken, ulong? reservedVersion = null,
         long remainingMemory = long.MaxValue)
     {
-        await _database.LockWriterAsync(context, cancellationToken).ConfigureAwait(false);
+        await operation.LockWriterAsync(cancellationToken).ConfigureAwait(false);
+        var context = operation.Context;
         EnsureCollection(context, writing: true);
         var previous = _database.Catalog.FindDocument(_collection.Id, id.Value, context.Snapshot);
         EnsureCurrent(context, id, previous, expectedVersion);
@@ -173,21 +174,22 @@ public sealed class DocumentCollection
     /// collection is no longer available in the statement's snapshot.
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The document, the collection or its indexes changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">In a transaction at SNAPSHOT: the document, the collection or its indexes changed since its snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit statement's commit record could not be confirmed durable.</exception>
     public ValueTask<bool> DeleteAsync(DocumentDatabaseSession session, DocumentId id, DocumentVersion? expectedVersion = null, CancellationToken cancellationToken = default)
     {
         ValidateId(id);
         return _database.RunAsync(ValidateSession(session), operation =>
-            DeleteAsync(operation.Context, id, expectedVersion, cancellationToken), cancellationToken);
+            DeleteAsync(operation, id, expectedVersion, cancellationToken), cancellationToken);
     }
 
     // The caller owns the statement, as with WriteAsync. Content tombstones and index
     // removal use its one context, so failure undoes every document in statement DML.
-    internal async ValueTask<bool> DeleteAsync(TransactionContext context, DocumentId id,
+    internal async ValueTask<bool> DeleteAsync(DocumentOperation operation, DocumentId id,
         DocumentVersion? expectedVersion, CancellationToken cancellationToken, long remainingMemory = long.MaxValue)
     {
-        await _database.LockWriterAsync(context, cancellationToken).ConfigureAwait(false);
+        await operation.LockWriterAsync(cancellationToken).ConfigureAwait(false);
+        var context = operation.Context;
         EnsureCollection(context, writing: true);
         var previous = _database.Catalog.FindDocument(_collection.Id, id.Value, context.Snapshot);
         EnsureCurrent(context, id, previous, expectedVersion);
