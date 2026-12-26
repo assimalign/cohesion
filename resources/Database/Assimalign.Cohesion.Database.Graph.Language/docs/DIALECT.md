@@ -186,7 +186,7 @@ declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row 
 InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Dropping the last element leaves a declared empty type. The catalog stores the mode in
-format 12 and refuses other formats with CG06019 before any write. Graph entities use format 7.
+format 12 and refuses other formats with CG06019 before any write. Graph entities use format 8.
 
 Standalone commands run on the session's database:
 

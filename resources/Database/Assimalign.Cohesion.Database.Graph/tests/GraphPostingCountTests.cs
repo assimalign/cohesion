@@ -51,10 +51,12 @@ public sealed partial class GraphPostingCountTests
         await using var engine = CreateEngine();
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphStatements.RunAsync(session, "INSERT (:N)-[:T]->()");
+        await GraphStatements.RunAsync(session, "INSERT (:N:O)-[:T]->()");
+        Count(database, ["N"], ["T"]);
         const string remove = "MATCH (n:N) DETACH DELETE n";
-        // The label is the last posting of the deletion, so both counts already went down.
-        database.Store.OnLabelIndexChanged = () => throw new InvalidOperationException("Interrupted posting");
+        // The second label is the last posting of the deletion, so both counts already went down.
+        int labels = 0;
+        database.Store.OnLabelIndexChanged = () => { if (++labels == 2) { throw new InvalidOperationException("Interrupted posting"); } };
         try { await Should.ThrowAsync<DatabaseException>(async () => await GraphStatements.RunAsync(session, remove)); }
         finally { database.Store.OnLabelIndexChanged = null; }
         (await GraphStatements.RowsAsync(session, "MATCH (n:N)-[:T]->() RETURN 1")).ShouldHaveSingleItem();
@@ -79,6 +81,7 @@ public sealed partial class GraphPostingCountTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await GraphStatements.RunAsync(session, "INSERT (:N {k:1})-[:T]->()");
+        Count(database, ["N"], ["T"]);
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
         await GraphStatements.RunAsync(session, "INSERT (:N {k:2})-[:T]->()");
         await GraphStatements.RunAsync(session, "SAVEPOINT s");
@@ -110,6 +113,7 @@ public sealed partial class GraphPostingCountTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await GraphStatements.RunAsync(session, "INSERT (:A)-[:R]->(:B), ()-[:S]->()");
+        Count(database, ["A", "B"], ["R", "S"]);
         string insert = relationship ? "INSERT ()-[:R]->(), ()-[:R]->()" : "INSERT (:A), (:A)";
         string delete = relationship ? "MATCH ()-[r:R]->() DELETE r" : "MATCH (a:A) REMOVE a:A";
         var failure = new InvalidOperationException("Interrupted posting");
@@ -163,6 +167,7 @@ public sealed partial class GraphPostingCountTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await GraphStatements.RunAsync(session, "INSERT (:A)-[:R]->(:B), ()-[:S]->()");
+        Count(database, ["A", "B"], ["R", "S"]);
         Refresh(database).ShouldBe(0);
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
         await GraphStatements.RunAsync(session, "INSERT (:A)-[:R]->()");
@@ -190,6 +195,7 @@ public sealed partial class GraphPostingCountTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
         await GraphStatements.RunAsync(session, "INSERT (:First)-[:Initial]->()");
+        Count(database, ["First"], ["Initial"]);
 
         // Act
         await transaction.RollbackAsync(CancellationToken.None);
@@ -202,7 +208,7 @@ public sealed partial class GraphPostingCountTests
         Refresh(database).ShouldBe(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - A failed first posting leaves no tree to recount (#1746)")]
+    [Theory(DisplayName = "Cohesion Test [Graph] - A failed first posting leaves nothing to recount (#1746)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Refresh_FirstWriteInterrupted_ShouldAllowAMissingTreeAsync(bool relationship)
@@ -230,7 +236,7 @@ public sealed partial class GraphPostingCountTests
 
         // Assert
         cancellation.IsCancellationRequested.ShouldBeTrue();
-        Refresh(database).ShouldBe(1);
+        Refresh(database).ShouldBe(0);
         await GraphStatements.RunAsync(session, insert);
         long estimate = relationship ? database.Store.EstimateRelationshipTypeCount("Initial")
             : database.Store.EstimateLabelCount("First");
@@ -272,6 +278,13 @@ public sealed partial class GraphPostingCountTests
 
     private static GraphDatabaseEngine CreateEngine(FileSystemPath? root = null)
         => GraphDatabaseEngine.Create("posting-counts", new() { RootPath = root, MaintenanceInterval = TimeSpan.FromDays(1) });
+
+    // The first question about a name counts its postings. The number follows every later change.
+    private static void Count(GraphDatabase database, string[] labels, string[] types)
+    {
+        foreach (string label in labels) { database.Store.EstimateLabelCount(label).ShouldBe(1); }
+        foreach (string type in types) { database.Store.EstimateRelationshipTypeCount(type).ShouldBe(1); }
+    }
 
     private static int Refresh(GraphDatabase database)
     {

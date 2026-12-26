@@ -72,8 +72,7 @@ internal sealed partial class GraphStore
         context = mutation.RefreshSnapshot(context);
         var latest = Latest(context);
         if (Definition(label, propertyKey, latest, text) is not null) { throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphStoreCreateIndexAsyncFailure, label, propertyKey)); }
-        ulong id;
-        do { id = (ulong)_storage.ReserveTransactionSequence(); } while (id <= 2); // Owners 0/1/2 hold catalog, registrations and entities.
+        ulong id = ReserveIndexId();
         var record = new GraphRecord(3, id, Label: label, PropertyKey: propertyKey, Revision: text ? 1UL : 0UL);
         byte[] bytes = await EncodeAsync(record, context.Sequence).ConfigureAwait(false);
         reserve?.Invoke(32);
@@ -223,12 +222,14 @@ internal sealed partial class GraphStore
         await _indexes.PurgeWritersAsync(bracket, writers, cancellationToken).ConfigureAwait(false);
         SaveRegistrations(bracket);
         bracket.Commit();
+        // An unproven writer can have hidden the only posting of a name until now.
+        if (writers.Count != 0) { LoadTokens(); }
     }
 
     private GraphRecord[] MutationDefinitions(TransactionContext context)
     {
         var latest = Definitions(Latest(context));
-        if (context.IsolationLevel != IsolationLevel.Snapshot || _definitionIds.Count == latest.Length) { return latest; }
+        if (context.IsolationLevel != IsolationLevel.Snapshot || _definitions.Count == latest.Length) { return latest; }
         // A Snapshot writer can still plan against a tree dropped after its snapshot.
         // Maintain that pinned tree as well as current trees so it sees its own new versions.
         List<GraphRecord>? union = null;
@@ -245,7 +246,7 @@ internal sealed partial class GraphStore
     private GraphRecord[] Definitions(TransactionSnapshot snapshot)
     {
         var definitions = new List<GraphRecord>();
-        foreach (ulong id in Ids(3))
+        foreach (ulong id in DefinitionIds())
         {
             OnIndexDefinitionRead?.Invoke();
             if (Find(3, id, snapshot) is { } found && found.Record.Revision < 2) { definitions.Add(found.Record); }
@@ -260,14 +261,6 @@ internal sealed partial class GraphStore
             if (definition.Label == label && definition.PropertyKey == propertyKey && (definition.Revision == 1) == text) { return definition; }
         }
         return null;
-    }
-
-    private async ValueTask EnsureAdjacencyAsync(TransactionContext context, CancellationToken cancellationToken)
-    {
-        if (!_indexes.TryGetIndex(adjacencyId, treeName, out _))
-        {
-            await _indexes.CreateIndexAsync(context, adjacencyId, new IndexDefinition(treeName), cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private BTreeIndex ResolveIndex(ulong id) => _indexes.TryGetIndex(id, treeName, out var index)
@@ -378,22 +371,18 @@ internal sealed partial class GraphStore
             _postings = PostingIndexManager.Create(_indexes, postings);
             _vectors = vectors is null ? null : HnswIndexManager.Create(_indexes, vectors);
             _hasSearchIndexes = postings.Count != 0 || vectors is not null;
+            _hasDirectory = _registrations.ContainsKey(nodesId);
             lock (_sync)
             {
                 // Include dropped generations until their last reader releases the tree.
                 bool points = false;
-                foreach (ulong id in _definitionIds)
+                foreach (var (id, reference) in _definitions)
                 {
-                    if (_registrations.TryGetValue(id, out var entry) && entry.Root > 0 &&
-                        _records.TryGetValue((3, id), out var versions) && versions.Head.Revision == 4)
+                    if (reference.Revision == 4 && _registrations.TryGetValue(id, out var entry) && entry.Root > 0)
                     { points = true; break; }
                 }
                 _hasPointIndexes = points;
             }
-            // Labeled nodes and relationships require their persisted token trees; never reopen a graph
-            // whose tree registration was lost, or treat a pre-index development file as empty.
-            if (_labelTokens.Count != 0) { _ = ResolveIndex(labelsId); }
-            if (_relationshipTypeTokens.Count != 0) { _ = ResolveIndex(relationshipTypesId); }
         }
     }
 
@@ -418,7 +407,7 @@ internal sealed partial class GraphStore
             ulong id = reader.ReadUInt64();
             long root = reader.ReadInt64();
             if (id == 0 || root == 0 || root == long.MinValue || !ids.Add(id) ||
-                root < 0 && (id <= 2 || id == adjacencyId || id == labelsId || id == relationshipTypesId)) { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.RegistrationIdentityInvalid); }
+                root < 0 && IsReserved(id)) { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.RegistrationIdentityInvalid); }
             if (root > 0)
             {
                 using var page = storage.PageManager.GetPage((PageId)root);
@@ -427,6 +416,9 @@ internal sealed partial class GraphStore
             registrations.Add((new BTreeIndexRegistration(id, new IndexDefinition(treeName, kind switch
             { 6 => IndexKind.Hnsw, 5 => IndexKind.Posting, _ => IndexKind.BTree }), root), unit.PageId, unit.SlotIndex));
         }
+        // The first element creates every fixed tree in one bracket, so a missing one is a lost registration.
+        if (_fixedTrees.Count(ids.Contains) is not 0 and int found && found != _fixedTrees.Length)
+        { throw new StorageCorruptionException(ErrorMessages.DirectoryMissing); }
         return registrations;
     }
 
@@ -479,20 +471,24 @@ internal sealed partial class GraphStore
         public override bool Equals(object? obj) => obj is IndexUndo other && ReferenceEquals(_store, other._store) && _id == other._id;
         public override int GetHashCode() => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_store), _id);
 
-        protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
+        protected override async ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)
         {
+            if (_store._indexes.TryGetIndex(_id, treeName, out var index))
+            {
+                await index.EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken).ConfigureAwait(false);
+            }
             _store.GetPostingCounts(_id)?.Undo(key.Span, -1);
-            return _store._indexes.TryGetIndex(_id, treeName, out var index)
-                ? index.EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken) : default;
         }
 
-        protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
+        protected override async ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)
         {
+            if (_store._indexes.TryGetIndex(_id, treeName, out var index))
+            {
+                await index.ClearDeleterAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken).ConfigureAwait(false);
+            }
             _store.GetPostingCounts(_id)?.Undo(key.Span, 1);
-            return _store._indexes.TryGetIndex(_id, treeName, out var index)
-                ? index.ClearDeleterAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken) : default;
         }
 
         protected override void OnStatementRolledBackCore() => _store.GetPostingCounts(_id)?.MarkAll();

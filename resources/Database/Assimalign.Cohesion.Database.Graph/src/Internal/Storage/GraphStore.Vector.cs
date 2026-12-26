@@ -72,8 +72,7 @@ internal sealed partial class GraphStore
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
         var snapshot = Latest(context);
         var read = ReadVector ?? throw new InvalidOperationException(ErrorMessages.VectorIndexUnavailable);
-        ulong id;
-        do { id = (ulong)_storage.ReserveTransactionSequence(); } while (id <= 2);
+        ulong id = ReserveIndexId();
         var definition = new GraphRecord(3, id, Label: name, PropertyKey: "", Revision: 3);
         byte[] bytes = await EncodeAsync(definition, context.Sequence).ConfigureAwait(false);
         reserve(VectorWorkspace + bytes.Length + IndexBuildLoop.ChunkSize * (128L + 4L * dimension));

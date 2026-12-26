@@ -190,7 +190,7 @@ GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTes
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
 Catalog format 12 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
-with CG06019 before writing. Graph entities use format 7 and SHOW uses existing wire row framing.
+with CG06019 before writing. Graph entities use format 8 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
 C:/Source/repos/neo4j/neo4j/community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/.

@@ -226,7 +226,7 @@ public sealed class GraphTextIndexRecoveryTests
             int pages = database.DataStorage.GetOwnerIndexPages(id).Count;
             PageId definitionPage = default;
             int definitionSlot = -1;
-            using (var records = database.DataStorage.GetUnitIterator(2))
+            using (var records = database.DataStorage.GetUnitIterator(GraphStore.DefinitionsOwner))
             {
                 while (records.MoveNext())
                 {

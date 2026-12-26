@@ -26,11 +26,9 @@ internal sealed partial class GraphStore
     private readonly GraphStorage _storage;
     private readonly TransactionCoordinator _coordinator;
     private readonly object _sync = new();
-    private readonly Dictionary<(byte Kind, ulong Id), VersionChain> _records = new();
 
-    // The identities of the index definitions among _records, so reading the definitions costs
-    // their count rather than a pass over every node and relationship record.
-    private readonly HashSet<ulong> _definitionIds = new();
+    // Every index definition in memory. A definition is one immutable record with an identity of its own.
+    private readonly Dictionary<ulong, Reference> _definitions = new();
 
     private GraphStore(GraphStorage storage, TransactionCoordinator coordinator)
     {
@@ -39,42 +37,11 @@ internal sealed partial class GraphStore
         _mutationGateFactory = CreateMutationGate;
         IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
             (owner, name) => _indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
-        using var iterator = storage.GetUnitIterator(2);
-        while (iterator.MoveNext())
-        {
-            var unit = iterator.Current;
-            GraphRecordCodec.EnsureFormat(unit.Data.Span, unit.PageId, unit.SlotIndex);
-            var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
-            // After recovery, committed tombstones have no surviving readers. A
-            // checkpoint may have captured purge partway through their chunks.
-            if (deleter != TransactionSequence.None && IsOverflow(unit.Data.Span)) { continue; }
-            // The directories hold no property, so open reads no chain of one.
-            var record = GraphRecordCodec.Decode(Expand(unit.Data, unit.PageId, unit.SlotIndex, property: ""), unit.PageId, unit.SlotIndex);
-            Add(record, GraphStorage.PackLocation(unit.PageId, unit.SlotIndex), writer, prune: false);
-            // Recovery left no writer in flight, so a record without a deleter has live postings.
-            if (deleter == TransactionSequence.None)
-            {
-                if (record.LabelIds is { } labels)
-                {
-                    foreach (Guid label in labels) { _labelPostings.Add(label, 1); }
-                }
-                if (record.Kind == 2) { _relationshipTypePostings.Add(record.TypeId, 1); }
-            }
-            if (record.Kind == 3) { _definitionIds.Add(record.Id); }
-        }
-        foreach (var key in _records.Keys.ToArray())
-        {
-            var versions = _records[key];
-            if (versions.Older is null) { continue; }
-            var ordered = new List<Reference> { versions.Head };
-            for (var older = versions.Older; older is not null; older = older.Next) { ordered.Add(older.Reference); }
-            ordered.Sort((left, right) => right.Revision.CompareTo(left.Revision));
-            versions = new VersionChain { Head = ordered[0] };
-            for (int i = ordered.Count - 1; i > 0; i--) { versions.Older = new History(ordered[i], versions.Older); }
-            _records[key] = versions;
-        }
+        LoadDefinitions();
         OpenIndexes();
+        EnsureDirectory(storage, _hasDirectory);
         CollectAbandonedIndexOwners();
+        LoadTokens();
         storage.UndoScopesChanged = UndoScopesChanged;
         storage.UndoTransactionEnded = context => UndoScopesChanged(context.Sequence, false, _coordinator.VersionStore);
     }
@@ -100,21 +67,17 @@ internal sealed partial class GraphStore
 
     private RecordVersionIndex CaptureDirectoryUndo(GraphRecord record)
     {
-        byte kind = record.Kind;
         ulong id = record.Id;
-        var key = (kind, id);
-        bool existed = _records.TryGetValue(key, out var before);
-        bool definition = _definitionIds.Contains(id);
         var labels = record.Node?.Labels.Select(label => (Name: label,
             Tokens: _labelTokens.TryGetValue(label, out var tokens) ? new HashSet<Guid>(tokens) : null)).ToArray();
         string? type = record.Relationship?.Type;
         var typeTokens = type is not null && _relationshipTypeTokens.TryGetValue(type, out var known) ? new HashSet<Guid>(known) : null;
+        bool definition = record.Kind == 3;
         return new DirectoryUndo(() =>
         {
             lock (_sync)
             {
-                if (existed) { _records[key] = before; } else { _records.Remove(key); }
-                if (kind == 3 && !definition) { _definitionIds.Remove(id); }
+                if (definition) { _definitions.Remove(id); }
                 if (labels is not null)
                 {
                     foreach (var label in labels)
@@ -154,10 +117,10 @@ internal sealed partial class GraphStore
     }
 
     /// <summary>
-    /// Checks graph record format 7, physical index-definition discriminators and recovered
+    /// Checks graph record format 8, physical index-definition discriminators and recovered
     /// retirement-receipt liveness, and that every registered tree is in the B-tree page format
-    /// this engine reads (<see cref="BTreeIndexManager.FormatVersion"/>), reading record
-    /// headers, registrations and each tree's root page. An engine calls it before the
+    /// this engine reads (<see cref="BTreeIndexManager.FormatVersion"/>), reading registrations,
+    /// index definitions, one element record and each tree's root page. An engine calls it before the
     /// coordinator's recovery scrub, so a database whose indexes it cannot read is
     /// refused before any write, using Storage's recovered read-only view when replay is needed (#1744).
     /// <see cref="Open"/> checks again as it
@@ -174,11 +137,12 @@ internal sealed partial class GraphStore
             if (entry.Registration.RootPageId < 0)
             { (retiring ??= new HashSet<ulong>()).Add(entry.Registration.ObjectId); }
         }
+        EnsureDirectory(storage, registrations.Any(entry => entry.Registration.ObjectId == nodesId));
         // Classify lifecycle records without scrubbing: an abandoned DROP's deleter will
         // be cleared by recovery, so its definition must already protect the receipt here.
         var aborted = retiring is null ? null
             : TransactionRecovery.Analyze(storage.WriteAheadJournal, storage.CheckpointActiveTransactions).Aborted;
-        using var records = storage.GetUnitIterator(2);
+        using var records = storage.GetUnitIterator(DefinitionsOwner);
         while (records.MoveNext())
         {
             var record = records.Current;
@@ -228,8 +192,9 @@ internal sealed partial class GraphStore
         bool published = false;
         ulong inserted = await ApplyInsertAsync(context, async bracket =>
         {
-            if (record.LabelIds!.Length != 0) { await EnsureLabelsAsync(context, cancellationToken).ConfigureAwait(false); }
+            await EnsureTreesAsync(context, cancellationToken).ConfigureAwait(false);
             var location = Insert(bracket, bytes, context);
+            await InsertLocationAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertLabelsAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             foreach (var change in changes)
             {
@@ -239,6 +204,7 @@ internal sealed partial class GraphStore
             published = PublishMarked(record, location, context.Sequence);
             return location;
         }, record, visit, reserve, cancellationToken).ConfigureAwait(false);
+        _hasDirectory = true;
         if (!published) { Add(record, inserted, context.Sequence); }
         return node;
     }
@@ -262,8 +228,7 @@ internal sealed partial class GraphStore
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (label is not null) { return ScanLabels([label], snapshot, CancellationToken.None); }
-        return Ids(1).Select(id => FindNode(id, snapshot)).Where(node => node.HasValue)
-            .Select(node => node!.Value).OrderBy(node => node.Id).ToArray();
+        return StreamAllNodes(snapshot, CancellationToken.None, null, null).ToArray();
     }
 
     // Retained posting ranges include historical names. Only a visible member proves a violation.
@@ -282,45 +247,6 @@ internal sealed partial class GraphStore
                 names[i++] = name;
             }
             return names;
-        }
-    }
-
-    internal IEnumerable<StoredGraphNode> StreamNodesForClosedType(TransactionSnapshot snapshot, CancellationToken token,
-        Action visit, Action<long> reserve)
-    {
-        // Validate in directory order. The close proof needs neither a sorted result nor
-        // a copy of unrelated element identities. Charge even historical directory keys.
-        reserve(64);
-        var ids = new List<ulong>();
-        lock (_sync)
-        {
-            foreach (var key in _records.Keys)
-            {
-                token.ThrowIfCancellationRequested();
-                visit();
-                if (key.Kind != 1) { continue; }
-                reserve(16);
-                ids.Add(key.Id);
-            }
-        }
-        foreach (ulong id in ids)
-        {
-            token.ThrowIfCancellationRequested();
-            visit();
-            if (FindNode(id, snapshot) is { } node) { yield return node; }
-        }
-    }
-
-    internal IEnumerable<StoredGraphNode> StreamAllNodes(TransactionSnapshot snapshot, CancellationToken token,
-        Action visit, Action<long> reserve)
-    {
-        var ids = Ids(1, reserve);
-        Array.Sort(ids);
-        foreach (ulong id in ids)
-        {
-            token.ThrowIfCancellationRequested();
-            visit();
-            if (FindNode(id, snapshot) is { } node) { yield return node; }
         }
     }
 
@@ -357,9 +283,8 @@ internal sealed partial class GraphStore
         bool published = false;
         ulong inserted = await ApplyAsync(context, async bracket =>
         {
-            await EnsureAdjacencyAsync(context, cancellationToken).ConfigureAwait(false);
-            await EnsureRelationshipTypesAsync(context, cancellationToken).ConfigureAwait(false);
             var location = Insert(bracket, bytes, context);
+            await InsertLocationAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertAdjacencyAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertRelationshipTypeAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await ChangeSearchIndexesAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
@@ -488,6 +413,7 @@ internal sealed partial class GraphStore
             }
             await ChangeSearchIndexesAsync(node.Value.Record, node.Value.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             await DeleteLabelsAsync(node.Value.Record, node.Value.Reference.Location, context, cancellationToken).ConfigureAwait(false);
+            await DeleteLocationAsync(node.Value.Record, node.Value.Reference.Location, context, cancellationToken).ConfigureAwait(false);
             Tombstone(bracket, node.Value.Reference, context);
             SaveRegistrations(bracket);
             return true;
@@ -518,22 +444,16 @@ internal sealed partial class GraphStore
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.SourceId, GraphIncidentDirection.Outgoing, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.TargetId, GraphIncidentDirection.Incoming, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
         await DeleteRelationshipTypeAsync(found.Record, found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
+        await DeleteLocationAsync(found.Record, found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
         Tombstone(bracket, found.Reference, context, successor);
-    }
-
-    private void EnsureNew(byte kind, ulong id)
-    {
-        lock (_sync)
-        {
-            if (_records.ContainsKey((kind, id))) { throw new ArgumentException(ErrorMessages.IdentityAlreadyExists); }
-        }
     }
 
     private ulong Insert(StorageTransaction bracket, byte[] bytes, TransactionContext context, Reference? prior = null)
     {
+        ulong owner = bytes[16] == 3 ? DefinitionsOwner : ElementsOwner;
         if (bytes.Length > Assimalign.Cohesion.Database.Storage.Units.SlottedPage.MaxRecordSize)
         { bytes = Spill(bracket, bytes, prior, context); }
-        var location = _storage.InsertOwned(bracket, 2, bytes);
+        var location = _storage.InsertOwned(bracket, owner, bytes);
         _coordinator.VersionStore.RecordCreated(context.Sequence, location.PageId, location.SlotIndex);
         return GraphStorage.PackLocation(location.PageId, location.SlotIndex);
     }
@@ -555,145 +475,19 @@ internal sealed partial class GraphStore
         return true;
     }
 
-    private void Add(GraphRecord record, ulong location, TransactionSequence writer, bool prune = true, RecordSpaceVersionStore? ledger = null)
+    private void Add(GraphRecord record, ulong location, TransactionSequence writer, RecordSpaceVersionStore? ledger = null)
     {
-        var (page, slot) = GraphStorage.UnpackLocation(location);
         lock (_sync)
         {
-            bool marked = ledger is not null;
             // Refusal must precede any directory mutation.
-            if (marked) { ledger!.RecordIndexEntryCreated(writer, CaptureDirectoryUndo(record), ReadOnlyMemory<byte>.Empty, 0); }
+            ledger?.RecordIndexEntryCreated(writer, CaptureDirectoryUndo(record), ReadOnlyMemory<byte>.Empty, 0);
             RememberLabels(record);
             RememberRelationshipType(record);
-            var next = new Reference(page, slot, writer, record.Revision);
-            if (!_records.TryGetValue((record.Kind, record.Id), out var versions))
-            { versions = new VersionChain { Head = next }; }
-            else
-            {
-                if (prune && !marked) { Sweep(ref versions, record.Kind, record.Id); }
-                versions.Older = new History(versions.Head, versions.Older);
-                versions.Head = next;
-            }
-            _records[(record.Kind, record.Id)] = versions;
             if (record.Kind == 3)
             {
-                _definitionIds.Add(record.Id);
+                var (page, slot) = GraphStorage.UnpackLocation(location);
+                _definitions.Add(record.Id, new Reference(page, slot, writer, record.Revision));
                 if (record.Revision == 4) { _hasPointIndexes = true; }
-            }
-        }
-    }
-
-    private ulong[] Ids(byte kind, Action<long>? reserve = null)
-    {
-        lock (_sync)
-        {
-            if (reserve is not null)
-            { reserve(32 + 8L * (kind == 3 ? _definitionIds.Count : _records.Keys.Count(key => key.Kind == kind))); }
-            return kind == 3 ? _definitionIds.ToArray() : _records.Keys.Where(key => key.Kind == kind).Select(key => key.Id).ToArray();
-        }
-    }
-
-    private Found? Find(byte kind, ulong id, TransactionSnapshot snapshot, string? property = null)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        lock (_sync)
-        {
-            if (!_records.TryGetValue((kind, id), out var versions)) { return null; }
-            History? current = null, previous = null;
-            var reference = versions.Head;
-            while (true)
-            {
-                if (TryRead(reference, kind, id, out var bytes))
-                {
-                    var (writer, deleter) = RecordVersionStamp.ReadStamps(bytes.Span);
-                    if (snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter)))
-                    { return new Found(reference, DecodeRead(bytes, reference.PageId, reference.SlotIndex, property)); }
-                    if (current is not null) { previous = current; }
-                }
-                else
-                {
-                    versions.SweepPrevious = null;
-                    if (current is null)
-                    {
-                        if (versions.Older is null) { _records.Remove((kind, id)); return null; }
-                        versions.Head = versions.Older.Reference;
-                        versions.Older = versions.Older.Next;
-                        _records[(kind, id)] = versions;
-                        reference = versions.Head;
-                        continue;
-                    }
-                    if (previous is null) { versions.Older = current.Next; }
-                    else { previous.Next = current.Next; }
-                    _records[(kind, id)] = versions;
-                }
-                current = current is null ? versions.Older : current.Next;
-                if (current is null) { return null; }
-                reference = current.Reference;
-            }
-        }
-    }
-
-    private bool TryRead(Reference reference, byte kind, ulong id, out ReadOnlyMemory<byte> bytes)
-    {
-        if (!_storage.TryReadRecord(reference.PageId, reference.SlotIndex, 2, out bytes)) { return false; }
-        GraphRecordCodec.EnsureFormat(bytes.Span, reference.PageId, reference.SlotIndex);
-        if (bytes.Length < 34) { throw new StorageCorruptionException(reference.PageId, reference.SlotIndex, ErrorMessages.RecordTruncated); }
-        byte storedKind = GraphRecordCodec.Kind(bytes.Span);
-        ulong storedId = BinaryPrimitives.ReadUInt64LittleEndian(bytes.Span.Slice(18, 8));
-        if (storedKind is < 1 or > 3 || storedId == 0)
-        {
-            throw new StorageCorruptionException(reference.PageId, reference.SlotIndex, string.Format(
-                System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RecordHeaderInvalid,
-                storedKind, storedId));
-        }
-        return RecordVersionStamp.ReadStamps(bytes.Span).Writer == reference.Writer && storedKind == kind && storedId == id;
-    }
-
-    private void Sweep(ref VersionChain versions, byte kind, ulong id)
-    {
-        // Advance a rotating cursor, bounding publication work independently of history length.
-        for (int i = 0; i < 4; i++)
-        {
-            var previous = versions.SweepPrevious;
-            var current = previous is null ? versions.Older : previous.Next;
-            if (current is null) { versions.SweepPrevious = null; break; }
-            if (TryRead(current.Reference, kind, id, out _)) { versions.SweepPrevious = current; }
-            else if (previous is null) { versions.Older = current.Next; }
-            else { previous.Next = current.Next; }
-        }
-    }
-
-    // The common single-version identity stores its reference directly in the dictionary.
-    [global::System.Diagnostics.DebuggerDisplay("VersionChain")]
-    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphStore.VersionChain.DebugView))]
-    private struct VersionChain
-    {
-        internal Reference Head;
-        internal History? Older;
-        internal History? SweepPrevious;
-
-        private sealed class DebugView
-        {
-            public DebugView(global::Assimalign.Cohesion.Database.Graph.Internal.GraphStore.VersionChain value)
-            {
-                _ = value;
-            }
-        }
-    }
-
-    [global::System.Diagnostics.DebuggerDisplay("History")]
-    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphStore.History.DebugView))]
-    private sealed class History
-    {
-        internal readonly Reference Reference;
-        internal History? Next;
-        internal History(Reference reference, History? next) { Reference = reference; Next = next; }
-
-        private sealed class DebugView
-        {
-            public DebugView(global::Assimalign.Cohesion.Database.Graph.Internal.GraphStore.History value)
-            {
-                _ = value;
             }
         }
     }

@@ -41,7 +41,7 @@ public sealed partial class GraphStoreTests
 
         byte[] bytes = GraphRecordCodec.Encode(record, writer.Sequence);
         bytes.Length.ShouldBe(SlottedPage.MaxRecordSize + excess);
-        bytes[17].ShouldBe((byte)7);
+        bytes[17].ShouldBe((byte)8);
         int tag = bytes.Length - (point ? 30 : 74);
         bytes[tag].ShouldBe(point ? (byte)15 : (byte)14);
         if (!point) { bytes[(tag + 5)..].ShouldBe(DatabaseValueCodec.EncodeComponent(value)); }
