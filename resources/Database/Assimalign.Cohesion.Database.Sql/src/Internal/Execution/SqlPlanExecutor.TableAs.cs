@@ -15,7 +15,6 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<long>? TableAsSourceAdmitted { get; set; }
     internal static Action<SqlSpilledResultSet, DatabaseRow>? TableAsSourceReading { get; set; }
     internal static Action<byte[]>? TableAsRecordEncoded { get; set; }
-    internal static Action? TableAsCopyCreditChecked { get; set; }
 
     // The charge of the largest record that is a row by itself.
     private const long tableAsRecordBytes = 32L + SlottedPage.MaxRecordSize;
@@ -62,7 +61,6 @@ internal sealed partial class SqlPlanExecutor
                 const long bufferBytes = 24L + 64L * 8;
                 long sourceBytes = 0, batchBytes = 0;
                 bool bufferReserved = false;
-                bool? copyCredit = null;
                 SqlMaterializedResultSet.ConsumedMemory? consumed = null;
                 statement.Metrics.BeginInternalResult();
                 try
@@ -82,7 +80,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                             && source is SqlMaterializedResultSet or SqlSpilledResultSet
-                            && (copyCredit ??= CanCreditTableAsCopy(plan, cancellationToken)))
+                            && !plan.ContainsRecursion)
                         { /* The first consumed row credits its cells before this fixed buffer is admitted. */ }
                         var batch = new List<byte[]>(64);
                         var domains = bound.Domains.Count == 0 ? null : ExecutionEvaluator(null, cancellationToken,
@@ -115,7 +113,7 @@ internal sealed partial class SqlPlanExecutor
                             try { statement.Metrics.ReserveHashMemory(bytes, _definitions.StatementMemoryBudget); }
                             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                                 && source is SqlMaterializedResultSet or SqlSpilledResultSet
-                                && (copyCredit ??= CanCreditTableAsCopy(plan, cancellationToken)))
+                                && !plan.ContainsRecursion)
                             {
                                 if (source is SqlMaterializedResultSet retained)
                                 {
@@ -211,12 +209,6 @@ internal sealed partial class SqlPlanExecutor
 
         ValueTask<DatabaseResult> CompleteAsync(long count)
             => statement.PrepareResultAsync(new SqlQueryResult(DatabaseResultStatus.Success, count), cancellationToken);
-    }
-
-    private bool CanCreditTableAsCopy(SqlCreateTableAsPlan plan, CancellationToken cancellationToken)
-    {
-        TableAsCopyCreditChecked?.Invoke();
-        return !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken) && CanSpillTableAs(plan, cancellationToken);
     }
 
     private long ReserveBoundedTableAsCopy(SqlStatementContext statement, long bytes)

@@ -940,7 +940,8 @@ For statements with windows the bound statement supplies this gate, including fo
 nested consumers. A later DROP cannot change the decision for an execution in progress.
 Outside window statements, catalogs with reference-bearing or pseudo-type application/SQL
 parameters, application casts or checked domains keep the base owner. Joined DML,
-parameterized LATERAL inputs, SQL/JSON and window ledgers have separate memory owners. Recursive tables and membership slots have separate spill owners.
+parameterized LATERAL inputs and window ledgers have separate memory owners. Recursive tables
+and membership slots have separate spill owners.
 Except for statement quota exhaustion on chained rows, temporary failures following a new handoff preserve the original CS05067 and message,
 with the temp cause in Data. Existing temp failures reached before a new handoff retain
 their original code. Relation-cache read failures retain their origin through located
@@ -1142,15 +1143,15 @@ delivery exits dispose the result too, including early client disconnects. Cance
 preserves the initiating error and releases statement-owned files. No page latch spans
 a temporary call. Startup sweeping removes leftovers after an abrupt stop.
 
-CTAS first attempts its original source and batch reservations. The first refused
-buffer or record reservation checks copy-credit eligibility by walking the plan and
-checking inferred domains. The copy reuses that decision across rows and batches.
-A fitting copy skips this check. On an eligible refusal the copy tracks consumed cells
+CTAS first attempts its original source and batch reservations. Once a buffer or record
+reservation is refused, the copy tracks consumed cells
 locally, clearing them and releasing their payload charges while retaining and charging
 the source arrays through enumeration. Subsequent rows transfer ownership as they are
 encoded. For null/fixed-width sources that cannot release enough cell payload, the existing
 64-record batch uses its fixed 520,472 B allowance beyond the grant; successful reservations
-remain charged. This credit applies only to statements admitted by the spill root: recursive sources, SQL/JSON sources and JSON-using domain CHECKs retain their original copy admission. Eligible in-memory statements can use the credit without a temp directory. It closes #1838 without changing a fitting copy's charges or introducing a
+remain charged. A recursive source gets no such credit and retains its original copy
+admission. Eligible in-memory statements can use the credit without a temp directory. It
+closes #1838 without changing a fitting copy's charges or introducing a
 write bracket. The [builder commit](#ddl-durability-in-one-journal) covers the 64-row
 copy brackets. Fault-injected write/flush/length
 images cover unordered spooling and consumed-source credit as well as ordered spooling.
@@ -1174,6 +1175,42 @@ excess check. The collector also checks G + 524,288 B at each population and lim
 from 10,000 to 30,000 rows to 64 KiB, rejecting one kept boxed value per row. Its separate
 weak-reference assertion catches a kept prefix before delivery. No persistent format or
 diagnostic identity changes.
+
+### Memory for arrays, SQL/JSON and regular expressions
+
+Array operations, SQL/JSON and regular expressions charge the ledger of the statement
+while they run. Sort, hash and output buffers charge the same ledger and take what the
+budget has left. Without a limit between the two, a full collector would leave no byte
+for the expressions of the next row, and the statement would fail in the middle of a
+spill.
+
+A statement with such an expression therefore sets 1/8 of StatementMemoryBudget aside
+before it reads a row. The buffers count this share as used and move to files at 7/8.
+An expression takes from the share first and from the rest of the budget after that. It
+gives back to the share first. What an expression needs for one call is released when the
+call returns. Compiled patterns and converted path variables stay for the whole statement
+and stay charged while its rows are in files. A row that comes back is charged by its
+reader, with all array and JSON cells.
+
+The share exists once per statement. The first operator that may use temporary files
+takes it, and it ends with the statement's expression scope. In a query that refers to
+an outer row only `IN (SELECT ...)` is such an operator, so a query without one keeps the
+whole budget. An engine without a temporary directory and an engine with a
+StatementTempSpaceQuota of zero set nothing aside. Their statements have the whole budget
+too.
+
+The share costs memory in one case. State that cannot move to files, such as the values
+of STRING_AGG and ARRAY_AGG, has 7/8 of the budget in such a statement. Between 7/8 and
+8/8 it fits without a temporary directory but gives CS05067 with one. A smaller share
+would narrow this gap, but what an expression makes of the largest array or document of a
+row has to fit in it when the buffers have taken the rest. JSON_VALUE, for example,
+charges 12 bytes for each character of a JSON text and 6 for each byte of a JSONB value.
+
+The array of a stored row needs no part of the share. It is working memory like the other
+values of the current row, whether it is in the row or [outside of it](#reading).
+
+Expressions keep their own codes. An array or a pattern that finds no room gives CS05067
+and SQL/JSON gives CS05094.
 
 ## Engine root permissions (owner decisions 115 and 121)
 
@@ -1438,7 +1475,9 @@ for both column and computed keys. A build record too large for the cache also g
 CS05067. A join on derived text or CHAR runs as a nested loop in these cases ("Text of
 derived inputs" below). Exhausting a configured statement temp quota gives CK05002.
 Correlated/lateral inputs, deferred collations, SQL/JSON,
-joined DML and application binary build cells retain their existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool.
+if no memory is set aside for it, joined DML and application binary build cells retain their
+existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible
+nested-loop buffers can still spool.
 The probe operation itself never encodes payloads. Retained buffers of a normalized join tree,
 including left inputs and intermediate outputs, can stage when their original reservation refuses.
 The source uses the shared row codec and charges a page plus the largest logical record
@@ -1620,7 +1659,7 @@ such groups without temp space.
 | Input-order source/output spool | The source reader reserves its page and largest record. Output projection rows reserve their codec, page and decoded overlap from the same ledger. |
 | STRING_AGG, ARRAY_AGG, DISTINCT/ordered aggregates, statistical or application accumulators | Existing CS05067 refusal; no spill permission |
 | Direct window-over-group owners | The window stage passes permission through the existing conservative hash-aggregation output owner; grouping sets, ordered/statistical/application group state and deferred/correlated inputs retain their existing refusal |
-| Grouping sets, correlated/deferred frames, SQL/JSON | Existing ownership and refusal; independent nested relation bodies inherit SELECT permission through retained SELECT output spooling |
+| Grouping sets, correlated/deferred frames | Existing ownership and refusal; independent nested relation bodies inherit SELECT permission through retained SELECT output spooling |
 | DML source queries | Retained SELECT buffers share the grant and execute in memory |
 | Subquery-bearing group inputs/expressions or unproved MIN/MAX argument families | Existing refusal; hash eligibility remains conservative |
 | Deferred collation, second key family, application-binary cells, unsupported cells or insufficient working memory | CS05067; no approximate key, state or result |
@@ -1901,9 +1940,10 @@ session as its spill owner and is disposed by the CTAS statement before builder 
 publication. It holds no result slot after the statement ends; no new session or lifetime
 registry is allocated for fitting sources. The existing eight-result session admission also
 applies while a CTAS source is live. WITH NO DATA still binds without executing the source.
-Independent nested SELECT sources inherit permission; excluded operator owners retain their existing memory policy. Inferred
-SQL/JSON domain checks also conservatively exclude source spill. Assignment uses a private
-SqlJsonPathExecution.ForExpression scope; it does not share the source statement owner.
+Independent nested SELECT sources inherit permission; excluded operator owners retain their
+existing memory policy. The domain checks of the new table run in the same expression
+scope as the source and use
+[the share set aside for expressions](#memory-for-arrays-sqljson-and-regular-expressions).
 
 A source whose complete copy fits retains ReserveMemory, TableAsSourceAdmitted and the existing batch/buffer charges exactly. On copy refusal the CTAS owner transfers consumed source-cell ownership as described above. With fresh metrics for every execution, fitting projection/collector and
 Release dispatch allocations are equal; Debug dispatch allocations are only lower. Debug uses
@@ -2987,7 +3027,7 @@ CK05002. Neither case repeats an expression.
 An ordinary memory/quota/floor fallback
 which cannot complete preserves the original memory refusal and message, with the temp cause
 in exception data. No diagnostic, persistent format, journal or MVCC contract changes.
-Non-membership correlated/deferred frames and SQL/JSON keep their existing paths.
+Non-membership correlated/deferred frames keep their existing paths.
 An INSERT SELECT can use SELECT window spill (#1880). Other DML sources use
 the in-memory window path and charge additional SELECT buffers to the same grant.
 Grouped input uses hash aggregation's existing eligibility; grouping sets, ordered or opaque
@@ -3008,8 +3048,7 @@ window definitions, ordering, referenced CTEs, expanded views, lateral inputs,
 set operands and subqueries. Writes include assignment conversions, target
 domains, applicable defaults, generated expressions and table checks. Each
 SQL function body contributes the decisions of its callees in dependency order.
-The definition binder rejects cycles. SQL/JSON in a reached body or domain check
-keeps its existing refusal.
+The definition binder rejects cycles.
 
 A reached SQL-defined function with only value-type parameters still permits
 batch 6 spill when each explicit partition fits and the other conditions hold.
@@ -4304,8 +4343,9 @@ consumes all input before pagination. CHAR cells cross the same output/input nor
 materialized row, and retained binary cells are detached from reusable producers.
 
 Each pipeline keeps the materialized path for recursive evaluation, every DML source, a current
-window owner, a SQL/JSON statement grant, a frame with correlated/deferred queries, or a subquery
-in its own expressions. SQL/JSON keeps staging so scalar grants never acquire a new overlap
+window owner, a frame with correlated/deferred queries, or a subquery
+in its own expressions. So does a statement with arrays, SQL/JSON or regular expressions
+that has no memory set aside for them. Its scalar grants never acquire a new overlap
 with a live input hash build. Scalar grants can overlap retained output and sort buffers;
 only newly charged plain bytes causing refusal report CS05067, while an exhausted scalar
 grant with those bytes excluded keeps CS05079 (window) or CS05094 (SQL/JSON). A plain-byte
@@ -4387,8 +4427,9 @@ other consumer failures, preserving the original input evaluation.
 
 The cursor/normalized traversal stacks, current joined-row frames, shared-column flags and
 collation arrays also live through their enumerator or consumer; their size follows the plan,
-not input cardinality. Recursive, window, grouping-set and SQL/JSON ledgers keep their existing charges and
-fallback paths. A window statement additionally charges join buffers, groups, relation copies
+not input cardinality. Recursive, window and grouping-set ledgers keep their existing charges and
+fallback paths, as SQL/JSON does without memory set aside.
+A window statement additionally charges join buffers, groups, relation copies
 and set state absent from its ledger. Collector/projected rows, Deduplicate scratch and
 subquery vectors remain exclusive to the window ledger. Independent vectors created there
 transfer a byte-only reservation to the enclosing registration frame when their owning
@@ -13630,7 +13671,7 @@ Otherwise the executor can keep a recursive query, plain or correlated scan, ord
 index scan or pipelined join open across batches. Other sources run as SELECT roots. Eligible
 operators can use temporary space. The writer takes one row at a time from the result and
 releases its source reservation. WITH relations belong to the source unless ON CONFLICT can use
-them too. SQL/JSON excludes value runs but permits a lazy scan.
+them too.
 
 Each batch takes at most 1,024 rows and aims to fit in 1/64 of StatementMemoryBudget. It
 closes earlier if the remaining grant cannot admit the next row. The first row always fits.

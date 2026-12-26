@@ -527,7 +527,7 @@ internal static class SqlRowCodec
             _ => element.Type,
         };
         if (Types.Internal.ArrayElements.Identify(values) != expected) { throw new DatabaseTypeException(ErrorMessages.InvalidArray); }
-        return SqlArray.Create(element, values);
+        return SqlArray.Create(element, values, isStored: true);
     }
 
     private static byte[] ReadBinary(ref DatabaseKeyReader reader)
