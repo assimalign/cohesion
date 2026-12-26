@@ -36,7 +36,22 @@ internal sealed class QueryProjection
     public bool IsValue(Expression expression) => expression is UnaryExpression { Operand: BinaryExpression { NodeType: ExpressionType.ArrayIndex } item }
         && item.Left == Values;
 
-    public Expression Translate(Expression expression)
+    /// <summary>
+    /// Translates a value of a result.
+    /// </summary>
+    /// <param name="expression">The expression of the query.</param>
+    /// <returns>The expression that creates the value from those of a row.</returns>
+    public Expression Translate(Expression expression) => Translate(expression, expression.Type);
+
+    // The type of the result is another one only when it allows null and that of the expression does not, or the other way
+    // round. A value that is missing is null when the type of the result allows it.
+    private Expression Translate(Expression expression, Type type)
+    {
+        Expression result = Create(expression, type);
+        return result.Type == type ? result : Expression.Convert(result, type);
+    }
+
+    private Expression Create(Expression expression, Type type)
     {
         switch (expression)
         {
@@ -55,20 +70,25 @@ internal sealed class QueryProjection
                 return array.Update(array.Expressions.Select(Translate));
 
             case var _ when Part.Items.TryEvaluate(expression, out object? known):
-                return Expression.Constant(known, expression.Type);
+                return GetConstant(known, expression, type);
 
             // A choice can be between objects, which no database has.
             case ConditionalExpression choice:
                 Expression test = Translate(choice.Test);
-                return test is ConstantExpression { Value: bool isTrue } ? Translate(isTrue ? choice.IfTrue : choice.IfFalse)
-                    : choice.Update(test, Translate(choice.IfTrue), Translate(choice.IfFalse));
+                return test is ConstantExpression { Value: bool isTrue } ? Translate(isTrue ? choice.IfTrue : choice.IfFalse, type)
+                    : Expression.Condition(test, Translate(choice.IfTrue, type), Translate(choice.IfFalse, type));
 
             case BinaryExpression { NodeType: ExpressionType.Coalesce } choice:
-                return choice.Update(Translate(choice.Left), choice.Conversion, Translate(choice.Right));
+                return Expression.Coalesce(Translate(choice.Left), Translate(choice.Right, type), choice.Conversion);
 
-            // Such as the generated conversion of an entity to its model.
-            case UnaryExpression { NodeType: ExpressionType.Convert } conversion when IsObject(conversion.Operand):
-                return conversion.Update(Translate(conversion.Operand));
+            // A database has only some of the conversions of C#.
+            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conversion:
+                return ConvertTo(conversion, type);
+
+            // The test of number ?? 1.5, which is a choice here, can have such a conversion as well. An entity as its base class has none.
+            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Left: UnaryExpression { NodeType: ExpressionType.Convert } converted, Right: ConstantExpression { Value: null } } comparison
+                when converted.Method is not null || converted.Type.IsValueType:
+                return Expression.MakeBinary(comparison.NodeType, Translate(converted, typeof(object)), Expression.Constant(null));
 
             // C# can write every value as a text, and in any format.
             case BinaryExpression { NodeType: ExpressionType.Add } text when text.Type == typeof(string):
@@ -82,30 +102,50 @@ internal sealed class QueryProjection
         }
 
         QueryNode node = Part.Items.Translate(expression);
-        bool isRequired = expression.Type.IsValueType && Nullable.GetUnderlyingType(expression.Type) is null;
         if (node is ConstantNode constant)
         {
-            return constant.Value is null && isRequired ? Expression.Convert(GetMissing(expression), expression.Type)
-                : Expression.Constant(constant.Value, expression.Type);
+            return GetConstant(constant.Value, expression, type);
         }
 
         Expression value = Expression.ArrayIndex(Values, Expression.Constant(Part.Values.Count));
         Part.Values.Add(GetReader(node, expression));
-        return Expression.Convert(isRequired ? Expression.Coalesce(value, GetMissing(expression)) : value, expression.Type);
+        return Expression.Convert(IsRequired(type) ? Expression.Coalesce(value, GetMissing(expression)) : value, type);
     }
+
+    private Expression ConvertTo(UnaryExpression conversion, Type type)
+    {
+        Expression operand = conversion.Operand;
+        Type from = GetValueType(operand.Type);
+        if (conversion.Type == typeof(object) || GetValueType(conversion.Type) == from)
+        {
+            return Translate(operand, type);
+        }
+
+        if (!from.IsValueType)
+        {
+            // C# also calls the conversion for null, and an interpreted one would leave the call out.
+            return conversion.Method is null ? conversion.Update(Translate(operand)) : Expression.Call(conversion.Method, Translate(operand));
+        }
+
+        if (IsRequired(type))
+        {
+            return conversion.Update(Translate(operand, from));
+        }
+
+        ParameterExpression value = Expression.Variable(typeof(object));
+        return Expression.Block([value], Expression.Assign(value, Translate(operand, typeof(object))), Expression.Condition(
+            Expression.Equal(value, Expression.Constant(null)), Expression.Constant(null, type), Expression.Convert(conversion.Update(Expression.Convert(value, from)), type)));
+    }
+
+    private static Expression GetConstant(object? value, Expression expression, Type type)
+        => value is null && IsRequired(type) ? Expression.Convert(GetMissing(expression), type) : Expression.Constant(value, type);
 
     private static MethodCallExpression GetMissing(Expression expression)
         => Expression.Call(Expression.Constant(_missing.Target), _missing.Method, Expression.Constant(expression.ToString()));
 
-    private bool IsObject(Expression expression) => expression switch
-    {
-        NewExpression or MemberInitExpression or NewArrayExpression or ConditionalExpression => true,
-        BinaryExpression { NodeType: ExpressionType.Coalesce } => true,
-        UnaryExpression { NodeType: ExpressionType.Convert } conversion => IsObject(conversion.Operand),
-        ParameterExpression or MemberExpression => !Part.Items.TryEvaluate(expression, out _)
-            && Part.Items.Translate(expression) is EntityNode or ValueObjectNode,
-        _ => false
-    };
+    private static bool IsRequired(Type type) => type.IsValueType && Nullable.GetUnderlyingType(type) is null;
+
+    private static Type GetValueType(Type type) => Nullable.GetUnderlyingType(type) ?? type;
 
     private Func<QueryRow, UnitOfWork, object?> GetReader(QueryNode node, Expression expression)
     {
