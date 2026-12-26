@@ -4339,9 +4339,10 @@ collector without a matches list. Flat nested loops keep each unindexed, unhashe
 until refusal, then eligible inners spool once. Normalized joins stream their root output; eligible
 non-hash child buffers also spool, and hash builds retain their existing charged state. Unordered, non-DISTINCT scan/join EXISTS and scalar bodies
 retain at most two result rows, with an explicit per-plan retention argument, and EXISTS reads no
-further than its first row ([Output of EXISTS](#output-of-exists)). Plain unordered DISTINCT with fixed collations keeps the first projected occurrence in input order. It still
-consumes all input before pagination. CHAR cells cross the same output/input normalization as a
-materialized row, and retained binary cells are detached from reusable producers.
+further than its first row ([Output of EXISTS](#output-of-exists)). Plain unordered DISTINCT with
+fixed collations keeps the first projected occurrence in input order. It still consumes all input
+before pagination. CHAR cells cross the same output/input normalization as a materialized row, and
+retained binary cells are detached from reusable producers.
 
 Each pipeline keeps the materialized path for recursive evaluation, every DML source, a current
 window owner, a frame with correlated/deferred queries, or a subquery
