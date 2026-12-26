@@ -2094,10 +2094,8 @@ bars use the list-comprehension disambiguation rule: prefer a complete WHERE | p
 Malformed missing-projection forms use CG00014 or the ordinary CG00002 syntax diagnostic.
 
 Lexical shape analysis binds inner node/relationship kinds and leaves outer callbacks live
-through projection, including reduce accumulator closure. Scalar projections of inner entities
-and groups cross Execute using GraphValueCodec. Entity-valued lists retain CG05001 until #1662, including empty
-or FALSE-filtered lists. In-process results can contain nodes, relationships and paths.
-No public interface, assembly reference, wire capability, format or disk version changes.
+through projection, including reduce accumulator closure. Lists of scalars, nodes, relationships and
+paths cross Execute using GraphValueCodec, with the values of an in-process result.
 
 Reference evidence (local Neo4j clone; no code copied):
 
@@ -2181,16 +2179,17 @@ mixtures to Decimal. Decimal/floating mixtures and other dynamic kinds use Datab
 without coercing cells, including when a composite ends a NEXT chain. Composite planning propagates CAST operand
 nullability, and unresolved static nullability is conservatively nullable across skipped branches.
 Terminal composites pass rows
-directly to the same collector, including unaliased computed columns. Composite-value encoding flags cover all operands. Static scalar/composite/entity-list admission visits every leaf, even an
-empty later operand. EXPLAIN uses explicit-stack traversal to retain every operator group
-and append every operand's complete plan, including correlated apply nodes. Root operator
-attribution also names the actual conjunction. Warnings retain
-operand source order. No public interface, assembly reference, persisted format or wire change
-is introduced. GraphUnionTests compares generated graphs to an independent structural bag/set
-oracle; GraphUnionExecutionTests proves one statement snapshot, cancellation in both operands,
-metadata and typed path delivery. Work accounting is deterministic and linear: doubling two
-100-row operands to two 200-row operands doubles recorded work from 400 to 800 units in each mode.
-GraphUnionWireTests covers InMemory and TCP, refusals, entity-list admission and session reuse.
+directly to the same collector, including unaliased computed columns. Composite-value encoding flags
+cover all operands. The Execute gate for entity columns visits every leaf, even an empty later
+operand. EXPLAIN uses explicit-stack traversal to retain every operator group and append every
+operand's complete plan, including correlated apply nodes. Root operator attribution also names the
+actual conjunction. Warnings retain operand source order. No public interface, assembly reference,
+persisted format or wire change is introduced. GraphUnionTests compares generated graphs to an
+independent structural bag/set oracle; GraphUnionExecutionTests proves one statement snapshot,
+cancellation in both operands, metadata and typed path delivery. Work accounting is deterministic
+and linear: doubling two 100-row operands to two 200-row operands doubles recorded work from 400 to
+800 units in each mode. GraphUnionWireTests covers InMemory and TCP, refusals, entity lists and
+session reuse.
 
 ### Linear composition (#1145)
 
@@ -2270,7 +2269,8 @@ GraphProjectionPlan and GraphDistinctPlan both have EXPLAIN mappings and descrip
 
 The owner's Execute default is a conservative static gate over planned column kinds. The wire
 request marks its scalar requirement internally; the executor checks it after binding and planning,
-before writer locking, reads or writes. Node, relationship or path columns fail with CG05001
+before writer locking, reads or writes. A column that may be a list or a map passes, whatever it
+contains. Any other column that may be a node, relationship or path fails with CG05001
 and the existing ExecutePaths guidance, even for empty matches. Collection and CASE result
 kinds propagate possible entities through the closed planner dispatch (#1146). EXPLAIN
 bypasses execution and continues to return scalar description rows for entity projections.
@@ -3197,10 +3197,11 @@ identities and nullable ownership values. The same `Execute` exchange now serves
 `INSERT`, `DELETE` and `DETACH DELETE` through the engine session; ownership, cycle and mutation
 validation remain engine responsibilities. Entity and path projections use `ExecutePaths`, which
 dispatches a `GraphPathsQueryRequest` and writes one `Path` frame for each real engine path,
-followed by `PathsComplete`. Ordinary `Execute` rejects unsupported entity-shaped values instead
-of producing scalar stand-ins. [Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/DESIGN.md)
-provides typed access to both exchanges. The catalog contracts below remain unchanged. No existing
-interface gained a transport member.
+followed by `PathsComplete`. Ordinary `Execute` returns entities inside lists and maps and rejects a
+column that is itself an entity instead of producing scalar stand-ins.
+[Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/DESIGN.md) provides typed access
+to both exchanges. The catalog contracts below remain unchanged. No existing interface gained a
+transport member.
 
 Each statement has a fixed ordered column contract. All name columns are strings, identity columns
 are GUIDs, and `IS_REQUIRED` and `IS_UNIQUE` are Booleans.
@@ -3648,6 +3649,13 @@ a value with CASE, COALESCE or NULLIF pass the checked value on. A repeated path
 list directly. A list with 65,536 elements already exceeds the limit because its root counts too.
 COLLECT_LIST counts the root as it accumulates elements.
 
+A node, relationship or path inside a list or map is tag 10, 11 or 12; see
+[Graph.Protocol](../../Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md#nodes-relationships-and-paths-in-results).
+It is one value at every check. Only a row that goes over the wire measures its labels, type and
+properties. An in-process result holds a reference to the entity and has no such bound, so a list
+that is above 16 MiB only through the content of its entities is refused over the wire (CG02013) and
+returned in process.
+
 Header sizes are checked before writer locking and row sizes during materialization before commit.
 Wire encoding cannot be the first place a size limit refuses a write. The authenticated session
 stays usable. Untagged scalar results have no encoding preflight pass, per-row stream or per-value
@@ -3667,15 +3675,16 @@ Scalar component runtime types are preserved, including Decimal and finite float
 One component permits depth 64 (root depth zero), 65536 total values including root, and
 16777216 encoded bytes. A row fits the same frame byte limit. The decoder checks depth,
 aggregate counts, remaining minimum bytes and lengths before allocating a container/string.
-Malformed scalar/composite payloads, duplicate keys, invalid UTF-8, unknown tags, trailing
-bytes or exceeded bounds are ProtocolViolation, for request parameters and result rows alike.
-Encoding is explicit/static and uses no reflection, JSON serializer or runtime code generation.
+Malformed scalar/composite payloads, an entity in a request parameter, duplicate keys, invalid
+UTF-8, unknown tags, trailing bytes or exceeded bounds are ProtocolViolation, for request parameters
+and result rows alike. Encoding is explicit/static and uses no reflection, JSON serializer or
+runtime code generation.
 
 List comprehensions and slices (#1736, GQ-C1) use immutable public Values AST leaves and lexical
 iterator frames over the enclosing binding. Sources evaluate once; nested frames shadow without
 mutating outer rows. Shape callbacks resolve each iterator against its source element at every
-container depth, so scalar properties of entity groups/path lists pass Execute through slices,
-WITH/NEXT and nested projections. Entity-valued results remain statically refused until #1662.
+container depth, so entity groups/path lists and their properties pass Execute through slices,
+WITH/NEXT and nested projections.
 Property positions admit indexed scalar comprehensions in MATCH, INSERT, SET and MERGE,
 including both MERGE action branches and per-row UNWIND evaluation. The parser rejects completed
 list/map constructors, comprehensions and unindexed slices with CK00001. Dynamic invalid property

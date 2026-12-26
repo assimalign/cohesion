@@ -415,7 +415,7 @@ internal static partial class GraphPlanExecutor
                         { valueColumnsAdded |= !compositeColumns[i]; compositeColumns[i] = true; }
                     }
                 }
-                if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns); }
+                if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns, scalarsOnly); }
                 if (distinct is not null && !distinct.Add(row)) { continue; }
                 if (distinct is not null) { distinctMemory.Add(80); distinctMemory.RetainValue(row, token); }
                 if (accepted++ < offset) { continue; }
@@ -424,7 +424,7 @@ internal static partial class GraphPlanExecutor
             }
         }
         var rows = top.Rows();
-        if (valueColumnsAdded) { foreach (var row in rows) { GraphResultRowEncoder.Validate(row.Values, compositeColumns); } }
+        if (valueColumnsAdded) { foreach (var row in rows) { GraphResultRowEncoder.Validate(row.Values, compositeColumns, scalarsOnly); } }
         retained.Add(32 + 8L * rows.Count);
         var paged = early ? rows.Select(row => row.Values).ToArray() : GraphSortPage.Apply(rows, plan.SortPage, token);
         if (paths)
