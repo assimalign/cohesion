@@ -9,6 +9,17 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
+    // Grows with every read of a relation whose rows come from a recursive query, so a query
+    // that is bound between two equal values reads none.
+    private int RecursiveReads => _commonTableState?.RecursiveReads ?? 0;
+
+    private SqlRelationSource CountRecursiveRead(SqlRelationSource source)
+    {
+        if (source.Derived is { ReadsRecursiveQuery: true })
+        { (_commonTableState ??= new CommonTableState(new(ReferenceEqualityComparer.Instance))).RecursiveReads++; }
+        return source;
+    }
+
     private IReadOnlyList<SqlCommonTableExpression> OrderRecursiveDefinitions(
         IReadOnlyList<SqlCommonTableExpression> definitions, out HashSet<SqlCommonTableExpression> recursive)
     {
@@ -123,7 +134,8 @@ internal sealed partial class SqlPlanner
             { HasSynthesizedName = column.HasSynthesizedName, Spatial = column.Spatial });
         // parse_cte.c:580-632 resolves unknown anchor output to text before publishing
         // the self-reference. Its identity binds the executor's working-table scan.
-        var relation = new SqlDerivedRelation(definition.Name, anchor, columns) { IsCommonTable = true, IsRecursiveReference = true };
+        var relation = new SqlDerivedRelation(definition.Name, anchor, columns)
+        { IsCommonTable = true, IsRecursiveReference = true, ReadsRecursiveQuery = true };
         state.Relations![definition.Name] = relation;
         var recursive = PlanQuery(union.Right);
         var conversions = new List<SqlBoundExpression>();

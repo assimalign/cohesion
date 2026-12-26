@@ -83,7 +83,9 @@ internal sealed partial class SqlPlanner
         if (HasOuterAccessScope) { SelectOuterAccess(plan, inputs, nullable); }
         var steps = plan.Steps.CopyToArray();
         int first = steps.Length > 0 && steps[0].Access?.InnerBinding == 0 ? 1 : 0;
-        if (steps.Length > 0 && steps[0].Kind == SqlJoinType.Inner)
+        // A recursive query that drives the join keeps its place: as the repeated input its rows have
+        // to be kept, and an endless one never reaches the second row of the other input.
+        if (steps.Length > 0 && steps[0].Kind == SqlJoinType.Inner && (pinFirst || !ReadsRecursiveQuery(0) && !ReadsRecursiveQuery(1)))
         {
             bool Unique(int binding) => inputs[binding].Access is SqlIndexSeekPath seek && seek.Index.IsUnique &&
                 seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
@@ -113,6 +115,8 @@ internal sealed partial class SqlPlanner
             plan = AddRoutes(plan, filters, predicates, nullable);
         }
         return PlanPartialJoinAccess(plan);
+
+        bool ReadsRecursiveQuery(int binding) => plan.Bindings[binding].Source.Derived is { ReadsRecursiveQuery: true };
 
         int BindingOf(int ordinal)
         {

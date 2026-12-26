@@ -47,6 +47,8 @@ Outer LIMIT and subquery demand can stop an infinite producer. The statement mem
 bounds retained rows and DISTINCT state, and cancellation releases every buffer (#1719).
 Single-pass readers reclaim consumed rows and obsolete working ranges. Windows consume
 completed inputs and report CS05067 when retained statement memory is exhausted.
+Tables and queries that read no recursive entry keep their indexes, restrictions and, where
+the main query reads none either, their hash joins.
 
 Foreign keys execute all five ON UPDATE actions on UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE
 and MERGE, including self-references and mixed delete/update chains. RESTRICT checks immediately;

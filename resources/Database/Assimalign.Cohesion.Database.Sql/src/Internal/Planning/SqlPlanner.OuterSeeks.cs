@@ -160,7 +160,7 @@ internal sealed partial class SqlPlanner
     }
 
     // What a subquery compares its key with may be computed while the statement is planned only if
-    // that calls no code of the application: the subquery may never run, and a recursive WITH runs it later.
+    // that calls no code of the application: an action of MERGE or a SET value may never run its subquery.
     private bool IsWrittenValue(SqlExpression expression)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();

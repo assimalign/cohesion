@@ -111,8 +111,9 @@ internal sealed partial class SqlPlanExecutor
             SqlJoinPlan p => (p.Projections, p.Where, p.OrderBy, p.Limit, p.Offset, p.IsDistinct, p.OrderByProjections),
             _ => throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.QuerySourceRequired),
         };
-        await foreach (var row in ReadRecursiveSelectAsync(plan, ReadRecursiveSourcesAsync(plan, frame, statement, cancellationToken),
-            parts.Projections, parts.Where, parts.OrderBy, parts.Limit, parts.Offset, parts.IsDistinct, parts.OrderByProjections,
+        var sources = plan is SqlSelectPlan stored ? ReadRecursiveStoredAsync(stored, frame, statement, out parts.OrderBy, cancellationToken)
+            : ReadRecursiveSourcesAsync(plan, frame, statement, cancellationToken);
+        await foreach (var row in ReadRecursiveSelectAsync(plan, sources, parts.Projections, parts.Where, parts.OrderBy, parts.Limit, parts.Offset, parts.IsDistinct, parts.OrderByProjections,
             frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
     }
 
@@ -374,10 +375,38 @@ internal sealed partial class SqlPlanExecutor
         IEnumerable<object?[]> rows = plan switch
         {
             SqlConstantPlan => new[] { Array.Empty<object?>() },
-            SqlSelectPlan select => RowValues(EnumerateRows(select.Table, select.Access, frame, statement, cancellationToken)),
             SqlSystemViewPlan system => ReadCorrelatedSystemRelation(system.View, statement, cancellationToken),
             _ => [],
         };
         foreach (var row in rows) { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
+    }
+
+    // A path that reads the rows in the order of the query leaves no keys to sort by.
+    private IAsyncEnumerable<object?[]> ReadRecursiveStoredAsync(SqlSelectPlan plan, SqlSubqueryValues? frame,
+        SqlStatementContext statement, out IReadOnlyList<SqlBoundOrdering> ordering, CancellationToken cancellationToken)
+    {
+        ordering = [];
+        if (plan.Access is SqlOrderedIndexPath ordered && TryResolveOrderedTree(plan, ordered, statement, out var tree))
+        { return Read(RowValues(SeekRows(plan.Table, ordered, tree, statement, cancellationToken))); }
+        if (plan.Access is SqlFullTextPath { TopK: true } text && plan.Limit is { Expression: null, Count: <= int.MaxValue } limit &&
+            TryTopPostings(plan.Table, text, (int)limit.Count, ExecutionEvaluator(frame, cancellationToken), statement, cancellationToken) is { } best)
+        {
+            statement.Metrics.AccessPath = "fulltext-top:" + text.Index.Name;
+            return Read(best);
+        }
+        if (plan is SqlNearestSelectPlan { Path: { } path } nearest &&
+            TryNearest(nearest, path, ExecutionEvaluator(frame, cancellationToken), statement, cancellationToken) is { } closest)
+        {
+            statement.Metrics.AccessPath = "spatial-nearest:" + path.Index.Name;
+            return Read(closest);
+        }
+        ordering = plan.OrderBy;
+        return Read(RowValues(EnumerateRows(plan.Table, plan.Access, frame, statement, cancellationToken)));
+
+        async IAsyncEnumerable<object?[]> Read(IEnumerable<object?[]> rows)
+        {
+            await Task.CompletedTask.ConfigureAwait(false);
+            foreach (var row in rows) { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
+        }
     }
 }

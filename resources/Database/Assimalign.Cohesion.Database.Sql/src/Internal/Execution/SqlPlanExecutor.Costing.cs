@@ -49,10 +49,15 @@ internal sealed partial class SqlPlanExecutor
                 { return plan; }
             }
         }
-        return plan.ContainsRecursion || plan is SqlSelectPlan { Access: SqlScanPath } ||
-           plan is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } unique } &&
-               unique.EqualityValues.Count == unique.Index.ColumnNames.Count
-            ? plan : CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan));
+        if (plan is SqlSelectPlan { Access: SqlScanPath } ||
+            plan is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } unique } &&
+                unique.EqualityValues.Count == unique.Index.ColumnNames.Count) { return plan; }
+        if (!plan.ContainsRecursion) { return CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan)); }
+        var relations = new RecursiveRelations();
+        var costed = CostCore(plan, statement, cancellationToken, relations, JoinedDml(plan));
+        // A query that kept its plan names the relations it was bound to, and the rest of the
+        // statement names costed ones. A recursive query must not run under two names.
+        return relations.DefinitionChanged ? plan : costed;
     }
 
     private SqlPlan CostCore(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
@@ -69,23 +74,32 @@ internal sealed partial class SqlPlanExecutor
             SqlSelectPlan p => CostSelect(p),
             SqlUpdatePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlDeletePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
-            SqlMergePlan p => p with { Source = RewriteDmlSource(p.Source)! },
-            SqlRoutedJoinPlan p => CostRoutedJoin(p),
+            SqlMergePlan p => p with
+            {
+                Source = RewriteDmlSource(p.Source)!,
+                Actions = p.Actions.Exists(action => action.Queries.Count != 0)
+                    ? p.Actions.MapToArray(action => action with { Queries = RewriteQueries(action.Queries) }) : p.Actions,
+            },
+            SqlRoutedJoinPlan p when relations is not RecursiveRelations => CostRoutedJoin(p),
             SqlJoinPlan p => CostJoin(p),
-            SqlRowScanPlan { Body: { } body } p => p with { Body = body with { Query = Rewrite(body.Query) } },
+            SqlRowScanPlan p when p.Body is not null || p.Queries.Count != 0 => p with
+            {
+                Queries = RewriteQueries(p.Queries),
+                Body = p.Body is { } body ? body with { Query = Rewrite(body.Query) } : null,
+            },
             SqlWindowAggregatePlan p => p with { Input = Rewrite(p.Input) },
             SqlGroupPlan p => p with { Input = Rewrite(p.Input) },
-            SqlSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = p.Queries.MapToArray(q => q with { Query = Rewrite(q.Query) }) },
-            SqlCorrelatedSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = p.Queries.MapToArray(q => q with { Query = Rewrite(q.Query) }) },
+            SqlSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = RewriteQueries(p.Queries) },
+            SqlCorrelatedSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = RewriteQueries(p.Queries) },
             SqlSetOperationPlan p => p with { Operands = [.. p.Operands.MapToArray(q => q with { Query = Rewrite(q.Query) })] },
-            SqlRecursiveUnionPlan p => p with { Working = RewriteRelation(p.Working),
-                Anchor = p.Anchor with { Query = Rewrite(p.Anchor.Query) }, Recursive = p.Recursive with { Query = Rewrite(p.Recursive.Query) } },
+            SqlRecursiveUnionPlan p => RewriteRecursion(p),
             SqlWithPlan p => p with { Input = Rewrite(p.Input), Relations = p.Relations.MapToArray(RewriteRelation) },
             SqlInsertSelectPlan p => p with { Source = Rewrite(p.Source) },
             _ => plan,
         };
         // Every rewrite here is optional. Discard earlier successful observations too:
         // join direction and hash selection must retain binding's path after invalidation.
+        if (definitionChanged && relations is RecursiveRelations recursive) { recursive.DefinitionChanged = true; }
         return definitionChanged ? plan : costed;
 
         SqlPlan Rewrite(SqlPlan child)
@@ -98,6 +112,9 @@ internal sealed partial class SqlPlanExecutor
             return rewritten is SqlNearestSelectPlan nearest ? ChooseNearest(nearest, statement, cancellationToken) : rewritten;
         }
 
+        IReadOnlyList<SqlSubqueryBinding> RewriteQueries(IReadOnlyList<SqlSubqueryBinding> queries)
+            => queries.Count == 0 ? queries : queries.MapToArray(query => query with { Query = Rewrite(query.Query) });
+
         SqlDerivedRelation RewriteRelation(SqlDerivedRelation relation)
         {
             if (!relations.TryGetValue(relation, out var rewritten))
@@ -106,6 +123,19 @@ internal sealed partial class SqlPlanExecutor
                 relations.Add(relation, rewritten);
             }
             return rewritten;
+        }
+
+        SqlRecursiveUnionPlan RewriteRecursion(SqlRecursiveUnionPlan union)
+        {
+            // The recursive term reads the last iteration through this relation. It has no costs.
+            var working = union.Working with { };
+            relations[union.Working] = working;
+            return union with
+            {
+                Working = working,
+                Anchor = union.Anchor with { Query = Rewrite(union.Anchor.Query) },
+                Recursive = union.Recursive with { Query = Rewrite(union.Recursive.Query) },
+            };
         }
 
         SqlDmlSource? RewriteDmlSource(SqlDmlSource? source)
@@ -314,6 +344,16 @@ internal sealed partial class SqlPlanExecutor
             }
             if (join.Steps.Count == 0) { return join; }
             if (HasLateralLoop(join)) { return join; }
+            // Beside a recursive query a join reads one row at a time in its written order, so a
+            // LIMIT ends it. Only how a stored input finds its rows is a choice.
+            if (relations is RecursiveRelations && !pinFirst)
+            {
+                return join.Tree is not null ? join : join with
+                {
+                    Inputs = join.Inputs.MapToArray((input, i) => join.Bindings[i].Source.Table is { } table
+                        ? input with { Access = Choose(table, input.Access) } : input),
+                };
+            }
             // The join starts at the rows that a result can contain. It has the place where a route has put it.
             bool startsAtKeys = join.Inputs.Count != 0 && join.Inputs[join.FirstBinding].Access is SqlJoinKeysPath;
             // Preserve the allocation/probe contract of one- and two-relation queries.
@@ -549,4 +589,12 @@ internal sealed partial class SqlPlanExecutor
     private static SqlHashJoinPath? HashKeys(SqlBoundExpression? condition, SqlJoinPlan plan, int inner,
         int? lastInner = null, bool fullFrame = false)
         => SqlPlanner.HashKeys(condition, plan.Bindings, plan.Columns, inner, lastInner, fullFrame);
+
+    // The costed relations of a statement that reads a recursive query.
+    private sealed class RecursiveRelations : Dictionary<SqlDerivedRelation, SqlDerivedRelation>
+    {
+        internal RecursiveRelations() : base(ReferenceEqualityComparer.Instance) { }
+
+        internal bool DefinitionChanged { get; set; }
+    }
 }

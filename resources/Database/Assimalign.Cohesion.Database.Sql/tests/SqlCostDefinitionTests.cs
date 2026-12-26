@@ -180,6 +180,8 @@ public sealed class SqlCostDefinitionTests
     [InlineData("keys", 0)]
     [InlineData("keys", 1)]
     [InlineData("keys", 2)]
+    [InlineData("recursive", 0)]
+    [InlineData("recursive", 1)]
     public async Task Cost_DefinitionChangedBeforeOrDuringProbe_ShouldKeepBoundPlan(string shape, int dropAfterProbe)
     {
         // Arrange
@@ -202,6 +204,8 @@ public sealed class SqlCostDefinitionTests
             "join" or "hash" => "SELECT t.id,s.id FROM t JOIN s ON t.c=s.c",
             "search" or "searchEarlier" => "SELECT t.id,s.id,r.id FROM t JOIN s ON t.c=s.c JOIN r ON s.c=r.c",
             "keys" => "SELECT t.id FROM t LEFT JOIN s ON s.id=t.c WHERE s.id=7",
+            // Only the query of q keeps its plan. The rest then reads q and w under other names than it does.
+            "recursive" => "WITH RECURSIVE w(n) AS (SELECT 7 UNION ALL SELECT n+1 FROM w WHERE n<9), q AS (SELECT id FROM t WHERE c=7) SELECT s.id FROM w JOIN s ON s.c=w.n JOIN q ON q.id=s.id",
             _ => "SELECT * FROM t WHERE c=7",
         };
         var plan = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(sql).Statement.SqlExpression);

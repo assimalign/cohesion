@@ -65,8 +65,10 @@ internal sealed partial class SqlPlanner
         _subqueryDepth++;
         try
         {
+            int reads = RecursiveReads;
             var child = PlanQuery(derived.Query);
             var source = BindDerivedOutput(child, derived.Alias!, derived.Columns, derived.Query, dependencies.Count > 0);
+            if (RecursiveReads != reads) { source = new SqlRelationSource(source.Derived! with { ReadsRecursiveQuery = true }); }
             KeepLargeValues(child);
             if (lateral is not null && dependencies.Remove(lateral.Id))
             {

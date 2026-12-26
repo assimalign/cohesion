@@ -9,6 +9,8 @@ internal record SqlDerivedRelation(string Name, SqlPlan Query, IReadOnlyList<Sql
 {
     internal bool IsCommonTable { get; init; }
     internal bool IsRecursiveReference { get; init; }
+    // The rows come from a recursive query: the relation is one, or its body reads one at some depth.
+    internal bool ReadsRecursiveQuery { get; init; }
     internal SqlCatalogView? CatalogView { get; init; }
 
     private sealed class DebugView

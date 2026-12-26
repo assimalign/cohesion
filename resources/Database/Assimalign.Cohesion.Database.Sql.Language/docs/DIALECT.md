@@ -4829,10 +4829,10 @@ scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters.
 
-Binding still defers count/seek and constant-fold evaluation once recursion is
-identified. Ordinary CREATE VIEW definitions containing WITH RECURSIVE freeze the
-anchor metadata, execute on demand and rebind after reopen. CREATE RECURSIVE VIEW
-remains excluded. No catalog, storage or wire format changes are needed.
+A table or query that reads no recursive entry keeps the plan it has without the WITH; an input of a
+statement that reads one keeps its restrictions and index seeks. Ordinary CREATE VIEW definitions
+containing WITH RECURSIVE freeze the anchor metadata, execute on demand and rebind after reopen.
+CREATE RECURSIVE VIEW remains excluded. No catalog, storage or wire format changes are needed.
 
 IsRecursiveScope records the list modifier on each AST definition, independently
 of whether it self-references. Binding retains the existing case-insensitive name
