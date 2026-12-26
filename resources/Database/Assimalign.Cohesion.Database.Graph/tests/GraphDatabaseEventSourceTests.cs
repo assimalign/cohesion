@@ -56,6 +56,13 @@ public sealed class GraphDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(GraphDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each way a handshake ends sends its bytes and writes its events")]
+    public Task Handshake_EachEnd_ShouldHaveItsRecord()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertHandshakeRecordAsync(GraphDatabaseEventSource.Log, GraphDatabaseEventSource.Log.ResetThrottlesForTest, "Graph");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {

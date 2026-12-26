@@ -1174,8 +1174,9 @@ ordinary storage transaction contention is retried as busy.
   phase 6 of the concrete-types plan) in its model package (`SqlDatabaseServer` in `Database.Sql`,
   `KeyValueDatabaseServer` in `Database.KeyValuePair`), with the machinery
   (session state machine and frame pump, guardrails) internal to that package.
-  The accept loop and the two-phase drain are
-  [shared source](#a-listener-that-fails-under-a-running-server-2316). The placement history is deliberate
+  [The login](#the-login-of-a-server-session) and
+  [the accept loop with the two-phase drain](#a-listener-that-fails-under-a-running-server-2316)
+  are shared source. The placement history is deliberate
   evidence discipline: the shared base that briefly existed at n=1 was folded
   into `Database.Sql` with an extraction trigger recorded; the second model
   server fired it and the proven core was extracted into a shared
@@ -1744,6 +1745,30 @@ connection, which work is open, and how it aborts its sessions. The leaf reports
 through the protected `ReportListenerFailure`. A cancellation becomes a
 `ConnectionAbortedException` there, so the stop that throws it does not look canceled.
 
+## The login of a server session
+
+`shared/Engine/DatabaseModelServerSession.cs` holds the handshake of all five servers. Each model
+compiles the same file and derives its server session from the class in it.
+
+- **The login is a chain of steps:** the startup frame, the open of the database, the
+  authentication, the admission. A step that ends the login has told the peer and the log why, and
+  the later ones do not run.
+- **Only the admission decides about an authenticated caller:** whether its database can be used,
+  which role it has there, and with which engine session it goes on. No earlier step tells a peer
+  anything about a database that exists.
+- **One deadline covers the steps.** It is `AuthenticationTimeout`, and a slow open gives it once
+  more ([below](#the-open-of-a-database-at-login)). A peer that is late is dropped without an error
+  frame.
+- **The model supplies what differs:** how it reads and writes a frame, its events, the texts of its
+  refusals, its principals and its engine session. Blob also refuses a database that one of its
+  workers fails on, after the role is known.
+- **Why once.** The order of these steps decides what a stranger can learn. With five copies, a
+  change to the order had to be right five times. The request loops of the models differ and stay
+  in the models.
+
+The contract test `DatabaseContractTests.HandshakeRecord.cs` holds every byte and every event of
+fifteen logins and compares the five servers with it.
+
 ## The open of a database at login
 
 A login names a database, and the server opens it when the engine does not have it open. That open
@@ -1760,8 +1785,8 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
   authenticated caller may learn that. The login therefore gets `AuthenticationTimeout` once more,
   to authenticate, and can hold its session for twice that time. A caller who is not authenticated
   hears the same as for an open database.
-- **The role comes after the open.** The principals are in the database, so the server cannot look up
-  the caller before that. A caller that no principal stands for hears `CK06009` as well, and
+- **The role comes after the open.** The principals are in the database, so the server cannot look
+  up the caller before that. A caller that no principal stands for hears `CK06009` as well, and
   `CK07107` at the next login.
 - **A failed open is not kept.** Every login that waits hears the same failure. The next login
   starts a new open.

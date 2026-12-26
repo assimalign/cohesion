@@ -46,6 +46,13 @@ public sealed class DocumentDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(DocumentDatabaseEventSource.Log, 5);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - Each way a handshake ends sends its bytes and writes its events")]
+    public Task Handshake_EachEnd_ShouldHaveItsRecord()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertHandshakeRecordAsync(DocumentDatabaseEventSource.Log, DocumentDatabaseEventSource.Log.ResetThrottlesForTest, "Documents");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - DocumentDatabaseEventSource: Should be named for its assembly")]
     public void GetName_DocumentDatabaseEventSource_ShouldEqualAssemblyName()
     {

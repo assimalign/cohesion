@@ -205,8 +205,8 @@ which shares the database's write-ahead log with row changes.
   start and releases at stop; the session state
   machine and guardrails are implemented inside this package
   (servers are per-model and each model carries its own copy of the session machinery —
-  owner decision 2026-07-14; see DESIGN.md). The accept loop and the drain are shared
-  source of the root.
+  owner decision 2026-07-14; see DESIGN.md). The login, the accept loop and the
+  drain are shared source of the root.
 - **Storage operations** — a failed journal or data fsync takes the database offline.
   Every later operation, in process and over the server, is refused with
   `DatabaseOfflineException` (`CS04004`) until `OpenDatabaseAsync` reopens it and

@@ -25,7 +25,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// Servers are per-model, and the root base is the only area-wide requirement:
 /// every model ships its own <see cref="DatabaseServer"/> leaf against
 /// <c>Connections</c> and the protocol child root, carrying its <b>own copy</b> of
-/// the session machinery; the accept loop and the drain are one shared source file of the
+/// the session machinery; the login, the accept loop and the drain are shared source of the
 /// root (#2316) (owner decision 2026-07-14, made with this second model's
 /// extraction evidence in hand: model independence outweighs the duplication
 /// cost — wire parity is held by the protocol contract and per-model E2Es, not
