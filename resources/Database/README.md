@@ -3,16 +3,19 @@
 Five independent Cohesion database engines — **SQL**, **Documents**, **Graph**, **Blob**, and **KeyValuePair** — share one durable OLTP kernel (storage, write-ahead logging, transactions, indexing). A hosted database is an ordinary customer-owned `Sdk.Database` executable whose `Program.cs` composes its engines, code-first schema, servers, and provisioning. See the [area design](../../docs/resources/Database/DESIGN.md) for the architecture, requirements, and decision log.
 
 A model server requires a configured listener. For TCP, configure it with Database.Tcp's
-`Listen(endpoint)` or [`Listen(endpoint, tlsOptions)`](Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md#listen-over-tls).
-Without an authenticator, both listeners accept every caller on loopback only. Set `server.Authenticator` for any other address, including wildcards, or
-`Build()` fails with [CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel).
-With an authenticator of your own, declare who may use a database with
+`Listen(endpoint)` or
+[`Listen(endpoint, tlsOptions)`](Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md#listen-over-tls).
+Without an authenticator, both listeners accept every caller on loopback only. For any other
+address, including wildcards, set `server.Authenticator`, or `server.AcceptPasswords` on a TLS
+listener. Otherwise `Build()` fails with
+[CK07103](Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel). With either of them, declare who
+may use a database with
 [`database.AddPrincipal(...)`](Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database).
 Any other caller is refused.
 
 Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
-Hosting's health observations cover each engine and database, plus the database.accepting host
-accept gate. Offline databases are Unhealthy. Active maintenance can report Degraded with
+Hosting's health observations cover each engine and database, plus the database.accepting
+accept gate, which a failed listener makes Unhealthy. Offline databases are Unhealthy. Active maintenance can report Degraded with
 progress details. Each check evaluates only its engine, or the host accept gate,
 without opening or waiting for databases. Stored databases never attempted by this process are
 absent from health in every model. Failed stored opens remain Unhealthy through immutable

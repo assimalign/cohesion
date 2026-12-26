@@ -80,6 +80,13 @@ public sealed partial class DatabaseContractTests
         await RecordAsync("asks for a database that does not open", new() { Frames = login, OpenFailure = new IOException("The disk is gone.") });
         await RecordAsync("has no principal", new() { Frames = login, Authenticator = new AcceptingAuthenticator(CreateCaller("stranger", "guests")) });
         await RecordAsync("asks for an offline database", new() { Frames = login, Offline = true });
+        await RecordAsync("must choose a method", new() { Frames = login, AcceptPasswords = true });
+        await RecordAsync("may choose between two methods", new() { Frames = login, AcceptPasswords = true, Authenticator = new RefusingAuthenticator() });
+        await RecordAsync("chooses a method that is not offered", new() { Frames = [login[0], Choose("application", "")], AcceptPasswords = true });
+        await RecordAsync("chooses a method that nobody knows", new() { Frames = [login[0], Choose("scram-sha-1", "n,,n=,r=abc")], AcceptPasswords = true });
+        await RecordAsync("sends a malformed choice", new() { Frames = [login[0], (ProtocolMessageType.AuthenticateResponse, [0, 0, 0, 2, (byte)'a'])], AcceptPasswords = true });
+        await RecordAsync("sends a malformed login message", new() { Frames = [login[0], Choose("scram-sha-256", "n,,n=,r=")], AcceptPasswords = true });
+        await RecordAsync("has a password for a database that does not open", new() { Frames = [login[0], Choose("scram-sha-256", "n,,n=,r=abc")], AcceptPasswords = true, OpenFailure = new IOException("The disk is gone.") });
         await RecordAsync("waits when the server stops", new() { End = (server, _) => server.StopAsync() });
         await RecordAsync("waits when its session ends", new() { End = (_, session) => session.DisposeAsync().AsTask() });
         await RecordAsync("waits at the challenge when the server stops", new() { Frames = [login[0]], End = (server, _) => server.StopAsync() });
@@ -156,6 +163,41 @@ public sealed partial class DatabaseContractTests
               < \00\00\016\0a\00\09\00\00\010{{offline}}{{remedy}}
               ! HandshakeRefused Sales | tester | Unavailable | {{offline}} (The disk is full.){{remedy}} | 0
               ! SessionClosed HandshakeRefused
+            must choose a method
+              < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
+              < \00\00\00I\0a\00\02\00\00\00CThe client chose no login method. The server accepts scram-sha-256.
+              ! HandshakeRefused Sales | tester | AuthenticationFailed | The client chose no login method. The server accepts scram-sha-256. | 0
+              ! SessionClosed HandshakeRefused
+            may choose between two methods
+              < \00\00\00"\02\00\02\00\00\00\0bapplication\00\00\00\0dscram-sha-256
+              < \00\00\00V\0a\00\02\00\00\00PThe client chose no login method. The server accepts application, scram-sha-256.
+              ! HandshakeRefused Sales | tester | AuthenticationFailed | The client chose no login method. The server accepts application, scram-sha-256. | 0
+              ! SessionClosed HandshakeRefused
+            chooses a method that is not offered
+              < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
+              < \00\00\00Z\0a\00\02\00\00\00TThe server does not accept the login method 'application'. It accepts scram-sha-256.
+              ! HandshakeRefused Sales | tester | AuthenticationFailed | The server does not accept the login method 'application'. It accepts scram-sha-256. | 0
+              ! SessionClosed HandshakeRefused
+            chooses a method that nobody knows
+              < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
+              < \00\00\00Z\0a\00\02\00\00\00TThe server does not accept the login method 'scram-sha-1'. It accepts scram-sha-256.
+              ! HandshakeRefused Sales | tester | AuthenticationFailed | The server does not accept the login method 'scram-sha-1'. It accepts scram-sha-256. | 0
+              ! SessionClosed HandshakeRefused
+            sends a malformed choice
+              < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
+              < \00\00\00%\0a\00\08\00\00\00\1fThe login message is malformed.
+              ! HandshakeRefused Sales | tester | ProtocolViolation | The login message is malformed. | 0
+              ! SessionClosed HandshakeRefused
+            sends a malformed login message
+              < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
+              < \00\00\00%\0a\00\08\00\00\00\1fThe login message is malformed.
+              ! HandshakeRefused Sales | tester | ProtocolViolation | The login message is malformed. | 0
+              ! SessionClosed HandshakeRefused
+            has a password for a database that does not open
+              < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
+              < \00\00\00[\0a\00\09\00\00\00UDatabase 'Sales' is not open, so the server cannot check a password. Try again later.
+              ! HandshakeRefused Sales | tester | Unavailable | {{closed}} The disk is gone. | 0
+              ! SessionClosed HandshakeRefused
             waits when the server stops
               ! SessionClosed Cancelled
             waits when its session ends
@@ -169,6 +211,9 @@ public sealed partial class DatabaseContractTests
 
             """;
         record.ToString().ShouldBe(expected.ReplaceLineEndings("\n"));
+
+        static (ProtocolMessageType, byte[]) Choose(string method, string data)
+            => (ProtocolMessageType.AuthenticateResponse, [0, 0, 0, (byte)method.Length, .. Encoding.ASCII.GetBytes(method + data)]);
     }
 
     private static async Task RecordHandshakeAsync(StringBuilder record, EventSource source, Action resetThrottles, string name, HandshakeRun run)
@@ -186,6 +231,7 @@ public sealed partial class DatabaseContractTests
             {
                 options.Listener = listener;
                 options.Authenticator = run.Authenticator;
+                options.AcceptPasswords = run.AcceptPasswords;
                 options.AuthenticationTimeout = run.Timeout ?? _patient;
             });
         }
@@ -275,6 +321,7 @@ public sealed partial class DatabaseContractTests
     {
         internal (ProtocolMessageType Type, byte[] Payload)[] Frames { get; init; } = [];
         internal DatabaseAuthenticator? Authenticator { get; init; }
+        internal bool AcceptPasswords { get; init; }
         internal TimeSpan? Timeout { get; init; }
         internal Exception? OpenFailure { get; init; }
 

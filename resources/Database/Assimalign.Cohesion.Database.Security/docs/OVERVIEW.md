@@ -61,9 +61,35 @@ var caller = new ClaimsPrincipal(new ClaimsIdentity(
 - **A caller with several principals gets the highest role.** A caller with none is refused with
   `CK07107`. A server with `AllowAll` asks for no principal: every caller is an owner.
 
+A principal can have a password in place of an outside identity. The server then needs no
+authenticator:
+
+```csharp
+engine.AddDatabase("Sessions", database => database
+    .AddPrincipal("orders-api", DatabaseRole.Owner,
+        principal => principal.FromPassword(builder.Configuration["Sessions:Password"]!)));
+engine.AddServer(server =>
+{
+    server.Listen(endpoint, tlsOptions);
+    server.AcceptPasswords = true;
+});
+```
+
+The client names both in its settings, for example
+`Database=Sessions;Principal=orders-api;Password="...";Endpoint=db.example.com:5740`.
+
+- **Read the password from the configuration or a secret store.** It has 15 to 1,024 characters, and
+  there is no other rule. The database stores only keys that can check it.
+- **Outside loopback the listener needs TLS**, or `Build()` fails with `CK07109`.
+- **Another password in the program replaces the stored one** at the next start.
+- **An authenticator can stand beside passwords.** The client chooses. `AllowAll` cannot
+  (`CK07108`).
+
 Each build stores what the program declares. Removing a line does not remove the stored principal:
 it keeps its role, and the root's event `PrincipalUndeclared` names it at every start. See
-[Principals stored in a database](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+[Principals stored in a
+database](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database) and
+[Passwords of principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#passwords-of-principals)
 for the rules.
 
 ## Dependencies
@@ -72,11 +98,11 @@ None — a leaf contract project.
 
 ## Consumers
 
-The model servers call `DatabaseAuthenticator` during the session handshake.
-An unset `Authenticator` selects `AllowAll` on loopback and on listeners without
-a network address (in-memory, named pipe, Unix domain socket).
-For other TCP addresses, including wildcards, set an authenticator explicitly before creating the
-server. The engines read the claims of a caller through `shared/CallerClaims`, which this project
-compiles too, so the event of a login and the role that the login gives come from the same claims.
+The model servers call `DatabaseAuthenticator` during the session handshake. An unset
+`Authenticator` selects `AllowAll` on loopback and on listeners without a network address
+(in-memory, named pipe, Unix domain socket), unless the server accepts passwords. For other TCP
+addresses, including wildcards, set an authenticator or accept passwords before creating the server.
+The engines read the claims of a caller through `shared/CallerClaims`, which this project compiles
+too, so the event of a login and the role that the login gives come from the same claims.
 
 See [DESIGN.md](DESIGN.md) for the seam decisions and the MVP posture.

@@ -207,6 +207,45 @@ public sealed class DatabaseClientEventSourceTests
         failed.Payload![2].ShouldBe(nameof(ProtocolErrorCode.AuthenticationFailed));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Client] - DatabaseClientEventSource: Should report a login with a password without the password")]
+    public async Task RentAsync_Password_ShouldNotWriteIt()
+    {
+        // Arrange
+        const string right = "correct horse battery staple";
+        const string wrong = "correct horse battery steeple";
+        string database = UniqueDatabase();
+        await using var listener = new InMemoryConnectionListener();
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("events")
+            .AddDatabase(database, declared => declared.AddPrincipal("ada", DatabaseRole.Owner, principal => principal.FromPassword(right)))
+            .AddServer(options =>
+            {
+                options.Listener = listener;
+                options.AcceptPasswords = true;
+            }).BuildAsync(Timeout());
+        await engine.Servers.Single().StartAsync(Timeout());
+        using var recorder = new EventSourceRecorder(DatabaseClientEventSource.Log, EventLevel.Verbose);
+        Exception?[] failures = new Exception?[2];
+
+        // Act
+        for (int i = 0; i < failures.Length; i++)
+        {
+            await using var client = DatabaseClient.Create(new DatabaseClientOptions
+            {
+                Settings = new DatabaseConnectionSettings { Database = database, Principal = "ada", Password = i == 0 ? right : wrong, EndPoint = listener.EndPoint },
+                ConnectionFactory = listener.CreateFactory(),
+                Family = SqlProtocol.Family,
+            });
+            failures[i] = await Record.ExceptionAsync(async () => await (await client.RentAsync(Timeout())).DisposeAsync());
+        }
+
+        // Assert
+        failures[0].ShouldBeNull();
+        failures[1].ShouldBeOfType<DatabaseClientException>().Code.ShouldBe(ProtocolErrorCode.AuthenticationFailed);
+        var events = recorder.Events.Where(e => Equals(e.Payload?[0], database)).ToArray();
+        events.Select(e => e.EventName).ShouldBe(["ConnectionOpened", "ConnectionRented", "ConnectionReturned", "ConnectionClosed", "ConnectionOpenFailed"]);
+        events.SelectMany(e => e.Payload!).OfType<string>().ShouldNotContain(text => text.Contains("correct horse", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Client] - DatabaseClientEventSource: Should report a protocol violation once as a broken connection, then its close")]
     public async Task ExecuteAsync_ProtocolViolation_ShouldReportConnectionBrokenOnce()
     {

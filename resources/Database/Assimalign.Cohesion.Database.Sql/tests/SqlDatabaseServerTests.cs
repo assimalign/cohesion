@@ -21,7 +21,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// negotiation, the execute exchange against a live SQL engine, and the DoS
 /// guardrails — all over the in-memory Connections driver, through
 /// <see cref="SqlDatabaseServer"/> directly. This suite is this copy's machinery
-/// coverage; the key-value suite covers its own copy equivalently.
+/// coverage; the key-value suite covers its own copy equivalently. The accept loop
+/// and the drain are shared source, covered for every model by the contract tests.
 /// </summary>
 public class SqlDatabaseServerTests
 {

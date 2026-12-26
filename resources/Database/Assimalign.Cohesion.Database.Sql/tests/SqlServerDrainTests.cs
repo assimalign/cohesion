@@ -10,7 +10,6 @@ using Xunit;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Sql.Protocol;
@@ -126,7 +125,7 @@ public sealed class SqlServerDrainTests
         await listener.BindAsync(token);
         await using var peer = await listener.Factory.ConnectAsync(listener.EndPoint, token);
         var connection = (BlockingOutputListener.BlockingConnection)await listener.AcceptAsync(token);
-        var session = new SqlDatabaseServerSession(server, connection, server.ServerOptions, engine, DatabaseAuthenticator.AllowAll);
+        var session = new SqlDatabaseServerSession(server, connection, server.ServerOptions, engine, new DatabaseLoginPolicy(server.ServerOptions));
 
         // Act
         await session.DisposeAsync().AsTask().WaitAsync(token);

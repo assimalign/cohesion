@@ -274,8 +274,8 @@ packet-beta
 32-63: "Database UTF-8 byte length N (nonnegative i32, big-endian)"
 ```
 
-The existing trust handshake sends an empty Authenticate and AuthenticateResponse;
-authenticators receive response evidence as opaque bytes. Handshake Ready carries the version and capability list.
+The payloads of Authenticate and AuthenticateResponse belong to the [login method](#login-methods).
+Handshake Ready carries the version and capability list.
 Ping, Pong, and Terminate have empty payloads. Error is `u16 code + string message`.
 Codes are append-only: Internal=0, UnsupportedVersion=1, AuthenticationFailed=2,
 NotAuthorized=3, DatabaseNotFound=4, ParseFailure=5, ExecutionFailure=6,
@@ -287,6 +287,56 @@ dial fails, and no server sends it (the client core reads an error frame that ca
 type, as SQLSTATE class 08 holds `08001` (`sqlclient_unable_to_establish_sqlconnection`), which
 a client raises (PostgreSQL `src/backend/utils/errcodes.txt:108`; postgres_fdw raises it when it
 cannot reach its remote server, `contrib/postgres_fdw/connection.c:661-666`).
+
+### Login methods
+
+The first Authenticate says how a client can log in.
+
+- **Empty, from a server without passwords.** It asks for no method. The payload of the answer is
+  evidence for the server's authenticator, which alone knows its form. It can be empty. The diagram
+  above shows this login.
+- **A list, from a server that accepts passwords.** It is `u16 count + count * string name` in the
+  order that the server prefers: 1 to 16 names, each of 1 to 64 lowercase ASCII letters, digits and
+  hyphens, and none twice. The client answers with `string method + data`.
+
+| Method | Data |
+| --- | --- |
+| `application` | Evidence for the server's authenticator. The list has this name only when the server has one |
+| `scram-sha-256` | The first message of SCRAM-SHA-256. The other three follow as whole payloads |
+
+A login with a password has three more frames, as shown here.
+
+```mermaid
+sequenceDiagram
+    participant Client as "Client core"
+    participant Server as "Model endpoint"
+    Client->>Server: Startup(version, database, principal, capabilities)
+    Server-->>Client: Authenticate(methods)
+    Client->>Server: AuthenticateResponse(scram-sha-256, client nonce)
+    Server-->>Client: Authenticate(both nonces, salt, rounds)
+    Client->>Server: AuthenticateResponse(client proof)
+    Server-->>Client: Authenticate(server proof)
+    Server-->>Client: Ready(version, capabilities)
+```
+
+The messages are the texts of RFC 5802 and RFC 7677, with these choices:
+
+- **The name in the client's first message is empty and ignored.** Startup has it already.
+- **There is no channel binding.** The server accepts the headers `n,,` and `y,,`. It refuses `p=`,
+  an authorization identity and the mandatory extension `m=`.
+- **A password has 600,000 to 10,000,000 rounds.** With fewer, a false server would get a proof that
+  is cheap to try passwords against. With more, it would keep the client busy.
+- **A password is its UTF-8 bytes.** The RFCs normalize it first
+  ([why not here](../../Assimalign.Cohesion.Database/docs/DESIGN.md#passwords-of-principals)).
+
+An empty answer to a list and a method that the server did not name are refused with
+AuthenticationFailed, and the text names the methods. A malformed list, choice or nonce message is a
+ProtocolViolation. Whatever is wrong with the client's proof is AuthenticationFailed, so the answer
+does not say what was wrong.
+
+`shared/Login` holds the codec of the methods (`LoginMethods`) and the messages and calculations of
+the password login (`ScramSha256`). The client core and the five engines compile it. It is source
+and no public type, because an application has no use for it.
 
 ## Version negotiation
 

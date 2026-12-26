@@ -25,11 +25,11 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// Servers are per-model, and the root base is the only area-wide requirement:
 /// every model ships its own <see cref="DatabaseServer"/> leaf against
 /// <c>Connections</c> and the protocol child root, carrying its <b>own copy</b> of
-/// the server machinery (owner decision 2026-07-14, made with this second model's
+/// the session machinery; the login, the accept loop and the drain are shared source of the
+/// root (#2316) (owner decision 2026-07-14, made with this second model's
 /// extraction evidence in hand: model independence outweighs the duplication
 /// cost — wire parity is held by the protocol contract and per-model E2Es, not
-/// by shared code; see docs/DESIGN.md). Only the login is one shared source file of
-/// the root. The key-value command grammar
+/// by shared code; see docs/DESIGN.md). The key-value command grammar
 /// (<c>docs/COMMANDS.md</c>) travels the protocol's existing Execute message
 /// (statement text + named tuple-codec parameters) into the root's text-execute
 /// seam, and the model's result sets ride the generic ResultHeader/Row/Complete
@@ -56,17 +56,11 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     private readonly KeyValueDatabaseEngine _engine;
     private readonly KeyValueDatabaseServerOptions _options;
     private readonly IDuplexConnectionListener _listener;
-    private readonly DatabaseAuthenticator _authenticator;
+    private readonly DatabaseLoginPolicy _loginPolicy;
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource> _rejections = new();
     private readonly ConcurrentDictionary<Guid, KeyValueDatabaseServerSession> _sessions = new();
 
-    // Soft stop ends the accept loop and cancels idle/handshake reads so sessions
-    // close at the next frame boundary; hard abort cancels in-flight executions
-    // and tears connections down. StopCoreAsync escalates from the first to the
-    // second when the drain budget lapses.
-    private CancellationTokenSource? _softStopSource;
-    private CancellationTokenSource? _hardAbortSource;
-    private Task? _acceptTask;
+    private DatabaseServerAcceptLoop? _acceptLoop;
 
     private KeyValueDatabaseServer(KeyValueDatabaseEngine engine, KeyValueDatabaseServerOptions options)
         : base(engine)
@@ -79,7 +73,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
         _engine = engine;
         _options = options;
         _listener = options.Listener!;
-        _authenticator = options.Authenticator ?? DatabaseAuthenticator.AllowAll;
+        _loginPolicy = new DatabaseLoginPolicy(options);
         Opens = new DatabaseServerOpens<KeyValueDatabase>(engine);
     }
 
@@ -118,7 +112,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="engine"/> or <paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The drain timeout or peer-close linger is not positive and finite within the runtime timer range.</exception>
     /// <exception cref="ArgumentException">Thrown when the options carry no listener or a non-positive session limit.</exception>
-    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator (CK07103).</exception>
+    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator and no passwords (CK07103), or passwords without TLS (CK07109). Or passwords stand beside <see cref="DatabaseAuthenticator.AllowAll"/> (CK07108).</exception>
     public static KeyValueDatabaseServer Create(KeyValueDatabaseEngine engine, KeyValueDatabaseServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -130,9 +124,6 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     /// <inheritdoc />
     protected override async Task StartCoreAsync(CancellationToken cancellationToken)
     {
-        var softStopSource = new CancellationTokenSource();
-        var hardAbortSource = new CancellationTokenSource();
-
         try
         {
             // The address can change before bind. An inherited socket reveals its address only after bind.
@@ -147,8 +138,6 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
             // catastrophic one after endpoint acquisition, must attempt the
             // server's terminal listener cleanup before propagating. The base
             // leaves the server stopped, so a later stop has nothing to release.
-            softStopSource.Dispose();
-            hardAbortSource.Dispose();
             try
             {
                 await _listener.DisposeAsync().ConfigureAwait(false);
@@ -162,9 +151,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
             throw;
         }
 
-        _softStopSource = softStopSource;
-        _hardAbortSource = hardAbortSource;
-        _acceptTask = AcceptLoopAsync(_softStopSource.Token, _hardAbortSource.Token);
+        _acceptLoop = new DatabaseServerAcceptLoop(_listener, ServeAsync, ReportListenerFailure);
     }
 
     /// <inheritdoc />
@@ -172,101 +159,55 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     {
         try
         {
-            if (_acceptTask is not null)
+            if (_acceptLoop is not null)
             {
-                _softStopSource!.Cancel();
-
-                try
-                {
-                    await _acceptTask.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // The accept loop observed the stop signal mid-accept.
-                }
-
-                // Order: root lifecycle gate -> join accept -> join pumps and rejections.
-                // Pumps and rejection cleanup never acquire the lifecycle gate.
-                // Graceful drain: session pumps never fault (they own their
-                // errors), so awaiting their completions cannot throw.
-                Task drain = Task.WhenAll(_sessions.Values.Select(session => session.Completion).Concat(_rejections.Values.Select(completion => completion.Task)).ToArray());
-                Task lapsed = Task.Delay(_options.ShutdownDrainTimeout, cancellationToken);
-
-                if (await Task.WhenAny(drain, lapsed).ConfigureAwait(false) != drain)
-                {
-                    _hardAbortSource!.Cancel();
-
-                    int aborted = 0;
-                    foreach (KeyValueDatabaseServerSession session in _sessions.Values)
-                    {
-                        session.Abort();
-                        aborted++;
-                    }
-
-                    KeyValueDatabaseEventSource.Log.SessionsAborted(_engine, aborted, _options.ShutdownDrainTimeout);
-                }
-
-                await drain.ConfigureAwait(false);
-
-                // The stop signal has canceled every open that still runs. An open that is past the
-                // point where it can end early is waited for, as the engine's disposal waits for it.
-                await Opens.DrainAsync().ConfigureAwait(false);
+                // The stop signal cancels every open that still runs. An open that is past the point
+                // where it can end early is waited for, as the engine's disposal waits for it.
+                await _acceptLoop.StopAsync(GetAcceptedWork, AbortSessions, Opens.DrainAsync, _options.ShutdownDrainTimeout, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
         {
             // Listener release follows accept-loop and session drain so no
             // live server work can race the terminal transport disposal.
-            try
-            {
-                await _listener.DisposeAsync().ConfigureAwait(false);
-            }
-            finally
-            {
-                _softStopSource?.Dispose();
-                _hardAbortSource?.Dispose();
-                _softStopSource = null;
-                _hardAbortSource = null;
-                _acceptTask = null;
-            }
+            await _listener.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    private async Task AcceptLoopAsync(CancellationToken softStop, CancellationToken hardAbort)
+    // Session pumps never fault (they own their errors), and a rejection always completes.
+    private IEnumerable<Task> GetAcceptedWork()
+        => _sessions.Values.Select(session => session.Completion).Concat(_rejections.Values.Select(completion => completion.Task));
+
+    private void AbortSessions()
     {
-        while (!softStop.IsCancellationRequested)
+        int aborted = 0;
+        foreach (KeyValueDatabaseServerSession session in _sessions.Values)
         {
-            IDuplexConnection connection;
-
-            try
-            {
-                connection = await _listener.AcceptAsync(softStop).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (ConnectionAbortedException)
-            {
-                // The listener was released while shutdown was ending the accept loop.
-                break;
-            }
-
-            int activeSessions = _sessions.Count;
-            if (activeSessions >= _options.MaxSessions)
-            {
-                KeyValueDatabaseEventSource.Log.SessionRejected(_engine, KeyValueDatabaseEventSource.RejectReason.SessionLimit, activeSessions, _options.MaxSessions);
-                Guid rejectionId = Guid.NewGuid();
-                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                // Register before starting I/O; stop joins these after the accept loop exits.
-                _rejections.TryAdd(rejectionId, completion);
-                _ = RejectAsync(connection, rejectionId, completion, hardAbort);
-                continue;
-            }
-
-            var session = new KeyValueDatabaseServerSession(this, connection, _options, _engine, _authenticator);
-            await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
+            session.Abort();
+            aborted++;
         }
+
+        KeyValueDatabaseEventSource.Log.SessionsAborted(_engine, aborted, _options.ShutdownDrainTimeout);
+    }
+
+    // Starts the work of one accepted connection. The accept loop waits for this method before the
+    // next accept.
+    private async ValueTask ServeAsync(IDuplexConnection connection, CancellationToken softStop, CancellationToken hardAbort)
+    {
+        int activeSessions = _sessions.Count;
+        if (activeSessions >= _options.MaxSessions)
+        {
+            KeyValueDatabaseEventSource.Log.SessionRejected(_engine, KeyValueDatabaseEventSource.RejectReason.SessionLimit, activeSessions, _options.MaxSessions);
+            Guid rejectionId = Guid.NewGuid();
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Register before starting I/O; stop joins these after the accept loop exits.
+            _rejections.TryAdd(rejectionId, completion);
+            _ = RejectAsync(connection, rejectionId, completion, hardAbort);
+            return;
+        }
+
+        var session = new KeyValueDatabaseServerSession(this, connection, _options, _engine, _loginPolicy);
+        await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
     }
 
     internal bool TryRegisterSession(KeyValueDatabaseServerSession session, int activeSessions)

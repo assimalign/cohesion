@@ -410,8 +410,15 @@
   <data name="ScriptStatementFailure" xml:space="preserve"><value>Graph engine '{0}', database '{1}', statement {2} failed. {3} Statement: {4}</value></data>
   <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
   <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
-  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal, FromExternalGroup or FromPassword.</value></data>
   <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="LoginMethodMissing" xml:space="preserve"><value>The client chose no login method. The server accepts {0}.</value></data>
+  <data name="LoginMethodRefused" xml:space="preserve"><value>The server does not accept the login method '{0}'. It accepts {1}.</value></data>
+  <data name="LoginMessageMalformed" xml:space="preserve"><value>The login message is malformed.</value></data>
+  <data name="PasswordsUnavailable" xml:space="preserve"><value>Database '{0}' is not open, so the server cannot check a password. Try again later.</value></data>
+  <data name="PrincipalUnknown" xml:space="preserve"><value>Database '{0}' has no principal '{1}'.</value></data>
+  <data name="PrincipalWithoutPassword" xml:space="preserve"><value>Principal '{1}' of database '{0}' has no password.</value></data>
+  <data name="PasswordUnproven" xml:space="preserve"><value>The caller did not prove the password of principal '{1}' of database '{0}'.</value></data>
   <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
   <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

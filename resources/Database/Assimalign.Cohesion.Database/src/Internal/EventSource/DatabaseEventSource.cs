@@ -68,7 +68,7 @@ namespace Assimalign.Cohesion.Database.Internal;
 /// failed operation's message). <c>StatementFailed</c> writes the failed result's diagnostic code or
 /// the thrown exception's type, <c>TransactionAborted</c> and <c>TransactionCommitFailed</c> the
 /// exception's type. Lifecycle and infrastructure failures (a worker, an engine's disposal, a
-/// database's create, open or drop, a server's start) keep the type and the
+/// database's create, open or drop, a server's start or its listener) keep the type and the
 /// <see cref="Exception.Message"/>. A principal is what an unauthenticated peer sent, so it is cut to
 /// <see cref="MaxNameLength"/> characters, as the model servers cut it.
 /// </para>
@@ -938,6 +938,26 @@ internal sealed class DatabaseEventSource : EventSource
     [Event(37, Level = EventLevel.Warning, Message = "Database '{2}' of engine {0} ({1}) stores principal '{3}' with role {4}, which the program does not declare. It keeps its role.")]
     private void PrincipalUndeclared(string engineName, string model, string database, string principal, string role)
         => WriteEvent(37, engineName, model, database, principal, role);
+
+    /// <summary>
+    /// Writes that a running server's listener failed, so the server accepts no further connection.
+    /// Its accepted sessions keep running.
+    /// </summary>
+    /// <param name="server">The server.</param>
+    /// <param name="exception">The failure that ended the listener.</param>
+    [NonEvent]
+    public void ServerListenerFailed(DatabaseServer server, Exception exception)
+    {
+        if (IsEnabled(EventLevel.Error, EventKeywords.None))
+        {
+            var engine = server.Engine;
+            ServerListenerFailed(engine.Name, engine.Model.ToString(), GetServerType(server), GetTypeName(exception), exception.Message);
+        }
+    }
+
+    [Event(38, Level = EventLevel.Error, Message = "Database server {2} of engine {0} ({1}) stopped accepting connections: {3}: {4}. Its accepted sessions keep running.")]
+    private void ServerListenerFailed(string engineName, string model, string serverType, string exceptionType, string exceptionMessage)
+        => WriteEvent(38, engineName, model, serverType, exceptionType, exceptionMessage);
 
     /// <inheritdoc />
     protected override void OnEventCommand(EventCommandEventArgs command)

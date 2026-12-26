@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO.Pipelines;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -58,17 +57,11 @@ public sealed class BlobDatabaseServer : DatabaseServer
     private readonly BlobDatabaseEngine _engine;
     private readonly BlobDatabaseServerOptions _options;
     private readonly IDuplexConnectionListener _listener;
-    private readonly DatabaseAuthenticator _authenticator;
+    private readonly DatabaseLoginPolicy _loginPolicy;
     private readonly ConcurrentDictionary<Guid, BlobDatabaseServerSession> _sessions = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource> _rejections = new();
 
-    // Soft stop ends the accept loop and cancels idle/handshake reads so sessions
-    // close at the next frame boundary; hard abort cancels in-flight executions
-    // and tears connections down. StopCoreAsync escalates from the first to the
-    // second when the drain budget lapses.
-    private CancellationTokenSource? _softStopSource;
-    private CancellationTokenSource? _hardAbortSource;
-    private Task? _acceptTask;
+    private DatabaseServerAcceptLoop? _acceptLoop;
 
     private BlobDatabaseServer(BlobDatabaseEngine engine, BlobDatabaseServerOptions options)
         : base(engine)
@@ -81,7 +74,7 @@ public sealed class BlobDatabaseServer : DatabaseServer
         _engine = engine;
         _options = options;
         _listener = options.Listener!;
-        _authenticator = options.Authenticator ?? DatabaseAuthenticator.AllowAll;
+        _loginPolicy = new DatabaseLoginPolicy(options);
         Opens = new DatabaseServerOpens<BlobDatabase>(engine);
     }
 
@@ -120,7 +113,7 @@ public sealed class BlobDatabaseServer : DatabaseServer
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="engine"/> or <paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An authentication or idle timer is invalid, or the drain timeout or peer-close linger is not positive and finite within the runtime timer range.</exception>
     /// <exception cref="ArgumentException">Thrown when the options carry no listener or a non-positive session limit.</exception>
-    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator (CK07103).</exception>
+    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator and no passwords (CK07103), or passwords without TLS (CK07109). Or passwords stand beside <see cref="DatabaseAuthenticator.AllowAll"/> (CK07108).</exception>
     public static BlobDatabaseServer Create(BlobDatabaseEngine engine, BlobDatabaseServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -147,9 +140,6 @@ public sealed class BlobDatabaseServer : DatabaseServer
             throw refusal;
         }
 
-        var softStopSource = new CancellationTokenSource();
-        var hardAbortSource = new CancellationTokenSource();
-
         try
         {
             // The address can change before bind. An inherited socket reveals its address only after bind.
@@ -164,93 +154,47 @@ public sealed class BlobDatabaseServer : DatabaseServer
             // catastrophic one after endpoint acquisition, must attempt the
             // server's terminal listener cleanup before propagating. The base
             // leaves the server stopped, so a later stop has nothing to release.
-            softStopSource.Dispose();
-            hardAbortSource.Dispose();
             await DisposeListenerAfterFailedStartAsync().ConfigureAwait(false);
             throw;
         }
 
-        _softStopSource = softStopSource;
-        _hardAbortSource = hardAbortSource;
-        _acceptTask = AcceptLoopAsync(_softStopSource.Token, _hardAbortSource.Token);
+        _acceptLoop = new DatabaseServerAcceptLoop(_listener, ServeAsync, ReportListenerFailure);
     }
 
     /// <inheritdoc />
-    /// <remarks>
-    /// A failure of the accept loop is rethrown, after the accepted sessions and rejections were
-    /// drained (or aborted at the deadline) and the listener released; the server is stopped
-    /// either way.
-    /// </remarks>
     protected override async Task StopCoreAsync(CancellationToken cancellationToken)
     {
         try
         {
-            if (_acceptTask is not null)
+            if (_acceptLoop is not null)
             {
-                _softStopSource!.Cancel();
-
-                ExceptionDispatchInfo? acceptFailure = null;
-                try
-                {
-                    await _acceptTask.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // The accept loop observed the stop signal mid-accept.
-                }
-                catch (Exception exception)
-                {
-                    // Preserve the listener failure, but accepted connections still belong
-                    // to this server and must finish or be aborted before it is released.
-                    acceptFailure = ExceptionDispatchInfo.Capture(exception);
-                }
-
-                // Order: root lifecycle gate -> join accept -> join pumps and rejections.
-                // Pumps and rejection cleanup never acquire the lifecycle gate.
-                // Graceful drain: session pumps never fault (they own their
-                // errors), so awaiting their completions cannot throw.
-                Task drain = Task.WhenAll(_sessions.Values.Select(session => session.Completion).Concat(_rejections.Values.Select(completion => completion.Task)).ToArray());
-                Task lapsed = Task.Delay(_options.ShutdownDrainTimeout, cancellationToken);
-
-                if (await Task.WhenAny(drain, lapsed).ConfigureAwait(false) != drain)
-                {
-                    _hardAbortSource!.Cancel();
-
-                    int aborted = 0;
-                    foreach (BlobDatabaseServerSession session in _sessions.Values)
-                    {
-                        session.Abort();
-                        aborted++;
-                    }
-
-                    BlobDatabaseEventSource.Log.SessionsAborted(_engine, aborted, _options.ShutdownDrainTimeout);
-                }
-
-                await drain.ConfigureAwait(false);
-
-                // The stop signal has canceled every open that still runs. An open that is past the
-                // point where it can end early is waited for, as the engine's disposal waits for it.
-                await Opens.DrainAsync().ConfigureAwait(false);
-                acceptFailure?.Throw();
+                // The stop signal cancels every open that still runs. An open that is past the point
+                // where it can end early is waited for, as the engine's disposal waits for it.
+                await _acceptLoop.StopAsync(GetAcceptedWork, AbortSessions, Opens.DrainAsync, _options.ShutdownDrainTimeout, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
         {
             // Listener release follows accept-loop and session drain so no
             // live server work can race the terminal transport disposal.
-            try
-            {
-                await _listener.DisposeAsync().ConfigureAwait(false);
-            }
-            finally
-            {
-                _softStopSource?.Dispose();
-                _hardAbortSource?.Dispose();
-                _softStopSource = null;
-                _hardAbortSource = null;
-                _acceptTask = null;
-            }
+            await _listener.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    // Session pumps never fault (they own their errors), and a rejection always completes.
+    private IEnumerable<Task> GetAcceptedWork()
+        => _sessions.Values.Select(session => session.Completion).Concat(_rejections.Values.Select(completion => completion.Task));
+
+    private void AbortSessions()
+    {
+        int aborted = 0;
+        foreach (BlobDatabaseServerSession session in _sessions.Values)
+        {
+            session.Abort();
+            aborted++;
+        }
+
+        BlobDatabaseEventSource.Log.SessionsAborted(_engine, aborted, _options.ShutdownDrainTimeout);
     }
 
     // Releases the listener of a start that failed, which the base leaves stopped for good: the
@@ -268,53 +212,36 @@ public sealed class BlobDatabaseServer : DatabaseServer
         }
     }
 
-    private async Task AcceptLoopAsync(CancellationToken softStop, CancellationToken hardAbort)
+    // Starts the work of one accepted connection. The accept loop waits for this method before the
+    // next accept.
+    private async ValueTask ServeAsync(IDuplexConnection connection, CancellationToken softStop, CancellationToken hardAbort)
     {
-        while (!softStop.IsCancellationRequested)
+        // A connection names its database only in its handshake, so only a refusal of every
+        // database turns it away here; a failing database is refused at the handshake.
+        int activeSessions = _sessions.Count;
+        bool atLimit = activeSessions >= _options.MaxSessions;
+        EngineState state = default;
+        if (atLimit || _engine.RefusesEveryDatabase(out state))
         {
-            IDuplexConnection connection;
-
-            try
+            if (atLimit)
             {
-                connection = await _listener.AcceptAsync(softStop).ConfigureAwait(false);
+                BlobDatabaseEventSource.Log.SessionRejected(_engine, BlobDatabaseEventSource.RejectReason.SessionLimit, activeSessions, _options.MaxSessions);
             }
-            catch (OperationCanceledException)
+            else
             {
-                break;
-            }
-            catch (ConnectionAbortedException)
-            {
-                // The listener was released while shutdown was ending the accept loop.
-                break;
+                BlobDatabaseEventSource.Log.EngineRefused(_engine, BlobDatabaseEventSource.RefusalPhase.Accept, state);
+                BlobDatabaseEventSource.Log.SessionRejected(_engine, BlobDatabaseEventSource.RejectReason.EngineRefused, activeSessions, _options.MaxSessions);
             }
 
-            // A connection names its database only in its handshake, so only a refusal of every
-            // database turns it away here; a failing database is refused at the handshake.
-            int activeSessions = _sessions.Count;
-            bool atLimit = activeSessions >= _options.MaxSessions;
-            EngineState state = default;
-            if (atLimit || _engine.RefusesEveryDatabase(out state))
-            {
-                if (atLimit)
-                {
-                    BlobDatabaseEventSource.Log.SessionRejected(_engine, BlobDatabaseEventSource.RejectReason.SessionLimit, activeSessions, _options.MaxSessions);
-                }
-                else
-                {
-                    BlobDatabaseEventSource.Log.EngineRefused(_engine, BlobDatabaseEventSource.RefusalPhase.Accept, state);
-                    BlobDatabaseEventSource.Log.SessionRejected(_engine, BlobDatabaseEventSource.RejectReason.EngineRefused, activeSessions, _options.MaxSessions);
-                }
-
-                Guid rejectionId = Guid.NewGuid();
-                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _rejections.TryAdd(rejectionId, completion);
-                _ = RejectAsync(connection, rejectionId, completion, hardAbort);
-                continue;
-            }
-
-            var session = new BlobDatabaseServerSession(this, connection, _options, _engine, _authenticator);
-            await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
+            Guid rejectionId = Guid.NewGuid();
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _rejections.TryAdd(rejectionId, completion);
+            _ = RejectAsync(connection, rejectionId, completion, hardAbort);
+            return;
         }
+
+        var session = new BlobDatabaseServerSession(this, connection, _options, _engine, _loginPolicy);
+        await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
     }
 
     internal bool TryRegisterSession(BlobDatabaseServerSession session, int activeSessions)

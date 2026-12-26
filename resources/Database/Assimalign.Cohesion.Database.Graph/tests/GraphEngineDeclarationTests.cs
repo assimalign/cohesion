@@ -323,11 +323,12 @@ public sealed class GraphEngineDeclarationTests : IDisposable
     {
         // Arrange: every server option away from its default.
         var listener = new InMemoryConnectionListener();
-        var authenticator = Assimalign.Cohesion.Database.Security.DatabaseAuthenticator.AllowAll;
+        var authenticator = new RejectingAuthenticator();
         var options = new GraphDatabaseServerOptions
         {
             Listener = listener,
             Authenticator = authenticator,
+            AcceptPasswords = true,
             MaxSessions = 7,
             AuthenticationTimeout = TimeSpan.FromSeconds(3),
             IdleTimeout = TimeSpan.FromMinutes(2),
@@ -344,6 +345,7 @@ public sealed class GraphEngineDeclarationTests : IDisposable
         copy.ShouldNotBeSameAs(options);
         copy.Listener.ShouldBeSameAs(listener);
         copy.Authenticator.ShouldBeSameAs(authenticator);
+        copy.AcceptPasswords.ShouldBeTrue();
         copy.MaxSessions.ShouldBe(options.MaxSessions);
         copy.AuthenticationTimeout.ShouldBe(options.AuthenticationTimeout);
         copy.IdleTimeout.ShouldBe(options.IdleTimeout);
@@ -351,7 +353,7 @@ public sealed class GraphEngineDeclarationTests : IDisposable
         copy.TerminalDrainLinger.ShouldBe(options.TerminalDrainLinger);
         typeof(GraphDatabaseServerOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(7);
+            .Length.ShouldBe(8);
         await server.DisposeAsync();
     }
 

@@ -31,10 +31,11 @@ await app.RunAsync();                                      // services start, th
 
 The example accepts any claimed principal on loopback (`localhost`, `127.0.0.0/8`
 or `::1`). To listen on a different TCP address, including `0.0.0.0` or `[::]`,
-set `server.Authenticator` in the `AddServer` callback. Otherwise `Build()` fails
-with `CK07103` before binding. Set `server.Authenticator = DatabaseAuthenticator.AllowAll`
+set `server.Authenticator` in the `AddServer` callback, or `server.AcceptPasswords` with a TLS
+listener. Otherwise `Build()` fails with `CK07103` before binding.
+Set `server.Authenticator = DatabaseAuthenticator.AllowAll`
 only if you intend to accept every caller without verifying their identity: each of them is an owner
-of the database. With another authenticator, declare who may use the database with
+of the database. With another authenticator or with passwords, declare who may use the database with
 [`database.AddPrincipal(...)`](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
 in the `AddDatabase` callback. A caller without a principal is refused.
 
@@ -109,7 +110,8 @@ Use `/healthz` for the full report. Web.Health selects the two Ready checks for 
 one Live check for `/livez`. Other paths return 404.
 
 - `database` aggregates engine and database health. `database.accepting` requires the outer host
-  to reach `Started` after every server binds. The lower of the two statuses determines readiness.
+  to reach `Started` after every server binds, and every server's listener to keep accepting. The
+  lower of the two statuses determines readiness.
 - `database.process` reports Unhealthy only if the outer host has failed or completed disposal
   while HTTP still answers. It stays Healthy during startup and orderly drain. Liveness does
   not measure worker progress.

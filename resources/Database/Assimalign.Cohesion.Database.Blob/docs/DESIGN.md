@@ -1201,6 +1201,7 @@ A connection must finish startup and authentication within AuthenticationTimeout
 that when its database is still being opened
 ([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
 The configured authenticator receives the selected database, claimed principal and opaque evidence.
+A login with a password is checked against the keys that the database stores.
 Only after successful authentication, and only for a caller that a principal of the database stands
 for, does the server create an engine session. All request handlers run
 that `BlobDatabaseSession`'s own container operations; request payloads cannot switch databases,
@@ -1218,8 +1219,9 @@ exchange may finish, including transaction publication and its acknowledgement. 
 ShutdownDrainTimeout expires (or the Stop token is canceled after shutdown starts), the server
 cancels active operations and aborts every remaining connection, then awaits cleanup before
 releasing its listener. Authentication and idle timers may be infinite; shutdown drain and peer-close linger must be positive and finite.
-An unexpected accept-loop failure is rethrown by Stop only after accepted sessions and rejection
-work have drained or been aborted and the listener has been released.
+A [listener failure](../../Assimalign.Cohesion.Database/docs/DESIGN.md#a-listener-that-fails-under-a-running-server-2316)
+is thrown by Stop only after accepted sessions and rejection work have drained or been aborted
+and the listener has been released.
 
 Every upload runs inside an explicit existing engine transaction. After validating TransferStart,
 the server opens the session-bound destination using its content type and overwrite flag. It
@@ -1595,7 +1597,7 @@ four servers.
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details, what was wrong with a password, or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1622,7 +1624,8 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 dropped beside it), `Faulted`, `ExchangeRefused` (an exchange refused for the engine's or the
 database's state), `ExchangeFailed`, or `Unknown` (an out-of-memory failure,
 which the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that
-is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
+is not Startup, an answer that is not AuthenticateResponse and a malformed login message, with
+`UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` an engine that refuses
 every database, a database a failing worker refuses (owner decision 42), or a database that
 cannot open, is still being opened or is offline (#1243), and with `NotAuthorized` a caller that no
@@ -2092,7 +2095,8 @@ and slot. Blob contents remain opaque bytes.
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
-Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
+Listener, Authenticator, AcceptPasswords (off by default), MaxSessions, AuthenticationTimeout,
+IdleTimeout and ShutdownDrainTimeout.
 Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
 for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
 still snapshots every value before validation and owns the transferred listener through stop.

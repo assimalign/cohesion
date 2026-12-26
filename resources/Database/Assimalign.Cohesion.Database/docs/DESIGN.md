@@ -1210,7 +1210,7 @@ ordinary storage transaction contention is retried as busy.
   storage I/O (fsync, page writes, checkpoint), which has no async fast path.
 - **Server *contracts* live here — and they are the only area-wide server
   requirement; servers are per-model, each model package carrying its own copy
-  of the server machinery except the login** (owner decision 2026-07-14, settled on review of
+  of the session machinery** (owner decision 2026-07-14, settled on review of
   the second model server's extraction evidence). A server fronts exactly
   **one** engine — `DatabaseServer.Engine` is singular — so
   model-specific wire behavior has a home. Each model ships its own
@@ -1218,9 +1218,10 @@ ordinary storage transaction contention is retried as busy.
   `IDatabaseServer`/`IDatabaseServerContext`/`IDatabaseServerSession` implementations until
   phase 6 of the concrete-types plan) in its model package (`SqlDatabaseServer` in `Database.Sql`,
   `KeyValueDatabaseServer` in `Database.KeyValuePair`), with the machinery
-  (accept loop, session state machine and frame pump, guardrails, two-phase
-  drain) internal to that package. The login is
-  [shared source](#the-login-of-a-server-session). The placement history is deliberate
+  (session state machine and frame pump, guardrails) internal to that package.
+  [The login](#the-login-of-a-server-session) and
+  [the accept loop with the two-phase drain](#a-listener-that-fails-under-a-running-server-2316)
+  are shared source. The placement history is deliberate
   evidence discipline: the shared base that briefly existed at n=1 was folded
   into `Database.Sql` with an extraction trigger recorded; the second model
   server fired it and the proven core was extracted into a shared
@@ -1401,7 +1402,8 @@ as `DatabaseException`, so the inversion changed no live wire mapping.
 - Servers: `StartAsync`/`StopAsync` on `DatabaseServer` — "running" lives on
   the per-model server (and the application composing servers), never on the
   engine. Stop drains gracefully within the server's drain budget; disposal
-  stops the server.
+  stops the server. A listener that fails under a running server is final
+  ([below](#a-listener-that-fails-under-a-running-server-2316)).
 - Sessions: disposing rolls back any active transaction (owned by the
   `DatabaseSession` base; sessions must never commit implicitly on dispose).
 - Transactions: disposing an uncommitted transaction rolls it back.
@@ -1513,7 +1515,7 @@ forwards, so keywords scope out-of-process tools only.
 | 17 | `WorkerGiveUpFailed` | Error | — | `workerName`, `workerKind`, `database`, `exceptionType`, `exceptionMessage` | `RecordGiveUpFailure`: the leaf's `TakeDatabaseOfflineCore` threw (event 1 is written too, as before) |
 | 18 | `ServerStarted` | Informational | — | `engineName`, `model`, `serverType` | `DatabaseServer.StartAsync` |
 | 19 | `ServerStartFailed` | Error | — | `engineName`, `model`, `serverType`, `exceptionType`, `exceptionMessage` | the terminal failed start: a bind failure, Blob's engine-wide refusal; never for a canceled start, which leaves the server stopped as well |
-| 20 | `ServerStopped` | Informational | — | `engineName`, `model`, `serverType`, `durationMilliseconds` | `DatabaseServer.StopAsync` of a server that ran; one that never started stops silently |
+| 20 | `ServerStopped` | Informational | — | `engineName`, `model`, `serverType`, `durationMilliseconds` | `DatabaseServer.StopAsync` of a server that ran, also when the stop throws; one that never started stops silently |
 | 21 | `ServerSessionNegotiated` | Verbose | `Sessions` | `sessionId`, `protocolVersion` | `DatabaseServerSession.SetNegotiatedVersion` |
 | 22 | `ServerSessionAuthenticated` | Informational | — | `sessionId`, `principal` (the name of the caller's identity, or the name from the startup frame when it has none; cut to 256 characters and marked `...`, because an accepting authenticator need not bound it, and the servers cut the claimed name the same way), `role` (`DatabaseRole` name) | `DatabaseServerSession.SetAuthenticatedPrincipal` |
 | 23 | `SessionOpened` | Verbose | `Sessions` | `engineName`, `database`, `sessionNumber` | the `DatabaseSession` constructor |
@@ -1531,6 +1533,7 @@ forwards, so keywords scope out-of-process tools only.
 | 35 | `WorkerLaneDelayed` | Warning | — | `workerName`, `workerKind`, `database`, `reason`, `elapsedSeconds` | Stuck admission slot or capacity deferral; at most once per second per database |
 | 36 | `WorkerLaneDisposalWaiting` | Warning | — | `workerName`, `workerKind`, `database`, `elapsedSeconds` | Once per second for each running lane while disposal joins it |
 | 37 | `PrincipalUndeclared` | Warning | — | `engineName`, `model`, `database`, `principal`, `role` | The build of an engine, for each stored principal of a declared database that the program does not declare. It keeps its role |
+| 38 | `ServerListenerFailed` | Error | — | `engineName`, `model`, `serverType`, `exceptionType`, `exceptionMessage` | `DatabaseServer.ReportListenerFailure`, once: the listener of a running server failed, or was released under it |
 
 `consecutiveFailures` counts failed passes of that database since owner decision 25: a pass that
 reports several failures of one database counts once, and the count is what
@@ -1752,9 +1755,15 @@ the listener adopts it. The TLS layer forwards that address.
 
 An unset authenticator selects `DatabaseAuthenticator.AllowAll` on IP loopback
 (`IPAddress.IsLoopback`) and on listeners without a network address (in-memory, named
-pipe, Unix domain socket). A non-loopback `IPEndPoint` or any `DnsEndPoint` requires
-an explicit authenticator. Otherwise the server refuses it with
-[CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish loopback.
+pipe, Unix domain socket), unless the server accepts passwords. A non-loopback `IPEndPoint`
+or any `DnsEndPoint` requires an explicit authenticator or `AcceptPasswords`. Otherwise the
+server refuses it with [CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish
+loopback.
+
+`AcceptPasswords` brings two checks of its own. On such an address the listener has to report
+TLS in its capabilities, or the server refuses it with `CK07109`
+([why](#passwords-of-principals)). `AllowAll` cannot stand beside passwords (`CK07108`),
+because it would make every caller an owner without one.
 
 After binding, `DatabaseServer.SetEndPoint` refuses a remaining `FileHandleEndPoint`
 with [CK07105](ERROR-CODES.md#kernel), even with an authenticator. Hand over a listening
@@ -1766,6 +1775,28 @@ read `DatabaseServer.EndPoint` to find the port assigned to a TCP listener confi
 with port zero. The setter rejects null and a second assignment. The address remains
 available after the server stops.
 
+## A listener that fails under a running server (#2316)
+
+A listener recovers by itself from what passes: a client that reset its queued connection, or a
+process without a free file descriptor. An exception that escapes `AcceptAsync` therefore means
+that the listener accepts nothing more. So does an accept that ends with a cancellation or an
+aborted connection while nobody stopped the server: someone released the listener under it.
+
+- **The server keeps the failure.** `DatabaseServer.Fault` is null until then and never changes
+  back. Hosting reads it for `database.accepting`, so a server that accepts nothing is not ready.
+- **Event 38 (`ServerListenerFailed`)** gives the reason when it happens, not at the stop.
+- **The accepted sessions keep running.** Their connections do not need the listener.
+- **Nothing restarts the listener.** A server owns one listener that the application created, and
+  cannot create another. A restart of the application binds again.
+- **The stop is complete.** `StopAsync` ends the sessions within the drain time, releases the
+  listener and writes event 20. Then it throws `Fault`, once. A later stop returns.
+
+`shared/Engine/DatabaseServerAcceptLoop.cs` holds the accept loop and the two-phase drain, which
+every model needs in the same form. The model's server supplies what differs: how it takes over a
+connection, which work is open, and how it aborts its sessions. The leaf reports a failure
+through the protected `ReportListenerFailure`. A cancellation becomes a
+`ConnectionAbortedException` there, so the stop that throws it does not look canceled.
+
 ## The login of a server session
 
 `shared/Engine/DatabaseModelServerSession.cs` holds the handshake of all five servers. Each model
@@ -1776,7 +1807,10 @@ compiles the same file and derives its server session from the class in it.
   the later ones do not run.
 - **Only the admission decides about an authenticated caller:** whether its database can be used,
   which role it has there, and with which engine session it goes on. From the earlier steps a peer
-  learns only whether a database exists.
+  learns only whether a database exists and, on a server with passwords, whether it is open.
+- **A server that accepts passwords names its login methods** in the first challenge, and the client
+  answers with one of them. The challenge of any other server is empty. Its authenticator gets the
+  whole answer, because it alone knows what the bytes mean.
 - **A database that closes during its login** is refused by the admission with `Unavailable` and
   `CK07006`, the answer of a session that lives when its database closes. The engine no longer
   has the instance that the login found. That tells this case apart from a fault of the server.
@@ -1791,7 +1825,8 @@ compiles the same file and derives its server session from the class in it.
   in the models.
 
 The contract test `DatabaseContractTests.HandshakeRecord.cs` holds every byte and every event of
-nineteen logins and compares the five servers with it.
+twenty-five logins and compares the five servers with it. A login with a password has random bytes,
+so `DatabaseContractTests.Passwords.cs` checks those with a calculation of its own.
 
 ## The open of a database at login
 
@@ -1813,6 +1848,9 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
 - **The role comes after the open.** The principals are in the database, so the server cannot look
   up the caller before that. A caller that no principal stands for hears `CK06009` as well, and
   `CK07107` at the next login.
+- **A password needs the open database**, because it is stored there. When the open has failed or
+  still runs at the deadline, a client with a password gets `Unavailable` without a reason. It has
+  proven nothing, so only the server's log says why the database is not open.
 - **A failed open is not kept.** Every login that waits hears the same failure. The next login
   starts a new open.
 - **The end of the server.** The stop cancels the running opens and waits for their tasks after the
@@ -1824,7 +1862,8 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
-Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
+Listener, Authenticator, AcceptPasswords (off by default), MaxSessions, AuthenticationTimeout,
+IdleTimeout and ShutdownDrainTimeout.
 Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
 for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
 still snapshots every value before validation and owns the transferred listener through stop.
@@ -1902,24 +1941,24 @@ database. Until then the role is `None`.
 - **A session in the engine's own process has no principal and no check.** Code that runs there can
   already reach the engine's memory and files.
 
-These parts are not there: a way to add, change or remove a principal while the program runs;
-passwords; the role that each request of a model needs; rights on single objects; an event for a
-refused request.
+These parts are not there: a way to add, change or remove a principal while the program runs; the
+role that each request of a model needs; rights on single objects; an event for a refused request.
 
 ### Principals stored in a database
 
-Each database stores its own principals. A principal has a name, one role and one origin, which is a
-subject or a group of an outside issuer. An authenticator proves who a caller is. The principals say
-what that caller may do in this database, and they do not hold for any other. The five engines
-compile the same source for it (`shared/Engine/DatabasePrincipal*.cs`).
+Each database stores its own principals. A principal has a name, one role, and either an origin or a
+[password](#passwords-of-principals). An origin is a subject or a group of an outside issuer, and an
+authenticator proves that a caller has it. The principals say what a caller may do in this database,
+and they do not hold for any other. The five engines compile the same source for it
+(`shared/Engine/DatabasePrincipal*.cs`).
 
-- **Three facts about a caller count:** its subject, its groups and the issuer of each. The subject
-  is the claim `sub`, or `ClaimTypes.NameIdentifier` without one. A group is a claim `groups` or
-  `ClaimTypes.GroupSid`, one claim for each group. The issuer is the one that the claim names
-  (`Claim.Issuer`). A claim that was made without an issuer has the runtime's `LOCAL AUTHORITY`.
-  Only the claims of the caller's primary identity are read, because that is the one that an
-  authenticator has to authenticate. The name of the caller gives no role, because the client
-  chooses it.
+- **Three facts about an outside caller count:** its subject, its groups and the issuer of each. The
+  subject is the claim `sub`, or `ClaimTypes.NameIdentifier` without one. A group is a claim
+  `groups` or `ClaimTypes.GroupSid`, one claim for each group. The issuer is the one that the claim
+  names (`Claim.Issuer`). A claim that was made without an issuer has the runtime's
+  `LOCAL AUTHORITY`. Only the claims of the caller's primary identity are read, because that is the
+  one that an authenticator has to authenticate. The name of the caller gives no role, because the
+  client chooses it.
 - **The highest role wins.** A caller has the highest role of the principals that stand for its
   subject or for one of its groups. Issuer, subject and group must be equal in every character.
 - **A caller that no principal stands for is refused at the login**, with `CK07107` and the wire
@@ -1940,16 +1979,57 @@ compile the same source for it (`shared/Engine/DatabasePrincipal*.cs`).
   them, and a copy of the database's files carries them. A record starts with the 16 bytes that hold
   a version stamp elsewhere, all zero, because no transaction of a session writes it. The name, the
   role, the kind of the origin, the issuer and the subject or group follow in the form of an index
-  key. One storage transaction writes the changes of a build, so a crash leaves all of them or none.
-  A build that changes nothing writes nothing.
+  key. A principal with a password has the salt, the number of rounds and two keys in place of the
+  last two. One storage transaction writes the changes of a build, so a crash leaves all of them or
+  none. A build that changes nothing writes nothing.
 - **An open reads all principals, and a login reads memory only.** A record that cannot be decoded
   fails the open with `CK06003`, as a damaged catalog does. So do two records with one name or one
   origin. A database never opens with a part of its principals.
 
 The names and the split between database and login follow Azure SQL, where
 `CREATE USER ... FROM EXTERNAL PROVIDER` maps an outside identity or group to a principal of one
-database. Two things differ. The issuer is part of the origin here, because a server can accept
-callers of several issuers. And a principal has exactly one role.
+database, and `CREATE USER ... WITH PASSWORD` makes one that exists in this database only. Two
+things differ. The issuer is part of the origin here, because a server can accept callers of several
+issuers. And a principal has exactly one role.
+
+### Passwords of principals
+
+A server with `AcceptPasswords` lets a client log in with the name and the password of a principal.
+The two sides run SCRAM-SHA-256 (RFC 5802 and RFC 7677), as PostgreSQL does. The
+[Protocol design](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#login-methods) has the
+messages.
+
+- **The password never leaves the client, and no database stores it.** The principal's record has a
+  random salt, the number of rounds and two keys that are calculated from the password. They can
+  check a login. They cannot log in. Somebody who has the files can try passwords against the keys,
+  and each try costs 600,000 rounds of PBKDF2 with HMAC-SHA-256, the number that OWASP recommends.
+- **The client does the slow calculation.** The server needs a few hashes for a login, so nobody can
+  keep it busy with false passwords.
+- **Outside loopback a server with passwords needs TLS.** Somebody who reads a login can try
+  passwords against it in the same way, without asking the server.
+- **An unknown name gets the same answers as a known one.** The server makes up a salt from the name
+  and the random identity of the storage, so the salt is the same at every try. It makes up keys
+  that no password has. It does both for every name, because the time would tell too. The client
+  only hears that the authentication failed. The server's log says whether the name is unknown, has
+  no password or was not proven.
+- **The role is that of the principal whose password was proven.** Claims take no part in it. The
+  caller of the session is a `ClaimsPrincipal` with one claim `sub`. Its value is the stored
+  spelling of the name, and its issuer is the name of the database.
+- **A password has 15 to 1,024 Unicode characters, and there is no other rule.** NIST SP 800-63B-4
+  asks for 15 where a password is the only proof. Its UTF-8 bytes count as they are typed. RFC 5802
+  normalizes the text first. The runtime does not normalize in invariant globalization mode, so a
+  client and a server could disagree about one password.
+- **A build compares each declared password with the stored one.** It writes nothing for the same
+  password and replaces another one. In Verify mode SQL and Graph refuse a password that is not the
+  stored one. The comparison is the slow calculation, so it costs some hundred milliseconds for each
+  password at every start.
+- **A password is a `string` in the API and no value object.** A generated value object prints its
+  text in messages, logs and the debugger. No exception, event or debugger view of the database
+  shows a password, a salt or a key.
+
+These parts are not there: a delay or a lock after failed tries; the variant of the method that ties
+a login to its TLS connection (`SCRAM-SHA-256-PLUS`); a way to change a password while the program
+runs.
 
 ## Error and construction conventions (#1470)
 

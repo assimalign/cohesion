@@ -23,24 +23,26 @@ namespace Assimalign.Cohesion.Database.Tcp.Tests;
 [Collection(nameof(DatabaseProcessEnvironmentCollection))]
 public sealed class DatabaseInheritedListenerTests
 {
-    public static TheoryData<int, string, Authentication, bool> BoundAddresses()
+    public static TheoryData<int, string, Authentication, string?> BoundAddresses()
     {
-        var cases = new TheoryData<int, string, Authentication, bool>();
+        var cases = new TheoryData<int, string, Authentication, string?>();
         for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
         {
             foreach (string address in new[] { "127.0.0.1", "127.42.0.7", "::1", "0.0.0.0", "::", "192.0.2.10", "server.sock" })
             {
-                cases.Add(model, address, Authentication.Unset, address is "0.0.0.0" or "::" or "192.0.2.10");
-                cases.Add(model, address, Authentication.AllowAll, false);
-                cases.Add(model, address, Authentication.Custom, false);
+                foreach (var authentication in Enum.GetValues<Authentication>())
+                {
+                    cases.Add(model, address, authentication,
+                        address is "0.0.0.0" or "::" or "192.0.2.10" ? GetRefusal(authentication) : null);
+                }
             }
         }
         return cases;
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Start: The adopted address determines whether an authenticator is required")]
+    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Start: The adopted address determines whether an authenticator, or TLS for passwords, is required")]
     [MemberData(nameof(BoundAddresses))]
-    public async Task StartAsync_AdoptedAddress_ShouldCheckAuthentication(int model, string address, Authentication authentication, bool refused)
+    public async Task StartAsync_AdoptedAddress_ShouldCheckAuthentication(int model, string address, Authentication authentication, string? refusal)
     {
         // Arrange
         await using var engine = NewEngine(model);
@@ -48,16 +50,16 @@ public sealed class DatabaseInheritedListenerTests
             ? new UnixDomainSocketEndPoint(address)
             : new IPEndPoint(IPAddress.Parse(address), 5740);
         var listener = new AdoptingListener(endpoint);
-        await using var server = NewServer(model, engine, listener, 100, authenticator: GetAuthenticator(authentication));
+        await using var server = NewServer(model, engine, listener, 100, authentication: authentication);
 
         // Act
         var error = await Record.ExceptionAsync(() => server.StartAsync(CancellationToken.None));
 
         // Assert
-        if (refused)
+        if (refusal is not null)
         {
             var failure = error.ShouldBeOfType<DatabaseException>();
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07103");
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(refusal);
             failure.Message.ShouldContain(endpoint.ToString()!, Case.Sensitive);
             await AssertFailedStartAsync(server, listener);
         }
@@ -75,9 +77,7 @@ public sealed class DatabaseInheritedListenerTests
         var cases = new TheoryData<int, Authentication>();
         for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
         {
-            cases.Add(model, Authentication.Unset);
-            cases.Add(model, Authentication.AllowAll);
-            cases.Add(model, Authentication.Custom);
+            foreach (var authentication in Enum.GetValues<Authentication>()) { cases.Add(model, authentication); }
         }
         return cases;
     }
@@ -89,7 +89,7 @@ public sealed class DatabaseInheritedListenerTests
         // Arrange
         await using var engine = NewEngine(model);
         var listener = new AdoptingListener(new FileHandleEndPoint(42, FileHandleType.Tcp));
-        await using var server = NewServer(model, engine, listener, 100, authenticator: GetAuthenticator(authentication));
+        await using var server = NewServer(model, engine, listener, 100, authentication: authentication);
         using var events = new EventSourceRecorder(
             EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database"), EventLevel.Error);
 
@@ -176,6 +176,31 @@ public sealed class DatabaseInheritedListenerTests
         server.EndPoint.ShouldBeNull();
         using var replacement = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ExclusiveAddressUse = true };
         replacement.Bind(endpoint);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Start: An inherited wildcard socket accepts passwords only with TLS")]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
+    public async Task StartAsync_WildcardAddressWithPasswords_ShouldRequireTls(int model)
+    {
+        // Arrange
+        await using var engine = NewEngine(model);
+        using var certificate = TcpTestCertificate.Create();
+        var endpoint = new IPEndPoint(IPAddress.Any, 5740);
+        var plain = new AdoptingListener(endpoint);
+        var inner = new AdoptingListener(endpoint);
+        var encrypted = inner.UseTls(new TlsServerOptions { AuthenticationOptions = { ServerCertificate = certificate } });
+        await using var refused = NewServer(model, engine, plain, 100, authentication: Authentication.Passwords);
+        await using var accepted = NewServer(model, engine, encrypted, 100, authentication: Authentication.Passwords);
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(() => refused.StartAsync(CancellationToken.None));
+        await accepted.StartAsync(CancellationToken.None);
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07109");
+        await AssertFailedStartAsync(refused, plain);
+        accepted.EndPoint.ShouldBe(endpoint);
+        (inner.Binds, inner.Disposals).ShouldBe((1, 0));
     }
 
     private static TcpConnectionListener HandOver(Socket socket)

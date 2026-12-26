@@ -8991,10 +8991,12 @@ lifecycle; the server starts and stops around it.
 
 ### Why the machinery is Sql-internal — per-model duplication (2026-07-14, owner decision; the settled placement)
 
-The server machinery — accept loop, session state machine and frame pump,
-guardrails, two-phase drain — lives **inside this package** (`Server/` for the
-public surface, `Internal/` for the pump and context), not in a shared library.
-The login is [shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session)
+The server machinery — session state machine and frame pump, guardrails —
+lives **inside this package** (`Server/` for the public surface, `Internal/` for the
+pump and context), not in a shared library.
+[The login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session),
+[the accept loop and the two-phase drain](../../Assimalign.Cohesion.Database/docs/DESIGN.md#a-listener-that-fails-under-a-running-server-2316)
+are shared source
 of the root, compiled into this package.
 This is the fifth and final placement, and the history is deliberate evidence
 discipline (each move recorded in the area DESIGN decision log): folded into
@@ -9007,15 +9009,15 @@ proved common, because model #2 rides the root's text-execute seam), and the
 proven core was extracted back into `Database.Server` → **the owner reviewed
 the evidence and chose per-model duplication anyway** (2026-07-14): the shared
 library was removed, and each model package carries its **own copy** of
-the machinery. The trade-off was stated and accepted — model independence
+the session machinery. The trade-off was stated and accepted — model independence
 (each model server free to evolve its pump, framing, and guardrails without
 coordinating a shared base) outweighs the duplication/drift cost; **wire-behavior
 parity is maintained by the protocol contract and per-model E2E suites, not by
 shared code**. The copies are allowed to be textually near-identical today —
 divergence over time is sanctioned, and no linked-source or shared-internals
-mechanism may be used to fake the independence. The login is outside it: no model varies it,
-and its order decides what a stranger can learn, so it is one shared file, as the database area
-rule asks. The prediction-vs-evidence
+mechanism may be used to fake the independence of the session machinery. The login, the accept
+loop and the drain are outside it: no model varies them, so each is one shared file, as the
+database area rule asks (#2316). The prediction-vs-evidence
 table from the extraction is preserved in the area `DESIGN.md` §3.10. The root
 bases (`DatabaseServer`/`DatabaseServerSession`, which every model's server derives from since
 phase 4 of the concrete-types plan; the `IDatabaseServer`, `IDatabaseServerContext` and
@@ -9039,10 +9041,10 @@ listener, never reuse of the disposed pair.
 An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loopback
 or listeners without a network address (in-memory, named pipe, Unix domain socket).
 A non-loopback TCP listener requires an
-explicit authenticator at server creation (`CK07103`). With an authenticator of its own a
-program also declares the principals of each database, because a caller that no principal
-stands for is refused at the login (`CK07107`). The engine is likewise
-owned by the composition root: engines are data machines (create → use →
+explicit authenticator, or `AcceptPasswords` and TLS, at server creation (`CK07103`,
+`CK07109`). With either of them a program also declares the principals of each database,
+because the login refuses every other caller (`CK07107` for one of the authenticator). The
+engine is likewise owned by the composition root: engines are data machines (create → use →
 dispose), and the server never disposes its engine.
 
 ### The text-execute path
@@ -11023,7 +11025,7 @@ bounded peer-sent names) are in the area's
 | --- | --- | --- | --- | --- |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details, what was wrong with a password, or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -11095,7 +11097,8 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
 dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
 catch). The handshake refuses with `ProtocolViolation` a first frame that is
-not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
+not Startup, an answer that is not AuthenticateResponse and a malformed login message, with
+`UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
 still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
 database stands for. `SessionFaulted` is the catch-all that used to leave only an
@@ -14296,7 +14299,8 @@ short: an idle transaction blocks writers that need the same rows or keys.
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
-Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
+Listener, Authenticator, AcceptPasswords (off by default), MaxSessions, AuthenticationTimeout,
+IdleTimeout and ShutdownDrainTimeout.
 Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
 for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
 still snapshots every value before validation and owns the transferred listener through stop.

@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Internal;
 
 namespace Assimalign.Cohesion.Database;
@@ -33,6 +35,13 @@ namespace Assimalign.Cohesion.Database;
 /// <see cref="DisposeAsync"/> stops the server.
 /// </para>
 /// <para>
+/// <b>A listener that fails under a running server is final.</b> The leaf reports it once through
+/// <see cref="ReportListenerFailure"/>: <see cref="Fault"/> carries it from then on, and the
+/// <c>Assimalign.Cohesion.Database</c> event source writes it. The accepted sessions keep running,
+/// and nothing restarts the listener. <see cref="StopAsync"/> ends the sessions as every stop does
+/// and then throws the failure.
+/// </para>
+/// <para>
 /// <b>Shape (concrete-types plan, phase 3, #1259).</b> <see cref="StartAsync"/> and
 /// <see cref="StopAsync"/> are non-virtual over <see cref="StartCoreAsync"/> and
 /// <see cref="StopCoreAsync"/>; <see cref="Sessions"/> is the one abstract public member, state the
@@ -52,6 +61,7 @@ public abstract class DatabaseServer : IAsyncDisposable
     private readonly DatabaseEngine _engine;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private EndPoint? _endPoint;
+    private Exception? _fault;
     private int _lifecycle = created;
 
     /// <summary>
@@ -80,6 +90,17 @@ public abstract class DatabaseServer : IAsyncDisposable
     public EndPoint? EndPoint => Volatile.Read(ref _endPoint);
 
     /// <summary>
+    /// Gets the failure that ended the server's listener, or <see langword="null"/> while no
+    /// listener failure is known.
+    /// </summary>
+    /// <remarks>
+    /// A server with a fault accepts no further connection, and its accepted sessions keep running.
+    /// The value never changes back: compose a fresh server and listener to accept again. It stays
+    /// readable after the stop.
+    /// </remarks>
+    public Exception? Fault => Volatile.Read(ref _fault);
+
+    /// <summary>
     /// Gets a point-in-time snapshot of the sessions currently active on this server. Never null;
     /// empty while no session is active (rule 9 of <c>database-area.md</c>).
     /// </summary>
@@ -97,7 +118,7 @@ public abstract class DatabaseServer : IAsyncDisposable
     /// <param name="cancellationToken">Cancellation token for the start.</param>
     /// <returns>A task that completes once the server is accepting.</returns>
     /// <exception cref="DatabaseException">The listener needs an explicit authenticator (CK07103)
-    /// or reports only a file handle after binding (CK07105).</exception>
+    /// or, for passwords, TLS (CK07109), or it reports only a file handle after binding (CK07105).</exception>
     /// <exception cref="ObjectDisposedException">The server was stopped, or a start of it failed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the start began.</exception>
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -147,6 +168,10 @@ public abstract class DatabaseServer : IAsyncDisposable
     /// drain budget. Terminal and idempotent: a stopped server stays stopped, and a later stop
     /// returns at once.
     /// </summary>
+    /// <remarks>
+    /// A server whose listener failed (<see cref="Fault"/>) stops completely, and the stop that did
+    /// it throws the failure.
+    /// </remarks>
     /// <param name="cancellationToken">Bounds the drain.</param>
     /// <returns>A task that completes once the drain has finished.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the stop began.</exception>
@@ -168,8 +193,20 @@ public abstract class DatabaseServer : IAsyncDisposable
             long started = lifecycle == running
                 ? DatabaseEventSource.Log.StartTimer(EventLevel.Informational, EventKeywords.None)
                 : 0;
-            await StopCoreAsync(cancellationToken).ConfigureAwait(false);
-            DatabaseEventSource.Log.ServerStopped(this, started);
+            try
+            {
+                await StopCoreAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                // The server is stopped either way, also when the release of its listener failed.
+                DatabaseEventSource.Log.ServerStopped(this, started);
+            }
+
+            if (Fault is { } fault)
+            {
+                ExceptionDispatchInfo.Throw(fault);
+            }
         }
         finally
         {
@@ -212,6 +249,33 @@ public abstract class DatabaseServer : IAsyncDisposable
         if (Interlocked.CompareExchange(ref _endPoint, endPoint, null) is not null)
         {
             throw new InvalidOperationException(ErrorMessages.ServerEndPointAlreadySet);
+        }
+    }
+
+    /// <summary>
+    /// Records that the listener failed while the server ran, so the server accepts no further
+    /// connection.
+    /// </summary>
+    /// <param name="exception">The failure that ended the listener.</param>
+    /// <remarks>
+    /// The leaf calls it when its accept loop ends without a stop, and keeps its sessions running.
+    /// The first failure is kept as <see cref="Fault"/> and written as an event; a later one is
+    /// ignored. A listener that ended with a cancellation nobody requested was released by someone
+    /// else, and is recorded as a <see cref="ConnectionAbortedException"/>: the stop that throws the
+    /// failure must not look canceled.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="exception"/> is null.</exception>
+    protected void ReportListenerFailure(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        if (exception is OperationCanceledException)
+        {
+            exception = new ConnectionAbortedException(ErrorMessages.ServerListenerReleased, exception);
+        }
+
+        if (Interlocked.CompareExchange(ref _fault, exception, null) is null)
+        {
+            DatabaseEventSource.Log.ServerListenerFailed(this, exception);
         }
     }
 

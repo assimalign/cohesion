@@ -6,8 +6,8 @@ registered database servers and additional host services.
 Enable the HTTP listener with `AddHealthEndpoint(Uri)`. Configure the orchestrator to
 **restart on `/livez` and route traffic on `/readyz`**.
 
-- `/readyz` combines engine and database health (`database`) with the host's startup gate
-  (`database.accepting`). An offline database or failed open returns 503.
+- `/readyz` combines engine and database health (`database`) with the accept gate
+  (`database.accepting`). An offline database, a failed open or a failed listener returns 503.
 - `/livez` runs only `database.process`. It stays Healthy through startup and orderly shutdown
   and fails only if the outer host fails or finishes disposal. It does not track worker progress.
 - `/healthz` reports all three checks with their diagnostic details. Other paths return 404.

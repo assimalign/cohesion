@@ -39,7 +39,7 @@ public sealed class SqlDatabaseBuilder
     internal const int MaximumScriptNameLength = 128;
     internal List<SqlScript> DeclaredScripts { get; } = [];
     internal List<SqlScriptSupplier> ScriptSuppliers { get; } = [];
-    internal IReadOnlyList<DatabasePrincipal> Principals => _principals.Principals;
+    internal IReadOnlyList<DatabasePrincipalBuilder> Principals => _principals.Principals;
 
     /// <summary>Initializes the declaration of one database of an engine builder.</summary>
     /// <param name="engine">The engine builder the database belongs to.</param>
