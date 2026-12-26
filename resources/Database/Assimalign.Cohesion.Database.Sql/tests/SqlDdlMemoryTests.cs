@@ -53,9 +53,11 @@ public sealed class SqlDdlMemoryTests
                 {
                     RootPath = root,
                     BufferPoolCapacity = 1024 * 1024,
+                    StatementMemoryBudget = 1024 * 1024,
                     CheckpointInterval = TimeSpan.FromHours(1),
                     MaintenanceInterval = TimeSpan.FromHours(1),
                 });
+                SqlExecutionBudget.UseDefaultParseLimit(engine);
                 var database = await engine.CreateDatabaseAsync("db" + round.ToString(CultureInfo.InvariantCulture), CancellationToken.None);
                 await using var session = await database.CreateSessionAsync(CancellationToken.None);
                 await SeedAsync(session);
@@ -79,6 +81,9 @@ public sealed class SqlDdlMemoryTests
                     observedKeys++;
                     workspace.Add((new(bytes.Array!), 4 * IntPtr.Size + bytes.Array!.Length));
                 };
+                // The entries of an index build are copies in arrays that the statement charges.
+                SqlStatementMetrics? charged = null;
+                SqlStatementMetrics.AfterMemoryReservation = (metrics, _) => charged = metrics;
                 long peak = 0;
                 int samples = 0;
                 int cursorEntries = 0;
@@ -119,6 +124,7 @@ public sealed class SqlDdlMemoryTests
                     SqlPlanExecutor.UniqueIndexEntryValidated = null;
                     SqlPlanExecutor.RowDecoded = null;
                     SqlPlanExecutor.IndexKeyBuilt = null;
+                    SqlStatementMetrics.AfterMemoryReservation = null;
                     session.ProvisioningProgress = null;
                 }
                 GC.KeepAlive(unrelated);
@@ -139,7 +145,7 @@ public sealed class SqlDdlMemoryTests
                     unrelated ??= new byte[8 * 1024 * 1024];
                     GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                     // Charge the whole configured pool, including bytes present before DDL.
-                    peak = Math.Max(peak, 1024 * 1024 + RetainedBytes(workspace));
+                    peak = Math.Max(peak, 1024 * 1024 + RetainedBytes(workspace) + (charged?.HashMemoryBytes ?? 0));
                     samples++;
                 }
             }

@@ -91,20 +91,28 @@ Maintenance already holds its coordinator apply gate; it must not enter that gat
 
 ## Bounded builds (#1808)
 
-The Build shared-source module supplies one IndexBuildLoop to SQL, Documents and Graph without a new
-public implementation bridge or shipped friend grant. Graph uses it for its vector indexes, and its
-B-trees use the [sorted B-tree build](#sorted-b-tree-build). The loop retains at most 64 source
-entries per chunk. The model commits each physical bracket, and the loop invokes one publication
-callback after the last chunk. Source enumeration, memory charging and cancellation occur outside
-the apply gate; writer reservations and the logical creator remain held across chunks.
-The shared IndexBuildBudget meters model-owned reservations without depending on an engine.
-Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
-SQL charges chunk rows/arrays against its statement memory budget. Graph session builds retain their existing
-budgeted extraction/work preflight before root allocation. Documents charges name references and bounded metadata,
-adjacent-key validation, per-document extraction and chunk workspace against StatementMemoryBudget
-(256 MiB for a raw catalog unless the engine supplies its configured value). Existing budget
-refusals apply; no diagnostic identity is added. KeyValuePair only bootstraps an empty primary
-tree, so it has no row backfill loop.
+The Build shared-source module supplies IndexBuildLoop to Documents and Graph and IndexEntryRun to
+SQL without a new public implementation bridge or shipped friend grant. Graph uses the loop for its
+vector indexes, and its B-trees use the [sorted B-tree build](#sorted-b-tree-build). The loop
+retains at most 64 source entries per chunk. The model commits each physical bracket, and the loop
+invokes one publication callback after the last chunk. Source enumeration, memory charging and
+cancellation occur outside the apply gate; writer reservations and the logical creator remain held
+across chunks. The shared IndexBuildBudget meters model-owned reservations without depending on an
+engine. Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
+SQL charges the arrays of a run against its statement memory budget. Graph session builds retain
+their existing budgeted extraction/work preflight before root allocation. Documents charges name
+references and bounded metadata, adjacent-key validation, per-document extraction and chunk
+workspace against StatementMemoryBudget (256 MiB for a raw catalog unless the engine supplies its
+configured value). Existing budget refusals apply; no diagnostic identity is added. KeyValuePair
+only bootstraps an empty primary tree, so it has no row backfill loop.
+
+`IndexEntryRun` collects entries of any order for ordinary inserts. It copies each key and payload
+into one byte array and keeps a 32-byte record with the reference, the stamps and the position. The
+two arrays grow to half of the model's memory budget, in the proportion of the entries so far. A
+full run refuses the next entry. The model then sorts the run by key, reference and writer, inserts
+it in its own brackets and empties it. An empty run takes every entry that the budget allows. This
+suits an input that may exceed the memory: the tree accepts the runs one after the other, and
+within a run consecutive entries meet in one leaf. `BulkBuild` needs the whole input in order.
 
 SQL reserves the owner with its abandonment intent before allocating the root. Its catalog
 publication confirms the preceding root and chunk records. Documents and Graph wait for
