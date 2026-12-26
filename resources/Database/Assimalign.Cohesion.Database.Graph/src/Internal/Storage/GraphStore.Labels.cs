@@ -14,6 +14,7 @@ internal sealed partial class GraphStore
 {
     private const ulong labelsId = GraphLockNamespaces.Labels;
     private readonly Dictionary<string, HashSet<Guid>> _labelTokens = new(StringComparer.Ordinal);
+    private readonly GraphRecordNames _names = new();
     private long _nodeRecordsDecoded;
     private long _labelEntriesVisited;
     internal long NodeRecordsDecoded => Interlocked.Read(ref _nodeRecordsDecoded);
@@ -49,7 +50,7 @@ internal sealed partial class GraphStore
 
     private GraphRecord DecodeRead(ReadOnlyMemory<byte> bytes, PageId page, int slot, string? property)
     {
-        var record = GraphRecordCodec.Decode(Expand(bytes, page, slot, property), page, slot);
+        var record = GraphRecordCodec.Decode(Expand(bytes, page, slot, property), page, slot, _names);
         if (record.Kind == 1) { Interlocked.Increment(ref _nodeRecordsDecoded); }
         return record;
     }

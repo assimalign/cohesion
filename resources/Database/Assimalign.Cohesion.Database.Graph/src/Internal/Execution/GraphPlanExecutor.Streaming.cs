@@ -172,6 +172,10 @@ internal static partial class GraphPlanExecutor
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         using var iteratorMemory = budget.Memory.Reserve(256);
+        // With a CALL that writes, a property is read as the statement has left it so far, so an early test could read
+        // another value than the test at the end of the match.
+        var filter = clause.Conditions is { } conditions && budget.CallEffects is null
+            ? new GraphMatchFilter(conditions, operation, parameters) : null;
         await foreach (var binding in input.ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
@@ -184,8 +188,11 @@ internal static partial class GraphPlanExecutor
             {
                 if (!clause.MatchesNothing && clause.Paths.Count > 0)
                 {
-                    parts.Push((0, null, MatchCoreStreamAsync(database, operation, clause.Paths[0],
-                        new(binding, StringComparer.Ordinal), budget, parameters, token, deferUnbound: true, location: clause.Stage.Location).GetAsyncEnumerator(token)));
+                    if (filter is null || filter.AcceptsRow(binding))
+                    {
+                        parts.Push((0, null, MatchCoreStreamAsync(database, operation, clause.Paths[0], new(binding, StringComparer.Ordinal),
+                            budget, parameters, token, deferUnbound: true, location: clause.Stage.Location, filter: filter).GetAsyncEnumerator(token)));
+                    }
                 }
                 else if (!clause.MatchesNothing && (clause.Predicate is null || GraphExpressionEvaluator.Boolean(
                     GraphExpressionEvaluator.Evaluate(clause.Predicate, binding, operation.EvaluationContext, parameters), clause.Predicate) is true))
@@ -208,14 +215,14 @@ internal static partial class GraphPlanExecutor
                     int next = part.Index + 1;
                     if (next < clause.Paths.Count)
                     {
+                        if (filter is not null && !filter.AcceptsPath(part.Index, match.Bindings)) { continue; }
                         parts.Push((next, deferred, MatchCoreStreamAsync(database, operation, clause.Paths[next],
-                            match.Bindings, budget, parameters, token, deferUnbound: true, location: clause.Stage.Location).GetAsyncEnumerator(token)));
+                            match.Bindings, budget, parameters, token, deferUnbound: true, location: clause.Stage.Location, filter: filter).GetAsyncEnumerator(token)));
                         continue;
                     }
-                    var candidate = new MatchCandidate(match.Bindings, deferred);
-                    if (!DeferredPropertiesMatch(candidate, operation.EvaluationContext, parameters) ||
-                        clause.Predicate is not null && GraphExpressionEvaluator.Boolean(GraphExpressionEvaluator.Evaluate(
-                            clause.Predicate, match.Bindings, operation.EvaluationContext, parameters), clause.Predicate) is not true) { continue; }
+                    if (deferred is not null && !DeferredPropertiesMatch(new MatchCandidate(match.Bindings, deferred), operation.EvaluationContext, parameters) ||
+                        !(filter?.AcceptsMatch(match.Bindings) ?? (clause.Predicate is null || PredicateMatches(clause.Predicate, match.Bindings, operation, parameters))))
+                    { continue; }
                     found = true;
                     var row = outputRow;
                     row.Reset(match.Bindings);

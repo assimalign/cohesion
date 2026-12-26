@@ -31,7 +31,7 @@ internal sealed partial class GraphStore
             labels.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), properties), Revision: checked(prior.Record.Revision + 1));
         record = record with { LabelIds = ResolveLabelIds(record.Node!.Value.Labels, labelIds) };
         byte[] bytes = await EncodeAsync(record, context.Sequence).ConfigureAwait(false);
-        record = GraphRecordCodec.Decode(bytes);
+        record = GraphRecordCodec.Decode(bytes, names: _names);
         var node = record.Node!.Value;
         var old = prior.Record.Node!.Value;
         var definitions = MutationDefinitions(context);
@@ -83,7 +83,7 @@ internal sealed partial class GraphStore
         var record = new GraphRecord(2, id, Relationship: new StoredGraphRelationship(id, old.SourceId, old.TargetId, old.Type, properties),
             Revision: checked(prior.Record.Revision + 1), TypeId: prior.Record.TypeId);
         byte[] bytes = await EncodeAsync(record, context.Sequence).ConfigureAwait(false);
-        record = GraphRecordCodec.Decode(bytes);
+        record = GraphRecordCodec.Decode(bytes, names: _names);
         bool published = false;
         ulong inserted = await ApplyAsync(context, async bracket =>
         {

@@ -418,8 +418,9 @@ internal sealed partial class GraphPlanner
                     foreach (var binding in shape.Bindings())
                     { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); inputs?.Add(binding.Name); } }
                 }
-                clauses.Add(new GraphMatchClausePlan(paths, stage, optional,
-                    declarations.Skip(firstDeclaration).ToArray(), stage is GqlMergeStage ? false : clauseMatchesNothing));
+                string[] declared = declarations.Skip(firstDeclaration).ToArray();
+                clauses.Add(new GraphMatchClausePlan(paths, stage, optional, declared, stage is GqlMergeStage ? false : clauseMatchesNothing)
+                { Conditions = GraphMatchConditions.Create(clause.Predicate, paths, declared, token) });
                 matchesNothing |= stage is not GqlMergeStage && !optional && clauseMatchesNothing;
             }
             optional = false;

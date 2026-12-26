@@ -278,7 +278,7 @@ internal static partial class GraphPlanExecutor
         Dictionary<string, object?> input, List<Dictionary<string, object?>> output, ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token)
     {
         await foreach (var match in MatchCoreStreamAsync(database, operation, plan, input, budget, parameters, token).ConfigureAwait(false))
-        { output.Add(match.Bindings); }
+        { output.Add(new Dictionary<string, object?>(match.Bindings, StringComparer.Ordinal)); }
     }
 
     private static GraphPath ProjectRelationship(GraphDatabase database, GraphOperation operation, GraphRelationship relationship)
@@ -307,8 +307,16 @@ internal static partial class GraphPlanExecutor
         return true;
     }
     private static bool PropertiesMatch(IReadOnlyDictionary<string, GqlExpression> expected, IReadOnlyDictionary<string, object?> actual, IReadOnlyDictionary<string, object?> bindings, GraphEvaluationContext context, IReadOnlyDictionary<string, object?>? parameters, bool deferUnbound = false)
-        => expected.All(item => deferUnbound && GraphValueExpressions.ReferencesUnbound(item.Value, bindings, context.Operation?.FunctionBindings as GraphCorrelatedBindings) ||
-            actual.TryGetValue(item.Key, out var value) && PropertyMatches(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value));
+    {
+        if (expected.Count == 0) { return true; }
+        foreach (var item in expected)
+        {
+            if (deferUnbound && GraphValueExpressions.ReferencesUnbound(item.Value, bindings, context.Operation?.FunctionBindings as GraphCorrelatedBindings)) { continue; }
+            if (!actual.TryGetValue(item.Key, out var value) ||
+                !PropertyMatches(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value)) { return false; }
+        }
+        return true;
+    }
 
     // A property map is a conjunction of `=`: NULL matches nothing, not even a stored NULL. Equal is the
     // equality of DISTINCT and grouping, which takes two NULLs as equal.
