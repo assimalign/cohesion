@@ -64,18 +64,18 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { SqlPlanExecutor.TableAsSourceAdmitted = null; database.TableReclamation.ExitStatement(epoch); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Oversized CTAS records refuse in the codec before batch admission at both grants (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS rows of megabytes store their values outside the row, one row at a time, at both grants (#1789, #2156)")]
     [InlineData(393216)]
     [InlineData(524288)]
-    public async Task ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal(int width)
+    public async Task ExecuteAsync_TableAsLargeValues_ShouldHoldOneRowAtATime(int width)
     {
         if (!HeapProcess.IsChild)
         {
-            await HeapProcess.RunAsync(_output, ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal, width);
+            await HeapProcess.RunAsync(_output, ExecuteAsync_TableAsLargeValues_ShouldHoldOneRowAtATime, width);
             return;
         }
 
-        // Arrange: seven RPAD columns, 60 rows and default grant/quota.
+        // Arrange: seven RPAD columns and 24 rows, together larger than the smaller grant.
         string query = "SELECT id," + string.Join(',', Enumerable.Range(0, 7).Select(i =>
             $"RPAD(CAST(id AS TEXT),{width},'{"xyzpqrs"[i]}') AS c{i + 1}")) + " FROM t ORDER BY id";
         using var pool = new HashPoolEvents();
@@ -83,7 +83,7 @@ public sealed partial class SqlSortSpillConformanceTests
         foreach (long grant in new[] { 1073741824L, 67108864L })
         {
             int measurement = 0;
-            var batch = new Batch(pool, _output, nameof(ExecuteAsync_TableAsOversizedRecord_ShouldKeepPageRefusal));
+            var batch = new Batch(pool, _output, nameof(ExecuteAsync_TableAsLargeValues_ShouldHoldOneRowAtATime));
             var sampled = await batch.MeasureAsync($"width={width}|grant={grant}", async readHeap =>
             {
                 var builder = SqlDatabaseEngine.CreateBuilder("ctas-oversized");
@@ -92,7 +92,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 builder.Options.BufferPoolCapacity = 1048576;
                 await using var engine = await builder.BuildAsync();
                 var database = await engine.CreateDatabaseAsync("db");
-                await using var session = await database.CreateSessionAsync(); await Seed(session, 60);
+                await using var session = await database.CreateSessionAsync(); await Seed(session, 24);
 
                 images.Drain(pool);
                 long baseline = 0, peak = 0; int encoded = 0, decoded = 0, sampling = 0, samples = 0;
@@ -103,7 +103,7 @@ public sealed partial class SqlSortSpillConformanceTests
                     sampler = new Thread(() =>
                     {
                         while (Volatile.Read(ref sampling) != 0)
-                        { peak = Math.Max(peak, readHeap() - baseline); samples++; started.Set(); }
+                        { peak = Math.Max(peak, readHeap() - baseline); samples++; started.Set(); Thread.Sleep(20); }
                     }) { IsBackground = true };
                     sampler.Start(); started.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
                 };
@@ -112,14 +112,16 @@ public sealed partial class SqlSortSpillConformanceTests
                 try
                 {
                     // Act
-                    var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("CREATE TABLE archive AS " + query));
+                    var created = await session.ExecuteAsync("CREATE TABLE archive AS " + query);
                     Volatile.Write(ref sampling, 0); if (sampler is not null) { sampler.Join(TimeSpan.FromSeconds(30)).ShouldBeTrue(); }
-                    _output.WriteLine($"CTAS_OVERSIZED|width={width}|grant={grant}|peak={peak}|decoded={decoded}|encoded={encoded}|samples={samples}|code={failure.Diagnostics[0].Code}");
+                    _output.WriteLine($"CTAS_OVERSIZED|width={width}|grant={grant}|peak={peak}|decoded={decoded}|encoded={encoded}|samples={samples}|rows={created.AffectedCount}");
                     // Assert
-                    failure.Diagnostics[0].Code.ShouldBe("CS05042"); encoded.ShouldBe(0); samples.ShouldBeGreaterThan(0);
-                    database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse(); database.IsOffline.ShouldBeFalse();
+                    created.AffectedCount.ShouldBe(24); encoded.ShouldBe(24); samples.ShouldBeGreaterThan(0);
                     TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
-                    if (grant == 67108864) { decoded.ShouldBe(1); }
+                    if (grant == 67108864) { decoded.ShouldBe(24); }
+                    SqlPlanExecutor.TableAsSourceReading = null; SqlPlanExecutor.TableAsRecordEncoded = null;
+                    await using var stored = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*), MIN(LENGTH(c1)), MAX(LENGTH(c7)) FROM archive");
+                    (await SqlT1ScalarTests.ReadAsync(stored)).ShouldHaveSingleItem().ShouldBe(new object?[] { 24L, width, width });
                     return peak;
                 }
                 finally { Volatile.Write(ref sampling, 0); if (sampler is not null) { sampler.Join(TimeSpan.FromSeconds(30)).ShouldBeTrue(); } SqlPlanExecutor.TableAsSourceAdmitted = null; SqlPlanExecutor.TableAsSourceReading = null; SqlPlanExecutor.TableAsRecordEncoded = null; }

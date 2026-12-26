@@ -311,7 +311,7 @@ internal sealed partial class SqlPlanExecutor
                 if (orderBy is SqlDistinctOnOrdering distinctOn) { distinctOn.CaptureKeys(output, keys); }
                 if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
                     || !SqlTempRowCodec.TryGetSpillLength(output, _metrics, budget, out _)
-                    || !SqlTempRowCodec.TryEncode(output, out var value))
+                    || !SqlTempRowCodec.TryEncode(output, _metrics, out var value))
                 { throw SqlExecutionException.StatementMemoryBudget(budget); }
                 maximumDecodedRowBytes = System.Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
                 SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
@@ -341,7 +341,7 @@ internal sealed partial class SqlPlanExecutor
         try
         { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
             source.Statement, reader, offset?.Count ?? 0, limit?.Count ?? -1, source.Owner, grant, maximumDecodedRowBytes,
-            ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+            _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
         catch (System.Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
         try
         {
@@ -363,7 +363,7 @@ internal sealed partial class SqlPlanExecutor
         try
         { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
             source.Statement, source.TransferOutput(), offset?.Count ?? 0, limit?.Count ?? -1, source.Owner, _definitions.StatementMemoryBudget - _metrics!.HashMemoryBytes, source.MaximumDecodedRowBytes,
-            ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+            _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
         catch (System.Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
         try
         {

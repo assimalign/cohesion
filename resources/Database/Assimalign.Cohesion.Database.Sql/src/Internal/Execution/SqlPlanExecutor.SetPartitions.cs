@@ -310,7 +310,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (record[0] is not long ordinal) { Refuse(new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged)); }
                     var key = SqlHashSpillPartitioning.OrdinalKey((long)record[0]!);
-                    if (!SqlTempRowCodec.TryEncode(record[1..], out var value) || value.Length + 24L > bound)
+                    if (!SqlTempRowCodec.TryEncode(record[1..], _metrics, out var value) || value.Length + 24L > bound)
                     { Refuse(SqlExecutionException.StatementMemoryBudget(_budget)); }
                     sorter.Append(key, value, token);
                     ObserveHashSpill?.Invoke("set-ordinal-append", grant - 32768);
@@ -334,7 +334,7 @@ internal sealed partial class SqlPlanExecutor
                 var buffer = new byte[run.MaximumRecordLength];
                 while (reader.TryRead(buffer, out int size, token))
                 {
-                    if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), out var row))
+                    if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), _metrics.LargeValueSources, out var row))
                     { Refuse(new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged)); }
                     SqlRowCollector.ObserveBuffer?.Invoke("set-decoded", row);
                     yield return row;

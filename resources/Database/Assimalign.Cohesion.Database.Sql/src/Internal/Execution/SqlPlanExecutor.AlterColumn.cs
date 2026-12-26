@@ -106,7 +106,7 @@ internal sealed partial class SqlPlanExecutor
                     statement.ProvisioningProgress?.Invoke(++processed, total);
                     continue;
                 }
-                object? value = row.Values[ordinal];
+                object? value = SqlLargeValue.Read(row.Values[ordinal]);
                 object? converted = CoerceForColumn(value, column);
                 // This is physical equality: even SQL-equal CHAR values need a rewrite if
                 // their padding differs. New wrappers around the same padded string do not.

@@ -29,9 +29,17 @@ internal sealed class SqlMaterializedRow : DatabaseRow
         return type == DatabaseType.JsonBinary && value is not null ? SqlJsonbValue.Normalize(value) : SqlCharacter.Input(value, type);
     }
 
+    // A relation's row keeps the marker of a value stored outside its row, and otherwise a binary
+    // value of its own.
+    internal static object? RetainValue(DatabaseRow row, int ordinal, DatabaseType type)
+    {
+        object? value = ReadValue(row, ordinal, type);
+        return value is SqlLargeValue ? value : SqlBinaryValue.CopyShared(value);
+    }
+
     internal static object? ReadValue(object? value, DatabaseType type)
     {
-        if (type == DatabaseType.Array || value is SqlEnumValue) { return value; }
+        if (type == DatabaseType.Array || value is SqlEnumValue or SqlLargeValue) { return value; }
         if (type == DatabaseType.JsonBinary) { return value is null ? null : SqlJsonbValue.Normalize(value); }
         return SqlCharacter.Input(Output(value), type);
     }

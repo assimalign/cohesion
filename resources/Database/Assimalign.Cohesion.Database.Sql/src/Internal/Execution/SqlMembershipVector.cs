@@ -293,9 +293,9 @@ internal sealed class SqlMembershipVector : IDisposable
         catch { _metrics.ReleasePlainSelectMemory(bytes); throw; }
     }
 
-    private static object Decode(byte[] buffer, int size)
+    private object Decode(byte[] buffer, int size)
     {
-        if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), out var row) || row is not [object value])
+        if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), _metrics.LargeValueSources, out var row) || row is not [object value])
         { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
         return value;
     }

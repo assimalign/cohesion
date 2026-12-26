@@ -9,9 +9,9 @@ little-endian EWKB with the SRID. The row walker must parse a component
 before measuring it. Embedded zero bytes are ordinary coordinate data.
 A single LineString occupies 16 bytes of MVCC stamps, 9 bytes for the table
 identifier, 1 byte for the component tag, 13 bytes of EWKB header and 16
-bytes per point. At 8092 bytes per record this admits 503 points. Other
-columns and additional parts consume space from that same limit. An
-oversized row fails with CS05042 before heap mutation.
+bytes per point. At 8092 bytes per record a row holds 503 points. Other
+columns and additional parts consume space from that same limit. A longer
+shape is [stored outside the row](#values-stored-outside-the-row).
 
 Format 49 introduced these component types. After each spatial column's
 default-recast flag, a Boolean records whether it has modifiers. When true,
@@ -56,10 +56,10 @@ comparison contract across joins, grouping, set operations and spills.
 The existing CLR value objects retain their structural equality. SQL callers
 can choose explicit output bytes when they need representation identity.
 
-## Spatial indexes in format 51
+## Spatial indexes
 
-The kind-8 marker now requires SQL record-space format 51. The read-only probe
-refuses earlier formats, including 49, with CS06041. The extension tag of
+The read-only probe refuses a record space of an earlier format with CS06041.
+The extension tag of
 each kind-5 description encodes the method. Extension 4 describes a B-tree,
 5 describes full text and 6 describes one spatial key. Extension 6 carries
 an extent-present Boolean followed, when true, by four binary64 values in
@@ -81,9 +81,10 @@ SQL uses shared cell key format 1 at a fixed budget of **10** cells.
 CreatePlanar receives the closed extent and declared SRID. CreateGeography
 uses 4326 and the WGS84 metre scale. Each cell id becomes an unsigned
 big-endian IndexKey. Each physical page and slot reference gets one posting
-per cell, with no payload. NULL and empty values have no postings. Changing
-the constant or the shared covering changes stored keys and requires a
-SQL format bump and an index rebuild.
+per cell, with no payload. A NULL value gets one posting under key 2^64-1
+and an empty shape gets one under key 2^64-2. Both keys lie above every cell
+id, so no filter reads them. Changing the constant or the shared covering
+changes stored keys and requires a SQL format bump and an index rebuild.
 
 The covering limit of 10 was measured on planar data only. The measurement
 used 1,024 rectangular polygons and 1,024 sloped line segments
@@ -151,7 +152,79 @@ and scans the table before returning any rows. The fetch tests writer and delete
 visibility before it decodes a row, and the normal WHERE evaluator rechecks the whole
 predicate. EXPLAIN reports the method or fallback reason. ANALYZE counts
 visible overflow candidates even when the regular cells found them too.
-Distance ordering remains an exact sort.
+
+### Nearest rows
+
+An ascending distance to one point with a LIMIT can read the index instead of
+the whole table. `SqlNearestSelectPlan` keeps the ordinary SELECT plan and its
+access path. It adds the reason for the sort, or the search of one execution.
+Costing chooses again for each binding, because the origin, LIMIT and OFFSET
+can be parameters.
+
+```mermaid
+flowchart TD
+    Plan["one ascending distance key with a LIMIT"] --> Choice{"origin, counts and table size"}
+    Choice -->|"search is possible"| Search["read cells around the origin"]
+    Choice -->|"a reason against it"| Sort["access path of WHERE, then the exact sort"]
+    Search -->|"no unread cell can hold a nearer row"| Rows["rows in the order of the sort"]
+    Search -->|"work, memory, a tie or an error"| Sort
+    Sort --> Rows
+```
+
+`SpatialCellIndex.NearestAsync` reads cells in growing squares around the
+origin. The evaluator of the statement measures each visible row and checks
+the whole WHERE, so both ways use the same distance. The search holds at most
+LIMIT plus OFFSET rows, up to 4,096, as Documents and Graph do.
+
+The rows and their order are those of the sort:
+
+- **Equal distances.** A scan and a spatial filter read rows in the order of
+  their references. The search orders equal distances in the same way. A B-tree
+  range reads rows in the order of its keys. The search then looks for one more
+  row and gives up when two distances are equal.
+- **NULL and empty shapes** have no distance. The search reads them by their two
+  keys and puts them where the sort places NULL.
+- **Shapes outside the extent** are in no cell or only partly in cells. The first
+  read measures every row with key zero.
+- **Errors.** A row that fails ends the search, and the sort decides. It may read
+  other rows, such as those of an index range in WHERE. An error in a row far
+  from the origin does not show, as with an ordered index and a LIMIT.
+- **Invalid geography** fails the sort. Its cover has the root cell of every
+  face. The search reads a root cell in any case, also when NULL rows fill the
+  page, so the statement fails with the index too.
+
+The search costs more for each row than the sort. The plan and the search count
+work in rows of a scan, about 0.5 µs each:
+
+| Work | Cost |
+|---|---:|
+| Row that a scan or a covering index reads | 1 |
+| Row that another B-tree or a spatial filter fetches | 8 |
+| Row that the sort measures and compares | 2 |
+| Range of cells that the search reads | 2 |
+| Term in a range, also one whose rows are gone | 4 |
+| Posting that the search reads | 1 |
+| Row that the search fetches | 8 |
+
+The search may use a quarter of the cost of the sort. It is chosen when this
+limit is at least 512 plus 36 for each row of LIMIT plus OFFSET. A globe query
+reads about 240 empty ranges before it finds a row. While it runs, the
+search corrects the cost of the sort by the share of rows that WHERE has
+admitted, since the sort does not measure the others. Past the limit no row has
+left the statement, and the sort starts. A filter that matches nothing near the
+origin thus adds at most a quarter to the time of the sort. The counts come from
+index counters, so a table with many row versions looks larger than it is.
+
+For a spatial filter the plan reads up to 1,024 terms of its ranges and takes one
+row for each. A point has one term. A shape with several cells counts more than
+once, which allows the search more work. The sort uses the terms again when there
+were fewer. For a covering index the plan counts up to 4,096 entries of its
+range. A unique seek always sorts.
+
+The statement is charged 64 KiB, 160 bytes for each row of LIMIT plus OFFSET and
+64 bytes for each row that the search measures. Without this memory it sorts.
+A search that gives up takes back its SQL/JSON path visits, so the sort has the
+whole allowance of the statement.
 
 ### Errors that could be hidden by a scan
 
@@ -159,7 +232,7 @@ Distance ordering remains an exact sort.
 |---|---|
 | Shape casts to DatabaseGeometry or unwraps DatabaseGeography. Pair rejects a non-shape or different families (CS02055). | Strict NULL handling precedes the call. Only an indexed column and a bound query in the same family qualify. Stored values are typed, so the cast cannot fail. |
 | Pair and the shared comparisons reject unequal SRIDs even for empty operands (CS02055). | Require equality with the declared SRID at every binding. Columns enforce it at assignment. Geography normalizes to 4326. |
-| Empty geometry or geography | Predicates served here are false. No posting is needed. Empty query shapes use the exact plan. |
+| Empty geometry or geography | Predicates served here are false. No filter reads the key of its posting. Empty query shapes use the exact plan. |
 | Planar envelope, intersects, within, contains and within distance | No additional kind or coordinate error for stored SQL values. Serve these and &&. Negative or nonfinite thresholds raise InvalidDistance (CS02055) on evaluation and stay exact. |
 | Planar covers constructs a collection for a non-point second operand. Depth, point or part limits raise a DatabaseTypeException (CS02022). | A depth-32 stored collection uses the root cell and reaches every nonempty probe. A query without room for wrapping runs exactly. Each SQL row fits well below half of 65,536 positions and 4,096 parts. A point second operand uses intersection. |
 | Geographic topology and both distance implementations can raise AntipodalEdge or AmbiguousHemisphere (CS02055), including in child parts. | Invalid stored geography uses a conservative whole-sphere cover. Every probe visits a face root, so the same rows reach the ordinary evaluation and raise the same errors. Invalid queries stay exact. |
@@ -186,7 +259,8 @@ Each PostingUndo joins the version ledger, so statement, savepoint and
 transaction rollback restore the document and all its cells. An update
 tombstones the old physical reference even when the shape is unchanged.
 The uncharged undo bound remains open in #1841. Each row can add up to ten
-cell changes per version plus planar overflow and the document marker.
+cell changes per version plus planar overflow and the document marker. A
+NULL or empty value adds one key.
 
 RENAME COLUMN changes the key name. A compatible type rewrite rebuilds
 cells using the replacement declaration and retained bounds. Removing a
@@ -215,9 +289,13 @@ distinguishes SQL NULL from an empty vector.
 
 CREATE INDEX reserves an owner with durable abandonment intent, creates
 the fixed root under the table lock and scans visible records. It charges
-64 KiB plus 48 bytes per document and 192 bytes per lexeme plus UTF-8 key
-and position bytes to StatementMemoryBudget before retention (CS05067).
-It sorts the streams by document and by term then document. BulkBuild
+64 KiB plus 48 bytes per document and 192 bytes per posting plus the bytes
+of its term and payload to StatementMemoryBudget before retention. The
+first refusal hands every entry to one external sort in the temp space.
+The sort takes the grant that the entries leave, at least 64 KiB, and
+shares the statement's temp quota. Without temp space or that grant the
+build refuses CS05067. Rewriting a table builds its posting indexes the same way.
+The streams are sorted by document and by term then document. BulkBuild
 installs them in bounded storage transactions, with journal checks,
 checkpoint opportunities and cancellation between transactions. The
 builder commits to settle snapshot visibility. It registers no writes of its
@@ -359,7 +437,8 @@ ADD VALUE takes the gap immediately to the left or right of the named
 neighbor, or the open upper gap for an append. The ID is one above the
 largest stored ID. Starting with two labels (keys 40 and 80 in hexadecimal),
 254 successive insertions just after the first label fit. The 255th needs
-a 33rd byte. The one-page record limit can be reached earlier (CS05042).
+a 33rd byte. The type's own catalog record can reach its limit earlier
+(CS05042).
 PostgreSQL REL_16_6 pg_enum.c can renumber float sort positions, since its
 indexes use enum OIDs. Reordering existing binary keys here would require
 an index rewrite.
@@ -411,7 +490,8 @@ component. It contains the array tag, physical element tag, big-endian
 four-byte count, low-bit-first null map and tagless non-NULL payloads
 described in the Types design. The catalog restores CHAR and JSON from
 strings and JSONB from canonical UTF-8. A NULL component has no count or
-map. The entire row must fit in 8,092 bytes (CS05042). The count limit is
+map. An array that makes its row longer than a record is
+[stored outside the row](#values-stored-outside-the-row). The count limit is
 65,535 (CK02007). Constructor evaluation checks retained values against the
 statement grant (CS05067).
 
@@ -602,6 +682,192 @@ supplies the identifier convention. COLUMNS and ELEMENT_TYPES use the same
 captured catalog, live ordinal and scalar metadata functions for both table
 and view rows. No query body needs to execute for discovery. SQL function
 declarations remain visible through COHESION_SCHEMA.FUNCTIONS.
+
+## Values stored outside the row
+
+A row and its version stamp take one slot of a page, 8,092 bytes at most. When the encoded row is
+longer, its largest values move to chunks in pages of their own and the row keeps a pointer to
+each. A row that fits is encoded, stored and read exactly as it would be without this feature, so a
+table of ordinary rows has no extra bytes, pages or allocations.
+
+```mermaid
+flowchart LR
+    row["row record<br/>stamp, values, pointer"] -- "first" --> c1["chunk<br/>8,060 bytes"]
+    c1 -- "next" --> c2["chunk<br/>8,060 bytes"]
+    c2 -- "next" --> c3["last chunk<br/>the rest"]
+    subgraph table["pages owned by the table"]
+        row
+    end
+    subgraph values["pages owned by the table's large values"]
+        c1
+        c2
+        c3
+    end
+```
+
+### Which values move
+
+`SqlRowCodec.Encode` encodes the row whole first. Over the limit, it takes the longest values
+first, until the row that is left takes 2,023 bytes, a quarter of a page. PostgreSQL's toaster
+picks its values in the same order and with the same target
+(`src/backend/access/heap/heaptoast.c:156-233`, `src/include/access/heaptoast.h:34-50`). There the
+target is also the threshold: a row of more than a quarter page is toasted. Here the threshold is
+the page, for two reasons. A row of 3 to 8 kB is read with one page access where PostgreSQL needs
+at least two and an index descent. And a row that fits keeps its layout whatever the other rows of
+the table hold.
+
+- Only a type whose value has no short upper bound moves: TEXT, VARCHAR, CHAR, JSON, JSONB, BYTEA,
+  arrays, GEOMETRY and GEOGRAPHY. A label of an enum is a short number.
+- A value under 1,024 bytes moves only while the row is still over the limit, not to reach the
+  target.
+- A value of 36 bytes or less never moves, because its pointer would be as long.
+- A row over the limit after all of that fails with CS05042 and reports the size that is left. The
+  catalog admits about 192 columns in one table definition, and 192 columns of pointers and fixed
+  types stay under the limit, so a statement does not reach this refusal today. The check stays,
+  because nothing else ties the two limits together.
+- An index key keeps its limit of 1,024 bytes and an INCLUDE payload its own. Both hold the value,
+  never a pointer.
+- A script receipt is one record that its reader takes whole, so its values do not move.
+
+One value has no limit of its own. The statement's memory budget bounds it: three times its encoded
+length has to fit, to store it and to read it, which admits about 21 MB with the default budget of
+64 MB. See [Memory](#memory) for statements over several such rows.
+
+### The pointer
+
+A pointer is a text component under the case-insensitive collation with 32 hexadecimal digits: the
+packed location of the first chunk (8 bytes), the length of the value's component (4) and its
+CRC-32C (4). A row value of any text type is written under the binary collation, so the collation
+tells a pointer from a text with the same characters. The codec of
+`Assimalign.Cohesion.Database.Types` needs no new tag, and every walker that skips components skips
+a pointer. The length in the row answers how much memory a read needs before any page is touched.
+
+A record space with this form has format 53. An earlier format is refused at open (CS06041).
+
+### Chunks
+
+A chunk is a record with a 16-byte version stamp like a row's, the checksum of the whole value (4
+bytes), the bytes left from this chunk on (4), the packed location of the next chunk (8), and up to
+8,060 bytes of the value. The form is the overflow chain of the Graph engine with the checksum
+added. The last chunk is written first, so each chunk names one that exists. The last chunks of
+several values share pages.
+
+The pages belong to `tableObjectId | 1 << 63`. Object ids count up from one, so the range is free.
+Everything that works by page owner covers the values: DROP TABLE, TRUNCATE and a rewrite free the
+owner's pages with the table's, an abandoned CREATE TABLE AS or rewrite frees them without a list,
+and the reclamation intent of a table stands for both owners. A table without large values has no
+page under the second owner, and a write to it asks for that once, in constant time.
+
+### Versions, undo and recovery
+
+A chunk is one more record of its transaction. An insert enters each chunk in the version store
+ahead of the row, so undo, which runs backwards, removes the row before the values it points to. A
+rollback, a rollback to a savepoint, a failed statement and the recovery after a crash therefore
+need no code of their own, and leave no chunk behind.
+
+The versions of a row share a value until one of them replaces it:
+
+- An UPDATE that does not assign the column copies the pointer into the new version. It reads no
+  chunk and writes none.
+- An UPDATE that replaces the value stamps the deleter on the old value's chunks with the old
+  version.
+- A DELETE stamps the chunks of every pointer of the row, those of dropped columns included.
+
+A row's pointers decide visibility. A reader that sees the row reads the chunks whatever their
+stamp says, because only the stamp of a chunk ever changes. The purge removes a chunk under the
+rule it has for rows: its deleter is below every snapshot. The pin that a read-committed statement
+holds (see "Read-committed statement pins") covers a value the statement has yet to read.
+
+Two readers can meet a row whose value is gone, and neither takes it for damage at once:
+
+- The purge walks the two owners separately, so a chunk can go before the dead row version that
+  points to it. An index build decodes such a version. It skips the version when its deleter is
+  below the bound of the purge, since no snapshot can see it. In any other version the same finding
+  is corruption.
+- A foreign key check reads the latest state, rows of undecided writers included. The undo of such a
+  writer can remove the value between the decoding of the row and the comparison. The check then
+  looks at the slot again. A row that is gone, whose writer did not commit, or that has another
+  pointer by now is no match. The locks of the check decide which rows it may not miss, and none of
+  those can still be undone. In a committed row the same finding is corruption.
+
+### Reading
+
+Decoding a row puts a `SqlLargeValue` in the place of a moved value and touches no chunk. The
+marker stays in the row for as long as the row lives. The value is read where it is used: by a
+column reference in an expression, a comparison, a key or row encoder, and an output column. So a
+scan that filters or orders by other columns, `COUNT(*)`, `COUNT(big)`, `big IS NULL`, an index
+build on other columns, an UPDATE or DELETE that leaves the column alone and the check of another
+constraint read no value. PostgreSQL passes toasted datums through its executor in the same way
+(`src/backend/access/common/detoast.c`).
+
+A row that stays inside the statement passes the marker on: the input of a grouping or a window, a
+derived table, a view and a CTE (`SqlProjection.KeepsLargeValue`). Such a row keeps it in a
+temporary file too, as the pointer and the number of its column (`SqlLargeValueSources`), so a
+sort, a join or a grouping that spills writes 21 bytes for the value and reads it back only when
+it is used. A row that leaves the statement holds the values. The marker remembers the last value
+it read through a weak reference, so an expression that uses a value twice usually reads it once
+and no row keeps it alive. A BYTEA value is a separate array for each output, because its reader
+may change it.
+
+These read a value that a finer plan would not:
+
+- `LENGTH(big)` reads the value. The pointer has the bytes of the component, not the characters.
+- A sort with LIMIT or OFFSET reads the output columns of rows it then drops.
+- The operands of a set operation and the terms of a recursive CTE hold the values.
+- `SET big = big` stores the value again.
+- An UPDATE checks the foreign keys of the rows it changes, so it reads a key that is stored
+  outside.
+- `COUNT(DISTINCT big)`, a hash or a sort on the column compares values, not checksums.
+
+### Memory
+
+A decoded row is charged 96 bytes for each marker. A value that is read belongs to the row the
+statement is on, which is working memory and not charged, as with a value from the row. It is
+admitted against the whole budget instead: three times the encoded length, for the bytes and the
+UTF-16 text they become, may not pass it (CS05067). The values of one output row are admitted
+together, because the row holds all of them before anything takes it. The rest of the budget does
+not count, because it can belong to the sort or the spool that takes the row next, and that one
+spills when the row does not fit.
+
+What a statement keeps is charged where it is kept. The rows of RETURNING are kept until the
+result is handed over. They are charged when the changed row held a marker, and a RETURNING list
+that does not fit fails with CS05067 and undoes the statement.
+
+A result row that goes to a temporary file holds its values, because the client reads it after the
+statement. It needs five times the encoded length: the encoding and the UTF-16 text of this row and
+of the row before it. These are the longest values with the default budget of 64 MB, measured as a
+fraction of the budget with rows of one text value:
+
+| Statement | Limit | Default |
+|---|---|---|
+| INSERT, also from a SELECT of another table, and a SELECT whose result fits in memory | 1/3 | 21 MB |
+| MAX or MIN of the value | 1/4 | 16 MB |
+| SELECT whose result goes to a temporary file, also with ORDER BY, a join or a window | 1/5 | 13 MB |
+| CREATE TABLE AS | 1/5 | 13 MB |
+| INSERT SELECT with DO UPDATE SET of the value | 1/5 | 13 MB |
+| DISTINCT on the value | 1/7 | 9 MB |
+| GROUP BY the value | 1/10 | 6 MB |
+
+An INSERT of VALUES, an UPDATE or a MERGE keeps all of its new rows until they are written, so the
+values it stores have to fit together. A staged row holds its record and its moved values in one
+array, and that array and the values it was encoded from are charged until the statement ends or
+gives the row up: three times the length. Joined UPDATE, MERGE and referential actions charge the
+values where they collect the rows and add the length of the array.
+
+INSERT SELECT does the same for each batch and gives the memory back after it (see "INSERT SELECT
+batches" below), so that a batch often holds one row with a large value. A row that ON CONFLICT
+updates takes three times the length there too, because its assignments made new values.
+
+CREATE TABLE AS and a rewrite work in batches of 64 rows. A batch with large values is smaller: it
+ends at 64 full records or at a sixteenth of the budget, whichever is less, so neither statement
+holds many values at once. COPY TO holds one value at a time, whatever the row holds.
+
+### Damage
+
+A chunk that is missing, has another length, remainder or checksum, or a value whose CRC-32C
+differs is a `StorageCorruptionException` with the column, the table, and the page and slot of the
+first chunk. It is raised where the value is read. The other columns of the row stay readable, and
+the row can be deleted: a missing chunk ends the walk of its value without an error.
 
 ## Set-operation and nested-loop stage spooling (#1789)
 
@@ -1043,6 +1309,8 @@ sample before its release accounting can be credited twice until the next accept
 Ordinary refresh does not wait on a contended probe gate; while stalled, the estimate still
 subtracts the engine's own reservations but has no page-count or age bound on staleness.
 It does not reserve blocks against unrelated writers.
+
+[Full-text and spatial index builds](#build-and-maintenance) sort their entries in this space.
 
 One directory belongs to one spilling engine. Two engines over one root start and can open
 different databases; the second spill refuses with CK05005 and names TempDirectory as the way out.
@@ -1642,11 +1910,11 @@ A separate whole-CTAS allocation bound includes source execution, copy and publi
 the review's extra 1 MiB per statement is rejected without changing the source/batch charge pins.
 A spilled source admits zero retained-result bytes and reads one row at a
 time into the existing 64-row encoded batch. Its reader owns bounded merge/decode workspace;
-CTAS reserves only its batch and fixed 536 B list buffer. The batch contains only storable
-records: SqlRowCodec.Encode rejects a record above SlottedPage.MaxRecordSize (8,092 B) with
-CS05042 before batch reservation, for fitting and spilled sources alike. At 64 records the
+CTAS reserves only its batch and fixed 536 B list buffer. At 64 records without large values the
 batch charge is at most 64 * (8,092 + 32) = 519,936 B, plus the 536 B reference buffer,
-or 520,472 B. This CTAS source cursor uses its private reader grant: workspace plus one decoded row
+or 520,472 B. An encoded row with [values outside it](#values-stored-outside-the-row) is as long as
+its values, so a batch also ends once its records pass 519,936 B: it holds at most one such row
+beyond that. This CTAS source cursor uses its private reader grant: workspace plus one decoded row
 and one old/new decoded-row overlap must fit G. Scalar/EXISTS consumers additionally reserve that workspace and overlap on the live outer statement ledger; materialized group-input and relation-cache readers reserve conversion overlap there too. For the 512-character
 text/int regression D is 1,144 B, so those two decoded rows cost 2,288 B within G. The
 retained copy bound is G + 520,472 B (67,629,336 B at the default 67,108,864 B grant),
@@ -1830,8 +2098,8 @@ Table COPY uses SELECT's owner-scoped physical iterator and its visibility filte
 the table's data pages and copies no hidden version, unrelated row or index page. The iterator
 verifies ownership while copying each row;
 no later page-header lookup can race reclamation of an unrelated retired owner. It retains an
-8-byte entry per table page, one decoded row, row text, one nonlocking iterator pin and 16 KiB
-encoded bytes. The byte buffer fills across rows before delivery; rows wider after a custom cast
+8-byte entry per table page, one decoded row, the text of one value or of up to 16 KiB of small
+ones, one nonlocking iterator pin and 16 KiB encoded bytes. The byte buffer fills across rows before delivery; rows wider after a custom cast
 still encode in fixed chunks. No public storage seam or shared streaming change is needed.
 Ordinary query/DML allocations and planning are unchanged.
 
@@ -2003,7 +2271,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 51 retains index
+format 36 introduced the default key order (#1787); current format 53 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v13 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -2109,7 +2377,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 51 and compiled schema v13 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 53 and compiled schema v13 agree on the default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -2134,7 +2402,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 51 requires a count of included columns, including zero.
+extension 4. SQL format 53 requires a count of included columns, including zero.
 Compiled schema v13 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -7074,13 +7342,13 @@ project reference or InternalsVisibleTo change is required.
     comes back as its rows are updated and the versions that hold it are purged,
     the behaviour `alter_table.sgml:1546-1552` documents. The NULL is a per-row
     cost: each dropped ordinal ahead of a live column adds one byte to every
-    version written afterwards and lowers the largest storable row
-    (`SlottedPage.MaxRecordSize`) by as much, as PostgreSQL's dropped attributes
+    version written afterwards and leaves as much less of the record
+    (`SlottedPage.MaxRecordSize`) to its values, as PostgreSQL's dropped attributes
     keep their null-bitmap bits in every new tuple (`doc/src/sgml/limits.sgml:133-136`).
     Stopping at the last live column keeps repeated ADD/DROP of a trailing
     column free for rows (`SqlDropColumnTests`' row-size test: a row 58 bytes
-    under the limit stays writable after a hundred such cycles, where a NULL per
-    dropped ordinal made its UPDATE fail at 8,134 bytes). A definition bound
+    under the limit keeps its value in the row after a hundred such cycles, where
+    a NULL per dropped ordinal made it 8,134 bytes). A definition bound
     before a trailing drop reads that column from the missing tail of a version
     written after it, rather than from a stored NULL; no statement decodes that
     pairing (next items).
@@ -7551,7 +7819,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 51 and catalog registration kind 3 require a separate owner for every
+SQL record-space format 53 and catalog registration kind 3 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map. A tree owner cannot alias the catalog, a table, a sequence, a retired owner or
@@ -7642,7 +7910,7 @@ The events contain no indexed values.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 51 stores the ordered names of included columns in catalog index
+SQL data-storage format 53 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
 The catalog marker gates open before writable data recovery. B-tree page format 3 stores
@@ -7771,7 +8039,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
-physical scan field. SQL format 51, B-tree index extension 4, B-tree page format 3,
+physical scan field. SQL format 53, B-tree index extension 4, B-tree page format 3,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -9632,15 +9900,17 @@ The mappings follow PostgreSQL src/backend/utils/errcodes.txt:119,157,166-179,20
 no reference implementation code was copied. There is no public API, visibility-grant, storage
 format or wire-format change.
 
-Oversized encoded rows and index keys fail with `SqlEvaluationException` / `CS05042`,
-mapped to SQLSTATE 54000 (program_limit_exceeded), naming the table, byte size and limit (#1266).
+Oversized index keys, and rows that do not fit with their large values moved out, fail with
+`SqlEvaluationException` / `CS05042`, mapped to SQLSTATE 54000 (program_limit_exceeded), naming
+the table, byte size and limit (#1266).
 Catalog definition records and exhausted catalog DDL generations use the same code. Index-name
 collisions use 42P07, constraint names retain 42710, and FK collation mismatches use CS02063 /
 42P21. A fixed snapshot that predates a table replacement can report CS04006. Unknown declaration
 collations use 42704. A stored definition with an unknown collation raises CS01111 on use.
 Fresh CREATE VIEW rendering failures use XX000.
-`SqlRowCodec.Encode` enforces `SlottedPage.MaxRecordSize` (8,092 bytes), covering every caller,
-including script receipts. Referential SET NULL/SET DEFAULT records are encoded only after all
+`SqlRowCodec.Encode` enforces `SlottedPage.MaxRecordSize` (8,092 bytes) on the row that is left
+after [values moved outside it](#values-stored-outside-the-row), covering every caller. A script
+receipt moves none. Referential SET NULL/SET DEFAULT records are encoded only after all
 assignments to their final rows are collected, before the apply bracket. The checked index-key
 builder uses Indexing's public `BTreeIndex.MaxKeyLength` (1,024 bytes), with no interface or
 visibility grant. Every unique and nonunique write key is validated before DML apply; index
@@ -10497,7 +10767,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 51 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 53 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -10704,7 +10974,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 51 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 53 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -11689,7 +11959,7 @@ Cancellation after publication cannot undo it.
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 51); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 53); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -11860,7 +12130,7 @@ deleter to prune. The payload limit is 8,076 bytes
 `SqlStorage.CatalogPayload` checks and strips the prefix. A short or nonzero
 prefix reports `CS06059` with the page and slot.
 
-The current record-space format is 51. Kinds 3, 6 and 9 store index registrations,
+The current record-space format is 53. Kinds 3, 6 and 9 store index registrations,
 views and sequences. [Open](#sql-creation) checks the kind-8 format marker. An unknown
 kind or a malformed receipt chain in an established database with the admitted format
 reports `CS06059` with the page and slot of the offending record.
@@ -11899,7 +12169,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 51 requires the complete table extension 10 record,
+after the existing constraints. Current format 53 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -11977,7 +12247,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 51 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 53 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -12052,7 +12322,7 @@ operations continue to accept namespace strings without requiring a namespace re
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 51. The engine stamps it during creation and checks it
+  identifies SQL format 53. The engine stamps it during creation and checks it
   before the first write, as described under [SQL creation](#sql-creation).
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -12191,7 +12461,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. SQL checks the format 51 marker before the first write.
+names. SQL checks the format 53 marker before the first write.
 
 #### Catalog: Persisted SQL expressions are canonical text
 
