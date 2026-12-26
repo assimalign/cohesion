@@ -86,6 +86,11 @@ internal sealed partial class QuerySelect
         return true;
     }
 
+    // A nested query runs for one row, so it never looks for the others.
+    public partial void KeepRows()
+    {
+    }
+
     public partial string AddGroups(QuerySelect groups, IReadOnlyList<string> keys, int column)
     {
         bool isSearch = groups.Columns.Count == 0;

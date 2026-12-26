@@ -136,5 +136,8 @@ internal sealed partial class QueryTranslator
         return keys;
     }
 
+    private partial ValueNode FindItem(QuerySelect items, IReadOnlyList<string> keys, bool isThere)
+        => Condition($"{Select.AddGroups(items, keys, column: 0)} IS {(isThere ? "NOT NULL" : "NULL")}", canBeNull: false);
+
     private IReadOnlyList<string> GetKeys() => [.. Rows.SelectMany(row => row.Source.Map.Key.Select(row.Source.GetColumn))];
 }

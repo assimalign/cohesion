@@ -14,6 +14,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 internal sealed partial class QuerySelect
 {
     private string? _page;
+    private (int Sources, int Conditions)? _rows;
 
     private QuerySelect(QuerySelect inner)
         : this(inner.Statement)
@@ -178,8 +179,31 @@ internal sealed partial class QuerySelect
             && Sources.Skip(1).All(source => source.StartsWith("LEFT JOIN", StringComparison.Ordinal)) && TryStartFromRows())
         {
             Conditions.Clear();
-            (Skip, Take, _page) = (0, null, null);
+            (Skip, Take, _page, _rows) = (0, null, null, (1, 0));
         }
+    }
+
+    public partial void KeepRows() => _rows ??= (Sources.Count, Conditions.Count);
+
+    /// <summary>
+    /// Writes what finds the rows, for a query that reads only what belongs to them.
+    /// </summary>
+    /// <param name="isFirst">Whether that query needs only values of the first source.</param>
+    /// <returns>
+    /// The text that comes after <c>FROM</c>, or <see langword="null"/> for the rows of a whole table. Then it is faster to read
+    /// everything.
+    /// </returns>
+    private string? GetRows(bool isFirst)
+    {
+        string first = GetFirstSource();
+        (int sources, int conditions) = _rows ?? (1, 0);
+        if (first.StartsWith('"') && conditions == 0)
+        {
+            return null;
+        }
+
+        IEnumerable<string> others = Sources.Take(isFirst ? sources : Sources.Count).Skip(1).Where(source => source != "LEFT JOIN");
+        return string.Join(' ', others.Prepend(first)) + (conditions == 0 ? "" : $" WHERE {string.Join(" AND ", Conditions.Take(conditions))}");
     }
 
     /// <summary>
@@ -187,6 +211,12 @@ internal sealed partial class QuerySelect
     /// </summary>
     /// <returns><see langword="false"/> when that would cost more than it saves.</returns>
     private partial bool TryStartFromRows();
+
+    /// <summary>
+    /// Writes the first source without anything that belongs to its rows.
+    /// </summary>
+    /// <returns>The text, which starts with the quoted name when it is a whole table.</returns>
+    private partial string GetFirstSource();
 
     /// <summary>
     /// Writes a source with its name and its join.

@@ -259,7 +259,7 @@ public abstract class ShopSelectTests
         await CompareAllAsync(c => new { c.Name, Orders = c.Orders!.Count, High = c.Orders!.Count(o => o.Total > 10), Sum = c.Orders!.Sum(o => o.Total), Last = c.Orders!.Max(o => (int?)o.Id) });
         await CompareAllAsync(c => new { Customer = c, c.Referrer, HasOpen = c.Orders!.Any(o => o.Status == OrderStatus.Open) });
         await CompareAllAsync(c => new { Lines = c.Orders!.Sum(o => o.Lines!.Count), Items = c.Orders!.Sum(o => o.Lines!.Sum(l => l.Quantity)) });
-        await CompareAllAsync(c => c.Referrer == null ? -1 : c.Referrer.Referred!.Count);
+        await CompareAllAsync(c => new { Own = c.Orders!.Count, Referred = c.Referrer == null ? -1 : c.Referrer.Referred!.Count });
 
         async Task CompareAllAsync<T>(Expression<Func<CustomerEntity, T>> selector)
         {

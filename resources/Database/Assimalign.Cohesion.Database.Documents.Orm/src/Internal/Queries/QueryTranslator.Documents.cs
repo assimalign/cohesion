@@ -96,9 +96,16 @@ internal sealed partial class QueryTranslator
         }
 
         // One SELECT has the results for all entities, because one for each entity would read all items each time.
-        items.Select.AddColumn(owner.Id);
-        items.Select.Groups.Add(owner.Id);
-        return [collection.Source.Id];
+        string key = collection.Source.Id;
+        Select.Relate(items.Select, owner.Id, key);
+        return [key];
+    }
+
+    // One of the values can be null, and then the database cannot tell that another one is not among them.
+    private partial ValueNode FindItem(QuerySelect items, IReadOnlyList<string> keys, bool isThere)
+    {
+        ValueNode isFound = Condition($"{keys[0]} IN {items.GetDistinctList(items.Columns[0])}", canBeNull: true);
+        return isThere ? isFound : Condition(Format("IsNotTrue", isFound.Operand)!, canBeNull: false);
     }
 
     /// <summary>

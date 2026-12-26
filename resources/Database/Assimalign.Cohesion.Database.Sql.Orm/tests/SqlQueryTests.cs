@@ -78,6 +78,16 @@ public class SqlQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             """);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should find the rows for a list without a join that only the results need")]
+    public Task ToListAsync_ReferenceBeforeAList_IsJoinedOnce()
+        => CheckAsync(shop => shop.Orders.Where(o => o.Total > 1).Select(o => new { o.Customer!.Name, o.Lines!.Count }),
+            """
+            WITH r0 AS (SELECT DISTINCT t0."Id" AS k0 FROM "Order" AS t0 WHERE t0."Total" > @p0)
+             SELECT t1."Name", COALESCE(t2.c1, 0) FROM "Order" AS t0 LEFT JOIN "Customer" AS t1 ON t1."Id" = t0."CustomerId"
+             LEFT JOIN (SELECT t0."OrderId" AS c0, COUNT(*) AS c1 FROM r0 AS r JOIN "OrderLine" AS t0 ON t0."OrderId" = r.k0
+             GROUP BY t0."OrderId") AS t2 ON t2.c0 = t0."Id" WHERE t0."Total" > @p0
+            """);
+
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Query: Should read a list once for all functions of it")]
     public async Task ToListAsync_SeveralFunctionsOfAList_ShareTheGroups()
     {

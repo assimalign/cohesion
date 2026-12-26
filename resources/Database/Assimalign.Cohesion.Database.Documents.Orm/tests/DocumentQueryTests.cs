@@ -80,16 +80,45 @@ public class DocumentQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
     public async Task ToListAsync_ConditionOnAList_ComesLast()
     {
         const string statement = """
-            SELECT RAW [t0."total"] FROM (SELECT x.k AS k, MAX(x.a0) AS a0 FROM (
-            (SELECT k AS k FROM (SELECT RAW META(t0).id FROM "orders" AS t0 WHERE t0."total" > @p0) AS k) UNION ALL
-             (SELECT t0."orderId" AS k, t0."orderId" AS a0 FROM "orderLines" AS t0
-             WHERE t0."orderId" IN (SELECT RAW META(t0).id FROM "orders" AS t0 WHERE t0."total" > @p0) GROUP BY t0."orderId")
-            ) AS x GROUP BY x.k) AS g JOIN "orders" AS t0 ON META(t0).id = g.k WHERE g.a0 IS VALUED
+            SELECT RAW [t0."total"] FROM "orders" AS t0 WHERE t0."total" > @p0 AND META(t0).id IN (SELECT DISTINCT RAW t0."orderId" FROM "orderLines" AS t0
+             WHERE t0."orderId" IN (SELECT RAW META(t0).id FROM "orders" AS t0 WHERE t0."total" > @p0))
             """;
 
         await CheckAsync(shop => shop.Orders.Where(o => o.Total > 1 && o.Lines!.Any()).Select(o => o.Total), statement);
         await CheckAsync(shop => shop.Orders.Where(o => o.Lines!.Any() && o.Total > 1).Select(o => o.Total), statement);
         await CheckAsync(shop => shop.Orders.Where(o => o.Lines!.Any()).Where(o => o.Total > 1).Select(o => o.Total), statement);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should find the documents for a list without a join that only the results need")]
+    public Task ToListAsync_ReferenceBeforeAList_IsJoinedOnce()
+        => CheckAsync(shop => shop.Orders.Where(o => o.Total > 1).Select(o => new { o.Customer!.Name, o.Lines!.Count }),
+            """
+            SELECT RAW [t1."name", COALESCE(g.a0, 0)] FROM (SELECT x.k AS k, MAX(x.a0) AS a0 FROM (
+            (SELECT META(t0).id AS k FROM "orders" AS t0 WHERE t0."total" > @p0) UNION ALL
+             (SELECT t0."orderId" AS k, COUNT(*) AS a0 FROM "orderLines" AS t0
+             WHERE t0."orderId" IN (SELECT RAW META(t0).id FROM "orders" AS t0 WHERE t0."total" > @p0) GROUP BY t0."orderId")
+            ) AS x GROUP BY x.k) AS g JOIN "orders" AS t0 ON META(t0).id = g.k LEFT JOIN "customers" AS t1 ON META(t1).id = t0."customerId" WHERE t0."total" > @p0
+            """);
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should find the documents that have an item by the references of the items")]
+    public async Task ToListAsync_AnyItem_LooksForTheReference()
+    {
+        await CheckAsync(shop => shop.Customers.Where(c => !c.Orders!.Any(o => o.Total > 1)).Select(c => c.Name),
+            """
+            SELECT RAW [t0."name"] FROM "customers" AS t0
+             WHERE NOT IFMISSINGORNULL((META(t0).id IN (SELECT DISTINCT RAW t0."customerId" FROM "orders" AS t0 WHERE t0."total" > @p0)), FALSE)
+            """);
+        await CheckAsync(shop => shop.Orders.Where(o => o.Total > 1 && o.Customer!.Orders!.Any(other => other.Total < 1)).Select(o => o.Total),
+            """
+            SELECT RAW [t0."total"] FROM "orders" AS t0 WHERE t0."total" > @p0 AND t0."customerId" IN (SELECT DISTINCT RAW t0."customerId" FROM "orders" AS t0
+             WHERE t0."customerId" IN (SELECT DISTINCT RAW t0."customerId" FROM "orders" AS t0 WHERE t0."total" > @p0) AND t0."total" < @p1)
+            """);
+        await CheckAsync(shop => shop.Customers.OrderBy(c => c.Name).Take(2).Select(c => new { c.Name, HasOrders = c.Orders!.Any() }),
+            """
+            SELECT RAW [t0."name", IFMISSINGORNULL((META(t0).id IN (SELECT DISTINCT RAW t0."customerId" FROM "orders" AS t0
+             WHERE t0."customerId" IN (SELECT RAW META(t0).id FROM "customers" AS t0 ORDER BY t0."name" LIMIT @p0))), FALSE)]
+             FROM (SELECT RAW META(t0).id FROM "customers" AS t0 ORDER BY t0."name" LIMIT @p0) AS k JOIN "customers" AS t0 ON META(t0).id = k ORDER BY t0."name"
+            """);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Query: Should read the lists in a list only for the known keys")]
@@ -98,7 +127,7 @@ public class DocumentQueryTests : ShopQueryTests, IClassFixture<ShopFixture>
             """
             SELECT RAW [COALESCE(g.a0, 0)] FROM (SELECT x.k AS k, MAX(x.a0) AS a0 FROM ((SELECT k AS k FROM [@p0] AS k) UNION ALL
              (SELECT t0."customerId" AS k, SUM(COALESCE(g.a0, 0)) AS a0 FROM (SELECT x.k AS k, MAX(x.a0) AS a0 FROM (
-            (SELECT k AS k FROM (SELECT RAW META(t0).id FROM "orders" AS t0 WHERE t0."customerId" = @p0) AS k) UNION ALL
+            (SELECT META(t0).id AS k FROM "orders" AS t0 WHERE t0."customerId" = @p0) UNION ALL
              (SELECT t0."orderId" AS k, COUNT(*) AS a0 FROM "orderLines" AS t0
              WHERE t0."orderId" IN (SELECT RAW META(t0).id FROM "orders" AS t0 WHERE t0."customerId" = @p0) GROUP BY t0."orderId")
             ) AS x GROUP BY x.k) AS g JOIN "orders" AS t0 ON META(t0).id = g.k WHERE t0."customerId" = @p0 GROUP BY t0."customerId")

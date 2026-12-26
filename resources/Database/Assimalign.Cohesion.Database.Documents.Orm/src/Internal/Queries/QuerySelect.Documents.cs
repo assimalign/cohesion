@@ -40,11 +40,20 @@ internal sealed partial class QuerySelect
         {
             Conditions.Add(condition);
         }
+    }
 
-        // The groups that these rows need themselves were added before the list was known.
-        if (_groups.Count > 0 && value.StartsWith("t0.", StringComparison.Ordinal))
+    /// <summary>
+    /// Prepares a query for something that belongs to the rows of this one. It does not read what belongs to others.
+    /// </summary>
+    /// <param name="items">The other query.</param>
+    /// <param name="owner">Its value that leads to a row, which becomes its first column.</param>
+    /// <param name="key">The same value in this query.</param>
+    public void Relate(QuerySelect items, string owner, string key)
+    {
+        items.AddColumn(owner);
+        if (GetKeys(key) is { } list)
         {
-            _list ??= $"(SELECT RAW {firstId} FROM {Sources[0]} WHERE {condition})";
+            items.Restrict(owner, list);
         }
     }
 
@@ -54,8 +63,7 @@ internal sealed partial class QuerySelect
     /// <param name="value">The value.</param>
     /// <returns>The text, or <see langword="null"/> for the ids of all documents of a collection.</returns>
     public string? GetList(string value)
-        => value != firstId || !IsCollection || HasPage || Conditions.Count > 0 && (_list is null || _startsFromRows)
-            ? $"({ToText($"RAW {value}", isOrdered: false)})" : _list;
+        => value != firstId || !IsCollection || HasPage || Conditions.Count > 0 && _list is null ? $"({ToText($"RAW {value}", isOrdered: false)})" : _list;
 
     /// <summary>
     /// Writes a list with the different values of a column.
@@ -67,19 +75,10 @@ internal sealed partial class QuerySelect
 
     public partial string AddGroups(QuerySelect groups, IReadOnlyList<string> keys, int column)
     {
-        if (Take is not null || Conditions.Count > 0 && _list is null)
-        {
-            StartFromRows();
-        }
-
         _hasGroups = true;
-        if (!IsCollection || keys[0] != firstId)
+        groups.Groups.Add(groups.Columns[0]);
+        if (keys[0] != firstId)
         {
-            if (GetKeys(keys[0]) is { } list)
-            {
-                groups.Restrict(groups.Columns[0], list);
-            }
-
             // It compares the key with those of all groups.
             return $"FIRST g.c{column} FOR g IN ({groups.ToText()}) WHEN g.c0 = {keys[0]} END";
         }
@@ -101,7 +100,7 @@ internal sealed partial class QuerySelect
         return $"g.a{index}";
     }
 
-    // The database evaluates the list again for each of the groups. That is too much when the rows need groups themselves.
+    // Everything that belongs to the rows evaluates the page again. That is too much when it needs groups.
     private partial bool TryStartFromRows()
     {
         if (!IsCollection || _hasGroups)
@@ -114,12 +113,27 @@ internal sealed partial class QuerySelect
         return true;
     }
 
-    // Few rows need few groups.
+    // Without DISTINCT the database would keep a value as often as it finds it.
     private string? GetKeys(string key)
     {
-        string? rows = Inner is not null ? GetSource(0) : IsCollection && _list is not null ? $"{_list} AS k JOIN {Sources[0]} ON {firstId} = k" : null;
-        return rows is null || !key.StartsWith("t0.", StringComparison.Ordinal) ? null : $"(SELECT RAW {key} FROM {rows})";
+        if (Take is not null)
+        {
+            StartFromRows();
+        }
+
+        KeepRows();
+        bool isId = key == firstId;
+        if (isId && _list is not null)
+        {
+            return _list;
+        }
+
+        return (isId || key.StartsWith("t0.", StringComparison.Ordinal)) && GetRows(isFirst: true) is { } rows
+            ? $"(SELECT {(isId ? "" : "DISTINCT ")}RAW {key} FROM {rows})" : null;
     }
+
+    private partial string GetFirstSource() => Inner is not null ? $"({Inner.ToText()}) AS t0"
+        : _startsFromRows ? $"{_list} AS k JOIN {Sources[0]} ON {firstId} = k" : Sources[0];
 
     /// <remarks>
     /// The database joins only documents, and only by their ids. So the ids of the documents and the results for the groups
@@ -132,22 +146,18 @@ internal sealed partial class QuerySelect
             return Sources[index];
         }
 
-        if (Inner is not null)
-        {
-            return $"({Inner.ToText()}) AS t0";
-        }
-
         if (_groups.Count == 0)
         {
-            return _startsFromRows ? $"{_list} AS k JOIN {Sources[0]} ON {firstId} = k" : Sources[0];
+            return GetFirstSource();
         }
 
-        List<string> parts = [_list is null ? $"SELECT {firstId} AS k FROM {Sources[0]}" : $"SELECT k AS k FROM {_list} AS k"];
+        List<string> parts = [_list is null ? $"SELECT {firstId} AS k FROM {GetRows(isFirst: true) ?? Sources[0]}" : $"SELECT k AS k FROM {_list} AS k"];
         foreach (var results in _groups.Index().GroupBy(group => group.Item.Select))
         {
             QuerySelect select = results.Key;
             if (_list is not null)
             {
+                // A condition on the id can come after the first group.
                 select.Restrict(select.Columns[0], _list);
             }
 

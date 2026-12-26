@@ -63,13 +63,10 @@ internal sealed partial class QueryTranslator
     /// <param name="conditions">The conditions.</param>
     public void AddConditions(IEnumerable<Expression> conditions)
     {
-        foreach (Expression condition in conditions.SelectMany(Split).OrderBy(UsesList))
-        {
-            if (!AddCondition(condition))
-            {
-                return;
-            }
-        }
+        ILookup<bool, Expression> parts = conditions.SelectMany(Split).ToLookup(UsesList);
+        bool canHaveRows = parts[false].All(AddCondition);
+        Select.KeepRows();
+        _ = canHaveRows && parts[true].All(AddCondition);
     }
 
     private static IEnumerable<Expression> Split(Expression condition)

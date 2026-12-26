@@ -10,7 +10,6 @@ internal sealed partial class QuerySelect
 {
     private readonly Dictionary<string, (int Index, QuerySelect Select)> _groups = [];
     private (QuerySelect Select, IReadOnlyList<string> Keys)? _owner;
-    private (int Sources, IReadOnlyList<string> Conditions) _filter = (1, []);
 
     public partial bool TryStartFrom(string list, string value)
     {
@@ -36,12 +35,6 @@ internal sealed partial class QuerySelect
                 StartFromRows();
             }
 
-            // The conditions until now need no groups, so the groups can start from them.
-            if (_groups.Count == 0 && Conditions.Count > 0)
-            {
-                _filter = (Sources.Count, [.. Conditions]);
-            }
-
             // Only GetSource writes the groups, because more of their columns can be needed until then.
             groups._owner = (this, keys);
             known = (Sources.Count, groups);
@@ -60,7 +53,6 @@ internal sealed partial class QuerySelect
     private partial bool TryStartFromRows()
     {
         Sources[0] = $"{Statement.AddTable(ToText("t0.*"))} AS t0";
-        _filter = (1, []);
         return true;
     }
 
@@ -76,7 +68,7 @@ internal sealed partial class QuerySelect
             : Sources[index];
     }
 
-    private string GetFirstSource()
+    private partial string GetFirstSource()
     {
         if (Inner is not null && Sources[0].Length == 0)
         {
@@ -98,18 +90,5 @@ internal sealed partial class QuerySelect
         // The database keeps these rows in memory, and there can be very many. So they have only the keys.
         string table = Statement.AddTable($"SELECT DISTINCT {string.Join(", ", parts.Select((part, i) => $"{part.Key} AS k{i}"))} FROM {rows}");
         return $"{table} AS r JOIN {Sources[0]} ON {string.Join(" AND ", parts.Select((part, i) => $"{part.Column} = r.k{i}"))}";
-    }
-
-    // Few rows need few groups. When the rows are those of a whole table, all groups together are faster.
-    private string? GetRows(bool isFirst)
-    {
-        string first = GetFirstSource();
-        if (first.StartsWith('"') && _filter.Conditions.Count == 0)
-        {
-            return null;
-        }
-
-        IEnumerable<string> sources = Sources.Skip(1).Take(isFirst ? _filter.Sources - 1 : Sources.Count).Where(source => source != "LEFT JOIN").Prepend(first);
-        return string.Join(' ', sources) + (_filter.Conditions.Count == 0 ? "" : $" WHERE {string.Join(" AND ", _filter.Conditions)}");
     }
 }

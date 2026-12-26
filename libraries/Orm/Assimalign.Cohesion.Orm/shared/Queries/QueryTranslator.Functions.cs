@@ -311,7 +311,7 @@ internal sealed partial class QueryTranslator
 
         if (name is "Any" or "All")
         {
-            return Condition(Format(name == "Any" ? "IsNotNull" : "IsNull", Select.AddGroups(items.Select, keys, column: 0))!, canBeNull: false);
+            return FindItem(items.Select, keys, isThere: name == "Any");
         }
 
         ValueNode? value = isFilter ? null : name is "Min" or "Max" ? items.TranslateOrder(argument!) : items.TranslateValue(argument!);
@@ -342,6 +342,15 @@ internal sealed partial class QueryTranslator
     /// The values of this query that lead to a group. The first columns of the groups have the same values. A nested query has none.
     /// </returns>
     private partial IReadOnlyList<string> AddItems(QueryTranslator items, CollectionNode collection, bool usesRows, Expression whole);
+
+    /// <summary>
+    /// Finds out whether a collection has an item.
+    /// </summary>
+    /// <param name="items">The query for the items, with all conditions on them.</param>
+    /// <param name="keys">The values that lead to a group of it.</param>
+    /// <param name="isThere"><see langword="false"/> for the condition that there is none.</param>
+    /// <returns>The condition.</returns>
+    private partial ValueNode FindItem(QuerySelect items, IReadOnlyList<string> keys, bool isThere);
 
     /// <summary>
     /// Calls a function of the database.

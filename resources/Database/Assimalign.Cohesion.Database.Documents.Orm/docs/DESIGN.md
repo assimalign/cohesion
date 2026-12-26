@@ -131,9 +131,9 @@ share](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#what-the
 
 ### One request for a query and everything it includes
 
-Each relationship to load is a `SELECT` of its own, and `UNION ALL` makes one request of all of them. Every result is an array that
-starts with the number of its part. The context puts the documents together by their ids. This is the query for the gold
-customers with their orders:
+Each relationship to load is a `SELECT` of its own, and `UNION ALL` makes one request of all of them. Every result is an
+array that starts with the number of its part. The context puts the documents together by their ids. This is the query
+for the gold customers with their orders:
 
 ```sql
 (SELECT RAW [0, META(t0).id, t0] FROM "customers" AS t0 WHERE t0."level" = @p0) UNION ALL
@@ -149,9 +149,18 @@ customers with their orders:
 
 - **A reference is followed only when the query needs more than the id.** `o.Customer!.Id == id` compares the field of
   the order, so an index on it helps. `o.Customer!.Name == name` is a `LEFT JOIN`.
-- **A related list is grouped once.** For `Any`, `Count` and the other functions of `c.Orders`, the orders are grouped
+- **A related list is grouped once.** For `Count`, `Sum` and the other functions of `c.Orders`, the orders are grouped
   by their reference, and the groups lead to the customers. When each customer looked for its own group instead, the
   engine gave up at 5,000 customers (`CD05020`). All functions of the list share the groups.
+- **`Any` and `All` need no groups.** The id of the customer is one of the references of the orders, or it is not:
+
+  ```sql
+  SELECT RAW [t0."name"] FROM "customers" AS t0
+  WHERE META(t0).id IN (SELECT DISTINCT RAW t0."customerId" FROM "orders" AS t0 WHERE t0."total" > @p0)
+  ```
+
+  The engine evaluates this list once for the statement, and finds each id by its hash. `DISTINCT` keeps the list small:
+  it has one value for each customer, and not one for each order.
 - **A known key is a condition on the id.** `WHERE META(t0).id = @p0` reads one document, and `IN @p0` only those of the
   list. The same ids find what belongs to them, so an `Include` does not read the customers a second time.
 
@@ -172,7 +181,8 @@ JOIN "customers" AS t0 ON META(t0).id = g.k ORDER BY t0."name"
 ```
 
 **The ids are found twice**, because OQL has no name for a result. Both times they are the same ones: a statement reads
-one state of the database, and the engine sorts documents with the same value by their ids.
+one state of the database, and the engine sorts documents with the same value by their ids. A condition stands in the
+statement once more, for the documents themselves.
 
 ### What is missing counts as `null`
 

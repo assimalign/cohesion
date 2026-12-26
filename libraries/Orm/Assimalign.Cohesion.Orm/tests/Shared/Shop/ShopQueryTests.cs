@@ -30,6 +30,7 @@ public abstract class ShopQueryTests
         (await FindAsync(shop.Orders.OrderByDescending(o => o.Status).ThenBy(o => o.Total))).ShouldBe("Order 21, Order 12, Order 20, Order 10, Order 13, Order 11");
         (await FindAsync(shop.Orders.OrderBy(o => o.Customer!.Name).ThenByDescending(o => o.Id))).ShouldBe("Order 13, Order 21, Order 20, Order 11, Order 10, Order 12");
         (await FindAsync(shop.Customers.OrderByDescending(c => c.Orders!.Count).ThenBy(c => c.Name))).ShouldBe(" alan , Ada, Grace, ALAN, Linus");
+        (await FindAsync(shop.Customers.OrderBy(c => c.Orders!.Any()).ThenBy(c => c.Id))).ShouldBe("Linus, ALAN, Ada, Grace,  alan ");
         (await FindAsync(shop.Customers.OrderBy(c => c.Home!.City == "London").ThenBy(c => c.Id))).ShouldBe("Grace, Linus,  alan , ALAN, Ada");
         (await FindAsync(shop.Customers.OrderByDescending(c => c.Id))).ShouldBe("ALAN,  alan , Linus, Grace, Ada");
     }
