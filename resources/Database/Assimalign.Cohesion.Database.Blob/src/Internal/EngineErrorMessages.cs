@@ -44,4 +44,10 @@ internal static class EngineErrorMessages
     internal static string PrincipalRecordInvalid => ModelErrorMessages.PrincipalRecordInvalid;
     internal static string CallerWithoutPrincipal => ModelErrorMessages.CallerWithoutPrincipal;
     internal static string CallerWithoutPrincipalDetail => ModelErrorMessages.CallerWithoutPrincipalDetail;
+    internal static string StartupExpected => ModelErrorMessages.StartupExpected;
+    internal static string ProtocolVersionUnsupported => ModelErrorMessages.ProtocolVersionUnsupported;
+    internal static string EngineUnavailable => ModelErrorMessages.DatabaseServerSessionExecuteAsyncTask;
+    internal static string DatabaseNotFound => ModelErrorMessages.DatabaseNotFound;
+    internal static string AuthenticationResponseExpected => ModelErrorMessages.AuthenticationResponseExpected;
+    internal static string AuthenticationFailed => ModelErrorMessages.AuthenticationFailed;
 }
