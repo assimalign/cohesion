@@ -116,6 +116,7 @@ internal sealed partial class DocumentPlanner
         var queryOuterNames = new Dictionary<OqlQueryExpression, IReadOnlySet<string>>(ReferenceEqualityComparer.Instance);
         var queries = new Dictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>(ReferenceEqualityComparer.Instance);
         _queries = queries;
+        OqlSubqueryExpression? belowExists = null;
         var empty = new Dictionary<string, bool>(StringComparer.Ordinal);
         var free = new HashSet<string>(StringComparer.Ordinal);
         string? unboundValuesName = null;
@@ -264,9 +265,11 @@ internal sealed partial class DocumentPlanner
                 { throw new DocumentPlanningException("CD01034", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     ErrorMessages.FromVariableUnbound, name), node.Location); }
             }
+            if (node is OqlUnaryExpression { Operator: "EXISTS", Operand: OqlSubqueryExpression asked }) { belowExists = asked; }
             if (node is OqlSubqueryExpression subquery)
             {
                 if (queries.ContainsKey(subquery)) { return; }
+                bool isBelowExists = ReferenceEquals(subquery, belowExists);
                 var enclosing = new Dictionary<string, bool>(outer, StringComparer.Ordinal);
                 foreach (var declaration in nestedOrder ?? local) { enclosing[declaration.Key] = declaration.Value; }
                 var outerNames = new HashSet<string>(StringComparer.Ordinal);
@@ -276,6 +279,7 @@ internal sealed partial class DocumentPlanner
                 finally { subqueryDepth--; }
                 foreach (var dependency in outerNames)
                 { if (!(nestedOrder ?? local).ContainsKey(dependency)) { free.Add(dependency); } }
+                _existence = isBelowExists ? normalized : null;
                 queries.Add(subquery, new DocumentNestedQueryPlan(PlanCore(normalized, queries, outerNames, queryOuterNames),
                     outerNames.Count == 0 && CanCache(normalized), owner, outerNames));
                 return;

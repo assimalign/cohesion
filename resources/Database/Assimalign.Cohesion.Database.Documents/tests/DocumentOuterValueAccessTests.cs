@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -75,14 +74,15 @@ public sealed class DocumentOuterValueAccessTests
         })
         {
             var expected = await fixture.RowsAsync(form.Replace("{0}", $"({predicate}) OR FALSE"));
-            // A page without an order ends early.
-            if (!form.Contains("OFFSET")) { fixture.Session.LastQueryDocumentsRead.ShouldBe(_owners.Length * (count + 1)); }
+            // A page without an order ends early, and so does EXISTS.
+            bool endsEarly = form.Contains("OFFSET") || form.Contains("EXISTS");
+            if (!endsEarly) { fixture.Session.LastQueryDocumentsRead.ShouldBe(_owners.Length * (count + 1)); }
 
             var rows = await fixture.RowsAsync(form.Replace("{0}", predicate));
 
             rows.ShouldBe(expected, customMessage: form);
             long read = fixture.Session.LastQueryDocumentsRead - _owners.Length;
-            (form.Contains("OFFSET") ? read <= documentsRead : read == documentsRead).ShouldBeTrue($"{read} documents: {form}");
+            (endsEarly ? read <= documentsRead : read == documentsRead).ShouldBeTrue($"{read} documents: {form}");
         }
     }
 

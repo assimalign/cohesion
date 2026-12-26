@@ -1023,7 +1023,8 @@ This is a deliberate SQL++ deviation. Outer projection aliases are in ORDER BY's
 inner declarations shadow them. Qualified stars outside joined SELECT projections retain their
 CK00001 refusal.
 FROM references to explicit outer aliases use per-row expression scans. Unqualified fields
-otherwise bind to the inner source, as in Couchbase. EXISTS uses
+otherwise bind to the inner source, as in Couchbase. EXISTS
+[ends its subquery with the first row](#exists-ends-with-the-first-row). It uses
 Couchbase coll_exists.go:40-53; the array
 contract follows subqueries.adoc:26-68 at the pinned versions linked in the language DIALECT.
 PostgreSQL src/backend/optimizer/plan/subselect.c:392-410 informed the separate subplan ownership
@@ -4726,6 +4727,53 @@ These conditions stay filters:
 - a value that calls a function or a subquery, also by `||`
 - a point or a vector of an outer document in a spatial condition or in the order of a page
 - every condition of a subquery with SEARCH, whose text comes from the full-text index
+
+### EXISTS ends with the first row
+
+`EXISTS (SELECT ...)` asks only whether the array of the subquery has an element. The plan of the
+select below EXISTS therefore has a LIMIT of 1 (`DocumentPlanner.PlanLogical`), and the subquery
+ends with its first row. A LIMIT 0 and an OFFSET of its own keep their meaning. With an OFFSET
+the first match in the table below is the first one after it. A row counts also
+when its projection is MISSING, because the array has null for it. The plan is that of this one
+expression. The same subquery elsewhere in the statement returns all of its rows.
+
+Any row will do, unless the select groups its input or has a window
+(`DocumentLogicalPlan.AsksForAnyRow`). Planning checks its ORDER BY and then leaves it out. A sort
+key with an error or a function call has no effect, and no index is chosen for its order. A group, a
+window and a set operation compute their rows completely, sort keys included.
+
+| Subquery | What EXISTS reads |
+| --- | --- |
+| No condition | One document |
+| A condition that no index serves | The collection up to the first match |
+| An index | One entry after the other, each with its document, up to the first match |
+| An index with an IN list, a second index, a range of ids, an OFFSET, UNNEST or a join | All entries, then documents up to the first match |
+| An index over a range of array elements, or a spatial index | The same |
+| SEARCH | All hits of the text, then documents up to the first match |
+| A source in FROM that is a subquery itself | The inner rows up to the first match, if the inner select passes its rows on as it reads them |
+| GROUP BY, an aggregate or a window | All matching documents. One row of the result is built |
+| UNION, INTERSECT, EXCEPT | Both operands completely |
+
+An index without a list is read through the cursor that also supplies an order. A document can stand
+several times in a range over an array index, once for each element in it. Its ids are listed first
+there, so that no document is tested twice, and for an OFFSET, which counts each document once. With
+a range of ids the list is given up when the range has fewer documents than the index has entries.
+
+When many documents match, the first entry of the index is usually the answer. The order of the ids
+says nothing about the first match, so the rule for a page in this order is left out. The bad case
+is an index range with most of the documents while another condition rejects all of them. An entry
+with its document costs more than a document of a plain read, and such a run takes up to twice as
+long as reading the collection.
+
+With a value of an outer document each run ends by itself. It reads one key and one document, or the
+collection up to its first match when no index serves the comparison. An outer document without a
+match costs a complete read in the second case.
+
+An error is raised only where a row that was read reaches it. A document behind the first match, a
+projection of a later row and the sort key of a select where any row will do raise none. EXPLAIN
+shows `limit=1` and `row=any` for the select, and no order.
+
+`EXISTS` over an array, a path or a parameter tests its value and has no plan of its own.
 
 ### One parse for each document (#1528)
 

@@ -113,6 +113,10 @@ metadata, grouping and binding scope. See the pinned
 
 `EXISTS expression` returns TRUE for a nonempty array, FALSE for an empty array, MISSING for
 MISSING, and NULL for NULL, scalars or objects. NOT EXISTS composes with ordinary negation.
+`EXISTS (SELECT ...)` reads its subquery up to the first row. ORDER BY has no effect in it, and an
+error that only a later row or a sort key would raise is not raised. A LIMIT 0 and an OFFSET count.
+A subquery with GROUP BY, an aggregate, a window or a set operation still reads all of its input and
+computes its sort keys.
 EXISTS binds below IS presence tests, IS [NOT] DISTINCT FROM, CONCAT (`||`) and arithmetic,
 and above IN, BETWEEN, LIKE, comparisons,
 NOT, AND and OR. Thus `EXISTS x IS NULL` means `EXISTS (x IS NULL)`, while `EXISTS a = TRUE`

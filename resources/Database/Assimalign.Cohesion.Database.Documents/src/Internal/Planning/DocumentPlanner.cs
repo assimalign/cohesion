@@ -39,6 +39,9 @@ internal sealed partial class DocumentPlanner
     // The nested queries of the statement being planned. Null while an access is chosen again.
     private IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? _queries;
 
+    // The select being planned, when it stands below EXISTS.
+    private OqlQueryExpression? _existence;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="DocumentPlanner"/> class.
     /// </summary>
@@ -125,7 +128,7 @@ internal sealed partial class DocumentPlanner
 
     internal DocumentPlan Plan(OqlSelectExpression query, IReadOnlySet<string>? outerNames = null, DocumentOperation? operation = null)
     {
-        var logical = PlanSelect(query, outerNames);
+        var logical = PlanLogical(query, outerNames);
         return PlanAccess(logical, ResolveCollection(query.Collection, query.Location), outerNames, operation);
     }
 
@@ -143,6 +146,36 @@ internal sealed partial class DocumentPlanner
         if (query.Source is null && !ReadsContent(logical.Query, outerNames)) { logical = logical with { ReadsContent = false }; }
         if (_shared is { Selects: null }) { (_selects ??= new(ReferenceEqualityComparer.Instance))[query] = logical; }
         return logical;
+    }
+
+    // One row answers EXISTS, and any row does, so the select loses its order. A group and a window need all
+    // rows for the first one.
+    private DocumentLogicalPlan PlanLogical(OqlSelectExpression query, IReadOnlySet<string>? outerNames)
+    {
+        var logical = PlanSelect(query, outerNames);
+        if (!ReferenceEquals(query, _existence)) { return logical; }
+        logical = logical with { Limit = Math.Min(logical.Limit ?? 1, 1), AsksForAnyRow = !logical.IsGrouped && !HasWindows(query) };
+        if (!logical.AsksForAnyRow || query.OrderBy.Count == 0) { return logical; }
+        query = logical.Query;
+        query = new OqlSelectExpression(query.Collection, query.Alias, query.Projections, query.Predicate, [], null, [], query.IsDistinct,
+            query.IsValue, query.Limit, query.Offset, query.Location, query.Unnest, source: query.Source,
+            bindings: query.Bindings == query.Unnest ? null : query.Bindings, isAliasImplicit: query.IsAliasImplicit);
+        return logical with
+        {
+            Query = query,
+            OrdersByIdentity = false,
+            ProjectedOrdering = [],
+            ReadsContent = logical.ReadsContent && (query.Source is not null || ReadsContent(query, outerNames)),
+        };
+    }
+
+    // An index has an entry for each different element of an array. One element has one entry in a document.
+    private static bool HasOneEntryPerDocument(DocumentIndexPath seek)
+    {
+        int fixedKeys = (seek.EqualityPrefix?.Count ?? 0) + (seek.Lower is not null && seek.Lower == seek.Upper ? 1 : 0);
+        for (int position = fixedKeys; position < seek.Index.Keys.Count; position++)
+        { if (seek.Index.Keys[position].ArraySource is not null) { return false; } }
+        return true;
     }
 
     // Runs again, from the same logical plan, once subqueries have supplied the lists of a deferred path.
@@ -165,6 +198,12 @@ internal sealed partial class DocumentPlanner
         {
             access = AnalyzeOrdering(logical, access, indexes, accessCandidates, nonSourceNames);
         }
+        // The first entry of an index can be the answer, so its entries are not listed before a document is read.
+        // An OFFSET counts documents, and only a list tells each of them once. With a range of ids the list ends
+        // where the range costs less.
+        if (logical is { AsksForAnyRow: true, Offset: 0 } && query.Bindings.Count == 0 &&
+            access is DocumentIndexPath { List: null, IdentityRange: null } seek && HasOneEntryPerDocument(seek))
+        { access = new DocumentOrderingPath(seek, [], new DocumentOrderedIndexCandidate(seek, new(true, "any_row"))); }
         if (fallback is not null) { access = fallback with { Input = access }; }
         for (int position = 0; position < logical.Query.OrderBy.Count; position++)
         {
