@@ -2158,8 +2158,28 @@ WITH WHERE validates independently of ORDER BY expression reuse. DISTINCT or agg
 Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j:
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:1723-1724,1965,1998-2030; front-end/rewriting/src/main/scala/org/neo4j/cypher/internal/rewriting/rewriters/PropertyPredicateNormalizer.scala:35-41; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticPatternCheck.scala:101-103; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticError.scala:725; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticExpressionCheck.scala:495 and interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/commands/expressions/Property.scala:43-79 (the latter paths are also under community/cypher).
 
-Read stages exchange one owned slot binding at a time in source order. Writes acquire the writer lock before any stage. Each mutation receives its complete target table. Within a CALL that table covers a single invocation, and the next invocation sees its changes. Outer stages still exchange complete tables; paging never reduces an already admitted mutation set. Both paths use the statement's retained-memory and physical-work budgets (#1533). FOR elements consume physical work units. Statements observe their own writes at both supported isolation levels. NEXT after a write without RETURN seeds one empty binding. Entity-kind proofs and nullable element shapes survive WITH/NEXT and nested list access. COLLECT omits null operands; nullable literal elements retain optional path restrictions. Runtime FOR elements and carried MATCH/DELETE bindings are checked before graph operations: incompatible values raise CG02013, while scalar binding rejections remain CG03003 during planning. The pipeline uses typed dispatch without reflection or runtime code generation.
+Read stages exchange one owned slot binding at a time in source order. Writes acquire the writer
+lock before any stage. Each mutation receives its complete target table. Within a CALL that table
+covers a single invocation, and the next invocation sees its changes. Paging never reduces an
+already admitted mutation set. Both paths use the statement's retained-memory and physical-work
+budgets (#1533). FOR elements consume physical work units. Statements observe their own writes at
+both supported isolation levels. NEXT after a write without RETURN seeds one empty binding.
+Entity-kind proofs and nullable element shapes survive WITH/NEXT and nested list access. COLLECT
+omits null operands; nullable literal elements retain optional path restrictions. Runtime FOR
+elements and carried MATCH/DELETE bindings are checked before graph operations: incompatible
+values raise CG02013, while scalar binding rejections remain CG03003 during planning. The pipeline
+uses typed dispatch without reflection or runtime code generation.
 
+**Reading stages of a writing statement.** MATCH, LET, FILTER, FOR, WITH, a RETURN before NEXT and
+a CALL that only reads pass on one row at a time in a writing statement too. Their rows become a
+complete table before the next stage that writes, so a write never changes what the statement
+still reads. They also become one after a projection with groups, DISTINCT or ORDER BY, which
+releases that state before the next stage starts, before a composite query, before a NEXT that
+drops them, and at the end. The statement therefore holds the rows that reach a write and the
+cursors of the stages that are open together, and a LIMIT before the write stops the stages ahead
+of it. An error that only a row behind the LIMIT would raise is not raised, as in a statement that
+only reads. `GraphWriteTable.DrainAsync` hands out the rows of the last table and gives each one
+back when the reader moves on, so two complete tables are not held at once.
 
 MATCH and OPTIONAL MATCH execute as source-ordered joins over a nullable binding table. Each
 `GraphMatchClausePlan` records its paths, clause-local predicate, optional flag, newly declared
@@ -2633,7 +2653,20 @@ projected values remain charged while a downstream iterator holds them. Operator
 lists from their parameter or variable scope. When an operator first keeps a list or map parameter,
 the statement takes a reference too. Later rows find the same entry without walking its children
 again. The last lease releases the statement's references. If a walk fails, its undo journal
-returns both references.
+returns both references. A list or map inside a parameter is treated the same way when the text
+of the statement fixes its place, as in `$m.items`, `$rows[1]` and `$rows[$i]`. An index that
+changes from row to row can name every part of the parameter, so its part is walked for each row.
+
+A retained list or map does not change. For one with 32 values or more, the ledger keeps what the
+statement has worked out about it (`GraphContainerFacts`): its encoded size with its number of
+values and its depth, and its hash code. The size with the content of its nodes, relationships and
+paths, which only a result on the wire counts, is kept apart from the size in process. A larger
+value around it is then measured without reading it, and so is a result row that carries it.
+DISTINCT, grouping, DISTINCT aggregates and the set operators hash it once. The facts leave
+together with the entry. Equality for grouping takes one object as equal to itself. The `=`
+operator still compares its values, because a NULL among them makes the answer unknown. An ORDER
+BY key shares a list that holds no map. A slice, a comprehension or any other expression that
+builds a list still costs its length for each row.
 
 The ledger charges containers and supported immutable leaves once across operators, including
 small strings, byte arrays and boxed scalars. Nested boxed scalars use a 48-byte identity entry.
