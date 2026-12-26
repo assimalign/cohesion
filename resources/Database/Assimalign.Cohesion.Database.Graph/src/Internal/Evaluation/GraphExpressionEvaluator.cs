@@ -64,13 +64,16 @@ internal static partial class GraphExpressionEvaluator
                 operation.QueryBudget?.CallEffects is { } effects && GraphCompositeValues.IsComposite(result))
             { effects.RetainParameter(result!, operation.FunctionCancellation); }
             result = context.Current(result);
+            if (expression is GqlMemberExpression or GqlSubscriptExpression && parameters is GraphParameters captured &&
+                GraphCompositeValues.IsComposite(result) && IsParameterPart(expression))
+            { captured.CapturePart(result!); }
             // Constructors (including literals), parameter capture and storage check their own values.
             // A repeated path can bind a list directly. The list itself counts as one value.
             if (PassesOn(expression)
                 ? result is IList { Count: >= GraphValueCodec.MaxValueCount } and not byte[]
                 : result is string || GraphCompositeValues.IsComposite(result))
             {
-                try { GraphCompositeEncoding.Measure(result); }
+                try { GraphCompositeEncoding.Measure(result, memory: context.Operation?.QueryBudget?.Memory); }
                 catch (DatabaseTypeException error)
                 { throw new GraphPlanningException("CG02013", error.Message, expression.Location, error); }
             }
@@ -85,6 +88,21 @@ internal static partial class GraphExpressionEvaluator
         catch (ArithmeticException error)
         {
             throw new GraphPlanningException("CG02013", ErrorMessages.ArithmeticFailure, expression.Location, error);
+        }
+    }
+
+    // Only as many parts as the statement names. An index that depends on a row can name every part.
+    private static bool IsParameterPart(GqlExpression expression)
+    {
+        while (true)
+        {
+            switch (expression)
+            {
+                case GqlParameterExpression: return true;
+                case GqlMemberExpression member: expression = member.Operand; break;
+                case GqlSubscriptExpression { Index: GqlLiteralExpression or GqlParameterExpression } subscript: expression = subscript.Operand; break;
+                default: return false;
+            }
         }
     }
 

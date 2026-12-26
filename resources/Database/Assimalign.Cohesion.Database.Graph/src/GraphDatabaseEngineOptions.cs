@@ -21,8 +21,11 @@ namespace Assimalign.Cohesion.Database.Graph;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.GraphDatabaseEngineOptions.DebugView))]
 public sealed class GraphDatabaseEngineOptions
 {
-    // Test override. Production uses the shared transaction limit.
+    // Test override: the undo bytes of a transaction, in memory and in temporary files.
     internal int? UndoLedgerLimit { get; set; }
+
+    // Test override: the undo bytes a transaction keeps in memory before it uses temporary files.
+    internal int? UndoMemoryLimit { get; set; }
 
     /// <summary>
     /// Gets or sets the execution memory limit per statement. The default is 256 MiB.
@@ -230,6 +233,7 @@ public sealed class GraphDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         UndoLedgerLimit = UndoLedgerLimit,
+        UndoMemoryLimit = UndoMemoryLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         RootPath = RootPath,

@@ -21,8 +21,11 @@ namespace Assimalign.Cohesion.Database.Sql;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.SqlDatabaseEngineOptions.DebugView))]
 public sealed class SqlDatabaseEngineOptions
 {
-    // Test override. Production uses the shared transaction limit.
+    // Test override: the undo bytes of a transaction, in memory and in temporary files.
     internal int? UndoLedgerLimit { get; set; }
+
+    // Test override: the undo bytes a transaction keeps in memory before it uses temporary files.
+    internal int? UndoMemoryLimit { get; set; }
 
     /// <summary>
     /// Gets or sets how commits reach stable storage across every database this
@@ -130,7 +133,8 @@ public sealed class SqlDatabaseEngineOptions
 
     /// <summary>Gets or sets the engine's physical temporary-byte quota. Null fixes the quota at
     /// min(10 GiB, 25% of available volume bytes), measured after startup sweeping; an unavailable probe uses zero until the first run retries.
-    /// Zero refuses all growth. Must be nonnegative. The live free-space floor always applies.</summary>
+    /// Zero refuses all growth. Must be nonnegative. The live free-space floor always applies.
+    /// Queries share the quota with the undo that transactions keep past 64 MiB each.</summary>
     public long? TempSpaceQuota { get; set; }
 
     /// <summary>
@@ -347,6 +351,7 @@ public sealed class SqlDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         UndoLedgerLimit = UndoLedgerLimit,
+        UndoMemoryLimit = UndoMemoryLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         ExpressionNestingLimit = ExpressionNestingLimit,

@@ -79,8 +79,8 @@ of `INSERT`.
 
 - **A list of values is refused**, such as a `List<string>`. A property cannot hold one yet
   ([#2149](https://github.com/assimalign/cohesion/issues/2149)).
-- **A node holds at most 8,092 bytes** together with the names of its properties, and an edge as well
-  ([#1234](https://github.com/assimalign/cohesion/issues/1234)). A photo or a long text needs another place.
+- **A node holds at most 16 MiB** together with the names of its properties, and an edge as well. A query
+  that reads the node reads all of it, so a photo is better kept in another place.
 - **A number with a point is a `double` in GQL.** A program that writes a `decimal` says so, as in
   `CAST(99.99 AS DECIMAL)`. The database compares the two exactly, and `99.99` is not the same number in both.
 

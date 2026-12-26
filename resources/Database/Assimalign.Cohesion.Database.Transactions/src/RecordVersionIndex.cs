@@ -40,6 +40,18 @@ public abstract class RecordVersionIndex
     }
 
     /// <summary>
+    /// Initializes an adapter of model-owned memory whose before-images are the keys of its effects.
+    /// </summary>
+    /// <param name="restoresEntries">Whether a failed statement calls <see cref="OnEntryRolledBackCore"/>
+    /// for each effect it recorded with the adapter.</param>
+    protected RecordVersionIndex(bool restoresEntries)
+    {
+        RestoresEntries = restoresEntries;
+    }
+
+    internal bool RestoresEntries { get; }
+
+    /// <summary>
     /// Physically erases an entry only when its current writer matches the
     /// aborted writer; an absent or differently stamped entry is unchanged.
     /// </summary>
@@ -75,12 +87,29 @@ public abstract class RecordVersionIndex
 
     internal void StatementRolledBack() => OnStatementRolledBackCore();
 
+    internal void EntryRolledBack(ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer)
+        => OnEntryRolledBackCore(key, entryReference, writer);
+
     /// <summary>Compensates model-owned memory after the containing physical statement rolls back.</summary>
     /// <remarks>
     /// The pages are already restored. Index adapters can invalidate cached counts and reversible
-    /// maintenance adapters can restore their before-images. Each action must be idempotent.
+    /// maintenance adapters can restore their before-images. Each action must be idempotent. An
+    /// adapter runs once for a failed statement, however many effects the statement recorded with it.
     /// </remarks>
     protected internal virtual void OnStatementRolledBackCore() { }
+
+    /// <summary>
+    /// Restores the before-image of one effect after the containing physical statement rolls back.
+    /// </summary>
+    /// <param name="key">The before-image the effect was recorded with. It is valid for the call.</param>
+    /// <param name="entryReference">The reference the effect was recorded with.</param>
+    /// <param name="writer">The writer whose statement failed.</param>
+    /// <remarks>
+    /// Runs newest effect first, for an adapter created to restore its entries. Such an adapter records
+    /// only while an undo marker is live: a before-image that cannot be read back from temporary
+    /// storage keeps the transaction fenced until its owner rolls back to a marker or ends it.
+    /// </remarks>
+    protected virtual void OnEntryRolledBackCore(ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer) { }
 
     /// <summary>
     /// Erases the entry when its writer stamp is <paramref name="writer"/> (see <see cref="EraseAsync"/>).

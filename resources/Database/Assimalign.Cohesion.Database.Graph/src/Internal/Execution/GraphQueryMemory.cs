@@ -6,20 +6,26 @@ using System.Collections.Generic;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Protocol.Internal;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 /// <summary>Statement-owned retained execution memory; no shared atomics or process-heap samples.</summary>
 [global::System.Diagnostics.DebuggerDisplay("GraphQueryMemory")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphQueryMemory.DebugView))]
-internal sealed class GraphQueryMemory
+internal sealed class GraphQueryMemory : IGraphMeasuredValues
 {
+    // A short list or map is walked again sooner than it is looked up.
+    internal const int MinimumKnownValues = 32;
+
     private GraphQueryMemoryPool? _pool;
     private GraphQueryMemoryBuffers? _buffers;
-    private Dictionary<object, (int References, ContainerShape Shape, long Bytes)>? _values;
+    private Dictionary<object, Entry>? _values;
+    private Dictionary<object, GraphContainerFacts>? _facts;
     private Stack<object?>? _pending;
     private List<object>? _journal;
     private HashSet<object>? _parameterSnapshots;
+    private List<object>? _heldParameters;
 
     internal GraphQueryMemory(long limit, GraphQueryMemoryPool? pool = null)
     {
@@ -39,6 +45,8 @@ internal sealed class GraphQueryMemory
         Scalar,
         HasGraphElement
     }
+
+    internal readonly record struct Entry(int References, ContainerShape Shape, long Bytes, bool HasFacts = false);
 
     private static readonly AsyncLocal<Func<object, string, bool>?> _callContainerHook = new();
 
@@ -74,7 +82,7 @@ internal sealed class GraphQueryMemory
                 if (!ScalarElement(list[i])) { scalar = false; break; }
             }
         }
-        _values[value] = (retained.References, scalar ? ContainerShape.Scalar : ContainerShape.HasGraphElement, retained.Bytes);
+        _values[value] = retained with { Shape = scalar ? ContainerShape.Scalar : ContainerShape.HasGraphElement };
         return scalar;
 
         bool ScalarElement(object? element)
@@ -87,6 +95,63 @@ internal sealed class GraphQueryMemory
 
     internal void Bind(GraphParameters? parameters) => _parameterSnapshots = parameters?.Snapshots;
 
+    /// <inheritdoc />
+    public bool TryGetSize(object container, bool entities, out GraphMeasuredSize size)
+    {
+        if (_facts is not null && _facts.TryGetValue(container, out var facts) && (entities ? facts.WireSize : facts.Size) is { } known)
+        {
+            CallContainerTestHook?.Invoke(container, "known");
+            size = known;
+            return true;
+        }
+        size = default;
+        return false;
+    }
+
+    /// <inheritdoc />
+    public void KeepSize(object container, bool entities, GraphMeasuredSize size)
+    {
+        if (size.Values < MinimumKnownValues || !TryGetFacts(container, out var facts)) { return; }
+        _facts![container] = entities ? facts with { WireSize = size } : facts with { Size = size };
+    }
+
+    /// <summary>
+    /// Gets the hash code of a retained list or map that was hashed before.
+    /// </summary>
+    internal bool TryGetHash(object container, out (int Code, int Values) hash)
+    {
+        if (_facts is not null && _facts.TryGetValue(container, out var facts) && facts.Hash is { } known) { hash = known; return true; }
+        hash = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Keeps the hash code of a list or map when the statement retains it.
+    /// </summary>
+    internal void KeepHash(object container, (int Code, int Values) hash)
+    {
+        if (TryGetFacts(container, out var facts)) { _facts![container] = facts with { Hash = hash }; }
+    }
+
+    // A retained container does not change, and its entry leaves together with its facts. The facts of a container
+    // take less than the grants of the values in it, so they have no grant of their own.
+    private bool TryGetFacts(object container, out GraphContainerFacts facts)
+    {
+        facts = default;
+        if (_values is null || !_values.TryGetValue(container, out var retained)) { return false; }
+        _facts ??= new(ReferenceEqualityComparer.Instance);
+        if (retained.HasFacts) { facts = _facts[container]; }
+        else { _values[container] = retained with { HasFacts = true }; }
+        return true;
+    }
+
+    private void Forget(object value, Entry retained)
+    {
+        _values!.Remove(value);
+        if (retained.HasFacts) { _facts!.Remove(value); }
+        Release(retained.Bytes);
+    }
+
     internal void RetainValue(object? value, CancellationToken token)
     {
         var buffers = _buffers ??= _pool?.RentBuffers() ?? new();
@@ -95,6 +160,7 @@ internal sealed class GraphQueryMemory
         var journal = _journal ??= buffers.Journal;
         var visit = CallContainerTestHook;
         long scalars = 0;
+        int held = 0;
         pending.Push(value);
         try
         {
@@ -120,7 +186,7 @@ internal sealed class GraphQueryMemory
                         long rootBytes = 96 + GraphValueMemory.Shallow(current);
                         if (rootBytes > retainedBytes) { Add(rootBytes - retainedBytes); retainedBytes = rootBytes; }
                     }
-                    values[current] = (references, retained.Shape, retainedBytes);
+                    values[current] = retained with { References = references, Bytes = retainedBytes };
                     journal.Add(current);
                     continue;
                 }
@@ -131,9 +197,9 @@ internal sealed class GraphQueryMemory
                 // The first operator to keep a parameter also acquires a statement reference.
                 // Journal both increments so cancellation partway through the children undoes both.
                 bool parameter = _parameterSnapshots?.Contains(current) == true;
-                values.Add(current, (parameter ? 2 : 1, ContainerShape.Unknown, bytes));
+                values.Add(current, new(parameter ? 2 : 1, ContainerShape.Unknown, bytes));
                 journal.Add(current);
-                if (parameter) { journal.Add(current); }
+                if (parameter) { journal.Add(current); (_heldParameters ??= []).Add(current); held++; }
                 GraphValueMemory.PushChildren(current, pending, token, visit);
             }
         }
@@ -144,9 +210,10 @@ internal sealed class GraphQueryMemory
             {
                 var current = journal[i];
                 var retained = values[current];
-                if (retained.References == 1) { values.Remove(current); Release(retained.Bytes); }
-                else { values[current] = (retained.References - 1, retained.Shape, retained.Bytes); }
+                if (retained.References == 1) { Forget(current, retained); }
+                else { values[current] = retained with { References = retained.References - 1 }; }
             }
+            _heldParameters?.RemoveRange(_heldParameters.Count - held, held);
             Release(scalars);
             throw;
         }
@@ -169,9 +236,8 @@ internal sealed class GraphQueryMemory
                 continue;
             }
             var retained = values[current];
-            if (retained.References > 1) { values[current] = (retained.References - 1, retained.Shape, retained.Bytes); continue; }
-            values.Remove(current);
-            Release(retained.Bytes);
+            if (retained.References > 1) { values[current] = retained with { References = retained.References - 1 }; continue; }
+            Forget(current, retained);
             GraphValueMemory.PushChildren(current, pending, visit: visit, action: "release");
         }
     }
@@ -206,18 +272,16 @@ internal sealed class GraphQueryMemory
         Release(bytes);
         ActiveLeases--;
         if (ActiveLeases != 0) { return; }
-        if (_parameterSnapshots is { } snapshots)
+        _parameterSnapshots = null;
+        if (_heldParameters is { } held)
         {
-            _parameterSnapshots = null;
-            foreach (var parameter in snapshots)
-            {
-                if (_values?.ContainsKey(parameter) == true) { ReleaseValue(parameter); }
-            }
+            _heldParameters = null;
+            foreach (object parameter in held) { ReleaseValue(parameter); }
         }
         if (RetainedBytes == 0)
         {
             // LastStatementMetrics preserves totals, never the workspaces those totals describe.
-            _values = null; _pending = null; _journal = null;
+            _values = null; _pending = null; _journal = null; _facts = null;
             var buffers = _buffers;
             _buffers = null;
             var pool = _pool;

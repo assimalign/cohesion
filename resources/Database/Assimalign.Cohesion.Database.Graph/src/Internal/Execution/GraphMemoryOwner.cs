@@ -20,6 +20,11 @@ internal sealed class GraphMemoryOwner : IDisposable
         _ = memory.Reserve(0);
     }
 
+    /// <summary>
+    /// Gets the memory of the statement that this operator belongs to.
+    /// </summary>
+    internal GraphQueryMemory? Statement => _memory;
+
     internal void Add(long bytes)
     {
         ObjectDisposedException.ThrowIf(_memory is null, this);

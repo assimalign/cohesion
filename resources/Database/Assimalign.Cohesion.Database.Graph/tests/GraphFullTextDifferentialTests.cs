@@ -74,8 +74,8 @@ public sealed class GraphFullTextDifferentialTests
             }
             await session.ExecuteAsync(group % 5 == 3 ? "ROLLBACK" : "COMMIT");
             var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-                await session.ExecuteAsync("INSERT (:N {p:'red'})-[:S {p:$bad}]->(:Sink)",
-                    new Dictionary<string, object?> { ["bad"] = new string('x', 1024) }));
+                await session.ExecuteAsync("INSERT (:N {p:'red'})-[:S {p:$half,q:$half}]->(:Sink)",
+                    new Dictionary<string, object?> { ["half"] = GraphStatements.HalfElement }));
             failure.Diagnostics.ShouldContain(item => item.Code == "CG02009");
             await CompareAsync(database, session);
         }

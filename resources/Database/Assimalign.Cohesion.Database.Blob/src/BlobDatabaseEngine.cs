@@ -115,6 +115,8 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
         {
             DatabaseRootDirectory.Prepare(_rootPath, BlobDatabaseEventSource.Log.RootPermissionsTightened);
         }
+        TempSpace = DatabaseTempSpace.Create(_rootPath, DataFileSet, options.BufferPoolCapacity + JournalSizeLimit,
+            () => GetInstanceSnapshot().Length);
 
         // Attach the built-in workers last, after every field they observe is initialized: the
         // base starts each one's pump on a dedicated background thread, named for the worker, as
@@ -145,6 +147,11 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     }
 
     internal BlobDatabaseEngineOptions EngineOptions => _options;
+
+    /// <summary>
+    /// Gets the engine's temporary files, for the undo of large transactions. Null keeps it in memory.
+    /// </summary>
+    internal StorageTempSpace? TempSpace { get; }
 
     /// <summary>
     /// Gets the journal size limit the checkpointer applies, resolved from
@@ -568,6 +575,12 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
         _commitPending.Dispose();
         _checkpointNeeded.Dispose();
         _undoDeferred.Dispose();
+
+        try { TempSpace?.Dispose(); }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            (failures ??= []).Add(failure);
+        }
 
         // An in-memory engine's files go with it: nothing opens them again (#1272).
         _memory?.Clear();

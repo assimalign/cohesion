@@ -129,7 +129,7 @@ internal sealed partial class GraphPlanner
                     { throw new GraphPlanningException("CG02017", ErrorMessages.CompositeShapes, operand.Location); }
                     kinds![i] = kinds[i] == GraphFunctionKind.Unknown ? kind : kinds[i] & kind;
                 }
-                // Nested entity lists preserve the existing scalar/entity wire boundary.
+                // Lists of entities agree on one entity kind at each level.
                 int depth = Math.Min(entityKinds![i].Length, shapes[i].EntityKinds.Length);
                 for (int level = 1; level < depth; level++)
                 {
