@@ -22,11 +22,11 @@ public sealed class PostingRollbackLatchTests
     [InlineData(true)]
     public async Task Rollback_ReaderHoldingTransitionPointer_ShouldProtectPostingPageUnlessMutated(bool mutant)
     {
-        // Arrange: one committed inline posting. A second 150-byte posting exceeds
+        // Arrange: one committed inline posting. A second 520-byte posting exceeds
         // the dictionary's inline budget without growing the small document ledger.
         await using var harness = new IndexTestHarness();
         var (manager, index) = await PostingTestModel.CreateAsync(harness);
-        var term = PostingTestModel.Term(3, new byte[150]);
+        var term = PostingTestModel.Term(3, new byte[PostingIndex.MaxPayloadLength]);
         var seed = await harness.BeginAsync();
         await index.InsertAsync(seed, 1, 8, [term]);
         await harness.CommitAsync(seed);

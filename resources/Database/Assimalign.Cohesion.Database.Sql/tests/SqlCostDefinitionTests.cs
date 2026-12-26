@@ -93,6 +93,76 @@ public sealed class SqlCostDefinitionTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Costing: a definition that changes while the keys of a join are found does not change its rows")]
+    [InlineData("DROP INDEX order_customer ON orders", "CREATE INDEX order_customer ON orders(customer)")]
+    [InlineData("DROP INDEX line_order ON lines", "CREATE INDEX line_order ON lines(order_id)")]
+    [InlineData("DROP INDEX customer_name ON customers", "CREATE INDEX customer_name ON customers(name)")]
+    [InlineData("ALTER TABLE lines DROP COLUMN note", "ALTER TABLE lines ADD COLUMN note TEXT")]
+    [InlineData("ALTER TABLE orders DROP COLUMN note", "ALTER TABLE orders ADD COLUMN note TEXT")]
+    [InlineData("ALTER TABLE customers DROP COLUMN note", "ALTER TABLE customers ADD COLUMN note TEXT")]
+    public async Task ExecuteAsync_DefinitionChangedWhileKeysAreFound_ShouldReturnTheSameRows(string change, string undo)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("cost-definition-keys", new());
+        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+        await using var writer = await database.CreateSessionAsync(CancellationToken.None);
+        await using var reader = await database.CreateSessionAsync(CancellationToken.None);
+        foreach (string statement in new[]
+        {
+            "CREATE TABLE customers(id INT PRIMARY KEY,name TEXT,note TEXT)",
+            "CREATE TABLE orders(id INT PRIMARY KEY,customer INT,note TEXT)",
+            "CREATE TABLE lines(id INT PRIMARY KEY,order_id INT,note TEXT)",
+            "INSERT INTO customers SELECT g.v,'n' || CAST(g.v AS TEXT),'x' FROM GENERATE_SERIES(1,50) AS g(v)",
+            "INSERT INTO orders SELECT g.v,g.v % 50,'x' FROM GENERATE_SERIES(1,200) AS g(v)",
+            "INSERT INTO lines SELECT g.v,g.v % 200,'x' FROM GENERATE_SERIES(1,400) AS g(v)",
+            "CREATE INDEX customer_name ON customers(name)",
+            "CREATE INDEX order_customer ON orders(customer)",
+            "CREATE INDEX line_order ON lines(order_id)",
+        }) { await writer.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
+        int changes = 0;
+
+        // Act and assert: the change comes after the first probe of the statement, then after the second one, and so on.
+        while (true)
+        {
+            var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            int probes = 0;
+            SqlPlanExecutor.CostProbeCompleted = _ =>
+            {
+                if (Interlocked.Increment(ref probes) != changes + 1) { return; }
+                reached.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+            };
+            Task<List<object?>> select = Task.Factory.StartNew(ReadAsync, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+            try
+            {
+                bool isReached = await Task.WhenAny(reached.Task, select).WaitAsync(TimeSpan.FromSeconds(30)) == reached.Task;
+                if (isReached) { await writer.ExecuteAsync(change, cancellationToken: CancellationToken.None); }
+                release.Set();
+                (await select.WaitAsync(TimeSpan.FromSeconds(30))).ShouldBe([7, 57, 107, 157, 207, 257, 307, 357], $"after probe {changes + 1}");
+                if (!isReached) { break; }
+                await writer.ExecuteAsync(undo, cancellationToken: CancellationToken.None);
+                changes++;
+            }
+            finally
+            {
+                release.Set();
+                try { await select.WaitAsync(TimeSpan.FromSeconds(30)); }
+                finally { SqlPlanExecutor.CostProbeCompleted = null; }
+            }
+        }
+        changes.ShouldBeGreaterThan(5);
+
+        async Task<List<object?>> ReadAsync()
+        {
+            await using var result = (DatabaseResultSet)await reader.ExecuteAsync("SELECT l.id FROM lines l LEFT JOIN orders o ON o.id=l.order_id " +
+                "LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' ORDER BY l.id", cancellationToken: CancellationToken.None);
+            var ids = new List<object?>();
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { ids.Add(row.GetValue(0)); }
+            return ids;
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Costing: changed definitions discard seek, scan, join direction and hash estimates (#1740)")]
     [InlineData("seek", 0)]
     [InlineData("seek", 1)]
@@ -107,6 +177,11 @@ public sealed class SqlCostDefinitionTests
     [InlineData("search", 0)]
     [InlineData("search", 2)]
     [InlineData("searchEarlier", 2)]
+    [InlineData("keys", 0)]
+    [InlineData("keys", 1)]
+    [InlineData("keys", 2)]
+    [InlineData("recursive", 0)]
+    [InlineData("recursive", 1)]
     public async Task Cost_DefinitionChangedBeforeOrDuringProbe_ShouldKeepBoundPlan(string shape, int dropAfterProbe)
     {
         // Arrange
@@ -128,6 +203,9 @@ public sealed class SqlCostDefinitionTests
             "alternatives" => "SELECT * FROM t WHERE c=7 AND d=7",
             "join" or "hash" => "SELECT t.id,s.id FROM t JOIN s ON t.c=s.c",
             "search" or "searchEarlier" => "SELECT t.id,s.id,r.id FROM t JOIN s ON t.c=s.c JOIN r ON s.c=r.c",
+            "keys" => "SELECT t.id FROM t LEFT JOIN s ON s.id=t.c WHERE s.id=7",
+            // Only the query of q keeps its plan. The rest then reads q and w under other names than it does.
+            "recursive" => "WITH RECURSIVE w(n) AS (SELECT 7 UNION ALL SELECT n+1 FROM w WHERE n<9), q AS (SELECT id FROM t WHERE c=7) SELECT s.id FROM w JOIN s ON s.c=w.n JOIN q ON q.id=s.id",
             _ => "SELECT * FROM t WHERE c=7",
         };
         var plan = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(sql).Statement.SqlExpression);

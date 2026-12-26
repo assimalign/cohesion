@@ -87,6 +87,22 @@ public sealed class GqlQuantifiedPathTests
         (await Rows(session, "MATCH (a:Loop)-[:T]->+(b),(c:Loop)-[:T]->+(d) RETURN count(*)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Graph] - Quantified paths: each branch keeps its own group list")]
+    public async Task Execute_Branches_ShouldKeepTheirOwnGroupListsAsync()
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("quantified", new());
+        var database = await engine.CreateDatabaseAsync("graph");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("INSERT (p:Diamond {k:0})-[:T {w:1}]->(:Diamond {k:1})-[:T {w:3}]->(z:Diamond {k:3}), (p)-[:T {w:2}]->(:Diamond {k:2})-[:T {w:4}]->(z)");
+
+        // Act
+        var rows = await Rows(session, "MATCH (a:Diamond {k:0})-[r:T]->{1,2}(b) RETURN b.k, r[0].w, r[1].w, size(r)");
+
+        // Assert
+        rows.Select(row => string.Join(' ', row)).ShouldBe(["1 1  1", "2 2  1", "3 1 3 2", "3 2 4 2"], ignoreOrder: true);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph] - Quantified paths: group lists preserve source order, kinds, star scope and aggregate flow")]
     public async Task Execute_GroupVariables_ShouldCarryListsThroughStagesAsync()
     {

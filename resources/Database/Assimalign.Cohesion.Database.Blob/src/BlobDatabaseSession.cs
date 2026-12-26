@@ -167,7 +167,7 @@ public sealed class BlobDatabaseSession : DatabaseSession
     /// holds it, or its transaction refuses operations (<c>CB04001</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">Another transaction created, dropped or changed the container after the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">The session's transaction runs at <see cref="IsolationLevel.Snapshot"/>, and another transaction created, dropped or changed the container after its snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionDeadlockException">The explicit transaction and another one waited for each other, and this one was refused (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public ValueTask<BlobContainer> CreateContainerAsync(string name, CancellationToken cancellationToken = default)
@@ -206,7 +206,7 @@ public sealed class BlobDatabaseSession : DatabaseSession
     /// transaction refuses operations (<c>CB04001</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CB06002</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The container or its blobs changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">The session's transaction runs at <see cref="IsolationLevel.Snapshot"/>, and the container or its blobs changed after its snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionDeadlockException">The explicit transaction and another one waited for each other, and this one was refused (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public ValueTask DropContainerAsync(string name, CancellationToken cancellationToken = default)

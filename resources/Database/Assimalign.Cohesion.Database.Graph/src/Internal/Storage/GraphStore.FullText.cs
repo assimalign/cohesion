@@ -138,7 +138,7 @@ internal sealed partial class GraphStore
     }
 
     internal async ValueTask CreateFullTextAsync(string name, IReadOnlyList<string> owners, bool relationship,
-        TransactionContext context, Action<int> visit, Action<long> reserve, CancellationToken token)
+        TransactionContext context, Action<int> visit, Action<long> reserve, Func<long, bool> tryReserve, CancellationToken token)
     {
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
         var snapshot = Latest(context);
@@ -209,7 +209,7 @@ internal sealed partial class GraphStore
             AfterTextIndexMutation?.Invoke("build-root");
 
             var admission = TransactionCheckpointInterlock.ForStorage(_storage);
-            using var build = index.BulkBuild(context.Snapshot, documents, postings, token).GetEnumerator();
+            using var build = index.BulkBuild(context.Snapshot, documents, postings, tryReserve, token).GetEnumerator();
             while (true)
             {
                 AfterTextIndexMutation?.Invoke("build-chunk-start");

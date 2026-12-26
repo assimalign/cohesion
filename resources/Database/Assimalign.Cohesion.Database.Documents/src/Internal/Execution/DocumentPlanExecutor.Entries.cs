@@ -4,16 +4,18 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Transactions.Internal;
+
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static partial class DocumentPlanExecutor
 {
-    // The documents that an access path finds, in the order of their ids or of their ranks. A list is
-    // charged to the reservation. Named documents and the collection are read while the caller consumes them.
+    // The documents that an access path finds, in the order of their ids or of their ranks. Named documents
+    // and the collection are read while the caller consumes them. A caller that is better off without the
+    // documents than with more than a number of them passes that number.
     private static async ValueTask<IEnumerable<DocumentCatalogEntry>> ReadEntriesAsync(DocumentDatabase database,
         DocumentOperation operation, DocumentCollectionMetadata collection, DocumentAccessPath access, bool descending,
-        DocumentAggregateMemory.Reservation listed, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested,
-        CancellationToken cancellationToken)
+        DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested, CancellationToken cancellationToken, int most = int.MaxValue)
     {
         if (access is DocumentOrderingPath ordering) { access = ordering.Input; }
         if (access is DocumentSearchPath search)
@@ -35,16 +37,17 @@ internal static partial class DocumentPlanExecutor
 
         // The rows of the result need memory as well. An index entry costs about as much as a document
         // of the range, so an index that has more entries is no help.
-        var limits = new DocumentSearchLimits(ids, Bytes: operation.GetStatementMemory(cancellationToken).Remaining / 2,
-            Entries: ids is null ? long.MaxValue : database.Catalog.CountDocuments(collection.Id, ids).Count);
+        var memory = operation.GetStatementMemory(cancellationToken);
+        var limits = new DocumentSearchLimits(ids, Bytes: memory.Remaining / 2,
+            Entries: Math.Min(most, ids is null ? long.MaxValue : database.Catalog.CountDocuments(collection.Id, ids).Count));
         var entries = await ReadListAsync(database, operation, collection, access, limits, evaluator, cancellationToken).ConfigureAwait(false);
         if (entries is null)
         {
+            if (most < int.MaxValue && !(access is DocumentScanPath && DocumentPlanner.Expected(access) <= most)) { throw memory.Exceeded(); }
             return database.Catalog.EnumerateDocuments(collection.Id, operation.Context.Snapshot, ids, descending, cancellationToken)
                 .Select(document => document.Entry);
         }
-        listed.Charge(entries.Sum(entry => entry.ListedBytes));
-        return Consume(entries.Chunk(64).ToArray(), descending, listed);
+        return Consume(database, operation, collection.Id, entries.Chunk(64).ToArray(), ids, descending, cancellationToken);
     }
 
     private static IEnumerable<DocumentCatalogEntry> FindDocuments(DocumentDatabase database, DocumentOperation operation,
@@ -59,25 +62,35 @@ internal static partial class DocumentPlanExecutor
         }
     }
 
-    // Hands a list over. The memory of an entry is free for the rows of the result as soon as its document
-    // is read.
-    private static IEnumerable<DocumentCatalogEntry> Consume(DocumentCatalogEntry[][] blocks, bool descending,
-        DocumentAggregateMemory.Reservation listed)
+    // Hands a list over. An entry gives its memory to the rows of the result when it is handed over. When they
+    // need more, the list is dropped, and the documents behind the last one are read from the collection: the
+    // complete predicate filters them.
+    private static IEnumerable<DocumentCatalogEntry> Consume(DocumentDatabase database, DocumentOperation operation, Guid collectionId,
+        DocumentCatalogEntry[][] blocks, RecordNameRange? ids, bool descending, CancellationToken cancellationToken)
     {
-        for (int read = 0; read < blocks.Length; read++)
+        var memory = operation.GetStatementMemory(cancellationToken);
+        using var list = memory.Keep(blocks);
+        string? last = null;
+        for (int read = 0; read < blocks.Length && !list.IsDropped; read++)
         {
             ref var place = ref blocks[descending ? blocks.Length - 1 - read : read];
             var block = place;
             place = [];
-            for (int index = 0; index < block.Length; index++)
+            for (int index = 0; index < block.Length && !list.IsDropped; index++)
             {
                 int at = descending ? block.Length - 1 - index : index;
                 var entry = block[at];
                 block[at] = default;
-                listed.Rewind(listed.Bytes - entry.ListedBytes);
+                list.Release(entry.ListedBytes);
+                last = entry.Id;
                 yield return entry;
             }
         }
+        if (!list.IsDropped) { yield break; }
+        ids ??= new RecordNameRange(null, false, null, false);
+        if (last is not null) { ids = descending ? ids with { Upper = last, IncludesUpper = false } : ids with { Lower = last, IncludesLower = false }; }
+        foreach (var (entry, _) in database.Catalog.EnumerateDocuments(collectionId, operation.Context.Snapshot, ids, descending, cancellationToken))
+        { yield return entry; }
     }
 
     // Leaves out the hits that the other conditions do not name, so that their documents are not read. An

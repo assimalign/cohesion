@@ -105,6 +105,10 @@ engine quota (CK05001), statement quota (CK05002) and free-space reserve (CK0500
 refusals during materialization report CS05067. Temporary integrity and I/O failures
 keep their own codes.
 
+A large UPDATE or DELETE reports CS05067 when the engine has no temporary files and the places of
+its rows do not fit into the statement memory budget. In an engine with temporary files it reports
+the refusal of these files instead (CK05001, CK05002 or CK05003).
+
 ## Sql
 
 An omitted statement semicolon produces the informational note `CS00009`.
@@ -357,7 +361,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS04006 | Transactions/locking — the transaction's snapshot predates a table replacement; use a new transaction |
 | CS04021 | Transactions/locking |
 | CS04044 | Transactions/locking — lock timeout, including DDL that waits for the definition lease |
-| CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
+| CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target (#1715) or locking SELECT target in a Snapshot transaction, or after ten tries of a statement outside one (40001) |
 | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
 | CS04067 | Transactions/locking — dropped or replaced sequence incarnation (40001) |
@@ -409,7 +413,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
-| CS05094 | SQL/JSON path size, statement work, transient result memory, JSONB operator work or memory, array operation work, or per-value JSONB normalization budget exceeded (54000) |
+| CS05094 | SQL/JSON path size, transient result memory or per-value JSONB normalization budget exceeded, or more than 1,000,000 steps in one evaluation of a SQL/JSON path, a JSONB operator or an array comparison (54000) |
 | CS05095 | A streaming COPY consumer was given another statement kind |
 | CS05096 | COPY TO requires the CopyTo consumer API |
 | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
@@ -430,7 +434,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 53, checked before any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 54, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -772,7 +776,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |
 | CD05016 | Result byte/frame limit exceeded | — |
-| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808). Also raised when the parameters or the stored document of one request need more memory than the budget (#2317), and when the undo of the transaction found no room in memory or in a temporary file. The message gives the reason | — |
+| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808). Also raised when the parameters or the stored document of one request need more memory than the budget (#2317), and when the undo of the transaction found no room in memory or in a temporary file. The message gives the reason | — |
 | CD05019 | Serialized RETURNING value exceeds 256 levels, including the named projection wrapper (#1727) | — |
 | CD05020 | Shared work budget exhausted in subqueries, expression sources, key joins, MERGE probes, set operations or windows (#1731, #1732, #1804, #1805) | — |
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
@@ -785,7 +789,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CB01002 | Blob is absent | — |
 | CB03001 | Container already exists | — |
 | CB03002 | Blob exists while overwrite is disabled | — |
-| CB04002 | Write conflict with a change committed after the snapshot; the message names the blob, the container, its blobs or the database's containers | — |
+| CB04002 | Write conflict, in a transaction at SNAPSHOT, with a change committed after the snapshot; the message names the blob, the container or its blobs | — |
 | CB09001 | Container handle is stale | — |
 | CB09002 | Engine cannot start the requested server | — |
 | CV05001 | Put execution produced no outcome row | — |

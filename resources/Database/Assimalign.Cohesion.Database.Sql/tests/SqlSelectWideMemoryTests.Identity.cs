@@ -217,7 +217,7 @@ public sealed partial class SqlSelectWideMemoryTests
         await session.ExecuteAsync("CREATE TABLE u(k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO u VALUES(3),(2),(1)", cancellationToken: CancellationToken.None);
         database.Definitions.ForceSelectRetentionBasePath = forceBase;
-        string sql = child ? "SELECT EXISTS(SELECT make_value(u.k) FROM u WHERE u.k=t.k) FROM t ORDER BY k"
+        string sql = child ? "SELECT EXISTS(SELECT make_value(u.k) FROM u WHERE u.k=t.k OFFSET 0) FROM t ORDER BY k"
             : "SELECT make_value(k) AS p,k AS q FROM t ORDER BY q LIMIT 1";
 
         // Act

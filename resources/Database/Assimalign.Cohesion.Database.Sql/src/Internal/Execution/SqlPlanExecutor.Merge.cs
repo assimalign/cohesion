@@ -245,10 +245,8 @@ internal sealed partial class SqlPlanExecutor
                     _definitions.Get(plan.Table, cancellationToken).MissingValues, out var writer, out _);
                 if (writer != deleter)
                 {
-                    var conflict = new TransactionAbortedException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.DmlTargetVersionChanged, plan.Table.Schema, plan.Table.Name));
-                    throw new DatabaseTransactionAbortedException(conflict.Message,
-                        [new Diagnostic { Code = SqlExecutionException.SerializationFailureCode, Severity = DiagnosticSeverity.Error, Message = conflict.Message }], conflict);
+                    throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.DmlTargetVersionChanged, plan.Table.Schema, plan.Table.Name)));
                 }
                 target = new(location.PageId, location.SlotIndex, writer, values, values);
                 var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
@@ -537,6 +535,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 foreach (var update in updates.Values)
                 {
+                    statement.Metrics.Spill?.Kept?.Forget();
                     cancellationToken.ThrowIfCancellationRequested();
                     var location = _storage.InsertVersion(bracket, update.Table.ObjectId, update.NewVersion, statement.Coordinator.VersionStore);
                     if (update.Location.PageId.Value >= 0)

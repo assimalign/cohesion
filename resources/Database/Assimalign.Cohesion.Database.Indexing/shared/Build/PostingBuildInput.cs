@@ -133,6 +133,16 @@ internal abstract class PostingBuildInput : IDisposable
     internal IEnumerable<(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload)> Postings()
         => _reader is null ? _postings : ReadPostings();
 
+    /// <summary>
+    /// Reserves bytes until the input is disposed, if the statement's budget has them left.
+    /// </summary>
+    internal bool TryReserve(long bytes)
+    {
+        if (bytes > GetFreeMemory(bytes)) { return false; }
+        Reserve(bytes);
+        return true;
+    }
+
     public void Dispose()
     {
         Release();

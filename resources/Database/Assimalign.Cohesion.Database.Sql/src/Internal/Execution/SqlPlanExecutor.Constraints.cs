@@ -104,9 +104,11 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>
     /// One parent row version a statement's outgoing foreign keys depend on: the
     /// referenced table and the packed location of the matching version, which is
-    /// the entry-lock identity the row-write path already uses.
+    /// the entry-lock identity the row-write path already uses. A reference that the statement
+    /// releases also names its key, to find the parent again when the version was replaced.
     /// </summary>
-    private readonly record struct SqlParentReference(SqlCatalogTable Parent, PageId PageId, int SlotIndex)
+    private readonly record struct SqlParentReference(SqlCatalogTable Parent, PageId PageId, int SlotIndex,
+        SqlBoundConstraintKey? ReleasedKey = null, object?[]? ReleasedValues = null)
     {
         public ulong EntryId => SqlRecordLocation.Pack(PageId, SlotIndex);
     }
@@ -129,7 +131,10 @@ internal sealed partial class SqlPlanExecutor
     //     an orphan window: a latest-state read treats an undecided tombstone as
     //     absence, so a parent delete would conclude the row is unreferenced,
     //     commit, and be contradicted when the child's transaction rolls back and
-    //     restores the reference.
+    //     restores the reference. The lock belongs on the committed version: a
+    //     transaction that updates the parent holds that one, not its own new
+    //     version, and may still roll back to it. When the updater commits, the
+    //     release follows the parent to its new version (`IsReplaced`).
     //   - A parent writer takes `Exclusive` on every row it deletes or re-keys
     //     *before* reading child tables for incoming references. Shared and
     //     Exclusive are incompatible, so every child writer that acquired or
@@ -317,22 +322,33 @@ internal sealed partial class SqlPlanExecutor
             await AcquirePreparationLockAsync(statement,
                 LockResource.Entry(reference.Parent.ObjectId, reference.EntryId), LockMode.Shared, cascade, cancellationToken).ConfigureAwait(false);
 
+            for (var released = reference; !validate && IsReplaced(released);)
+            {
+                // The next delete of the parent locks the version that replaced this one.
+                if (!TryFindReleasedParent(released.Parent, released.ReleasedKey!, released.ReleasedValues!, statement,
+                    statement.Transaction.CaptureCommittedSnapshot(), cancellationToken, out released)) { break; }
+                await AcquirePreparationLockAsync(statement,
+                    LockResource.Entry(released.Parent.ObjectId, released.EntryId), LockMode.Shared, cascade, cancellationToken).ConfigureAwait(false);
+            }
+
             if (validate)
             {
                 // A visible parent deleted after this snapshot cannot authorize a
                 // new child; under the shared lock the check is also final, because
                 // no concurrent writer can tombstone the version while it is held.
-                EnsureLatestVersion(reference.Parent, reference.PageId, reference.SlotIndex, statement.Transaction.Sequence);
+                EnsureLatestVersion(reference.Parent, reference.PageId, reference.SlotIndex, statement.Transaction.Sequence, mode: LockMode.Shared);
             }
         }
     }
 
     /// <summary>
-    /// Resolves the parent rows a set of rows currently references — the rows a
-    /// delete or key change is releasing — against latest state rather than the
-    /// statement snapshot, because the version a future parent writer will lock is
-    /// the live one, not the one this statement happens to see. The caller locks
-    /// them through <see cref="AcquireParentRowLocksAsync"/> with validation off.
+    /// Resolves the parent rows that the rows of a delete or key change currently
+    /// reference, and so release, against the committed state rather than the statement
+    /// snapshot, because the version a future parent writer will lock is
+    /// the live one, not the one this statement happens to see. The new version of a
+    /// transaction that has not ended does not count: nobody holds a lock on it, and a
+    /// rollback takes it away. The caller locks the rows through
+    /// <see cref="AcquireParentRowLocksAsync"/> with validation off.
     /// </summary>
     /// <param name="table">The table the rows belong to.</param>
     /// <param name="rows">The row values whose references are being released.</param>
@@ -353,6 +369,7 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement, CancellationToken cancellationToken,
         Func<SqlBoundReference, int, bool>? changed = null, SqlCatalogConstraint? skip = null)
     {
+        TransactionSnapshot? committed = null;
         foreach (var constraint in table.Constraints)
         {
             if (constraint.Kind != SqlCatalogConstraintKind.Reference || ReferenceEquals(constraint, skip))
@@ -374,24 +391,37 @@ internal sealed partial class SqlPlanExecutor
                     continue; // MATCH SIMPLE, or a key this statement is not changing
                 }
 
-                var snapshot = IncomingSnapshot(reference, statement);
-                if (TryFindKeyRow(reference.ParentKey, keys, statement, snapshot, out ulong entry))
-                {
-                    if (entry != 0)
-                    {
-                        var (pageId, slotIndex) = SqlRecordLocation.Unpack(entry);
-                        references.Add(new SqlParentReference(parent, pageId, slotIndex));
-                    }
-                    continue;
-                }
-
-                foreach (var match in FindConstraintRows(reference.ParentKey, keys, statement, cancellationToken, snapshot))
-                {
-                    references.Add(new SqlParentReference(parent, match.Location.PageId, match.Location.SlotIndex));
-                }
+                committed ??= statement.Transaction.CaptureCommittedSnapshot();
+                if (TryFindReleasedParent(parent, reference.ParentKey, keys, statement, committed, cancellationToken, out var released)) { references.Add(released); }
             }
         }
     }
+
+    // A parent key is unique, so one committed row at most has it.
+    private bool TryFindReleasedParent(SqlCatalogTable parent, SqlBoundConstraintKey key, object?[] values, SqlStatementContext statement,
+        TransactionSnapshot committed, CancellationToken cancellationToken, out SqlParentReference released)
+    {
+        if (TryFindKeyRow(key, values, statement, committed, out ulong entry))
+        {
+            var (pageId, slotIndex) = SqlRecordLocation.Unpack(entry);
+            released = new SqlParentReference(parent, pageId, slotIndex, key, values);
+            return entry != 0;
+        }
+
+        foreach (var match in FindConstraintRows(key, values, statement, cancellationToken, committed))
+        {
+            released = new SqlParentReference(parent, match.Location.PageId, match.Location.SlotIndex, key, values);
+            return true;
+        }
+
+        released = default;
+        return false;
+    }
+
+    // Tells under the row lock whether another transaction replaced or deleted the version. It has ended then.
+    // The committed state does not show a version that this transaction replaced, so it is never that one.
+    private bool IsReplaced(SqlParentReference reference)
+        => ReadVersionStamps(reference.Parent, reference.PageId, reference.SlotIndex).Deleter != TransactionSequence.None;
 
     private void EnsureCurrentDefinition(SqlCatalogTable expected)
     {
@@ -424,6 +454,11 @@ internal sealed partial class SqlPlanExecutor
     // A deferred child can have an undecided writer without a shared parent-row lock.
     private static TransactionSnapshot IncomingSnapshot(SqlBoundReference reference, SqlStatementContext statement)
         => reference.Constraint.IsDeferrable ? statement.Transaction.CaptureCommittedSnapshot() : ConstraintCurrentSnapshot(statement);
+
+    // The snapshot that the transaction still reads through after the statement. A child that only it shows counts
+    // too, or the transaction would read that child without its parent. A deferred key may be broken until COMMIT.
+    private static TransactionSnapshot? HeldSnapshot(SqlBoundReference reference, SqlStatementContext statement)
+        => statement.IsDeferred(reference.Constraint) ? null : statement.HeldSnapshot;
 
     private IReadOnlyList<SqlBoundReference> IncomingReferences(
         SqlCatalogTable parent, SqlStatementContext statement, CancellationToken cancellationToken)
@@ -580,26 +615,59 @@ internal sealed partial class SqlPlanExecutor
         return true;
     }
 
+    /// <summary>
+    /// Finds the rows with the key. With a held snapshot it also looks for a row that the held snapshot shows and
+    /// another transaction deleted or replaced since. It returns the current rows first. A caller that accepts them
+    /// all then gets the retryable write conflict, as for any other row that was overtaken.
+    /// </summary>
+    /// <exception cref="SqlWriteConflictException">Only the held snapshot shows a row with the key.</exception>
+    /// <exception cref="SqlDefinitionChangedException">The table was replaced after the held snapshot.</exception>
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> FindConstraintRows(
         SqlBoundConstraintKey key, object?[] keys, SqlStatementContext statement,
-        CancellationToken cancellationToken, TransactionSnapshot? snapshot = null)
+        CancellationToken cancellationToken, TransactionSnapshot? snapshot = null, TransactionSnapshot? held = null)
     {
         var table = key.Table;
         var lookup = ConstraintLookup(key, statement);
         statement.Metrics.AccessPath = lookup.AccessPath;
         IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> candidates;
+        IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)>? heldCandidates = null;
         if (lookup.Metadata is { } metadata && (metadata.Predicate is null || !keys.HasNull()))
         {
             var equalityValues = new object?[lookup.PrefixKeyOrdinals.Length];
             for (int ordinal = 0; ordinal < equalityValues.Length; ordinal++) { equalityValues[ordinal] = keys[lookup.PrefixKeyOrdinals[ordinal]]; }
             candidates = SeekRows(table, new SqlIndexSeekPath(metadata, equalityValues, null, null), lookup.Index!, statement,
                 cancellationToken, snapshot, lookup.IndexOrdinals);
+            if (held is not null)
+            {
+                heldCandidates = SeekRows(table, new SqlIndexSeekPath(metadata, equalityValues, null, null), lookup.Index!, statement,
+                    cancellationToken, held, lookup.IndexOrdinals);
+            }
         }
-        else { candidates = Scan(table, statement, cancellationToken, snapshot); }
+        // One pass over the table finds both.
+        else { candidates = held is null ? Scan(table, statement, cancellationToken, snapshot) : ScanEither(table, snapshot!, held, statement, cancellationToken); }
+        var overtakenBy = TransactionSequence.None;
         foreach (var row in candidates)
         {
-            if (MatchesConstraintKey(row.Location, row.Values, key, keys, statement)) { yield return row; }
+            if (!MatchesConstraintKey(row.Location, row.Values, key, keys, statement)) { continue; }
+            if (held is not null && heldCandidates is null && IsOvertaken(table, row.Location, snapshot!, out var deleter)) { overtakenBy = deleter; }
+            else { yield return row; }
         }
+        if (held is null) { yield break; }
+        if (heldCandidates is not null)
+        {
+            foreach (var row in heldCandidates)
+            {
+                if (IsOvertaken(table, row.Location, snapshot!, out overtakenBy) && MatchesConstraintKey(row.Location, row.Values, key, keys, statement)) { break; }
+                overtakenBy = TransactionSequence.None;
+            }
+        }
+        if (overtakenBy != TransactionSequence.None)
+        {
+            throw new SqlWriteConflictException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, overtakenBy));
+        }
+        // TRUNCATE and a rewrite leave the rows that the snapshot shows in storage that no constraint reads.
+        if (_catalog.SnapshotPredatesReplacement(table, held)) { throw new SqlDefinitionChangedException(table); }
     }
 
     private bool MatchesConstraintKey((PageId PageId, int SlotIndex) location, object?[] values, SqlBoundConstraintKey key,
@@ -638,6 +706,13 @@ internal sealed partial class SqlPlanExecutor
             if (_storage.ReadLargeValue(table.ObjectId, stored.Location, stored.Length, stored.Checksum) is null) { return false; }
         }
         return true;
+    }
+
+    // Tells whether the current state no longer has the version.
+    private bool IsOvertaken(SqlCatalogTable table, (PageId PageId, int SlotIndex) location, TransactionSnapshot current, out TransactionSequence deleter)
+    {
+        (var writer, deleter) = ReadVersionStamps(table, location.PageId, location.SlotIndex);
+        return !IsVisibleVersion(writer, deleter, current);
     }
 
     private static bool HasRow(IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> rows)
@@ -761,7 +836,7 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken, bool current = false, List<SqlParentReference>? references = null,
         Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>? deletions = null,
         SqlConstraintUpdates? updates = null, bool checksOnly = false, bool skipChecks = false,
-        TransactionSnapshot? foreignKeySnapshot = null, SqlInsertBatch? batch = null)
+        TransactionSnapshot? foreignKeySnapshot = null, SqlInsertBatch? batch = null, bool ownRows = false)
     {
         // The table version's CHECK predicates were parsed and bound once, when the catalog
         // loaded or the DDL that produced this version ran; a write only evaluates the bound
@@ -817,7 +892,7 @@ internal sealed partial class SqlPlanExecutor
             bool snapshotChecked = false;
             // Rows this statement replaces in the parent table can take a key away or bring one.
             bool settled = updates?.Holds(parent) != true;
-            bool ownRows = selfKeys is not null && batch?.Savepoint is not null;
+            bool earlierRows = selfKeys is not null && (ownRows || batch?.Savepoint is not null);
             for (int index = 0; index < owed.Count + rows.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -849,7 +924,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (entry != 0 && deletions?.ContainsKey((parent.ObjectId, entry)) != true)
                     {
-                        UseParent(parent, SqlRecordLocation.Unpack(entry), statement, references, ownRows);
+                        UseParent(parent, SqlRecordLocation.Unpack(entry), statement, references, earlierRows);
                         continue;
                     }
 
@@ -872,7 +947,7 @@ internal sealed partial class SqlPlanExecutor
                     // Pending parents are already exclusively owned by this statement.
                     // Synthetic MERGE insert locations never name a storage row.
                     if (updates?.ContainsKey((parent.ObjectId, SqlRecordLocation.Pack(match.Location.PageId, match.Location.SlotIndex))) == true) { continue; }
-                    UseParent(parent, match.Location, statement, references, ownRows);
+                    UseParent(parent, match.Location, statement, references, earlierRows);
                 }
             }
         }
@@ -887,7 +962,7 @@ internal sealed partial class SqlPlanExecutor
         if (references is null)
         {
             // A visible parent deleted after this snapshot cannot authorize a new child.
-            EnsureLatestVersion(parent, location.PageId, location.SlotIndex, statement.Transaction.Sequence);
+            EnsureLatestVersion(parent, location.PageId, location.SlotIndex, statement.Transaction.Sequence, mode: LockMode.Shared);
             return;
         }
 
@@ -929,7 +1004,7 @@ internal sealed partial class SqlPlanExecutor
                 // Immediate RESTRICT observes existing children and never substitutes
                 // another final parent (ri_triggers.c:897-904,945-955).
                 if (HasRow(FindConstraintRows(reference.ChildKey, keys, statement,
-                    cancellationToken, IncomingSnapshot(reference, statement))))
+                    cancellationToken, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement))))
                 { throw Violation(child, constraint, keys); }
                 continue;
             }
@@ -938,7 +1013,7 @@ internal sealed partial class SqlPlanExecutor
             // removing that key from the final parent state can orphan an incoming child.
             if (changed && updates is not null && HasPendingParent(reference.ParentKey, keys, updates, deletions, statement.Metrics, cancellationToken)) { continue; }
             if (changed && HasRow(FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                deletions, updates, IncomingSnapshot(reference, statement))))
+                deletions, updates, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement))))
             {
                 throw Violation(child, constraint, keys);
             }
@@ -1144,7 +1219,7 @@ internal sealed partial class SqlPlanExecutor
         statement.Metrics.RecordRowRead();
         if (!_storage.TryReadRecord(location.PageId, location.SlotIndex, table.ObjectId, out var record))
         {
-            var conflict = new TransactionAbortedException(
+            var conflict = new SqlWriteConflictException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, updating ? _updateActionRowUnavailable : _errorEnsureSnapshotSeesCascadeRowFailure, table.Schema, table.Name, action));
             if (updating) { throw SqlExecutionException.SerializationFailure(conflict); }
             throw conflict;
@@ -1160,8 +1235,9 @@ internal sealed partial class SqlPlanExecutor
         var (writer, _) = SqlRowCodec.ReadStamps(record.Span);
         if (!statement.Snapshot.IsVisible(writer))
         {
-            var conflict = new TransactionAbortedException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, updating ? _updateActionSnapshotConflict : _errorEnsureSnapshotSeesCascadeRowFailure3, table.Schema, table.Name, action, writer));
+            var conflict = new SqlWriteConflictException(
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, updating ? _updateActionSnapshotConflict : _errorEnsureSnapshotSeesCascadeRowFailure3, table.Schema, table.Name, action, writer),
+                LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(location.PageId, location.SlotIndex)));
             if (updating) { throw SqlExecutionException.SerializationFailure(conflict); }
             throw conflict;
         }
@@ -1240,8 +1316,8 @@ internal sealed partial class SqlPlanExecutor
             }
 
             frame.Matches = CollectConstraintMatches(finalRows is null
-                ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, IncomingSnapshot(reference, statement))
-                : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, finalRows, IncomingSnapshot(reference, statement)), statement);
+                ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement))
+                : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, finalRows, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement)), statement);
             frame.Match = 0;
         }
     }
@@ -1273,7 +1349,7 @@ internal sealed partial class SqlPlanExecutor
                     HasRow(FinalConstraintRows(reference.ParentKey, keys, statement, cancellationToken,
                         deletions, updates, IncomingSnapshot(reference, statement)))) { continue; }
                 foreach (var match in FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                    deletions, updates, IncomingSnapshot(reference, statement)))
+                    deletions, updates, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement)))
                 {
                     if (!deletions.ContainsKey((child.ObjectId, SqlRecordLocation.Pack(match.Location.PageId, match.Location.SlotIndex))))
                     {

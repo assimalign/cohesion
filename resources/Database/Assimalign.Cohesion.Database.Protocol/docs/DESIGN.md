@@ -33,11 +33,13 @@ unsigned 8-bit message type. The payload starts at byte 5, and the declared leng
 counts only those payload bytes, not the header. Payloads are limited to 16,777,216
 bytes. Readers check the length before allocation, and memory follows from the bytes that
 arrived, not from the declared length: a payload of up to 65,536 bytes gets a buffer of its
-length, and a longer one starts there and grows to four times the bytes received. Five bytes
-from a peer that has not logged in therefore never cost more than 64 KiB. Readers require the
-entire declared payload, distinguish clean EOF between frames from truncation, and reject oversized
-declarations. Every writer applies the same bound before it writes anything (below). Framing imposes no logical-object
-buffering or transfer policy. The packet view below shows the two fixed header fields.
+length, and a longer one starts there and grows to sixteen times the bytes received. Five bytes
+from a peer that has not logged in therefore never cost more than 64 KiB. Only a borrowed payload
+uses pooled buffers: the pool would hold the smaller buffers of a frame that the caller keeps while
+the caller works on it. Readers require the entire declared payload, distinguish clean EOF between
+frames from truncation, and reject oversized declarations. Every writer applies the same bound before
+it writes anything (below). Framing imposes no logical-object buffering or transfer policy. The packet
+view below shows the two fixed header fields.
 
 ```mermaid
 packet-beta
@@ -288,11 +290,11 @@ cannot reach its remote server, `contrib/postgres_fdw/connection.c:661-666`).
 
 ## Version negotiation
 
-All five models use protocol 3.0. Startup and handshake Ready each carry a mandatory
+All five models use protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The built-in families agree an empty list. An incompatible
 version receives UnsupportedVersion before authentication. Incompatible encodings require a major version change. Additive
 extensions use minor versions. TryNegotiate checks the major and the minimum supported
-minor, then chooses the lower minor. The only supported version is 3.0.
+minor, then chooses the lower minor. The only supported version is 4.0.
 
 Handshake Ready is `u16 major + u16 minor + u16 count + count * string name`.
 Both lists contain at most 64 distinct names. Each name has 1 through 128 ASCII

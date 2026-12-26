@@ -31,9 +31,10 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 /// Connections are not thread-safe: one command at a time, mirroring the engine-session contract. A
 /// connection rented from a <see cref="KeyValueClient"/> returns to its pool on dispose (with its
 /// authenticated session intact when it is still healthy). Conditional misses (compare-and-swap) are
-/// first-class outcomes (<see cref="KeyValueWriteResult"/>, a false return), never exceptions;
-/// concurrency conflicts with other transactions surface as <see cref="KeyValueClientException"/>
-/// with <see cref="KeyValueClientErrorKind.ExecutionFailure"/> (retryable).
+/// first-class outcomes (<see cref="KeyValueWriteResult"/>, a false return), never exceptions. A
+/// write waits for another writer of its key and works on what that one left. Only in a snapshot
+/// transaction that the server's host opened for the session does it fail instead, as
+/// <see cref="KeyValueClientException"/> with <see cref="KeyValueClientErrorKind.ExecutionFailure"/>.
 /// </para>
 /// <para>
 /// Disposal is final for this instance: the pool may rent the session to another caller, so every
@@ -105,7 +106,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
     /// <exception cref="ObjectDisposedException">Thrown when the connection is disposed.</exception>
     /// <exception cref="InvalidOperationException">Thrown when another command is active on the connection.</exception>
     /// <exception cref="OperationCanceledException">Thrown when the command is canceled, which marks the connection broken.</exception>
-    /// <exception cref="KeyValueClientException">Thrown when the server reports an error (including a retryable write-write conflict) or the connection breaks mid-exchange.</exception>
+    /// <exception cref="KeyValueClientException">Thrown when the server reports an error or the connection breaks mid-exchange.</exception>
     public async ValueTask<long> PutAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken cancellationToken = default)
     {
         const string command = "PUT @k @v";
@@ -117,8 +118,8 @@ public sealed class KeyValueConnection : IAsyncDisposable
 
         KeyValueWriteResult outcome = DecodeWriteOutcomes(command, result, count: 1)[0];
 
-        // An unconditional put always applies (a concurrent conflict surfaces as
-        // an ExecutionFailure exception, never as a miss).
+        // An unconditional put always applies (the conflict of a host's snapshot transaction is
+        // an ExecutionFailure exception, never a miss).
         return outcome.ETag ?? throw MalformedResult(command, ErrorMessages.ValueConnectionPutAsyncKeyValueClient);
     }
 
@@ -214,7 +215,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
     /// <exception cref="ObjectDisposedException">Thrown when the connection is disposed.</exception>
     /// <exception cref="InvalidOperationException">Thrown when another command is active on the connection.</exception>
     /// <exception cref="OperationCanceledException">Thrown when the command is canceled, which marks the connection broken.</exception>
-    /// <exception cref="KeyValueClientException">Thrown when the server reports an error (including two writes for one key and a retryable write-write conflict) or the connection breaks mid-exchange.</exception>
+    /// <exception cref="KeyValueClientException">Thrown when the server reports an error (including two writes for one key) or the connection breaks mid-exchange.</exception>
     public async ValueTask<IReadOnlyList<KeyValueWriteResult>> WriteAsync(IReadOnlyList<KeyValueWrite> writes, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writes);

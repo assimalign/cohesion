@@ -119,7 +119,7 @@ public sealed class DocumentKeyJoinCacheTests
         DocumentAggregateMemory? statementMemory = null;
         builder.Functions.Add(DocumentScalarFunction.Create<string, string>("observe_key", key =>
         {
-            if (key == "r099") { observed = statementMemory!.Bytes; }
+            if (key == "r099") { observed = builder.Options.StatementMemoryBudget - statementMemory!.Remaining; }
             return key;
         }));
         await using var engine = builder.Build();
@@ -159,7 +159,47 @@ public sealed class DocumentKeyJoinCacheTests
             session.LastQueryKeyLookups.ShouldBe(101);
             observed.ShouldBeGreaterThan(64 * 1024);
             await result.DisposeAsync();
-            statementMemory.Bytes.ShouldBe(0);
+            statementMemory.Remaining.ShouldBe(builder.Options.StatementMemoryBudget);
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Key joins: cached documents make room for the rows")]
+    [InlineData("JOIN")]
+    [InlineData("NEST")]
+    public async Task ExecuteAsync_RowsNeedTheMemoryOfTheCache_ShouldNotRefuseAsync(string form)
+    {
+        // Arrange: the rows need between 84 and 90 KiB, and the cache takes up to 11.5 KiB.
+        var builder = DocumentDatabaseEngine.CreateBuilder("join-cache-room");
+        builder.Options.StatementMemoryBudget = 92 * 1024;
+        await using var engine = builder.Build();
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        var collection = await session.CreateCollectionAsync("items", CancellationToken.None);
+        for (int index = 0; index < 100; index++)
+        {
+            await collection.PutAsync(session, "r" + index.ToString("D3", CultureInfo.InvariantCulture),
+                Encoding.UTF8.GetBytes("{\"n\":" + index + ",\"pad\":\"" + new string('p', 180) + "\"}"), cancellationToken: CancellationToken.None);
+        }
+        string keys = "[" + string.Join(",", Enumerable.Range(0, 100).Select(index => "'r" + index.ToString("D3", CultureInfo.InvariantCulture) + "'")) + "]";
+        var request = DocumentQueryRequest.FromOql($"SELECT RAW b FROM {keys} AS k {form} items AS b ON META(b).id = k ORDER BY k DESC");
+
+        // Act / Assert
+        await database.RunAsync(session, async operation =>
+        {
+            var memory = operation.GetStatementMemory(CancellationToken.None);
+            var numbers = new List<int>();
+            await using (var result = (DatabaseResultSet)await DocumentPlanExecutor.ExecuteAsync(database, operation, request.Statement, null, CancellationToken.None))
+            {
+                await foreach (var row in result.GetRowsAsync(CancellationToken.None))
+                {
+                    var value = (JsonElement)row.GetValue(0)!;
+                    numbers.Add((form == "NEST" ? value[0] : value).GetProperty("n").GetInt32());
+                }
+            }
+            numbers.ShouldBe(Enumerable.Range(0, 100).Reverse());
+            session.LastQueryKeyLookups.ShouldBe(100);
+            memory.Remaining.ShouldBe(builder.Options.StatementMemoryBudget);
             return true;
         }, CancellationToken.None);
     }
@@ -179,7 +219,7 @@ public sealed class DocumentKeyJoinCacheTests
         {
             first.ShouldBe(new string('p', 2000));
             second.ShouldBe(first);
-            observed = memory!.Bytes;
+            observed = builder.Options.StatementMemoryBudget - memory!.Remaining;
             calls++;
             return false;
         }));
@@ -204,7 +244,7 @@ public sealed class DocumentKeyJoinCacheTests
             calls.ShouldBe(32);
             session.LastQueryKeyLookups.ShouldBe(65);
             observed.ShouldBeGreaterThan(nest ? 14_000 : 8_000);
-            memory.Bytes.ShouldBe(0);
+            memory.Remaining.ShouldBe(builder.Options.StatementMemoryBudget);
             return true;
         }, CancellationToken.None);
     }

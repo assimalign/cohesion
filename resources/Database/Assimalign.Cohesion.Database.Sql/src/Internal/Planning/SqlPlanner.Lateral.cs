@@ -73,7 +73,7 @@ internal sealed partial class SqlPlanner
     {
         var key = (owner, (SqlRelationReference)derived);
         _queryScopes ??= new();
-        if (_queryScopes.Relations.TryGetValue(key, out var cached)) { return cached; }
+        if (_queryScopes.Relations.TryGetValue(key, out var cached)) { return CountRecursiveRead(cached); }
         var local = new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
         var groupPrefix = OuterDependencies is SqlLateralGroupPrefix prefix && ReferenceEquals(prefix.Owner, owner) ? prefix.Scope : null;

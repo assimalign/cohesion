@@ -91,6 +91,29 @@ public sealed class DocumentBeginAgainTests
         (await test.ValuesAsync("SELECT RAW n FROM items WHERE n >= -100 ORDER BY n")).ShouldBe(values.Order().ToArray());
     }
 
+    [Theory(DisplayName = "Cohesion Test [Documents] - Begin again: Should take a unique value that another transaction freed")]
+    [InlineData("INSERT INTO items (KEY k, VALUE v) SELECT 'd9' AS k, {'n':add(s)} AS v FROM [1] AS s", false, "0,1,2")]
+    [InlineData("INSERT INTO items (KEY k, VALUE v) SELECT 'd9' AS k, {'n':add(s)} AS v FROM [1] AS s", true, "0,1,2")]
+    [InlineData("UPDATE items SET n = add(n) WHERE META().id = 'd1'", false, "0,2")]
+    [InlineData("UPDATE items SET n = add(n) WHERE META().id = 'd1'", true, "0,2")]
+    public async Task ExecuteAsync_UniqueValueFreedMeanwhile_ShouldTakeItAsync(string statement, bool readCommitted, string expected)
+    {
+        // Arrange
+        await using var test = await StartAsync("{'n':0}", "{'n':1}", "{'n':2}");
+        await test.ExecuteAsync("CREATE UNIQUE INDEX ux ON items (n)");
+        test.ChangeOnce("DELETE FROM items WHERE META().id = 'd2'");
+        await using var transaction = readCommitted ? await test.Session.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token) : null;
+
+        // Act
+        var result = await test.Session.ExecuteAsync(statement, cancellationToken: test.Token);
+        if (transaction is not null) { await transaction.CommitAsync(test.Token); }
+
+        // Assert
+        result.AffectedCount.ShouldBe(1);
+        test.Calls.ShouldBe(2);
+        (await test.ValuesAsync("SELECT RAW n FROM items ORDER BY META().id")).ShouldBe(expected.Split(',').Select(value => (object?)decimal.Parse(value)).ToArray());
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - Begin again: Should return each document once, as the second run wrote it")]
     public async Task ExecuteAsync_ReturningChangedMeanwhile_ShouldReturnTheSecondRunAsync()
     {

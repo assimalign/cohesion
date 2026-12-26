@@ -36,7 +36,7 @@ internal sealed partial class PostingTree
     private IndexCorruptionException Corrupt(long page, int found = Version)
     {
         IndexEventSource.Log.IndexCorruptionDetected(_storage, _name, page, found);
-        return new IndexCorruptionException(_name, page, found, PostingIndex.FormatVersion);
+        return new IndexCorruptionException(_name, page, found, Version);
     }
 
     private Span<byte> Body(StoragePageHandle handle)
@@ -333,7 +333,12 @@ internal sealed partial class PostingTree
         List<PostingRecord> records;
         if (state.Root == 0)
         {
-            records = Decode(InlineData(bytes), (int)state.Count, value.PageId);
+            if (change == Change.Insert && AppendInline(value, state, row) is { } appended)
+            {
+                changed = true;
+                return appended;
+            }
+            records = Decode(InlineData(bytes), (int)state.Count, value.PageId, inline: true);
         }
         else
         {
@@ -358,7 +363,7 @@ internal sealed partial class PostingTree
                 changed = true;
                 return NewState(state, 32);
             }
-            records = Decode(body[PageHeader..].ToArray(), count, page);
+            records = Decode(body[PageHeader..].ToArray(), count, page, inline: false);
         }
 
         int index = 0;
@@ -390,7 +395,25 @@ internal sealed partial class PostingTree
         }
 
         changed = true;
-        return Store(bracket, state, page, path[..depth], records);
+        return Store(bracket, state, bytes.Length, page, path[..depth], records);
+    }
+
+    // A new document usually comes last in the list of each of its words. Its record then goes behind
+    // the encoded ones, which are read once and not materialized. Null when the row belongs elsewhere.
+    private byte[]? AppendInline(PostingValue value, State state, in PostingRecord row)
+    {
+        var stream = InlineData(value.Bytes).Span;
+        var decoder = new Decoder(this, value.PageId, stream);
+        for (long i = 0; i < state.Count; i++) { decoder.Read(out _, out _); }
+        if (row.Position.CompareTo(decoder.Previous) <= 0) { return null; }
+        if (decoder.HasDataLeft) { throw Corrupt(value.PageId); }
+        int at = StateHeader + decoder.Offset;
+        int size = at + RecordSize(row, decoder.Previous.Reference);
+        if (size + FloorSize(state) > InlineLimit) { return null; }
+        byte[] inline = NewInline(state with { Count = state.Count + 1 }, size, value.Bytes.Length);
+        stream[..decoder.Offset].CopyTo(inline.AsSpan(StateHeader));
+        WriteRecord(inline, ref at, row, decoder.Previous.Reference);
+        return inline;
     }
 
     private static State RaiseUndoFloor(State state, ulong order, ulong writer) => state with
@@ -416,13 +439,13 @@ internal sealed partial class PostingTree
         int depth = 0;
         bool hasRight = false;
         List<PostingRecord> records;
-        if (state.Root == 0) { records = Decode(InlineData(bytes), (int)state.Count, value.PageId); }
+        if (state.Root == 0) { records = Decode(InlineData(bytes), (int)state.Count, value.PageId, inline: true); }
         else
         {
             using var pin = Seek(state.Root, position, path, out depth, out _, out hasRight);
             var body = Body(pin);
             page = (long)pin.Id;
-            records = Decode(body[PageHeader..].ToArray(), U16(body, 6), page);
+            records = Decode(body[PageHeader..].ToArray(), U16(body, 6), page, inline: false);
         }
         var last = records.Count == 0 ? default : records[^1].Position;
         bool changed = false;
@@ -454,7 +477,7 @@ internal sealed partial class PostingTree
         done = !hasRight || !last.TryNext(out position);
         if (!changed) { return bytes; }
         token.ThrowIfCancellationRequested();
-        return Store(claimWrite(), state with { Count = state.Count - removed }, page, path[..depth], records);
+        return Store(claimWrite(), state with { Count = state.Count - removed }, bytes.Length, page, path[..depth], records);
     }
 
     // Runs after maintenance reached the end of a term. No writer below the bound holds a

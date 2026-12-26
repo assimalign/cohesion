@@ -158,7 +158,7 @@ public sealed class SqlLockWaitTests
         // discards the rolled-back child candidate and now reaches the direct
         // parent's concurrently committed replacement. No freed child is read.
         firstConflict.Message.ShouldContain("ON DELETE CASCADE reached a row version written by transaction", Case.Sensitive);
-        conflict.InnerException.ShouldBeOfType<TransactionAbortedException>();
+        conflict.InnerException.ShouldBeOfType<SqlWriteConflictException>();
         conflict.Message.ShouldContain("'dbo.p'", Case.Sensitive);
         conflict.Message.ShouldContain("concurrently committed transaction", Case.Sensitive);
         conflict.Message.ShouldContain("first-updater-wins", Case.Sensitive);

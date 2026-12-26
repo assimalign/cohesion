@@ -67,6 +67,7 @@
   <data name="ExceptionDescribeDatabaseOffline" xml:space="preserve"><value>a write or flush of the journal</value></data>
   <data name="ExceptionDescribeDatabaseOffline2" xml:space="preserve"><value>a durable flush of the data file</value></data>
   <data name="ExceptionDescribeDatabaseOffline3" xml:space="preserve"><value>a write of the file header</value></data>
+  <data name="DescribePageRestore" xml:space="preserve"><value>the restore of a rolled-back page</value></data>
   <data name="ExceptionDescribeDatabaseOffline4" xml:space="preserve"><value>its checkpoints kept failing and its engine gave up on it</value></data>
   <data name="ExceptionDescribeDatabaseOffline5" xml:space="preserve"><value>its page write-backs kept failing and its engine gave up on it</value></data>
   <data name="ExceptionDescribeDatabaseOffline6" xml:space="preserve"><value>its write-ahead flushes kept failing and its engine gave up on it</value></data>

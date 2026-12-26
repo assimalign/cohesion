@@ -12,7 +12,7 @@ Shared index infrastructure for every Cohesion database engine: order-preserving
 - `BTreeIndex.BulkBuild` loads a new, unpublished tree from entries in ascending order, from the leaves up. Each advance of the returned sequence writes eight full leaves in one storage transaction, and exhausting it installs the tree. The caller sorts the entries and commits the index afterwards with a waiting commit. [Sorted B-tree build](DESIGN.md#sorted-b-tree-build)
 - `PostingIndexManager` — full-text structure registration in the shared maintenance directory
 - `PostingIndex` / `PostingCursor` — whole-document updates, physical ranking counters, term ranges and snapshot reads of one term in reference order
-- `PostingIndex.BulkBuild` fills a new, unpublished index from sorted document lengths and term/reference postings. Work begins on the first move of the single-use sequence. Each yielded batch has committed at most 64 inputs. Exhausting the sequence installs the complete dictionary and counters. The model must confirm the remaining build records with a waiting commit on the same storage before exposing the index. Early disposal leaves the owner covered by its abandonment intent. [Sorted posting build](DESIGN.md#sorted-posting-build)
+- `PostingIndex.BulkBuild` fills a new, unpublished index from sorted document lengths and term/reference postings. Work begins on the first move of the single-use sequence. Each yielded batch has committed at most 64 inputs. Exhausting the sequence installs the complete dictionary and counters. An optional function grants the memory that checks a posting's document without a page read. The model must confirm the remaining build records with a waiting commit on the same storage before exposing the index. Early disposal leaves the owner covered by its abandonment intent. [Sorted posting build](DESIGN.md#sorted-posting-build)
 - `PostingIndex.OpenScan` streams visible matches in entry-reference order. `FindTopK` returns a `PostingTopKResult` with an array of `PostingMatch` values and a `StoppedAtBound` flag. Frequency/proximity or cover-density rank determines the order, with ties broken by unsigned reference. Both searches accept visit and memory limits. Positional matching and ranking require an index populated with `PostingTerm.Encode`. [Text query evaluation](DESIGN.md#text-query-evaluation)
 - `IndexKind` — BTree (default), Hash (reserved), Posting and Hnsw
 - `VectorDistance.Measure` computes L2, cosine, negative inner product and L1 on `DatabaseVector` values. Four fixed binary64 lanes give scalar and hardware-accelerated scans the same reduction order.
@@ -63,7 +63,8 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 `BTreeIndexManager.PruneAsync(bound, token)` removes safe committed tombstones in batches of
 at most 64 leaves. It resumes after cancellation or after exhausting its budget.
 The owning coordinator runs this sweep under the apply gate. A `BTreePruneQueue` shared by
-the database's trees also directs the index worker to leaves with many dead entries.
+the database's indexes also directs the index worker to leaves with many dead entries, and to
+full-text and vector indexes in which a tenth of the entries is dead.
 Both paths unlink empty leaves and free empty ancestors. The root and last leaf stay.
 `BTreeIndexManagerOptions.PruneBound` lets a unique insert prune its key's history and a full
 leaf make room for an insert. Read cursors stay read-only. Physical page rollback follows

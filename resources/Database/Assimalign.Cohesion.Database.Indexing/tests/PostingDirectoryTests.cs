@@ -55,7 +55,7 @@ public sealed class PostingDirectoryTests
         {
             using (var handle = harness.Storage.OpenPageForWrite(corrupt, registrations[1].RootPageId))
             {
-                handle.Page.AsBodySpan()[4] = 3;
+                handle.Page.AsBodySpan()[4] = 4;
                 handle.MarkDirty();
             }
             corrupt.Commit();
@@ -66,15 +66,15 @@ public sealed class PostingDirectoryTests
             TransactionSource = harness.GetStorageTransaction,
             LockManager = harness.LockManager,
         });
-        long log = harness.Storage.Journal.Length;
+        long log = harness.Storage.Log.Length;
 
         // Act
         var failure = Should.Throw<IndexFormatException>(() => PostingIndexManager.Create(shared, registrations));
 
         // Assert: the second attempt can attach the first registration to the same directory.
-        failure.FoundVersion.ShouldBe(3);
-        failure.SupportedVersion.ShouldBe(2);
-        harness.Storage.Journal.Length.ShouldBe(log);
+        failure.FoundVersion.ShouldBe(4);
+        failure.SupportedVersion.ShouldBe(3);
+        harness.Storage.Log.Length.ShouldBe(log);
         var retry = PostingIndexManager.Create(shared, [registrations[0]]);
         retry.TryGetIndex(PostingTestModel.Owner, PostingTestModel.Name, out _).ShouldBeTrue();
     }
@@ -127,9 +127,9 @@ public sealed class PostingDirectoryTests
         // Once the remaining committed writer is frozen, repeated clean maintenance
         // should neither begin a physical bracket nor append an empty commit marker.
         await reopened.IndexManager.PruneAsync(new(21));
-        long afterFreeze = reopened.Storage.Journal.Length;
+        long afterFreeze = reopened.Storage.Log.Length;
         (await reopened.IndexManager.PruneAsync(new(21))).ShouldBe(0L);
-        reopened.Storage.Journal.Length.ShouldBe(afterFreeze);
+        reopened.Storage.Log.Length.ShouldBe(afterFreeze);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Posting: the directory resumes a long prune and frees the retired owner only after its cursor pin ends")]
@@ -164,9 +164,9 @@ public sealed class PostingDirectoryTests
         for (int pass = 0; pass < 16; pass++) { await harness.IndexManager.PruneAsync(new(21)); }
         index.GetCounters(key.Term).PostingCount.ShouldBe(0);
         index.GetCounters(keep.Term).EntryCount.ShouldBe(retained);
-        long beforeCleanPass = harness.Storage.Journal.Length;
+        long beforeCleanPass = harness.Storage.Log.Length;
         (await harness.IndexManager.PruneAsync(new(21))).ShouldBe(0L);
-        harness.Storage.Journal.Length.ShouldBe(beforeCleanPass);
+        harness.Storage.Log.Length.ShouldBe(beforeCleanPass);
         var reader = await harness.Manager.BeginAsync();
         // The logical test manager did not issue the synthetic writers' stamps. Use their
         // snapshot to read; the model's separate reader pin protects physical reclamation.

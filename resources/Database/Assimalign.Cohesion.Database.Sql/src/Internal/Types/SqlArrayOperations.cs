@@ -51,6 +51,8 @@ internal static class SqlArrayOperations
         work.CheckCancellation();
         if (left.Element.Type != right.Element.Type)
         { throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, ErrorMessages.ArrayOperandTypes); }
+        // The only array operation that takes more steps than its arrays have elements.
+        using var evaluation = work.BeginEvaluation();
         foreach (var required in right.Values)
         {
             work.Visit();
@@ -105,7 +107,7 @@ internal static class SqlArrayOperations
             bool hasNull = false;
             foreach (var value in array.Values)
             {
-                work.Visit();
+                work.CheckCancellation();
                 if (value is null) { hasNull = true; break; }
             }
             if (!hasNull) { return null; }
@@ -115,7 +117,7 @@ internal static class SqlArrayOperations
         bool convert = array.Element.Type != element.Type;
         for (int i = Math.Max(start, 1) - 1; i < array.Values.Length; i++)
         {
-            work.Visit();
+            work.CheckCancellation();
             object? value = array.Values[i];
             if (Matches(convert ? Coerce(value, element) : value, key, collation)) { return i + 1; }
         }
@@ -129,7 +131,7 @@ internal static class SqlArrayOperations
         bool convert = array.Element.Type != element.Type;
         for (int i = 0; i < array.Values.Length; i++)
         {
-            work.Visit();
+            work.CheckCancellation();
             object? value = array.Values[i];
             if (convert) { value = Coerce(value, element); }
             if (Matches(value, key, collation))
@@ -163,7 +165,7 @@ internal static class SqlArrayOperations
             bool first = true;
             foreach (var value in array.Values)
             {
-                work.Visit();
+                work.CheckCancellation();
                 if (value is null && nullString is null) { continue; }
                 long temporary = value switch
                 {
@@ -188,7 +190,7 @@ internal static class SqlArrayOperations
     private static SqlArray SplitText(string text, string? delimiter, string? nullString, SqlJsonPathExecution work)
     {
         using var result = new Result(SqlArrayFunction.TextElement, work, 0);
-        work.Visit(1L + text.Length / 64);
+        work.CheckCancellation();
         if (text.Length == 0) { return result.Complete(); }
         if (delimiter is null)
         {
@@ -261,7 +263,7 @@ internal static class SqlArrayOperations
 
         private void Admit(long bytes)
         {
-            _work.Visit();
+            _work.CheckCancellation();
             SqlArray.CheckCount(_items.Count + 1);
             Reserve(bytes);
             _valueBytes += bytes;

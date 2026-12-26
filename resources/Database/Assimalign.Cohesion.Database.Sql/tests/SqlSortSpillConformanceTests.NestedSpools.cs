@@ -92,7 +92,7 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             // Act
             await using var result = (DatabaseResultSet)await session.ExecuteAsync(grouping
-                ? "SELECT COUNT(*) FROM t" : "SELECT EXISTS (SELECT id FROM t ORDER BY k)");
+                ? "SELECT COUNT(*) FROM t" : "SELECT 0 IN (SELECT id FROM t ORDER BY k)");
             await Rows(result);
             // Assert
             reads.ShouldBeGreaterThan(0); minimum.ShouldBeGreaterThanOrEqualTo(8192);

@@ -91,7 +91,8 @@ public ref struct DatabaseKeyReader
                 TakeSpan(16);
                 break;
             case DatabaseType.Decimal:
-                KeyComponentEncoding.SkipDecimal(_source, ref _position);
+                if (DecimalValueEncoding.IsNext(_source, _position)) { DecimalValueEncoding.Take(_source, ref _position); }
+                else { KeyComponentEncoding.SkipDecimal(_source, ref _position); }
                 break;
             case DatabaseType.String:
                 Collation.FromId(Take());
@@ -246,7 +247,8 @@ public ref struct DatabaseKeyReader
     }
 
     /// <summary>
-    /// Consumes a decimal component.
+    /// Consumes a decimal component. One that <see cref="DatabaseValueCodec"/> wrote has its original scale. A key
+    /// holds only the number, and the result has no zeros at the end.
     /// </summary>
     /// <returns>The decoded value.</returns>
     /// <exception cref="DatabaseTypeException">The next component is missing, malformed, of another type or outside the range of its type.</exception>
@@ -258,7 +260,8 @@ public ref struct DatabaseKeyReader
 
     private decimal ReadDecimalPayload()
     {
-        return KeyComponentEncoding.ReadDecimal(_source, ref _position);
+        return DecimalValueEncoding.IsNext(_source, _position) ? DecimalValueEncoding.Read(_source, ref _position)
+            : KeyComponentEncoding.ReadDecimal(_source, ref _position);
     }
 
     /// <summary>

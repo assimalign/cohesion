@@ -55,6 +55,11 @@ internal sealed class SqlStatementMetrics
         }
     }
 
+    /// <summary>
+    /// Whether the statement runs in an explicit transaction, so that later statements read after it.
+    /// </summary>
+    internal bool IsInTransaction { get; set; }
+
     /// <summary>Whether the planner produced a plan, including one whose execution later failed.</summary>
     internal bool IsPlanned { get; set; }
 
@@ -308,9 +313,6 @@ internal sealed class SqlStatementMetrics
         if (_accessPath is not JoinWork state) { state = new([]) { ScalarPath = _accessPath as string }; _accessPath = state; }
         if (state.ObservationState is not WindowFrameWork work)
         { work = new() { Analysis = state.Operators }; state.ObservationState = work; }
-        long jsonVisits = SqlJsonPathExecution.VisitsFor(this);
-        if (jsonVisits != 0 && work.Visits >= StatementWorkVisitLimit - jsonVisits)
-        { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
         if (work.Visits == StatementWorkVisitLimit)
         {
             throw new SqlExecutionException("CS05084", string.Format(System.Globalization.CultureInfo.CurrentCulture,
@@ -421,6 +423,7 @@ internal sealed class SqlStatementMetrics
     internal void ReserveHashMemory(long bytes, long budget)
     {
         if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.CheckLedgerHeadroom(bytes); }
+        Spill?.Kept?.Yield(bytes, budget);
         if (bytes > budget - _memoryBytes) { SqlHashSpillMetrics.YieldOptionalMemory(this, bytes, budget); }
         if (bytes > budget - _memoryBytes)
         {

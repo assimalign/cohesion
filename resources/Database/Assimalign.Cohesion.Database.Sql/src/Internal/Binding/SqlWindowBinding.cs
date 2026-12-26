@@ -16,6 +16,8 @@ internal enum SqlWindowUsage : byte
     KeepBase = 4,
     View = 8,
     UnknownRead = 16,
+    DeferredRead = 32,
+    CommonTable = 64,
 }
 
 /// <summary>
@@ -159,8 +161,13 @@ internal readonly struct SqlWindowBinding : IDisposable
         { Include(SqlWindowUsage.KeepBase); }
     }
 
-    // What the statement bound so far can read rows of the table, or it cannot tell.
+    // What the statement bound so far can read rows of the table, or it cannot tell. The source of an
+    // INSERT takes a subquery that runs with its rows for a read of any table.
     internal static bool MayRead(SqlCatalogTable table)
+        => (_usage & SqlWindowUsage.DeferredRead) != 0 || Reads(table);
+
+    // The same for SET and RETURNING, where such a subquery reads the tables it names.
+    internal static bool Reads(SqlCatalogTable table)
         => !_collectTables || (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) != 0
             || _tables?.Contains(SqlObjectIdentity.Table(table.Schema, table.Name)) == true;
 

@@ -104,8 +104,8 @@ public sealed class SqlUpsertConcurrencyTests
         (await RowsAsync(second, "SELECT id FROM t")).Count.ShouldBe(1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Upsert: two gated Snapshot autocommit sessions produce exactly one insert and one retry")]
-    public async Task ExecuteAsync_TwoAutocommitSessions_ShouldAbortOneNewKeyContender()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Upsert: two gated single statements insert exactly one row, without an error")]
+    public async Task ExecuteAsync_TwoAutocommitSessions_ShouldInsertOnce()
     {
         // Arrange: a kernel key lock admits neither proposal until both statement snapshots exist.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -128,17 +128,11 @@ public sealed class SqlUpsertConcurrencyTests
         one.IsCompleted.ShouldBeFalse();
         two.IsCompleted.ShouldBeFalse();
         await database.Coordinator.RollbackAsync(gate, timeout.Token);
-        var outcomes = await Task.WhenAll(OutcomeAsync(one), OutcomeAsync(two));
+        var outcomes = await Task.WhenAll(one, two);
 
         // Assert
-        outcomes.Order().ShouldBe(new[] { 0, 1 });
+        outcomes.Select(outcome => outcome.AffectedCount).Order().ShouldBe([0, 1]);
         (await RowsAsync(first, "SELECT id FROM t")).ShouldHaveSingleItem()[0].ShouldBe(1);
-
-        static async Task<int> OutcomeAsync(Task<DatabaseResult> task)
-        {
-            try { (await task).AffectedCount.ShouldBe(1); return 1; }
-            catch (DatabaseTransactionAbortedException) { return 0; }
-        }
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Upsert: newer committed update versions follow Snapshot retry or ReadCommitted latest-row update")]
@@ -224,8 +218,8 @@ public sealed class SqlUpsertConcurrencyTests
         rows.ShouldHaveSingleItem().ShouldBe(new object?[] { 1, !rollback && update && isolation == IsolationLevel.ReadCommitted ? 2 : 1 });
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Upsert: racing Snapshot autocommit DO NOTHING aborts one contender")]
-    public async Task ExecuteAsync_AutocommitSnapshotWait_ShouldAbortNewerConflict()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Upsert: the second of two racing single DO NOTHING statements finds the row of the first")]
+    public async Task ExecuteAsync_AutocommitWait_ShouldDoNothing()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -244,8 +238,7 @@ public sealed class SqlUpsertConcurrencyTests
         await winner.CommitAsync(timeout.Token);
 
         // Assert
-        await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
-        (await second.ExecuteAsync("INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING", cancellationToken: timeout.Token)).AffectedCount.ShouldBe(0);
+        (await pending).AffectedCount.ShouldBe(0);
         (await RowsAsync(first, "SELECT id FROM t")).Count.ShouldBe(1);
     }
 

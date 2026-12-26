@@ -50,6 +50,11 @@ public sealed class FlushFaultingHandle : IFileSystemFileHandle
     public void FailNextWrite() => _failNextWrite = true;
 
     /// <summary>
+    /// Gets or sets the number of upcoming writes, at any offset, that fail before writing anything.
+    /// </summary>
+    public int FailWrites { get; set; }
+
+    /// <summary>
     /// Gets the number of flushes that succeeded, durable or not.
     /// </summary>
     public int Flushes { get; private set; }
@@ -137,6 +142,12 @@ public sealed class FlushFaultingHandle : IFileSystemFileHandle
         if (_failNextWrite)
         {
             _failNextWrite = false;
+            throw new IOException("Injected write failure before any byte was written.");
+        }
+
+        if (FailWrites > 0)
+        {
+            FailWrites--;
             throw new IOException("Injected write failure before any byte was written.");
         }
 

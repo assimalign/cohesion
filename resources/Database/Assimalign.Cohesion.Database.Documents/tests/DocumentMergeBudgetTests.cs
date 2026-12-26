@@ -30,6 +30,9 @@ public sealed class DocumentMergeBudgetTests
             : "MERGE INTO items t USING [1] AS s ON META(t).id = NULL WHEN NOT MATCHED THEN INSERT (KEY $key, VALUE $payload)");
         long full = await RunAsync(1_000_000, false, false);
 
+        // The target that the MERGE looked up makes room before the statement is refused.
+        if (update) { full = await RunAsync(full - 1, false, false); }
+
         // Act / Assert: the production charge binds exactly; skipping only that charge must break the refusal.
         (await RunAsync(full, false, false)).ShouldBe(full);
         (await RunAsync(full - 1, false, true)).ShouldBeLessThan(full);

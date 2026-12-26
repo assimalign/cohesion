@@ -8,4 +8,8 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 // the statement when subqueries supply the lists of IN conditions, and for each run of a subquery whose
 // condition compares with a document around it. Input is the choice without them.
 internal sealed record DocumentDeferredPath(DocumentAccessPath Input, IReadOnlyList<OqlInExpression> Lists,
-    bool HasOuterValues, DocumentLogicalPlan? Logical, IReadOnlySet<string>? OuterNames) : DocumentAccessPath;
+    bool HasOuterValues, DocumentLogicalPlan? Logical, IReadOnlySet<string>? OuterNames) : DocumentAccessPath
+{
+    // Whether Logical has a list that the statement did not write: the ids of joined documents.
+    internal bool IsLimitedByJoin { get; init; }
+}

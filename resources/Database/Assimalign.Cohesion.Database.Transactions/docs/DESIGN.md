@@ -500,8 +500,9 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
   for a lock (a Sql cascade's index deletes did, #1363 review, until #1370 matched them by
   their stamps instead). The view keys brackets and stamps by the shared sequence,
   and a manager refuses to commit or roll back a view. `PinCommittedSnapshot()` returns the same kind
-  of view over what is committed by now, for a Documents statement that begins again after a write
-  conflict: an autocommit transaction reads through its begin snapshot otherwise. The versions it can
+  of view over what is committed by now: for a Documents statement that begins again after a write
+  conflict, and for a Key-Value or Blob write that holds its locks. An autocommit transaction reads
+  through its begin snapshot otherwise. The versions it can
   see stay, because the begin snapshot, or the pin of a read-committed statement, is older. The end claim and the apply admission
   live on the transaction's own context only; a view forwards them, so an apply admitted
   through a view is one the transaction's end waits for.
@@ -890,8 +891,9 @@ reopen ended it (reproduced with an explicit transaction holding the lock in all
 `TransactionAbortedException` whose inner exception is the storage's offline error, which the
 engines translate into their coded offline refusal. Every way a storage goes offline raises that
 hook: a failed durable flush (#1243), a failed drain of the journal's append buffer (#1252,
-`StorageOfflineCause.JournalFlush` like the fsync) and a failed header slot write (#1268); the
-coordinator's tests end the waits on both journal failures. A request the lock table can grant
+`StorageOfflineCause.JournalFlush` like the fsync), a failed header slot write (#1268) and a
+rolled-back page that cannot be restored; the coordinator's tests end the waits on both journal
+failures. A request the lock table can grant
 at once is still granted: the coordinator's lock view tries the grant first, so an uncontended request
 costs nothing more, and only a request that has to wait links its token with the abandonment.
 The waits are failed asynchronously (`CancellationTokenSource.CancelAsync`), because the hook
@@ -1679,8 +1681,9 @@ propagates, and when only the bracket's rollback record cannot be appended (the 
 ends, `Database.Storage` DESIGN.md, "Failed appends"), that advisory record's failure is
 dropped rather than thrown in place of the statement's. The engines name the statement's
 failure as the cause of an aborted transaction (`CD04101`, `CB04001`, `CG04007`), so a
-journal error must not take its place. A failure that leaves the bracket active (restoring
-its pages failed) still propagates.
+journal error must not take its place. A bracket whose pages cannot be restored ends too and
+takes the storage offline (`Database.Storage` DESIGN.md, "A page that cannot be restored takes the
+storage offline"); the statement still reports its own error, and the next operation is refused.
 
 Operation-level atomicity stays the engines' job: the kernel guarantees that no bracket lands
 after an end begins, not that a multi-bracket operation commits whole. Documents and Blob

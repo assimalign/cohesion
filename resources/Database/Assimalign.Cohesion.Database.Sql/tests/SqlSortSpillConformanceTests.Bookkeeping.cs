@@ -81,7 +81,7 @@ public sealed partial class SqlSortSpillConformanceTests
         }
 
         // Assert. The ordered EXISTS body must spill, but only the single outer row escapes.
-        await using var fitting = (await session.ExecuteAsync("SELECT id,EXISTS (SELECT id FROM t ORDER BY id DESC) FROM u ORDER BY id"))
+        await using var fitting = (await session.ExecuteAsync("SELECT id,EXISTS (SELECT id FROM t ORDER BY id DESC OFFSET 3999) FROM u ORDER BY id"))
             .ShouldBeOfType<SqlMaterializedResultSet>();
         fitting.Rows.ShouldHaveSingleItem().ShouldBe(new object?[] { 1, true });
         SqlSortSpillMetrics.For(session.LastStatementMetrics!)!.Runs.ShouldBeGreaterThan(0);

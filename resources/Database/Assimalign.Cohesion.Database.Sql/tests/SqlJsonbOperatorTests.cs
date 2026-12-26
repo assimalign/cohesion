@@ -237,22 +237,24 @@ public sealed class SqlJsonbOperatorTests
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT JSONB '[1]' @> JSONB '1'")).ShouldBe(new object?[][] { [true] });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - JSONB containment accumulates work across expressions")]
-    public async Task ExecuteAsync_RepeatedContainment_ShouldShareTheWorkLimitAsync()
+    [Fact(DisplayName = "Cohesion Test [Sql] - JSONB containment has one work limit for each comparison")]
+    public async Task ExecuteAsync_RepeatedContainment_ShouldLimitEachComparisonAsync()
     {
-        string left = "[" + string.Join(',', Enumerable.Repeat("1", 600)) + ",2]";
-        string right = "[" + string.Join(',', Enumerable.Repeat("2", 600)) + "]";
-        string expression = $"JSONB '{left}' @> JSONB '{right}'";
+        string expression = Containment(600);
         await using var engine = SqlDatabaseEngine.Create("jsonb-work", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        (await SqlPredicateExecutionTests.RowsAsync(session, $"SELECT ok FROM (VALUES ({expression})) AS v(ok)"))
-            .ShouldBe(new object?[][] { [true] });
+        (await SqlPredicateExecutionTests.RowsAsync(session, $"SELECT ok FROM (VALUES ({expression}), ({expression})) AS v(ok)"))
+            .ShouldBe(new object?[][] { [true], [true] });
 
         var failure = await Should.ThrowAsync<DatabaseException>(() => SqlPredicateExecutionTests.RowsAsync(session,
-            $"SELECT ok FROM (VALUES ({expression}), ({expression})) AS v(ok)"));
+            $"SELECT ok FROM (VALUES ({Containment(1_100)})) AS v(ok)"));
 
         failure.Diagnostics[0].Code.ShouldBe("CS05094");
+
+        // Each element of the right side is compared with all elements of the left side.
+        static string Containment(int count) => "JSONB '[" + string.Join(',', Enumerable.Repeat("1", count)) + ",2]' @> JSONB '[" +
+            string.Join(',', Enumerable.Repeat("2", count)) + "]'";
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - JSONB containment honors cancellation in its execution scope")]

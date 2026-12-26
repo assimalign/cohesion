@@ -11,11 +11,13 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>SQL's component order transform over the shared ascending, self-delimiting codec.</summary>
 internal static class SqlIndexKeyEncoding
 {
-    internal static bool CanReconstruct(DatabaseType type, Collation collation) => type switch
+    internal static bool CanReconstruct(DatabaseTypeInfo type, Collation collation) => type.Type switch
     {
+        // A key holds the number and no scale.
+        DatabaseType.Decimal => type.Scale is not null,
         DatabaseType.String or DatabaseType.Json => collation == Collation.Binary,
         DatabaseType.Boolean or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
-            or DatabaseType.Decimal or DatabaseType.Binary or DatabaseType.Guid
+            or DatabaseType.Binary or DatabaseType.Guid
             or DatabaseType.Date or DatabaseType.Time or DatabaseType.TimeSpan => true,
         _ => false,
     };
@@ -64,8 +66,9 @@ internal static class SqlIndexKeyEncoding
             int length = i == keyOrdinals.Length - 1 ? component.Length : SqlRowCodec.ComponentLength(component);
             var reader = new DatabaseKeyReader(component[..length]);
             if (column.Enum is { } definition) { values[ordinal] = definition.ReadKey(reader.ReadBinary()); }
-            else if (CanReconstruct(type, collation)) { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
-            else { reader.Skip(); }
+            else if (!CanReconstruct(column.Type, collation)) { reader.Skip(); }
+            else if (type == DatabaseType.Decimal) { values[ordinal] = SqlCastConverter.AtScale(reader.ReadDecimal(), column.Type.Scale!.Value); }
+            else { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
             if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
             offset += length;
         }

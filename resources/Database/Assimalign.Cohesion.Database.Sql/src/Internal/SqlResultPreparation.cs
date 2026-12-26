@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -188,24 +189,13 @@ internal sealed class SqlResultPreparation
         return size;
     }
 
-    private static int DecimalSize(decimal value)
+    // Tag, sign and scale, length, and the coefficient without its high zero bytes.
+    internal static int DecimalSize(decimal value)
     {
-        if (value == 0) { return 2; } // Tag and zero sign marker.
-        // KeyComponentEncoding.WriteDecimal retains only significant digits, plus tag, sign,
-        // exponent and terminator. Formatting into a bounded span avoids allocating a payload.
-        Span<char> text = stackalloc char[32];
-        value.TryFormat(text, out int length, provider: CultureInfo.InvariantCulture);
-        int digits = 0, trailingZeros = 0;
-        foreach (char character in text[..length])
-        {
-            if (character is < '0' or > '9') { continue; }
-            if (character == '0')
-            {
-                if (digits > 0) { digits++; trailingZeros++; }
-            }
-            else { digits++; trailingZeros = 0; }
-        }
-        return 4 + digits - trailingZeros;
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(value, bits);
+        int high = bits[2] != 0 ? 2 : bits[1] != 0 ? 1 : 0;
+        return 3 + 4 * high + (39 - BitOperations.LeadingZeroCount((uint)bits[high])) / 8;
     }
 
     private static int UnsupportedValueSize(object value)

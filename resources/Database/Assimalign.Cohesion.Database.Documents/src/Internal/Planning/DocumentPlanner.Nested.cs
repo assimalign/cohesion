@@ -458,6 +458,13 @@ internal sealed partial class DocumentPlanner
             var inputPlan = queryPlan is DocumentJoinPlan joined ? joined.Input : queryPlan;
             if (inputPlan is DocumentFromPlan { Input: not null } source)
             { AddQuery(source.Input, nodes.Skip(offset).First(node => node.Operator == "DerivedSource").NodeId); }
+            if (inputPlan is DocumentPlan { Access: DocumentDeferredPath deferred })
+            {
+                // The ids that a join limits its source with do not stand in the text.
+                int access = nodes.Skip(offset).First(node => node.Operator == "DeferredAccess").NodeId;
+                foreach (var list in deferred.Lists)
+                { if (plan.Queries[(OqlSubqueryExpression)list.Array!].Plan is DocumentPlan { Logical.IsLimitOfJoin: true }) { AddExpressions(list.Array!, access); } }
+            }
             foreach (var child in NestedChildren(query))
             {
                 if (writeSource is not null && child is OqlQueryExpression) { continue; }
@@ -509,7 +516,8 @@ internal sealed partial class DocumentPlanner
                 nodes.Add(new DatabasePlanNode { NodeId = id, ParentId = parent, Operator = "SubqueryExpression",
                     Detail = nested.Owner + "; " + (nested.CacheForStatement ? "cached_for_statement" : "per_evaluation") +
                         "; correlation=" + (nested.OuterNames.Count == 0 ? "none" : string.Join(",", nested.OuterNames.Order(StringComparer.Ordinal))) +
-                        "; span=" + expression.Location?.Start + ".." + expression.Location?.End });
+                        (nested.Plan is DocumentPlan { Logical: { IsLimitOfJoin: true, MostRows: var most } } ? "; alias=" + ((OqlSelectExpression)expression.Query).Alias + "; most_rows=" + most.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            : "; span=" + expression.Location?.Start + ".." + expression.Location?.End) });
                 AddQuery(nested.Plan, id);
                 return;
             }

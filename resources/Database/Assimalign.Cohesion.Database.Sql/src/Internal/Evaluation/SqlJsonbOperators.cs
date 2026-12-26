@@ -50,6 +50,7 @@ internal static class SqlJsonbOperators
                 !(UsesKeys(op) && right is SqlArray { Element.Type: DatabaseType.String or DatabaseType.Character })))
         { throw InvalidOperands(op, location); }
 
+        using var evaluation = work.BeginEvaluation();
         long reserved = work.Reserved;
         try
         {

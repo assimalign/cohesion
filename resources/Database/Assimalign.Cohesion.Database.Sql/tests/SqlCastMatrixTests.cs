@@ -124,7 +124,7 @@ public sealed class SqlCastMatrixTests
         {
             string text = source switch
             {
-                0 => "TRUE", >= 1 and <= 6 => "1", 7 => "1.0", 8 or 18 => (string)value,
+                0 => "TRUE", >= 1 and <= 7 => "1", 8 or 18 => (string)value,
                 9 => "\\x00ff", 10 => "2024-01-01", 11 or 14 => "01:02:03",
                 12 => "2024-01-01 01:02:03", 13 => "2024-01-01 01:02:03+02:00",
                 15 => "00112233-4455-6677-8899-aabbccddeeff", 16 => (string)value,

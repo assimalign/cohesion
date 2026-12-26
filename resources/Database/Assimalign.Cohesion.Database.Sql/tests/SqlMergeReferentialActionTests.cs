@@ -261,7 +261,7 @@ public sealed class SqlMergeReferentialActionTests
 
         // Assert: CS04064 belongs to direct target-version rechecks, not shared RI checks.
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04005");
-        failure.InnerException.ShouldBeOfType<TransactionAbortedException>();
+        failure.InnerException.ShouldBeOfType<SqlWriteConflictException>();
         await transaction.RollbackAsync(timeout.Token);
         (await RowsAsync(writer, "SELECT id,pid FROM t ORDER BY id", timeout.Token)).ShouldBe(conflict == "parent" ? ["2,"] : ["2,", "3,1"]);
     }

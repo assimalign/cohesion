@@ -21,19 +21,19 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 53 stores the ordered
+omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 54 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 53 stores
+CREATE INDEX supports USING FULLTEXT on character columns. Format 54 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
 for configurations, operators and limits.
 
 CREATE INDEX supports USING SPATIAL on geometry with a declared SRID and
-on geography. SQL format 53 stores the method and effective planar bounds.
+on geography. SQL format 54 stores the method and effective planar bounds.
 See [spatial indexes](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#spatial-indexes)
 for the supported predicates and exact evaluation rules. The index also serves
 `ORDER BY col <-> point LIMIT k`.
@@ -47,6 +47,8 @@ Outer LIMIT and subquery demand can stop an infinite producer. The statement mem
 bounds retained rows and DISTINCT state, and cancellation releases every buffer (#1719).
 Single-pass readers reclaim consumed rows and obsolete working ranges. Windows consume
 completed inputs and report CS05067 when retained statement memory is exhausted.
+Tables and queries that read no recursive entry keep their indexes, restrictions and, where
+the main query reads none either, their hash joins.
 
 Foreign keys execute all five ON UPDATE actions on UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE
 and MERGE, including self-references and mixed delete/update chains. RESTRICT checks immediately;
@@ -80,8 +82,8 @@ MERGE executes ordered actions, BY SOURCE and RETURNING/merge_action() within on
 rollback bracket. Repeated target modifications fail with CS05036. USING retains the existing
 read-source forms. FULL associations require a safe mandatory hash equality and complete ON
 safety proof (CS05070). ReadCommitted rechecks concurrently changed targets and reselects ordered
-actions; Snapshot
-refuses them with CS04064. Foreign keys validate the composed final action state (#1715).
+actions; a Snapshot transaction
+refuses them with CS04064, and a single statement begins again. Foreign keys validate the composed final action state (#1715).
 
 ## Wire contract ownership
 
@@ -188,7 +190,7 @@ which shares the database's write-ahead log with row changes.
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
-  ownership, script receipts and table reclamation intents persist in the catalog (format 53).
+  ownership, script receipts and table reclamation intents persist in the catalog (format 54).
   Declare fixed SQL with `database.Script(name, sql)` or compute scripts from database state
   with `database.Scripts(supply)`. Build calls each supplier after opening the database and
   before running any script. Use the borrowed session for reads
@@ -357,7 +359,7 @@ physical index registrations exported by `Database.Indexing`.
   `GetIndexRegistrations` returns the committed logical directory. SQL verifies
   the physical tree owners against the root headers before attaching the trees.
   Checkpoint and shutdown leave the directory unchanged.
-- **Record admission** — format 53 stores a script receipt in a header and ordered
+- **Record admission** — format 54 stores a script receipt in a header and ordered
   continuations. Unknown kinds and broken chains report CS06059. DDL generation advances in the transaction that publishes the catalog change.
 
 - **SQL definitions and scripts** — the current format retains format 10's function bodies, domains, dependencies,
@@ -455,6 +457,9 @@ left inputs and intermediate outputs. Optional join arenas yield to other statem
 Sorts and staged GROUP BY inputs outside the join statement keep their original grant arithmetic.
 Unique and small indexed probes retain
 nested loops. LEFT semantics, duplicate matches, SQL equality and full residual evaluation remain.
+A condition on a joined row, such as the name of an order's customer, limits what is read from the
+table that the join starts at, also over several tables and in a LEFT JOIN. This needs an index for
+the condition and one for each join on the way.
 The positive StatementMemoryBudget engine option defaults to 64 MiB and limits concurrent live
 hash builds, retained SELECT buffers and grouping-set aggregate states per statement.
 CTAS sources charge like any SELECT; CTAS itself admits only kept output after pagination.

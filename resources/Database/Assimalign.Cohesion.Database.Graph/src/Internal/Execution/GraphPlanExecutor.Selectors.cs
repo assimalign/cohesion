@@ -38,17 +38,20 @@ internal static partial class GraphPlanExecutor
         public Func<int, ulong, IEnumerable<ulong>>? Hops { get; init; }
     }
 
+    // The bindings of a match belong to the search. Copy them to keep them past the next advance.
     private static IAsyncEnumerable<PathMatch> MatchCoreStreamAsync(
         GraphDatabase database, GraphOperation operation, GraphPathPlan plan, Dictionary<string, object?> input,
         ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters,
-        CancellationToken token, bool deferUnbound = false, Location? location = null)
+        CancellationToken token, bool deferUnbound = false, Location? location = null, GraphMatchFilter? filter = null)
     {
         if (budget.CallEffects is { HasDeletions: true }) { CheckCarriedEntities(plan, operation, input, location); }
         return plan.Pattern.Variable is { } name && input.ContainsKey(name)
-            ? BoundPathStreamAsync(database, operation, plan, input, budget, parameters, token, deferUnbound)
-            : plan.Selection is null
-            ? SearchPathStreamAsync(database, operation, plan, input, budget, parameters, token, deferUnbound)
-            : SelectPathStreamAsync(database, operation, plan, input, budget, parameters, token);
+            ? BoundPathStreamAsync(database, operation, plan, input, budget, parameters, token, deferUnbound, filter)
+            : plan.Selection is not null
+            ? SelectPathStreamAsync(database, operation, plan, input, budget, parameters, token)
+            : plan.Shape is { Segments.Count: 0, Nodes: [[_]] } shape
+            ? SearchNodeStreamAsync(operation, plan, shape, input, budget, parameters, token, deferUnbound, filter)
+            : SearchPathStreamAsync(database, operation, plan, input, budget, parameters, token, deferUnbound, filter);
     }
 
     private static void CheckCarriedEntities(GraphPathPlan plan, GraphOperation operation, Dictionary<string, object?> input, Location? location)

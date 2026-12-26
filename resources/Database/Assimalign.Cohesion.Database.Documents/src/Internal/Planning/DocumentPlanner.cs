@@ -37,7 +37,7 @@ internal sealed partial class DocumentPlanner
     private Dictionary<OqlSelectExpression, DocumentLogicalPlan>? _selects;
 
     // The nested queries of the statement being planned. Null while an access is chosen again.
-    private IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? _queries;
+    private Dictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? _queries;
 
     // The select being planned, when it stands below EXISTS.
     private OqlQueryExpression? _existence;
@@ -731,7 +731,8 @@ internal sealed partial class DocumentPlanner
     private DocumentIndexPath Estimated(DocumentIndexPath path) => path.Estimate is null
         ? Counted(path, (int)Math.Clamp(_most + 1, FewDocuments + 1, probeEntries)) : path;
 
-    private DocumentIndexPath Counted(DocumentIndexPath path, int entries)
+    // A long list is sampled, except where its exact number is asked for.
+    private DocumentIndexPath Counted(DocumentIndexPath path, int entries, bool isSample = true)
     {
         if (path.List is not { } list)
         {
@@ -744,7 +745,7 @@ internal sealed partial class DocumentPlanner
         }
         var estimate = _catalog.CountIndexSeeks(path.Index, path.EqualityPrefix ?? [], list, path.Lower?.Value,
             path.Lower?.Inclusive ?? false, path.Upper?.Value, path.Upper?.Inclusive ?? false,
-            _snapshot, out bool sampled, _cancellationToken, entries);
+            _snapshot, out bool sampled, _cancellationToken, entries, isSample);
         return path with { Estimate = estimate, IsSampled = sampled };
     }
 

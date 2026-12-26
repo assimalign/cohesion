@@ -23,9 +23,14 @@ namespace Assimalign.Cohesion.Database.Protocol.Internal;
 /// </para>
 /// <para>
 /// A peer may announce 16 MiB in five bytes and then send nothing, also before it has logged in.
-/// The buffer therefore starts at 64 KiB and grows to four times the bytes that arrived. Most
+/// The buffer therefore starts at 64 KiB and grows to sixteen times the bytes that arrived. Most
 /// frames fit the first part and are read into one buffer of their own length. A frame of 16 MiB
-/// costs four copies of 5.3 MiB together.
+/// costs two copies, 1.1 MiB together.
+/// </para>
+/// <para>
+/// Only a borrowed payload uses the pool. A frame that the caller keeps grows through arrays of
+/// its own, which are garbage once it is read. The pool would hold them while the caller works on
+/// the frame.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("ProtocolStreamFrameReader")]
@@ -33,7 +38,7 @@ namespace Assimalign.Cohesion.Database.Protocol.Internal;
 internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
 {
     private const int firstPayloadPart = 64 * 1024;
-    private const int payloadGrowth = 4;
+    private const int payloadGrowth = 16;
 
     private readonly Stream _stream;
     private readonly bool _leaveOpen;
@@ -101,7 +106,7 @@ internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
         int received = 0;
         try
         {
-            byte[] payload = CreatePayload(capacity, isPooled: borrow || capacity < length);
+            byte[] payload = CreatePayload(capacity, isPooled: borrow);
             while (true)
             {
                 received += await ReadUpToAsync(payload.AsMemory(received, capacity - received), cancellationToken).ConfigureAwait(false);
@@ -117,7 +122,7 @@ internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
                 }
 
                 capacity = Math.Min(length, capacity * payloadGrowth);
-                payload = GrowPayload(payload, received, capacity, isPooled: borrow || capacity < length);
+                payload = GrowPayload(payload, received, capacity, isPooled: borrow);
             }
 
             ProtocolEventSource.Log.FrameRead(header.Type, length);
@@ -130,8 +135,7 @@ internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
         }
     }
 
-    // A frame that the caller keeps ends in an array of its own. Every other buffer is pooled and
-    // recorded in the field, so it goes back once whatever ends the read.
+    // A pooled buffer is recorded in the field, so it goes back once whatever ends the read.
     private byte[] CreatePayload(int capacity, bool isPooled)
     {
         return isPooled ? _borrowedPayload = ProtocolBufferPool.Rent(capacity) : new byte[capacity];

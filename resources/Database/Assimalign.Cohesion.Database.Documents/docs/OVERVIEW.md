@@ -33,6 +33,7 @@ and blocking stages. The columns of every other page have the types of the value
 returned, and a column without a value keeps its planned type.
 INNER/LEFT key JOIN and NEST use statement-snapshot document lookups with a bounded statement
 cache capped at one eighth of the statement memory grant, per-source metadata and synthetic stars.
+A condition on a joined document reads only the documents that name it, when an index finds both.
 NEST returns zero/one-element arrays, with MISSING for unknown keys on LEFT NEST. Collection names
 are implicit aliases everywhere; a system source uses its last segment as written. Explicit and
 implicit binding names share duplicate checks. General predicates and UPDATE/DELETE source joins

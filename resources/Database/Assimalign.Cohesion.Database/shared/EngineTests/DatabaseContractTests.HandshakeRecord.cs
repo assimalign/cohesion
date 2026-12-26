@@ -94,7 +94,7 @@ public sealed partial class DatabaseContractTests
         string expected = $$"""
             ready
               < \00\00\00\00\02
-              < \00\00\00\06\04\00\03\00\00\00\00
+              < \00\00\00\06\04\00\04\00\00\00\00
               ! SessionClosed Terminated
             leaves at once
               ! SessionClosed PeerClosed
@@ -106,8 +106,8 @@ public sealed partial class DatabaseContractTests
               ! HandshakeRefused  |  | ProtocolViolation | Expected a startup frame but received Ping. | 0
               ! SessionClosed HandshakeRefused
             speaks a newer version
-              < \00\00\00H\0a\00\01\00\00\00BProtocol major version 99 is not supported; the server speaks 3.0.
-              ! HandshakeRefused Sales | tester | UnsupportedVersion | Protocol major version 99 is not supported; the server speaks 3.0. | 0
+              < \00\00\00H\0a\00\01\00\00\00BProtocol major version 99 is not supported; the server speaks 4.0.
+              ! HandshakeRefused Sales | tester | UnsupportedVersion | Protocol major version 99 is not supported; the server speaks 4.0. | 0
               ! SessionClosed HandshakeRefused
             finds no engine
               < \00\00\00{{(char)(ended.Length + 6)}}\0a\00\09\00\00\00{{Print([(byte)ended.Length])}}{{ended}}

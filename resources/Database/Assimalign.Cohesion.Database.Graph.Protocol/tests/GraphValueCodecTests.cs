@@ -72,7 +72,7 @@ public sealed class GraphValueCodecTests
     {
         // Arrange
         object?[] values = [null, false, (sbyte)-1, (byte)1, (ushort)2, 3U, ulong.MaxValue, (short)-2, 3, 4L,
-            0.1f, 0.1d, 0m, 1000.000m, -0.000001m, decimal.MinValue, "é\0", new byte[] { 0, 1 },
+            0.1f, 0.1d, 0m, 0.00m, 1000.000m, -0.000001m, 255m, 256m, 4294967295m, 4294967296m, 18446744073709551615m, 18446744073709551616m, decimal.MinValue, "é\0", new byte[] { 0, 1 },
             DateOnly.MinValue, TimeOnly.MinValue, DateTime.UnixEpoch, DateTimeOffset.UnixEpoch, TimeSpan.Zero, Guid.Empty];
         // Act / Assert
         foreach (var value in values) { GraphValueEncoding.Measure<GraphEncodingMessages>(value).ShouldBe(GraphValueCodec.Encode(value).Length); }

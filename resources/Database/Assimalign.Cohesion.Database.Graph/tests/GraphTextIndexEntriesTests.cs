@@ -79,12 +79,15 @@ public sealed class GraphTextIndexEntriesTests
             .Select(_ => string.Concat(Enumerable.Range(0, 60).Select(_ => (char)random.Next('a', 'p')))).ToArray();
         long charged = 0;
         Read(texts, ref charged);
-        charged = 0;
 
-        // Act
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        Read(texts, ref charged);
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // Act: the runtime sometimes adds a block of its own, so the lowest of three rounds counts.
+        long allocated = long.MaxValue;
+        for (int round = 0; round < 3; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Read(texts, ref charged);
+            allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
 
         // Assert
         allocated.ShouldBeGreaterThan(200_000);

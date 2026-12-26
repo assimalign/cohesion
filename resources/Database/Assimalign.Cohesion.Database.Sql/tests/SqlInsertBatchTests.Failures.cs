@@ -142,6 +142,35 @@ public sealed partial class SqlInsertBatchTests
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_UndoBatchApplied")]
     private static extern void SetUndoObserver(RecordSpaceVersionStore store, Action? observer);
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - An INSERT whose transaction the host rolls back between two batches leaves no rows, keys or locks")]
+    public async Task ExecuteAsync_HostRollback_ShouldKeepNoLock()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("host", new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await SetupAsync(session, "CREATE TABLE t(k INT PRIMARY KEY)");
+        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        int batches = 0;
+        SqlPlanExecutor.BetweenInsertBatches = async () =>
+        {
+            if (++batches == 1) { await transaction.RollbackAsync(CancellationToken.None); }
+        };
+
+        // Act: the next batch locks its keys before it meets the end.
+        Exception? error;
+        try { error = await Record.ExceptionAsync(() => session.ExecuteAsync("INSERT INTO t SELECT i FROM generate_series(1,3000) s(i)").AsTask()); }
+        finally { SqlPlanExecutor.BetweenInsertBatches = null; }
+
+        // Assert
+        error.ShouldBeAssignableTo<DatabaseException>()!.Diagnostics.ShouldHaveSingleItem();
+        batches.ShouldBe(1);
+        await using var other = await database.CreateSessionAsync();
+        other.LockTimeout = TimeSpan.FromMilliseconds(500);
+        (await ReadAsync(other, "SELECT COUNT(*) FROM t"))[0][0].ShouldBe(0);
+        (await other.ExecuteAsync("INSERT INTO t SELECT i FROM generate_series(1,3000) s(i)")).AffectedCount.ShouldBe(3000);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - A later journal failure takes INSERT offline and recovery undoes every batch")]
     public async Task ExecuteAsync_JournalFailure_ShouldMatchSingleRowAndRecover()
     {

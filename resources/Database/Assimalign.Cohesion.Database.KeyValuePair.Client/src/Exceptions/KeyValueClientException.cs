@@ -17,8 +17,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 /// Conditional misses (compare-and-swap) never surface here — they are
 /// first-class outcomes on the connection surface. What does surface as
 /// <see cref="KeyValueClientErrorKind.ExecutionFailure"/> includes the engine's
-/// retryable first-updater-wins write conflict (a concurrently committed change
-/// to the same key); callers retry the command.
+/// retryable first-updater-wins write conflict (only in a snapshot transaction that the
+/// server's host opened for the session: another one changed the same key after its snapshot).
 /// </remarks>
 public sealed class KeyValueClientException : Exception
 {

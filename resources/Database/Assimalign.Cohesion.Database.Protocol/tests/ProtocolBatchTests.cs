@@ -251,6 +251,25 @@ public sealed class ProtocolBatchTests
         ProtocolEventSource.Log.PooledBuffersInUse.ShouldBe(balance);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Protocol] - A frame that the caller keeps leaves nothing in the pool")]
+    [InlineData(65_536)]
+    [InlineData(300_000)]
+    [InlineData((int)ProtocolFrameHeader.MaxPayloadLength)]
+    public async Task ReadFrameAsync_OwnedPayload_ShouldNotRent(int length)
+    {
+        // Arrange
+        using var stream = new ArrivingPayloadStream(length, new byte[length], partLength: 65_536);
+        await using var reader = ProtocolFrameReader.Create(stream, true);
+        long rented = ProtocolEventSource.Log.RentedBuffers;
+
+        // Act
+        var frame = await reader.ReadFrameAsync(CancellationToken.None);
+
+        // Assert: the pool would hold the smaller buffers of a long frame while the caller works on it
+        frame.ShouldNotBeNull().Payload.Length.ShouldBe(length);
+        ProtocolEventSource.Log.RentedBuffers.ShouldBe(rented);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Protocol] - A canceled or failed borrowed payload read releases its rental")]
     [InlineData(false)]
     [InlineData(true)]

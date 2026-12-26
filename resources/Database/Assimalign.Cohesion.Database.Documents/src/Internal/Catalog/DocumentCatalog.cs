@@ -47,8 +47,7 @@ internal sealed partial class DocumentCatalog
         _storage = storage;
         _coordinator = coordinator;
         _forgetIndexes = ForgetIndexes;
-        IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
-            (owner, name) => Indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
+        IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound, _ => Indexes);
     }
 
     /// <summary>
@@ -243,7 +242,11 @@ internal sealed partial class DocumentCatalog
     /// Index maintenance shares the remaining statement grant (CD05018). A point outside
     /// the planar extent fails with CD02032. Text terms and vectors have separate size limits.
     /// </summary>
-    internal async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, DocumentImage image, TransactionContext context,
+    /// <returns>
+    /// Null, or the id of a document whose unique value another transaction freed while the writer's snapshot still
+    /// shows it. That is a write conflict, and nothing was saved.
+    /// </returns>
+    internal async ValueTask<string?> SaveDocumentAsync(DocumentCatalogEntry document, DocumentImage image, TransactionContext context,
         CancellationToken cancellationToken, long remainingMemory)
     {
         ArgumentNullException.ThrowIfNull(image);
@@ -259,8 +262,9 @@ internal sealed partial class DocumentCatalog
         var changes = PrepareIndexChanges(document.CollectionId, document.Name, image,
             previous is null ? null : Entry(document.CollectionId, document.Name, previous),
             previous?.Location ?? 0, context.Snapshot, cancellationToken, remainingMemory);
-        await CheckUniqueAsync(changes, document, context, cancellationToken).ConfigureAwait(false);
+        if (await CheckUniqueAsync(changes, document, context, cancellationToken).ConfigureAwait(false) is { } overtaken) { return overtaken; }
         await SaveAsync(new CatalogRecord(null, document), previous, changes, context, cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
     /// <summary>

@@ -69,7 +69,7 @@ public sealed partial class SqlDatabaseSession
         if (CopyDestination(request) is null)
         {
             if (Volatile.Read(ref _copyOperation) is not null) { throw new InvalidOperationException(ErrorMessages.CopyAlreadyActive); }
-            if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } && !TryEnterOperation())
+            if (!IsTransactionControl(request) && !TryEnterOperation())
             {
                 // Preserve an active transaction's more specific recovery/state refusal.
                 ThrowIfPartialUndoPending();
@@ -77,14 +77,21 @@ public sealed partial class SqlDatabaseSession
                 throw new InvalidOperationException(ErrorMessages.CopySessionBusy);
             }
         }
+        if (!IsTransactionControl(request)) { StartTries(); }
         try { return _database.TableReclamation.EnterStatement(); }
         catch { ExitExecution(request); throw; }
     }
 
     private void ExitExecution(SqlQueryRequest request)
     {
-        if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints } && CopyDestination(request) is null) { ExitOperation(); }
+        // A ROLLBACK can run beside a statement that waits. It must not touch the tries of that statement.
+        if (IsTransactionControl(request)) { return; }
+        EndTries();
+        if (CopyDestination(request) is null) { ExitOperation(); }
     }
+
+    private static bool IsTransactionControl(SqlQueryRequest request)
+        => request.Statement.SqlExpression is SqlTransactionExpression { CommandType: not SqlQueryCommandType.SetConstraints };
 
     /// <inheritdoc />
     protected override async ValueTask DisposeAsyncCore()

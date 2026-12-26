@@ -42,7 +42,7 @@ internal sealed partial class SqlPlanExecutor
         }
         catch when (batch.Savepoint is not null && !_storage.IsOffline)
         {
-            await UndoInsertBatchesAsync(statement, batch.Savepoint).ConfigureAwait(false);
+            await UndoBatchesAsync(statement, batch.Savepoint).ConfigureAwait(false);
             throw;
         }
     }
@@ -75,10 +75,7 @@ internal sealed partial class SqlPlanExecutor
 
                 batch.HasMore = false;
                 batch.Complete(written);
-                if (_preparedIndexRows.TryGetValue(this, out var partial))
-                {
-                    foreach (var membership in partial.Values) { membership.Rows.Clear(); }
-                }
+                ClearPreparedIndexRows();
                 _storage.ConfirmPendingCommits();
                 if (BetweenInsertBatches is { } between) { await between().ConfigureAwait(false); }
                 batch.TryAdd(source.Current);
@@ -116,18 +113,38 @@ internal sealed partial class SqlPlanExecutor
             onConflict: plan.OnConflict);
     }
 
-    private static async Task UndoInsertBatchesAsync(SqlStatementContext statement, TransactionSavepoint savepoint)
+    // A host can end the transaction from another thread at any time. Its rollback then takes the batches
+    // back, and the session reports that end.
+    private static async Task UndoBatchesAsync(SqlStatementContext statement, TransactionSavepoint? savepoint)
     {
         var transaction = statement.Transaction;
-        if (transaction.State != TransactionState.Active)
+        try
         {
-            // A host rollback may have ended the transaction during a lock wait.
-            statement.Coordinator.LockManager.ReleaseAll(transaction.Sequence);
-            return;
+            if (savepoint is not null && transaction.State == TransactionState.Active)
+            {
+                await statement.Coordinator.RollbackToSavepointAsync(transaction, savepoint, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await statement.Coordinator.ReleaseSavepointAsync(transaction, savepoint, CancellationToken.None).ConfigureAwait(false);
+            }
         }
-        await statement.Coordinator.RollbackToSavepointAsync(transaction, savepoint, CancellationToken.None)
-            .ConfigureAwait(false);
-        await statement.Coordinator.ReleaseSavepointAsync(transaction, savepoint, CancellationToken.None).ConfigureAwait(false);
+        catch (Exception exception) when (TransactionCoordinator.GetUndoFailureCode(exception) is not null)
+        {
+            if (!ReleaseEnded(statement)) { throw; }
+        }
+        ReleaseEnded(statement);
+    }
+
+    // Locks granted after the end of a transaction have no other owner.
+    private static bool ReleaseEnded(SqlStatementContext statement)
+    {
+        try { statement.Coordinator.ReadOwnWrites(statement.Transaction, static () => true); }
+        catch (TransactionAbortedException)
+        {
+            statement.Coordinator.LockManager.ReleaseAll(statement.Transaction.Sequence);
+            return true;
+        }
+        catch (Exception exception) when (TransactionCoordinator.GetUndoFailureCode(exception) is not null) { }
+        return false;
     }
 
     // An update that moves a unique key decides over all proposals. A RETURNING list with a sequence
@@ -326,6 +343,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var (record, values) in rows)
                 {
+                    statement.Metrics.Spill?.Kept?.Forget();
                     cancellationToken.ThrowIfCancellationRequested();
                     var (pageId, slotIndex) = _storage.InsertVersion(bracket, table.ObjectId, record, statement.Coordinator.VersionStore);
                     await InsertIndexEntriesAsync(statement, bracket, indexes, table, values,

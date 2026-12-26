@@ -37,13 +37,14 @@ internal readonly struct SqlStatementContext
         Action<long, long?>? provisioningProgress = null,
         SqlCatalogScriptPublication? scriptReceipt = null,
         DateTimeOffset? transactionStart = null,
-        SqlResultPreparation? resultPreparation = null)
+        SqlResultPreparation? resultPreparation = null,
+        TransactionSnapshot? snapshot = null)
     {
         _transactionStartTicks = (transactionStart ?? DateTimeOffset.UtcNow).UtcTicks;
         _names = provisioningSchema is null ? databaseName : new ProvisioningNames(provisioningSchema, databaseName);
         Transaction = transaction;
         Coordinator = coordinator;
-        Snapshot = transaction.Snapshot;
+        Snapshot = snapshot ?? transaction.Snapshot;
         Metrics = new SqlStatementMetrics();
         Metrics.CatalogSnapshot = catalogSnapshot;
         DdlLockOwner = ddlLockOwner ?? transaction.Sequence;
@@ -81,6 +82,13 @@ internal readonly struct SqlStatementContext
     /// Gets the visibility snapshot for the whole statement.
     /// </summary>
     internal TransactionSnapshot Snapshot { get; }
+
+    /// <summary>
+    /// Gets the snapshot that later statements of the transaction read through too, or null if they take a
+    /// newer one or there are none.
+    /// </summary>
+    internal TransactionSnapshot? HeldSnapshot
+        => Metrics.IsInTransaction && Transaction.IsolationLevel != IsolationLevel.ReadCommitted ? Snapshot : null;
 
     /// <summary>
     /// Gets the statement's execution observability (access path, records

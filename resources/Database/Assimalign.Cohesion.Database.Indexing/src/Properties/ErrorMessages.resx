@@ -21,6 +21,7 @@
   <data name="BTreeIndexEnsureSeparatorOrderIndex2" xml:space="preserve"><value>Index '{0}' split would misorder separators on page {1}.</value></data>
   <data name="IndexCorruptionExceptionIndex" xml:space="preserve"><value>{0}: Index '{1}' reached page {2}, which is not a B-tree node of page format {3} (found format {4}); the index is damaged.</value></data>
   <data name="IndexUniqueViolationExceptionIndex" xml:space="preserve"><value>Unique index '{0}' already contains an entry for key {1}.</value></data>
+  <data name="IndexUniqueViolationExceptionHidden" xml:space="preserve"><value>The snapshot of the transaction still shows an entry for key {1} in unique index '{0}' that transaction {2} deleted. Retry the transaction.</value></data>
   <data name="IndexFormatExceptionDescribeIndex" xml:space="preserve"><value>{0} has a root page ({1}) that is not a B-tree page of any known format, and this engine supports only B-tree page format {2}: the index is damaged.</value></data>
   <data name="IndexFormatExceptionDescribeIndex2" xml:space="preserve"><value>{0} uses B-tree page format {1}, but this engine supports only format {2}. {3}</value></data>
   <data name="FormatExceptionDescribeIndexFormat" xml:space="preserve"><value>{0}: Index '{1}' on object {2}</value></data>

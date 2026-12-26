@@ -396,7 +396,7 @@ internal sealed partial class SqlExpressionEvaluator
         bool unknown = false;
         foreach (var candidate in array.Values)
         {
-            work.Visit();
+            work.CheckCancellation();
             if (candidate is null) { unknown = true; continue; }
             int order = approximate ? CompareApproximate(number, Convert.ToDouble(candidate, CultureInfo.InvariantCulture))
                 : SqlArray.CompareElements(value, candidate, collation);

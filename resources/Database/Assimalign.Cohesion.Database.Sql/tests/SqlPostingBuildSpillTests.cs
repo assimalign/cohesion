@@ -232,6 +232,34 @@ public sealed class SqlPostingBuildSpillTests : IDisposable
         FileCount().ShouldBe(0);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Posting build: Should keep the references in the memory that is left and build without it too")]
+    [InlineData(planar)]
+    [InlineData(words)]
+    public async Task CreateIndex_BudgetWithoutReferences_ShouldStoreTheSameIndex(string ddl)
+    {
+        // Arrange
+        await using var roomy = SqlDatabaseEngine.Create("roomy", new());
+        var expected = await roomy.CreateDatabaseAsync("db");
+        await using var reference = await expected.CreateSessionAsync();
+        await SeedAsync(reference, 1200);
+        await ExecuteAsync(reference, ddl);
+        long peak = reference.LastStatementMetrics!.PeakHashMemoryBytes;
+        await using var tight = SqlDatabaseEngine.Create("tight", Tight(peak - 1));
+        var actual = await tight.CreateDatabaseAsync("db");
+        await using var session = await actual.CreateSessionAsync();
+        await SeedAsync(session, 1200);
+
+        // Act
+        await ExecuteAsync(session, ddl);
+
+        // Assert: the rows lie on fewer than 256 pages, so their references take one grant of 256 groups.
+        SqlSortSpillMetrics.For(session.LastStatementMetrics!).ShouldBeNull();
+        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(peak - 256 * 16 - 32);
+        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+        reference.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+        (await EntriesAsync(actual, session)).ShouldBe(await EntriesAsync(expected, reference));
+    }
+
     private SqlDatabaseEngineOptions Tight(long budget)
         => new() { StatementMemoryBudget = budget, TempDirectory = _temp, StatementTempSpaceQuota = 16 * 1024 * 1024 };
 

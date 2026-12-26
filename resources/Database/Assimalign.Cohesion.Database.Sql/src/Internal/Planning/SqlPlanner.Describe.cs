@@ -350,13 +350,11 @@ internal sealed partial class SqlPlanner
                                 : outerCount.Count * innerCount.Count;
                         }
                         Add("JoinStep", id, Target(join.Bindings[step.Binding].Source),
-                            detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}",
+                            detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}{KeptJoinDetail(metrics?.Spill?.Kept, step)}",
                             estimated: estimated, actual: metrics?.ActualCandidates(step));
                         if (step.Access is { } seek)
                         {
-                            string bounds = string.Join(" AND ", seek.InnerColumns.Select((column, i) =>
-                                $"{column.Name} = {JoinProbeReference(join.Bindings, seek.OuterOrdinals[i])}"));
-                            Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, bounds + PartialProof(seek));
+                            Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, JoinBounds(seek) + PartialProof(seek));
                         }
                         else { JoinInput(inner, stepId); }
                     }
@@ -365,13 +363,30 @@ internal sealed partial class SqlPlanner
                     void JoinInput(int binding, int parentId)
                     {
                         var source = join.Bindings[binding].Source;
-                        if (source.Table is { } table && join.Inputs.Count > 0)
+                        if (join.Inputs.Count > 0 && join.Inputs[binding].Access is SqlJoinKeysPath path)
+                        {
+                            // The seek into the first table, and below it the seeks that led to its keys.
+                            for (int i = path.Route.Steps.Count - 1; i >= 0; i--)
+                            {
+                                var seek = path.Route.Steps[i].Seek;
+                                bool last = i == path.Route.Steps.Count - 1;
+                                Add("KeyListSeek", parentId, Target(join.Bindings[seek.InnerBinding].Source), seek.Index.Name, JoinBounds(seek) +
+                                    (last ? $"; keys={path.Keys.Count}; estimate_kind=exact_probe; probe_entries={path.Estimate.EntriesExamined}; probe_pages={path.Estimate.PagesVisited}" : ""),
+                                    estimated: last ? path.Estimate.Count : null, actual: last ? metrics?.ActualCandidates(join.Bindings[binding]) : null);
+                                parentId = nodes.Count - 1;
+                            }
+                            Access(join.Bindings[path.Route.Binding].Source.Table!, path.Route.Start, parentId);
+                        }
+                        else if (source.Table is { } table && join.Inputs.Count > 0)
                         {
                             Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding],
                                 metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset);
                         }
                         else { RelationScan(join.Bindings[binding], parentId); }
                     }
+
+                    string JoinBounds(SqlJoinIndexPath seek) => string.Join(" AND ", seek.InnerColumns.Select((column, i) =>
+                        $"{column.Name} = {JoinProbeReference(join.Bindings, seek.OuterOrdinals[i])}"));
                 case SqlGroupPlan group:
                     Visit(group.Input, id);
                     break;
@@ -516,6 +531,20 @@ internal sealed partial class SqlPlanner
                     $"FULLTEXT ({text.Index.ColumnNames[text.Column]}) config={text.Index.Analyzer!.Name}" + (probe is null ? "" : "; " + probe), actual: actual);
                 return;
             }
+            if (access is SqlOuterSeekPath outer)
+            {
+                var keys = new List<string>();
+                for (int i = 0; i < outer.Keys.Count; i++) { keys.Add($"{outer.Index.ColumnNames[i]} = {OuterKey(outer.Keys[i])}"); }
+                string alternative = !outer.IsUniqueKey && outer.Fallback is SqlIndexSeekPath constant ? "; alternative=" + constant.Index.Name : "";
+                Add("IndexSeek", parent, Target(table), outer.Index.Name, string.Join(" AND ", keys) + alternative, estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
+                return;
+            }
+            if (access is SqlKeyedRowsPath keyed)
+            {
+                Add("KeyedTableScan", parent, Target(table), detail: KeyedRowsDetail(keyed, table, metrics?.Spill?.Kept?.Find(keyed), metrics is not null) +
+                    (probe is null ? "" : "; " + probe), actual: actual);
+                return;
+            }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }
             if (access is not SqlIndexSeekPath seek) { throw new UnreachableException(); }
             var bounds = new List<string>();
@@ -568,6 +597,15 @@ internal sealed partial class SqlPlanner
         byte[] bytes => "X'" + Convert.ToHexString(bytes) + "'",
         ReadOnlyMemory<byte> bytes => "X'" + Convert.ToHexString(bytes.Span) + "'",
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "NULL",
+    };
+
+    // A bound outer column no longer holds the alias of its relation.
+    private static string OuterKey(SqlBoundExpression key) => key switch
+    {
+        SqlBoundOuterColumn outer => "outer." + outer.Reference.Column.Name,
+        SqlBoundConstant constant => Value(constant.Value),
+        SqlBoundParameter parameter => Value(parameter.Value),
+        _ => "(expression)",
     };
 
     private static string GroupingSetsDetail(SqlGroupingSetsPlan plan)

@@ -141,7 +141,7 @@ internal sealed partial class SqlPlanExecutor
                     memory?.Reserve(128);
                     // Materialize and dispose every storage cursor before lock waits.
                     var matches = CollectConstraintMatches(FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                        deletions, inputRows, IncomingSnapshot(reference, statement)), statement);
+                        deletions, inputRows, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement)), statement);
                     foreach (var match in matches)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -242,7 +242,9 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             var cell = proposal.Cell;
             var child = updates[(cell.Item1, cell.Item2)].Table;
-            if (!StoredAssignmentEqual(child.Columns[cell.Item3], state.Origins[cell].Value, value))
+            object? first = state.Origins[cell].Value;
+            // Columns of another scale propose the same number with other digits. That is no conflict.
+            if (first is decimal x && value is decimal y ? x != y : !StoredAssignmentEqual(child.Columns[cell.Item3], first, value))
             { throw SqlExecutionException.ReferentialAssignmentConflict(proposal.Origin.Constraint.Name, child.Schema, child.Name, child.Columns[cell.Item3].Name); }
         }
     }
@@ -408,6 +410,7 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var row in updates.Values)
         {
+            statement.Metrics.Spill?.Kept?.Forget();
             cancellationToken.ThrowIfCancellationRequested();
             var location = _storage.InsertVersion(bracket, row.Table.ObjectId, row.NewVersion, statement.Coordinator.VersionStore);
             if (row.Location.PageId.Value >= 0)

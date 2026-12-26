@@ -319,6 +319,8 @@ What a query with related entities costs depends on the indexes. These are for 5
 | All customers by a condition that each of them meets, with the number of their orders | 260 ms | 290 ms | |
 
 - **The field of every reference should have an index**, and a discriminator too. The context creates no index.
+- **A filter on a related entity needs an index on the field that it compares**, beside the one on the reference.
+  `Where(o => o.Customer!.Name == name)` then reads that customer and its orders, and not every order.
 - **A page needs an index that serves its order**, and that one has to contain every document. Without `INCLUDE MISSING`
   it leaves out the documents without a name, and the engine sorts all documents instead. For an order of two fields the
   index has to be unique, and both fields go in the same direction:

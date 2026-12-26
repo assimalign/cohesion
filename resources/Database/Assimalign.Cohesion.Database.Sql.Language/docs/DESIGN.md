@@ -125,7 +125,7 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 53 and compiled schema v13 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 54 and compiled schema v13 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
@@ -155,7 +155,7 @@ The binder selects string or array concatenation, or disjunction for two
 full-text queries. The renderer needs only the spelling and precedence.
 No search word becomes reserved.
 
-The current record-space format is 53. Sql persists index predicates independently
+The current record-space format is 54. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -290,7 +290,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 53's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 54's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -357,10 +357,10 @@ scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters.
 
-Binding still defers count/seek and constant-fold evaluation once recursion is
-identified. Ordinary CREATE VIEW definitions containing WITH RECURSIVE freeze the
-anchor metadata, execute on demand and rebind after reopen. CREATE RECURSIVE VIEW
-remains excluded. No catalog, storage or wire format changes are needed.
+A table or query that reads no recursive entry keeps the plan it has without the WITH; an input of a
+statement that reads one keeps its restrictions and index seeks. Ordinary CREATE VIEW definitions
+containing WITH RECURSIVE freeze the anchor metadata, execute on demand and rebind after reopen.
+CREATE RECURSIVE VIEW remains excluded. No catalog, storage or wire format changes are needed.
 
 IsRecursiveScope records the list modifier on each AST definition, independently
 of whether it self-references. Binding retains the existing case-insensitive name
@@ -1579,18 +1579,17 @@ cast, and JSON_VALUE uses domain coercion for JSON/JSONB domains even without CH
 (parse_expr.c:4727-4733; execExprInterp.c:4977-4990,5016-5035). The live corpus covers these
 parameter and domain cases without a grammar or format change.
 
-A JSON-only execution scope shares SqlStatementMetrics' existing retained-memory ledger
-and the database StatementMemoryBudget. Path visits and window-frame recomputation share
-the existing 1,000,000-visit statement cap; each inspected member, array item and serialized item is
-charged. Parsed paths are limited to 65,536 UTF-16 units and 256 accessors. Wildcard
-access recursively pushes one match at a time, retaining only final results; strict
-EXISTS completes the walk to detect later errors while retaining one result reference.
-Synchronous planning uses a stack-owned budget scope; JSON-only weak statement state
-keeps one work counter through binding, costing and execution. Direct wildcard proofs show
-n+1 visits and 32n result-reference bytes; lax EXISTS stops at two visits. Cached
-table versions retain separate read/write JSON usage. Only plans reaching JSON expressions
-or definitions activate a scope; unrelated definitions and DROP add no ordinary query cost.
-Nested statements retain separate work and memory ledgers.
+A JSON-only execution scope shares SqlStatementMetrics' existing retained-memory ledger and the
+database StatementMemoryBudget. One evaluation of a path takes at most 1,000,000 visits; each
+inspected member, array item and serialized item counts. Parsed paths are limited to 65,536
+UTF-16 units and 256 accessors. Wildcard access recursively pushes one match at a time,
+retaining only final results; strict EXISTS completes the walk to detect later errors while
+retaining one result reference. Synchronous planning uses a stack-owned budget scope; JSON-only
+weak statement state keeps one memory ledger through binding, costing and execution. Direct
+wildcard proofs show n+1 visits and 32n result-reference bytes; lax EXISTS stops at two visits.
+Cached table versions retain separate read/write JSON usage. Only plans reaching JSON
+expressions or definitions activate a scope; unrelated definitions and DROP add no ordinary
+query cost. Nested statements retain separate memory ledgers.
 
 | Code | Condition |
 | --- | --- |
@@ -1601,7 +1600,7 @@ Nested statements retain separate work and memory ledgers.
 | CS02083 | ERROR ON EMPTY (2203F) |
 | CS02084 | JSONB input or path context number exceeds exponent, precision or scale bounds (22003) |
 | CS05093 | Result cardinality or scalar-kind error (22034/2203B) |
-| CS05094 | Path size, statement work or memory budget, or JSONB normalization budget (54000) |
+| CS05094 | Path size, work of one evaluation, statement memory, or JSONB normalization budget (54000) |
 
 
 ## JSON access (#1722, SQ-N1)
@@ -1632,7 +1631,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 53 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 54 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries

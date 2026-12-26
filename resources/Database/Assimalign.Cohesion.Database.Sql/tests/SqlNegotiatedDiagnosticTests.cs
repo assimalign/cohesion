@@ -41,8 +41,8 @@ public sealed class SqlNegotiatedDiagnosticTests
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Startup rejects incompatible versions and missing capability counts before authentication")]
     [InlineData(2, 0, false, ProtocolErrorCode.UnsupportedVersion)]
-    [InlineData(2, 1, true, ProtocolErrorCode.UnsupportedVersion)]
-    [InlineData(3, 0, false, ProtocolErrorCode.ProtocolViolation)]
+    [InlineData(3, 0, true, ProtocolErrorCode.UnsupportedVersion)]
+    [InlineData(4, 0, false, ProtocolErrorCode.ProtocolViolation)]
     public async Task Handshake_InvalidStartup_ShouldRefuse(byte major, byte minor, bool hasCount, ProtocolErrorCode code)
     {
         await using var harness = await ServerTestHarness.StartAsync();

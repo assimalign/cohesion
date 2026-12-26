@@ -332,13 +332,13 @@ internal sealed partial class DocumentCatalog
     // each, so its count is never complete.
     internal BTreeRangeCount CountIndexSeeks(DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix, DocumentIndexList list,
         object? lower, bool includeLower, object? upper, bool includeUpper, TransactionSnapshot snapshot, out bool sampled,
-        CancellationToken cancellationToken, int limit = probeEntries)
+        CancellationToken cancellationToken, int limit = probeEntries, bool isSample = true)
     {
         Interlocked.Increment(ref _indexRangesCounted);
         var index = ResolveIndex(definition);
         var prefix = equalityPrefix.ToList();
         prefix.Insert(list.Position, list.Values[0]);
-        int probes = Math.Min(sampledValues, list.Values.Count);
+        int probes = isSample ? Math.Min(sampledValues, list.Values.Count) : list.Values.Count;
         bool all = probes == list.Values.Count;
         long count = 0;
         int entries = 0;
@@ -571,7 +571,7 @@ internal sealed partial class DocumentCatalog
             string.Join(", ", metadata.Paths), values, holder.Id, duplicate.Id);
     }
 
-    private async ValueTask CheckUniqueAsync(List<IndexChange> changes, DocumentCatalogEntry document,
+    private async ValueTask<string?> CheckUniqueAsync(List<IndexChange> changes, DocumentCatalogEntry document,
         TransactionContext context, CancellationToken cancellationToken)
     {
         TransactionSnapshot? latest = null;
@@ -583,7 +583,9 @@ internal sealed partial class DocumentCatalog
             // but coordinator untracking follows release. Such a writer is already visible.
             latest ??= new TransactionSnapshot(context.Sequence, TransactionSequence.None,
                 new TransactionSequence(ulong.MaxValue), _coordinator.GetOpenContexts().Where(item => item.State != TransactionState.Committed).Select(item => item.Sequence));
-            await using var cursor = ResolveIndex(change.Metadata).OpenCursor(latest, new IndexKeyRange(key, key, true, true), cancellationToken: cancellationToken);
+            var index = ResolveIndex(change.Metadata);
+            var range = new IndexKeyRange(key, key, true, true);
+            await using var cursor = index.OpenCursor(latest, range, cancellationToken: cancellationToken);
             while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
             {
                 if (cursor.CurrentEntryReference != change.OldLocation)
@@ -592,7 +594,19 @@ internal sealed partial class DocumentCatalog
                     throw Duplicate(change.Metadata, latest, holder, document, CreateIndexBudget(cancellationToken), cancellationToken);
                 }
             }
+            // The key is free now, but the snapshot can still show the document that had it. Two documents with one
+            // unique key would then be in every later read of the transaction, so the caller gets its id.
+            if (index.CountRange(context.Snapshot, range, int.MaxValue, int.MaxValue, cancellationToken).Count == 0) { continue; }
+            await using var seen = index.OpenCursor(context.Snapshot, range, cancellationToken: cancellationToken);
+            while (await seen.MoveNextAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (seen.CurrentEntryReference != change.OldLocation)
+                {
+                    return IndexDocument(change.Metadata, seen.CurrentEntryReference, context.Snapshot).Id;
+                }
+            }
         }
+        return null;
     }
 
     private async ValueTask ApplyIndexChangesAsync(List<IndexChange> changes, (PageId PageId, int SlotIndex) inserted,

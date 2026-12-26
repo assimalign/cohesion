@@ -237,8 +237,35 @@ public sealed partial class BTreeIndex
     /// <exception cref="IndexException">The key or payload is too large, or the identity already exists.</exception>
     /// <exception cref="IndexUniqueViolationException">The unique key already has a live entry.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-    public async ValueTask InsertAsync(TransactionContext transaction, IndexKey key, ulong entryReference, ReadOnlyMemory<byte> payload,
+    public ValueTask InsertAsync(TransactionContext transaction, IndexKey key, ulong entryReference, ReadOnlyMemory<byte> payload,
         CancellationToken cancellationToken = default)
+        => InsertAsync(transaction, key, entryReference, payload, heldSnapshot: null, cancellationToken);
+
+    /// <summary>
+    /// Inserts a mapping for a transaction that goes on reading through a fixed snapshot.
+    /// </summary>
+    /// <remarks>
+    /// Another transaction may have deleted the key's entry and committed after
+    /// <paramref name="heldSnapshot"/> was taken. The key is then free in the latest state, but the
+    /// snapshot still shows the old entry, and the inserting transaction would read two entries of
+    /// one unique key. The insert is a write conflict instead.
+    /// </remarks>
+    /// <param name="transaction">The transaction the mutation belongs to.</param>
+    /// <param name="key">The key to insert.</param>
+    /// <param name="entryReference">The opaque entry reference.</param>
+    /// <param name="payload">Payload bytes copied during this call; at most <see cref="MaxPayloadLength"/>.</param>
+    /// <param name="heldSnapshot">The snapshot that later reads of the transaction use too, or null if they take a newer one or there are none.</param>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>A task representing the insert.</returns>
+    /// <exception cref="ArgumentNullException">The transaction is null.</exception>
+    /// <exception cref="IndexException">The key or payload is too large, or the identity already exists.</exception>
+    /// <exception cref="IndexUniqueViolationException">
+    /// The unique key already has a live entry, or <paramref name="heldSnapshot"/> shows an entry that another
+    /// transaction has deleted (<see cref="IndexUniqueViolationException.Deleter"/> names it).
+    /// </exception>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    public async ValueTask InsertAsync(TransactionContext transaction, IndexKey key, ulong entryReference, ReadOnlyMemory<byte> payload,
+        TransactionSnapshot? heldSnapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         ValidatePayload(payload);
@@ -276,7 +303,7 @@ public sealed partial class BTreeIndex
             // committed or our own: uncommitted others are excluded by the lock,
             // and aborted writers' entries were physically reverted by rollback.
             InsertCore(storageTransaction, key.Encoded.Span, entryReference, transaction.Sequence.Value, 0, payload.Span,
-                IsUnique, pruneBound, cancellationToken, prune: true);
+                IsUnique, pruneBound, cancellationToken, prune: true, heldSnapshot);
         }
         finally
         {
@@ -1191,14 +1218,15 @@ public sealed partial class BTreeIndex
     private bool HasLiveEntry(ReadOnlySpan<byte> key) => TryFindEntry(BTreeSearchKey.AtKey(key), EntryMatch.Live, out _, out _);
 
     private int CheckUniqueAndPrune(StorageTransaction transaction, in BTreeSearchKey position, long leafId,
-        TransactionSequence bound, CancellationToken cancellationToken)
+        TransactionSequence bound, TransactionSnapshot? heldSnapshot, CancellationToken cancellationToken)
     {
-        var first = CheckUniqueLeaf(transaction, position, leafId, bound, cancellationToken, insertionLeaf: true);
+        var hiddenDeleter = TransactionSequence.None;
+        var first = CheckUniqueLeaf(transaction, position, leafId, bound, heldSnapshot, ref hiddenDeleter, cancellationToken, insertionLeaf: true);
         long previous = first.Previous;
         bool more = first.Left;
         while (more && previous >= 0)
         {
-            var current = CheckUniqueLeaf(transaction, position, previous, bound, cancellationToken, insertionLeaf: false);
+            var current = CheckUniqueLeaf(transaction, position, previous, bound, heldSnapshot, ref hiddenDeleter, cancellationToken, insertionLeaf: false);
             previous = current.Previous;
             more = current.Left;
         }
@@ -1206,15 +1234,21 @@ public sealed partial class BTreeIndex
         more = first.Right;
         while (more && next >= 0)
         {
-            var current = CheckUniqueLeaf(transaction, position, next, bound, cancellationToken, insertionLeaf: false);
+            var current = CheckUniqueLeaf(transaction, position, next, bound, heldSnapshot, ref hiddenDeleter, cancellationToken, insertionLeaf: false);
             next = current.Next;
             more = current.Right;
+        }
+        // A live entry anywhere in the run is the plain violation, so the conflict waits for the whole run.
+        if (hiddenDeleter != TransactionSequence.None)
+        {
+            throw new IndexUniqueViolationException(Name, new IndexKey(position.Key.ToArray()), hiddenDeleter);
         }
         return first.InsertAt;
     }
 
     private (int InsertAt, long Previous, long Next, bool Left, bool Right) CheckUniqueLeaf(StorageTransaction transaction,
-        in BTreeSearchKey position, long leafId, TransactionSequence bound, CancellationToken cancellationToken, bool insertionLeaf)
+        in BTreeSearchKey position, long leafId, TransactionSequence bound, TransactionSnapshot? heldSnapshot,
+        ref TransactionSequence hiddenDeleter, CancellationToken cancellationToken, bool insertionLeaf)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var handle = _storage.PageManager.GetPage((PageId)leafId);
@@ -1242,6 +1276,8 @@ public sealed partial class BTreeIndex
                 cancellationToken.ThrowIfCancellationRequested();
                 ulong deleter = node.GetDeleter(index);
                 if (deleter == 0) { throw new IndexUniqueViolationException(Name, new IndexKey(position.Key.ToArray())); }
+                // The snapshot shows its owner's own deletes, so an entry that it still shows was deleted by another.
+                if (heldSnapshot is not null && IsEntryVisible(node, index, heldSnapshot)) { hiddenDeleter = new TransactionSequence(deleter); }
                 if (deleter >= bound.Value) { index++; continue; }
                 if (writable is null)
                 {
@@ -1409,12 +1445,13 @@ public sealed partial class BTreeIndex
 
     private void InsertCore(StorageTransaction transaction, ReadOnlySpan<byte> key, ulong entryReference, ulong writer, ulong deleter,
         ReadOnlySpan<byte> payload,
-        bool unique = false, TransactionSequence pruneBound = default, CancellationToken cancellationToken = default, bool prune = false)
+        bool unique = false, TransactionSequence pruneBound = default, CancellationToken cancellationToken = default, bool prune = false,
+        TransactionSnapshot? heldSnapshot = null)
     {
         var position = BTreeSearchKey.AtEntry(key, entryReference, writer);
         var path = new List<PathEntry>();
         long leafId = Descend(position, path);
-        int? cachedAt = unique ? CheckUniqueAndPrune(transaction, position, leafId, pruneBound, cancellationToken) : null;
+        int? cachedAt = unique ? CheckUniqueAndPrune(transaction, position, leafId, pruneBound, heldSnapshot, cancellationToken) : null;
 
         cancellationToken.ThrowIfCancellationRequested();
         bool fits;

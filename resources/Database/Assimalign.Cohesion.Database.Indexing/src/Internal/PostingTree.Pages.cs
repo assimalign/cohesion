@@ -7,13 +7,12 @@ namespace Assimalign.Cohesion.Database.Indexing.Internal;
 
 internal sealed partial class PostingTree
 {
-    private byte[] Store(StorageTransaction bracket, State state, long page, ReadOnlySpan<Step> path, List<PostingRecord> records)
+    private byte[] Store(StorageTransaction bracket, State state, int before, long page, ReadOnlySpan<Step> path, List<PostingRecord> records)
     {
         int size = StreamSize(records, 0, records.Count);
-        int floorSize = state.UndoFloor == 0 ? 0 : UndoFloorBytes;
-        if (state.Root == 0 && StateHeader + size + floorSize <= InlineLimit)
+        if (state.Root == 0 && StateHeader + size + FloorSize(state) <= InlineLimit)
         {
-            byte[] inline = NewState(state, StateHeader + size);
+            byte[] inline = NewInline(state, StateHeader + size, before);
             WriteStream(inline, StateHeader, records, 0, records.Count);
             return inline;
         }

@@ -243,16 +243,9 @@ public sealed class KeyValueWriteTests
     {
         var source = (await session.Database.GetAsync(session, Bytes($"account:{from}"), TestTimeout.Token(30)))!.Value;
         var target = (await session.Database.GetAsync(session, Bytes($"account:{to}"), TestTimeout.Token(30)))!.Value;
-        try
-        {
-            var (rows, _) = await WriteAsync(session, Put($"account:{from}", Add(source, -1), new() { ExpectedETag = source.ETag }),
-                Put(name, "1", new() { OnlyIfAbsent = true }), Put($"account:{to}", Add(target, 1), new() { ExpectedETag = target.ETag }));
-            return rows[0].Applied;
-        }
-        catch (DatabaseTransactionAbortedException conflict) when (conflict is not DatabaseTransactionDeadlockException)
-        {
-            return false;
-        }
+        var (rows, _) = await WriteAsync(session, Put($"account:{from}", Add(source, -1), new() { ExpectedETag = source.ETag }),
+            Put(name, "1", new() { OnlyIfAbsent = true }), Put($"account:{to}", Add(target, 1), new() { ExpectedETag = target.ETag }));
+        return rows[0].Applied;
 
         static string Add(KeyValueEntry entry, int amount) => (int.Parse(Text(entry.Value), CultureInfo.InvariantCulture) + amount).ToString(CultureInfo.InvariantCulture);
     }
