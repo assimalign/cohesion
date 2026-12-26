@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -77,12 +76,10 @@ internal sealed partial class SqlPlanExecutor
         // BulkBuild opens its own physical brackets outside the root apply.
         var gate = TransactionCheckpointInterlock.ForStorage(_storage);
         gate.ThrowIfWriteNested();
-        // The DDL table lock excludes writers. Retain only the sorted build
-        // streams, charging capacity, key and position bytes before retaining.
+        // The DDL table lock excludes writers. Retain only the sorted build streams.
         using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
         memory.Reserve(64 * 1024);
-        var documents = new List<(ulong Reference, int Length)>();
-        var terms = new List<(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload)>();
+        using var input = new SqlPostingBuildInput(statement.Metrics, _definitions.StatementMemoryBudget, _definitions.Engine, token);
         var builder = await statement.Coordinator.BeginAsync(IsolationLevel.Snapshot, token).ConfigureAwait(false);
         try
         {
@@ -94,34 +91,21 @@ internal sealed partial class SqlPlanExecutor
                 ulong reference = SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex);
                 if (grid is not null)
                 {
-                    var keys = SqlSpatialIndex.Terms(grid, version.Values[ordinals[0]], token);
-                    memory.Reserve(48 + 200L * keys.Length);
-                    documents.Add((reference, 0));
-                    foreach (var key in keys) { terms.Add((key.Term, reference, key.Payload)); }
+                    input.AddDocument(reference, 0);
+                    foreach (var key in SqlSpatialIndex.Terms(grid, version.Values[ordinals[0]], token)) { input.AddPosting(key, reference); }
                     continue;
                 }
                 for (int column = 0; column < ordinals.Length; column++)
                 {
                     var vector = AnalyzeColumn(analyzer!, version.Values[ordinals[column]]);
                     ulong document = reference | ((ulong)column << postingColumnShift);
-                    memory.Reserve(48);
-                    documents.Add((document, PostingTerm.GetDocumentLength(vector)));
-                    foreach (var lexeme in vector.Lexemes)
-                    {
-                        memory.Reserve(192L + Encoding.UTF8.GetByteCount(lexeme.Text) + 2L * lexeme.Positions.Count);
-                        var term = PostingTerm.Encode(lexeme);
-                        terms.Add((term.Term, document, term.Payload));
-                    }
+                    input.AddDocument(document, PostingTerm.GetDocumentLength(vector));
+                    foreach (var lexeme in vector.Lexemes) { input.AddPosting(PostingTerm.Encode(lexeme), document); }
                 }
             }
-            documents.Sort(static (left, right) => left.Reference.CompareTo(right.Reference));
-            terms.Sort(static (left, right) =>
-            {
-                int order = left.Term.CompareTo(right.Term);
-                return order == 0 ? left.Reference.CompareTo(right.Reference) : order;
-            });
+            input.Complete();
 
-            using var build = posting.BulkBuild(snapshot, documents, terms, token).GetEnumerator();
+            using var build = posting.BulkBuild(snapshot, input.Documents(), input.Postings(), token).GetEnumerator();
             while (true)
             {
                 IndexBuildBoundary?.Invoke("chunk-start", 0, _storage.JournalLength);
@@ -140,7 +124,7 @@ internal sealed partial class SqlPlanExecutor
             // so ending it appends nothing. Catalog publication confirms the build.
             await statement.Coordinator.CommitAsync(builder, token).ConfigureAwait(false);
             _indexManager.MarkPostingBuild(table.ObjectId, metadata.Name, builder.Sequence);
-            statement.ProvisioningProgress?.Invoke(documents.Count, documents.Count);
+            statement.ProvisioningProgress?.Invoke(input.Count, input.Count);
         }
         finally
         {
