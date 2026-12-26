@@ -2403,6 +2403,27 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Gets an iterator over the records of one owner's chain that a filter admits. The filter
+    /// decides from each record's first bytes, so a record it refuses costs neither a copy nor an
+    /// allocation.
+    /// </summary>
+    /// <param name="ownerId">The owner whose pages to scan.</param>
+    /// <param name="prefixLength">How many of a record's first bytes the filter reads, 256 at most.</param>
+    /// <param name="filter">Decides which records the iterator returns. What it throws ends the move.</param>
+    /// <returns>A new storage unit iterator over the admitted records of the owner's pages.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="prefixLength"/> is not between 1 and 256.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="filter"/> is <c>null</c>.</exception>
+    public StorageUnitIterator GetUnitIterator(ulong ownerId, int prefixLength, StorageUnitFilter filter)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(prefixLength);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(prefixLength, StorageUnitIterator.MaxPrefixLength);
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var pages = SnapshotOwnerPages(ownerId);
+        return new StorageUnitIterator(_pageManager!, _freeSpaceMap, pages, ownerId, prefixLength, filter);
+    }
+
+    /// <summary>
     /// Reports whether the specified owner has allocated data pages without loading pages
     /// or allocating a page-directory snapshot. The query takes constant time.
     /// </summary>

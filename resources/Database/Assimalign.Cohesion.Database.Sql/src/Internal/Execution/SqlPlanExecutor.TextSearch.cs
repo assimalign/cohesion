@@ -5,7 +5,6 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types.Text;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -86,9 +85,8 @@ internal sealed partial class SqlPlanExecutor
             statement.Metrics.RecordBaseFetch();
             var (page, slot) = SqlRecordLocation.Unpack(reference);
             if (!_storage.TryReadRecord(page, slot, table.ObjectId, out var record)) { continue; }
-            var values = DecodeRow(record, page, slot, table, defaults, out var writer, out var deleter);
-            if (snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter)))
-            { yield return ((page, slot), values); }
+            if (!MustDecode(record.Span, table, snapshot)) { continue; }
+            yield return ((page, slot), DecodeRow(record, page, slot, table, defaults, out _, out _));
         }
     }
 }

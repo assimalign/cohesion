@@ -1046,7 +1046,8 @@ the reserved area; zero = the shared, untagged space, which is also what pre-tag
 files read — no format flag needed). The tag is model-agnostic: storage never
 interprets it beyond grouping. `InsertRecord(transaction, ownerId, data)` lands the
 record on the owner's current write page (allocating and tagging a new page when
-needed), `GetUnitIterator(ownerId)` iterates only the owner's pages, and
+needed), `GetUnitIterator(ownerId)` iterates only the owner's pages, with an optional filter
+over each record's first bytes, and
 `GetOwnerPages(ownerId)` exposes the chain. This is what turns a model's
 "scan one object" from O(storage) into O(object) — the SQL engine passes table
 object ids, so a table scan stops decoding the whole database.
@@ -1272,10 +1273,20 @@ snapshot. The iterator checks the map, pins through `TryGetPage` and confirms
 the page type, owner and slot under the frame sequence. It skips reclaimed
 pages and pages reassigned to another owner. A read that overlaps an in-place
 write is retried. A read failure still reaches the caller.
+
 Until #1342 it read the slot count, the slot's length and the
 slot as three separate reads, and a SQL `UPDATE` or `DELETE` that scanned its target table beside
 the purge failed with "Cannot read a deleted slot", an out-of-range slot index, or "Page N is not
 allocated"; the storage race test fails that way on every run against the old iterator.
+
+`GetUnitIterator(ownerId, prefixLength, filter)` lets the caller refuse a record from its first
+bytes, 256 at most (#1524). The iterator copies them to the stack, confirms the copy against the
+frame sequence and only then calls the `StorageUnitFilter`, so a filter never decides on a torn
+prefix. A refusal is final: the scan moves past the slot, and a write that overlaps a later slot
+does not offer it again. An admitted record is copied whole and confirmed like any other. When
+that copy overlaps a write the record is offered again, so an admission must have no effect of
+its own. A refused record costs no copy and no allocation. The page checksum, the slot checks
+and the owner check are the same with and without a filter.
 
 Before #1342 each caller classified the exceptions `ReadRecord` threw, and they disagreed. The SQL
 index seek, the key-value lookup and the version ledger caught `StorageException`, so a page that
