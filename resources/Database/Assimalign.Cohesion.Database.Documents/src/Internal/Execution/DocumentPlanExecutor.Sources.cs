@@ -324,7 +324,7 @@ internal static partial class DocumentPlanExecutor
         bool keepsBytes = ReturnsWholeDocument(select.Logical.Query) && select.Logical.Query.Bindings.Count == 0;
         using var listed = evaluator.Memory.Reserve();
         var entries = await ReadEntriesAsync(database, operation, select.Collection, select.Access, descending, listed, evaluator, nested, cancellationToken).ConfigureAwait(false);
-        foreach (var row in ReadDocuments(database, operation, entries, keepsBytes, evaluator, cancellationToken)) { yield return row; }
+        foreach (var row in ReadDocuments(operation, entries, keepsBytes, evaluator, cancellationToken)) { yield return row; }
     }
 
     private static async IAsyncEnumerable<JsonElement> StreamSourceRowsAsync(DocumentDatabase database, DocumentOperation operation,

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
@@ -16,18 +17,16 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed partial class DocumentStorage
 {
+    private const int maxDepth = 128;
+
     // Owning-assembly tests inject a chunk failure without taking the journal offline.
     internal Action? BeforeContentChunkWrite { get; set; }
-    internal Action? BeforeContentValidation { get; set; }
 
     // Reject malformed Unicode in names and values, duplicate properties and numbers outside the decimal domain.
     public static void ValidateContent(ReadOnlyMemory<byte> content)
-        => ValidateContentCore(content, writing: true);
-
-    private static void ValidateContentCore(ReadOnlyMemory<byte> content, bool writing)
     {
-        using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
-        if (writing && !DocumentUnicode.IsValid(JsonMarshal.GetRawUtf8Value(document.RootElement)))
+        using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = maxDepth });
+        if (!DocumentUnicode.IsValid(JsonMarshal.GetRawUtf8Value(document.RootElement)))
         {
             throw new JsonException(ErrorMessages.DocumentUnicodeInvalid);
         }
@@ -56,36 +55,34 @@ internal sealed partial class DocumentStorage
         return result;
     }
 
-    // Verify length, checksum and JSON format before returning the original bytes.
+    // Verify the length, the chunk chain and the checksum of the content, and return a copy that belongs
+    // to the caller. The content was validated before its first chunk was written, so it is not parsed here.
     public ReadOnlyMemory<byte> ReadContent(DocumentContentReference content)
-        => ReadContentCore(content, validate: true);
-
-    // The stream verifies the checksum of the immutable content. Callers that
-    // traverse it directly cover their parser's memory in their own reservation.
-    internal ReadOnlyMemory<byte> ReadContentForTraversal(DocumentContentReference content)
-        => ReadContentCore(content, validate: false);
-
-    private ReadOnlyMemory<byte> ReadContentCore(DocumentContentReference content, bool validate)
     {
         if (content.Length <= 0 || content.Length > int.MaxValue)
         {
             throw new StorageCorruptionException(ErrorMessages.DocumentStorageReadContentFailure);
         }
+        if (content.Length <= DocumentChunkCodec.PayloadSize && content.Head != 0)
+        {
+            // The storage copies a record when it reads one, so content in one chunk needs no second copy.
+            var (page, slot) = UnpackLocation(content.Head);
+            var (next, payload) = DocumentChunkCodec.Decode(ReadEntry(page, slot), content.Length, page, slot);
+            if (next == 0)
+            {
+                return Crc32C.Compute(payload.Span) == content.Checksum ? payload
+                    : throw new StorageCorruptionException(ErrorMessages.DocumentReadStreamReadFailure);
+            }
+        }
         using var stream = OpenRead(content);
         var result = new byte[(int)content.Length];
         stream.ReadExactly(result);
-        if (!validate) { return result; }
-        try
-        {
-            BeforeContentValidation?.Invoke();
-            ValidateContentCore(result, writing: false);
-        }
-        catch (JsonException error)
-        {
-            throw new StorageCorruptionException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DocumentStorageReadContentFailure2, error.Message));
-        }
         return result;
     }
+
+    // Writes store JSON only. Content with the right checksum that is not JSON is damage all the same.
+    public static StorageCorruptionException InvalidContent(string reason)
+        => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DocumentStorageReadContentFailure2, reason));
 
     // Physical registrations have a zero stamp prefix and use owner-one pages.
     // Insert the registration in the same bracket that changes the root.
@@ -114,6 +111,7 @@ internal sealed partial class DocumentStorage
                 }
                 break;
             case JsonValueKind.Number:
+                if (IsShortNumber(element)) { break; }
                 if (!element.TryGetDecimal(out var number)
                     || NormalizeNumber(element.GetRawText()) != NormalizeNumber(number.ToString("G29", CultureInfo.InvariantCulture)))
                 {
@@ -121,6 +119,13 @@ internal sealed partial class DocumentStorage
                 }
                 break;
         }
+    }
+
+    // A number of up to 28 characters without an exponent is a decimal, digit for digit.
+    internal static bool IsShortNumber(JsonElement number)
+    {
+        var text = JsonMarshal.GetRawUtf8Value(number);
+        return text.Length <= 28 && text.IndexOfAny((byte)'e', (byte)'E') < 0;
     }
 
     private static (bool Negative, string Digits, BigInteger Exponent) NormalizeNumber(string text)

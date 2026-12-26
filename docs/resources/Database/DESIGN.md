@@ -15,6 +15,7 @@ Each `CohesionSharedSource` declaration selects one named subfolder of its owner
 | `Database.Sql.Schema` | `Defaults` | SQL default literal rendering |
 | `Database.Sql.Schema` | `MigrationLowering` | Column definitions and ALTER operations for the schema script renderer |
 | `Database.Storage` | `JournalFormat` | Journal frame codec, CRC-32C, recovery analysis and the header slot layout and verifier, compiled into Storage and the five model engines so each can pre-scan a journal before its format gate (#1744) |
+| `Database.Transactions` | `RecordDirectory` | The versions of a catalog's named records in memory, for Blob and Documents |
 
 Owners use their full `Assimalign.Cohesion.` project names in declarations. The Database SDK
 selects `Types` and `Defaults` for extraction. It gets migration statements from

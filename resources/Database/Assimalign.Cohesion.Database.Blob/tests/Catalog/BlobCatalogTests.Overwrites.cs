@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,10 +9,9 @@ using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Blob.Internal;
+using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
-
-using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Blob.Catalog.Tests;
 
@@ -24,8 +24,8 @@ public sealed partial class BlobCatalogTests
         _output = output;
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Deletion: current absence has constant reads while old snapshots retain versions (#1281)")]
-    public async Task FindBlob_DeletedRetainedHistory_ShouldBoundCurrentRecordReads()
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Deletion: the blob is absent now and stays for an old snapshot (#1281)")]
+    public async Task FindBlob_DeletedRetainedHistory_ShouldFollowEachSnapshot()
     {
         // Arrange
         await using var database = new TestDatabase();
@@ -57,31 +57,25 @@ public sealed partial class BlobCatalogTests
         var current = await coordinator.BeginAsync(IsolationLevel.Snapshot);
 
         // Act
-        for (int round = 0; round < 3; round++)
-        {
-            long before = catalog.RecordReadCount;
-            catalog.FindBlob(parent, "item", current.Snapshot).ShouldBeNull();
-            (catalog.RecordReadCount - before).ShouldBe(3);
-        }
+        var found = catalog.FindBlob(parent, "item", current.Snapshot);
 
         // Assert
+        found.ShouldBeNull();
         catalog.FindBlob(parent, "item", pinned.Snapshot).ShouldBe(original);
         catalog.GetBlobs(parent, null, current.Snapshot).ShouldBeEmpty();
         await coordinator.RollbackAsync(current);
         await coordinator.RollbackAsync(pinned);
         coordinator.RunVersionPurgePass(default).ShouldBeGreaterThan(0);
+        catalog.CachedVersions.ShouldBeEmpty();
         var fresh = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        long beforePurgeLookup = catalog.RecordReadCount;
         catalog.FindBlob(parent, "item", fresh.Snapshot).ShouldBeNull();
-        (catalog.RecordReadCount - beforePurgeLookup).ShouldBeLessThanOrEqualTo(3);
-        catalog.CachedReferenceCount.ShouldBe(0);
         await coordinator.RollbackAsync(fresh);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Rollback: many own versions restore the prior head with constant reads (#1281)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Rollback: many own versions leave one behind and restore the version before them (#1281)")]
     [InlineData(32)]
     [InlineData(256)]
-    public async Task FindBlob_RolledBackOwnHistory_ShouldBoundCurrentRecordReads(int versions)
+    public async Task FindBlob_RolledBackOwnHistory_ShouldRestorePriorVersion(int versions)
     {
         // Arrange
         await using var database = new TestDatabase();
@@ -99,33 +93,57 @@ public sealed partial class BlobCatalogTests
         {
             await catalog.SaveBlobAsync(entry with { ETag = (ulong)version + 100 }, writer);
         }
+
+        // The version before the writer and its last one.
+        catalog.CachedVersions.Count().ShouldBe(2);
         await coordinator.RollbackAsync(writer);
         var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
 
         // Act
-        long reads = long.MaxValue;
-        for (int round = 0; round < 3; round++)
-        {
-            long before = catalog.RecordReadCount;
-            catalog.FindBlob(parent, "item", reader.Snapshot).ShouldBe(original);
-            (catalog.RecordReadCount - before).ShouldBeLessThanOrEqualTo(3);
-            reads = Math.Min(reads, catalog.RecordReadCount - before);
-        }
+        var found = catalog.FindBlob(parent, "item", reader.Snapshot);
 
         // Assert
-        reads.ShouldBe(2);
+        found.ShouldBe(original);
+        catalog.CachedVersions.Count().ShouldBe(1);
         catalog.FindBlob(parent, "item", pinned.Snapshot).ShouldBe(original);
         await coordinator.RollbackAsync(reader);
         await coordinator.RollbackAsync(pinned);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Savepoint: own versions stay in the directory only while a savepoint can bring them back (#1529)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveBlobAsync_SavepointEnded_ShouldKeepOneOwnVersion(bool rollback)
+    {
+        // Arrange
+        await using var database = new TestDatabase();
+        var entry = Entry(Guid.NewGuid(), "item");
+        var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await database.Catalog.SaveBlobAsync(entry, writer);
+        var mark = await database.Coordinator.CreateSavepointAsync(writer);
+        for (uint etag = 1; etag <= 8; etag++) { await database.Catalog.SaveBlobAsync(entry with { ETag = etag }, writer); }
+        int kept = database.Catalog.CachedVersions.Count();
+        if (rollback) { await database.Coordinator.RollbackToSavepointAsync(writer, mark); }
+        await database.Coordinator.ReleaseSavepointAsync(writer, mark);
+
+        // Act
+        for (uint etag = 11; etag <= 18; etag++) { await database.Catalog.SaveBlobAsync(entry with { ETag = etag }, writer); }
+
+        // Assert
+        kept.ShouldBe(9);
+        database.Catalog.CachedVersions.Count().ShouldBe(1);
+        database.Catalog.FindBlob(entry.ContainerId, "item", writer.Snapshot)!.Value.ETag.ShouldBe(18UL);
+        await database.Coordinator.RollbackAsync(writer);
+        database.Catalog.CachedVersions.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Lookup: writer order survives late publication, reopen and same-writer rollback (#1281)")]
     public async Task FindBlob_OutOfOrderPublication_ShouldPreserveVersionSelection()
     {
         // Arrange: a read-committed writer begins first but replaces a later writer.
-        await using var database = new TestDatabase();
-        var container = new BlobContainerMetadata(Guid.NewGuid(), "files");
-        var entry = Entry(container.Id, "item");
+        await using var database = new CatalogHistoryDatabase();
+        var parent = Guid.NewGuid();
+        var entry = Entry(parent, "item");
         var earlier = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted);
         var later = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         await database.Catalog.SaveBlobAsync(entry with { ETag = 2 }, later);
@@ -136,33 +154,34 @@ public sealed partial class BlobCatalogTests
         var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
         // Act
-        var reopened = BlobCatalog.Open(database.Storage, database.Coordinator);
-        var selected = reopened.FindBlob(container.Id, "item", reader.Snapshot);
-        reopened.FindBlob(container.Id, "item", oldReader.Snapshot).ShouldBe(entry with { ETag = 2 });
-        reopened.FindBlob(container.Id, "item", reader.Snapshot).ShouldBe(selected);
-        database.Catalog.FindBlob(container.Id, "item", oldReader.Snapshot).ShouldBe(entry with { ETag = 2 });
-        database.Catalog.FindBlob(container.Id, "item", reader.Snapshot).ShouldBe(selected);
+        var selected = database.Catalog.FindBlob(parent, "item", reader.Snapshot);
+        var retained = database.Catalog.FindBlob(parent, "item", oldReader.Snapshot);
         var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         for (int version = 3; version <= 23; version++)
         {
             await database.Catalog.SaveBlobAsync(entry with { ETag = (ulong)version }, writer);
         }
-        var own = database.Catalog.FindBlob(container.Id, "item", writer.Snapshot);
+        var own = database.Catalog.FindBlob(parent, "item", writer.Snapshot);
         await database.Coordinator.RollbackAsync(writer);
 
         // Assert
-        // The first lookup after rollback uses the older snapshot. Its visible tombstone
-        // must not become the current head before the newer snapshot reads again.
-        database.Catalog.FindBlob(container.Id, "item", oldReader.Snapshot).ShouldBe(entry with { ETag = 2 });
         selected.ShouldBe(entry with { ETag = 1 });
+        retained.ShouldBe(entry with { ETag = 2 });
         own.ShouldBe(entry with { ETag = 23 });
-        database.Catalog.FindBlob(container.Id, "item", reader.Snapshot).ShouldBe(selected);
+        database.Catalog.FindBlob(parent, "item", oldReader.Snapshot).ShouldBe(retained);
+        database.Catalog.FindBlob(parent, "item", reader.Snapshot).ShouldBe(selected);
         await database.Coordinator.RollbackAsync(reader);
         await database.Coordinator.RollbackAsync(oldReader);
+
+        // Opened again, the version of the earlier writer is still the current one.
+        await database.ReopenAsync();
+        var fresh = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        database.Catalog.FindBlob(parent, "item", fresh.Snapshot).ShouldBe(selected);
+        await database.Coordinator.RollbackAsync(fresh);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Overwrites: explicit purge bounds the data file, directory and current lookup work (#1281)")]
-    public async Task SaveBlob_SustainedContentOverwrites_ShouldReusePagesAndBoundReads()
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Overwrites: explicit purge bounds the data file and the directory (#1281)")]
+    public async Task SaveBlob_SustainedContentOverwrites_ShouldReusePages()
     {
         // Arrange: 16 KiB per overwrite, 32 overwrites per explicit purge, no workers.
         await using var database = new TestDatabase();
@@ -203,17 +222,12 @@ public sealed partial class BlobCatalogTests
             database.Coordinator.RunVersionPurgePass(default).ShouldBeGreaterThan(0);
             database.Coordinator.Checkpoint();
             if (batch == 2) { plateau = database.Data.Length; }
-            _output.WriteLine($"Batch {batch + 1}: data bytes={database.Data.Length}, cached references={database.Catalog.CachedReferenceCount}");
+            _output.WriteLine($"Batch {batch + 1}: data bytes={database.Data.Length}, cached versions={database.Catalog.CachedVersions.Count()}");
 
             // Assert: allow one batch of pages for rotating checkpoint anchors and partially filled pages.
             if (batch > 2) { database.Data.Length.ShouldBeLessThanOrEqualTo(plateau + 128 * Page.Size); }
             var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-            for (int round = 0; round < 3; round++)
-            {
-                long before = database.Catalog.RecordReadCount;
-                database.Catalog.FindBlob(containerId, "item", reader.Snapshot).ShouldBe(previous);
-                (database.Catalog.RecordReadCount - before).ShouldBeLessThanOrEqualTo(3);
-            }
+            database.Catalog.FindBlob(containerId, "item", reader.Snapshot).ShouldBe(previous);
             await using (var download = database.Storage.OpenRead(new BlobContentReference(previous!.Value.HeadLocation,
                 previous.Value.Length, previous.Value.Checksum)))
             {
@@ -222,18 +236,14 @@ public sealed partial class BlobCatalogTests
                 bytes.ToArray().ShouldBe(payload);
             }
             await database.Coordinator.RollbackAsync(reader);
-            database.Catalog.CachedReferenceCount.ShouldBeLessThanOrEqualTo(33);
+            database.Catalog.CachedVersions.Count().ShouldBe(1);
             database.Storage.GetOwnerPages(0).Count.ShouldBeLessThanOrEqualTo(2);
             database.Storage.GetOwnerPages(BlobStorage.ContentOwner).Count.ShouldBeLessThanOrEqualTo(3);
         }
         plateau.ShouldBeGreaterThan(0);
-        var fresh = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
-        for (int probe = 0; probe < 32; probe++) { database.Catalog.FindBlob(containerId, "item", fresh.Snapshot); }
-        database.Catalog.CachedReferenceCount.ShouldBe(1);
-        await database.Coordinator.RollbackAsync(fresh);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Save: cancellation publishes no reference and later reads still progress (#1281)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Save: a canceled one publishes nothing, and the next one works (#1281)")]
     public async Task SaveBlob_CanceledApply_ShouldKeepDirectoryUsable()
     {
         // Arrange
@@ -245,13 +255,11 @@ public sealed partial class BlobCatalogTests
         // Act
         await Should.ThrowAsync<OperationCanceledException>(async () =>
             await database.Catalog.SaveBlobAsync(Entry(Guid.NewGuid(), "item"), writer, canceled.Token));
-        await database.Coordinator.RollbackAsync(writer);
-        var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
 
-        // Assert: use another thread to verify the directory monitor was released.
-        database.Catalog.CachedReferenceCount.ShouldBe(0);
-        (await DedicatedTestTask.Run(() => database.Catalog.GetContainers(reader.Snapshot))
-            .WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeEmpty();
-        await database.Coordinator.RollbackAsync(reader);
+        // Assert
+        database.Catalog.CachedVersions.ShouldBeEmpty();
+        await database.Catalog.SaveBlobAsync(Entry(Guid.NewGuid(), "item"), writer);
+        await database.Coordinator.CommitAsync(writer);
+        database.Catalog.CachedVersions.Count().ShouldBe(1);
     }
 }

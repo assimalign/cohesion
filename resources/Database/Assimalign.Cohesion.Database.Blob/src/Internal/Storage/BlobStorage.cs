@@ -23,7 +23,11 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     public TransactionRecordSpace Records { get; }
 
     internal Action<TransactionSequence, bool>? UndoScopesChanged { get; set; }
-    internal Action<PageId, int, ReadOnlyMemory<byte>>? CreatedVersionUndone { get; set; }
+
+    // Called with the place and the bytes of a catalog record before the purge or an undo deletes it
+    // (true), and before an undo takes its deletion back (false).
+    internal Action<PageId, int, ReadOnlyMemory<byte>, bool>? VersionChanging { get; set; }
+
     internal void RegisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).RegisterWriteStream(context);
     internal void UnregisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).UnregisterWriteStream(context);
 
