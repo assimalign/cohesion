@@ -621,9 +621,12 @@ public sealed class UndoSpillTests : IDisposable
     private static StorageTempException Failure()
     {
         string path = Path.Combine(Path.GetTempPath(), "cohesion-undo-" + Guid.NewGuid().ToString("N"));
-        using var space = StorageTempSpace.Create(path, 0, () => 0);
-        using var statement = space.CreateStatement(0);
-        try { return Should.Throw<StorageTempException>(() => statement.CreateRun().Append(new byte[10000])); }
+        try
+        {
+            using var space = StorageTempSpace.Create(path, 0, () => 0);
+            using var statement = space.CreateStatement(0);
+            return Should.Throw<StorageTempException>(() => statement.CreateRun().Append(new byte[10000]));
+        }
         finally { if (Directory.Exists(path)) { Directory.Delete(path, recursive: true); } }
     }
 
