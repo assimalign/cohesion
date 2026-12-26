@@ -47,8 +47,8 @@ internal sealed partial class GraphStore
         foreach (var pair in _registrations.ToArray())
         {
             ulong id = pair.Key;
-            if (pair.Value.Root < 0 || id >= _coordinator.PruneBound.Value || _records.ContainsKey((3, id)) ||
-                id <= 2 || id == adjacencyId || id == labelsId || id == relationshipTypesId) { continue; }
+            if (pair.Value.Root < 0 || id >= _coordinator.PruneBound.Value || _definitions.ContainsKey(id) ||
+                IsReserved(id)) { continue; }
             var bytes = _storage.ReadEntry(pair.Value.Page, pair.Value.Slot).ToArray();
             BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(26), -pair.Value.Root);
             using var bracket = _storage.BeginTransaction();
@@ -68,8 +68,7 @@ internal sealed partial class GraphStore
             foreach (var (id, page) in owners)
             {
                 afterOwner = id;
-                if (id <= 2 || id == adjacencyId || id == labelsId || id == relationshipTypesId ||
-                    _registrations.ContainsKey(id) || _records.ContainsKey((3, id))) { continue; }
+                if (IsReserved(id) || _registrations.ContainsKey(id) || _definitions.ContainsKey(id)) { continue; }
                 // Ordinary registered owners need no extra reads. An unknown
                 // header tag must pass checksum verification before its receipt.
                 foreach (var unknown in _storage.GetOwnerIndexPages(id))
@@ -96,7 +95,7 @@ internal sealed partial class GraphStore
 
     private void ScheduleIndexReclamation(ulong id)
     {
-        if (id <= 2 || id == adjacencyId || id == labelsId || id == relationshipTypesId) { return; }
+        if (IsReserved(id)) { return; }
         Retirement.Schedule(id);
     }
 
@@ -190,8 +189,7 @@ internal sealed partial class GraphStore
         }
     }
 
-    // 0 live, 1 waiting for the safe prune bound, 2 reclaimable. Definition records
-    // are immutable, but account for every retained reference rather than assuming one.
+    // 0 live, 1 waiting for the safe prune bound, 2 reclaimable.
     private int RetirementStatus(ulong id, TransactionSequence bound, bool receipt = false)
     {
         lock (_sync)
@@ -199,15 +197,8 @@ internal sealed partial class GraphStore
             // Tree ids are reserved after their creator sequence. A failed undo can restore
             // the directory before its physical delete commits; the active creator still pins
             // the bound, so an orphan must pass its own conservative sequence floor too.
-            if (!_records.TryGetValue((3, id), out var versions)) { return id < bound.Value ? 2 : 1; }
-            int status = Status(versions.Head);
-            for (var older = versions.Older; older is not null; older = older.Next)
-            { status = Math.Min(status, Status(older.Reference)); }
-            return status;
-        }
-        int Status(Reference reference)
-        {
-            if (!TryRead(reference, 3, id, out var bytes)) { return 2; }
+            if (!_definitions.TryGetValue(id, out var reference)) { return id < bound.Value ? 2 : 1; }
+            if (!TryReadDefinition(reference, id, out var bytes)) { return 2; }
             var (writer, deleter) = RecordVersionStamp.ReadStamps(bytes.Span);
             if (receipt && deleter == TransactionSequence.None) { return 0; }
             if (writer >= bound || deleter >= bound) { return 1; }
@@ -225,8 +216,7 @@ internal sealed partial class GraphStore
             // never disable it for a live text tree. No node or catalog read is needed.
             lock (_sync)
             {
-                foreach (ulong id in _definitionIds)
-                { if (_records.TryGetValue((3, id), out var versions) && versions.Head.Revision is 1 or 2) { return true; } }
+                foreach (var reference in _definitions.Values) { if (reference.Revision is 1 or 2) { return true; } }
                 return false;
             }
         }

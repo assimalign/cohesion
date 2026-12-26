@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -127,15 +126,15 @@ internal sealed partial class SqlPlanExecutor
     // ON CONFLICT may touch a row once, a row may refer to a later one of its own table, and
     // RETURNING draws from a sequence after every default. Each needs all rows in one bracket.
     private static bool KeepsEveryRow(SqlInsertSelectPlan plan, SqlStatementContext statement)
-        => plan.OnConflict is not null || HasSequenceProjection(plan.Returning) || plan.Table.Constraints.Any(constraint =>
+        => plan.OnConflict is not null || HasSequenceProjection(plan.Returning) || plan.Table.Constraints.Exists(constraint =>
             constraint.Kind == SqlCatalogConstraintKind.Reference && !statement.IsDeferred(constraint) &&
             string.Equals(constraint.ReferencedSchema, plan.Table.Schema, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(constraint.ReferencedTable, plan.Table.Name, StringComparison.OrdinalIgnoreCase));
 
     // Sequence calls of the source come before those of the target's defaults.
     private static bool DrawsFromSequence(SqlCatalogTable table)
-        => table.Columns.Any(column => column.Identity is not null ||
-            column.DefaultFunctionCalls.Any(call => call.StartsWith("S:", StringComparison.Ordinal)));
+        => table.Columns.Exists(column => column.Identity is not null ||
+            column.DefaultFunctionCalls.Exists(call => call.StartsWith("S:", StringComparison.Ordinal)));
 
     // Literal rows may also carry sequence captures. A SELECT batch needs only the override.
     private static SqlIdentityOverride IdentityOverride(IReadOnlyList<object?[]> rows)
@@ -220,7 +219,7 @@ internal sealed partial class SqlPlanExecutor
             return await ExecuteUpsertRowsAsync(table, indexes, generated, onConflict, returning, statement,
                 orderedDefaults, sourceRows as SqlInsertBatch, cancellationToken).ConfigureAwait(false);
         }
-        rows.AddRange(generated.Select(values => (SqlRowCodec.Encode(table, values, statement.Transaction.Sequence), values)));
+        foreach (var values in generated) { rows.Add((SqlRowCodec.Encode(table, values, statement.Transaction.Sequence), values)); }
 
         IEnumerable<object?[]> BuildRows()
         {
@@ -287,7 +286,7 @@ internal sealed partial class SqlPlanExecutor
         // As with literal INSERT, acquire reference locks and unique-key locks
         // before the apply gate. Validate the whole batch before its first write.
         var references = new List<SqlParentReference>();
-        ValidateRows(table, rows.Select(row => row.Values).ToList(), statement, cancellationToken, references: references);
+        ValidateRows(table, rows.ConvertAll(static row => row.Values), statement, cancellationToken, references: references);
         await AcquireParentRowLocksAsync(references, statement, cancellationToken).ConfigureAwait(false);
         var uniqueKeyHashes = new List<ulong>();
         foreach (var (_, values) in rows)

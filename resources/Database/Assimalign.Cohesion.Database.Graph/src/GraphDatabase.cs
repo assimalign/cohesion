@@ -43,6 +43,27 @@ public sealed partial class GraphDatabase : DatabaseInstance
 
     private readonly GraphDatabaseEngine _engine;
 
+    /// <summary>
+    /// Gets the statements that the sessions of this database share.
+    /// </summary>
+    internal DatabaseStatementCache<GraphStatement> Statements { get; } = new();
+
+    /// <summary>
+    /// Parses a text, or takes the statement that an earlier execution of the same text left.
+    /// </summary>
+    /// <param name="text">The text of the statement.</param>
+    /// <returns>The statement, which has no error.</returns>
+    internal GraphStatement ReadStatement(string text)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        bool keeps = text.Length <= DatabaseStatementCache<GraphStatement>.TextLimit;
+        if (keeps && Statements.Find(text) is { } known) { return known; }
+        var statement = GraphStatement.Parse(text, _engine.ParserOptions);
+        GraphQueryRequest.ThrowIfInvalid(statement.Syntax);
+        if (keeps) { Statements.Add(statement); }
+        return statement;
+    }
+
     // Per-database fault seam for the cleanup after a statement's commit.
     internal Action<TransactionContext>? BeforeSnapshotPinRelease { get; set; }
     internal Func<ValueTask>? BeforeTransactionEndAsync { get; set; }
@@ -53,7 +74,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         _engine = engine;
         DataStorage = storage;
         Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records,
-            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
+            PruneIndexesAsync, engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the

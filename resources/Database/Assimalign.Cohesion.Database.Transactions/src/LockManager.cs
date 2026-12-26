@@ -128,6 +128,11 @@ public sealed class LockManager
     // or request of the owner there.
     private readonly Dictionary<ulong, HashSet<LockResource>> _owned = new();
 
+    // How many owners _owned lists, by the low bits of their sequences. Written under _sync. An end
+    // reads its owner's count without it, to learn that the owner asked for no lock (MayOwn).
+    private readonly int[] _ownerCounts = new int[ownerCountMask + 1];
+    private const int ownerCountMask = 63;
+
     // The requests each owner has queued and not yet had granted, failed or canceled. The deadlock
     // detector reads an owner's wait-for edges from these, the grants of their entries and the
     // requests queued ahead of them, as the table stands when it looks, never from a graph recorded
@@ -668,7 +673,7 @@ public sealed class LockManager
                         }
                         if (!used) { owned.Remove(resource); }
                     }
-                    if (owned.Count == 0) { _owned.Remove(owner.Value); }
+                    if (owned.Count == 0 && _owned.Remove(owner.Value)) { OwnerCount(owner.Value)--; }
                 }
                 changes.RemoveRange(marker.LockPosition, changes.Count - marker.LockPosition);
             }
@@ -716,6 +721,18 @@ public sealed class LockManager
     }
 
     /// <summary>
+    /// Gets whether the owner may hold or wait for a lock, without taking the table's lock.
+    /// </summary>
+    /// <param name="owner">The transaction to look for.</param>
+    /// <returns>
+    /// False when the owner has made no request that this call can see; true when it has, or when
+    /// another owner that shares its count has.
+    /// </returns>
+    internal bool MayOwn(TransactionSequence owner) => Volatile.Read(ref OwnerCount(owner.Value)) != 0;
+
+    private ref int OwnerCount(ulong owner) => ref _ownerCounts[(int)(owner & ownerCountMask)];
+
+    /// <summary>
     /// Releases every lock of the owner and fails its pending requests, whatever the engine
     /// mode: the transaction manager's own release, at the moment the owner leaves its active
     /// table.
@@ -739,6 +756,8 @@ public sealed class LockManager
             // block nobody anywhere else.
             if (_owned.Remove(owner.Value, out var resources))
             {
+                OwnerCount(owner.Value)--;
+
                 foreach (var resource in resources)
                 {
                     if (_table.TryGetValue(resource, out var entry) && entry.Granted.Remove(owner.Value))
@@ -1115,6 +1134,12 @@ public sealed class LockManager
         {
             resources = new HashSet<LockResource>();
             _owned[owner] = resources;
+            OwnerCount(owner)++;
+
+            // Pairs with the fence of an end, which writes the owner's state and then reads the count
+            // (TransactionManager.TryEndReader): either that end sees this owner, or the caller's
+            // check of its transaction after the grant sees the end.
+            Interlocked.MemoryBarrier();
         }
 
         resources.Add(resource);

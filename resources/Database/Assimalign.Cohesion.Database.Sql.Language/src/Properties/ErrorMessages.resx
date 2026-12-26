@@ -64,6 +64,7 @@
   <data name="SqlQueryParserRejectLexicalErrorsVoid3" xml:space="preserve"><value>Unterminated block comment: the closing */ is missing, so the comment runs to the end of the text.</value></data>
   <data name="SqlQueryParserRejectLexicalErrorsVoid4" xml:space="preserve"><value>Unexpected character {0}; it is not part of the SQL dialect.</value></data>
   <data name="SqlQueryParserRejectLexicalErrorsVoid5" xml:space="preserve"><value>Malformed numeric literal '{0}': the exponent has no digits.</value></data>
+  <data name="LexicalErrorsOmitted" xml:space="preserve"><value>Further lexical errors from here on: {0}.</value></data>
   <data name="QueryParserRejectTrailingTokensVoid" xml:space="preserve"><value>Unexpected {0} after the end of the {1} statement.{2}</value></data>
   <data name="QueryParserRejectTrailingTokensVoid2" xml:space="preserve"><value>Unexpected {0} after ';'. A request accepts exactly one statement.</value></data>
   <data name="SqlQueryParserParseCreateTableVoid" xml:space="preserve"><value>Conflicting NULL/NOT NULL declarations for column '{0}'.</value></data>

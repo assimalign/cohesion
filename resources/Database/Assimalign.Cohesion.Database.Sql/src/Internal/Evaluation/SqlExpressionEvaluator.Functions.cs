@@ -90,8 +90,8 @@ internal sealed partial class SqlExpressionEvaluator
         }
         if (_functions.ViewCalls is { } pins && pins is not SqlViewCallCapture && pins.TryGetValue(call, out var identity))
         {
-            overloads = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(_functions.Catalog.GetOverloads(call.FunctionName), function =>
-                SqlDefinitionBinder.Key(function).Equals(identity, StringComparison.OrdinalIgnoreCase)));
+            overloads = [.. _functions.Catalog.GetOverloads(call.FunctionName).FindAll(function =>
+                SqlDefinitionBinder.Key(function).Equals(identity, StringComparison.OrdinalIgnoreCase))];
             if (overloads.Length == 0) { throw new SqlPlanningException("CS01009", ErrorMessages.ViewFunctionMissing, call.Location); }
             return true;
         }

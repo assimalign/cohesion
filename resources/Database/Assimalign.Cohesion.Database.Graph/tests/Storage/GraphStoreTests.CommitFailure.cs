@@ -54,7 +54,7 @@ public sealed partial class GraphStoreTests
                 observed.ShouldBeSameAs(failure);
                 fixture.Store.EstimateLabelCount("Person").ShouldBe(update ? 1 : 0);
                 LabelTokens(fixture.Store).Count.ShouldBe(update ? 1 : 0);
-                DirectoryIds(fixture.Store, 1, null).ShouldBe(update ? new ulong[] { 1 } : []);
+                fixture.Store.GetNodes(null, writer.Snapshot).Select(node => node.Id).ShouldBe(update ? new ulong[] { 1 } : []);
                 var nodes = fixture.Store.StreamLabels(["Person"], writer.Snapshot, CancellationToken.None).ToArray();
                 nodes.Length.ShouldBe(update ? 1 : 0);
                 if (update) { nodes[0].Properties["name"].ShouldBe("base"); }
@@ -68,9 +68,6 @@ public sealed partial class GraphStoreTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_TransactionCommitting")]
     private static extern void SetTransactionCommitting(global::Assimalign.Cohesion.Database.Storage.Storage storage, Action<StorageTransaction>? observer);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Ids")]
-    private static extern ulong[] DirectoryIds(GraphStore store, byte kind, Action<long>? reserve);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_labelTokens")]
     private static extern ref Dictionary<string, HashSet<Guid>> LabelTokens(GraphStore store);

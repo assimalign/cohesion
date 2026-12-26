@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 
@@ -41,13 +40,13 @@ internal sealed partial class SqlPlanner
         if (clause.TargetKind == SqlOnConflictTargetKind.None)
         {
             if (clause.Action == SqlOnConflictAction.DoUpdate) { throw Invalid(ErrorMessages.UpsertTargetRequired); }
-            arbiters.AddRange(indexes.Where(index => index.IsUnique));
+            arbiters.AddRange(indexes.FindAll(index => index.IsUnique));
         }
         else if (clause.TargetKind == SqlOnConflictTargetKind.Constraint)
         {
             if (!_catalog.TryGetIndex(table.ObjectId, clause.ConstraintName!, out var index) || !index.IsUnique || index.Predicate is not null)
             {
-                string reason = table.Constraints.Any(constraint => string.Equals(constraint.Name, clause.ConstraintName, StringComparison.OrdinalIgnoreCase))
+                string reason = table.Constraints.Exists(constraint => string.Equals(constraint.Name, clause.ConstraintName, StringComparison.OrdinalIgnoreCase))
                     ? ErrorMessages.UpsertConstraintNotUnique : ErrorMessages.UpsertConstraintMissing;
                 throw Invalid(reason);
             }
@@ -62,8 +61,7 @@ internal sealed partial class SqlPlanner
             }
             if (inference is null)
             {
-                // Keep the established iterator/closure allocation shape for existing syntax.
-                arbiters.AddRange(indexes.Where(index => index.IsUnique && index.Predicate is null && columns.SetEquals(index.ColumnNames)));
+                arbiters.AddRange(indexes.FindAll(index => index.IsUnique && index.Predicate is null && columns.SetEquals(index.ColumnNames)));
             }
             else
             {
@@ -112,10 +110,10 @@ internal sealed partial class SqlPlanner
         if (clause.Where is not null) { Validate(clause.Where, "ON CONFLICT DO UPDATE WHERE"); }
         if (proofs is not null)
         {
-            return new SqlPartialOnConflictPlan(arbiters, indexes.Where(index => index.IsUnique).ToArray(), clause.Action == SqlOnConflictAction.DoUpdate,
+            return new SqlPartialOnConflictPlan(arbiters, indexes.FindAll(index => index.IsUnique), clause.Action == SqlOnConflictAction.DoUpdate,
                 assignments, clause.Where is null ? null : evaluator.BindPredicate(clause.Where), proofs);
         }
-        return new(arbiters, indexes.Where(index => index.IsUnique).ToArray(), clause.Action == SqlOnConflictAction.DoUpdate, assignments,
+        return new(arbiters, indexes.FindAll(index => index.IsUnique), clause.Action == SqlOnConflictAction.DoUpdate, assignments,
             clause.Where is null ? null : evaluator.BindPredicate(clause.Where));
 
         SqlPlanningException Invalid(string reason)

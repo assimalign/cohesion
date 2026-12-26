@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,14 +23,17 @@ internal sealed partial class SqlPlanExecutor
             if (parent is null) { continue; }
             var reference = BindReference(child, constraint, parent, statement, cancellationToken);
             var keys = reference.ChildKey.Read(values);
-            if (keys.Contains(null)) { continue; }
+            if (keys.HasNull()) { continue; }
             var index = DeferredParentIndex(reference, statement);
             var childOrdinals = reference.ChildKey.Ordinals;
             if (!index.KeyOrdinals.AsSpan().SequenceEqual(reference.ParentKey.Ordinals))
             {
                 // REFERENCES may list a unique index's columns in a different order.
-                childOrdinals = index.KeyOrdinals.Select(parentOrdinal =>
-                    reference.ChildKey.Ordinals[Array.IndexOf(reference.ParentKey.Ordinals, parentOrdinal)]).ToArray();
+                childOrdinals = new int[index.KeyOrdinals.Length];
+                for (int i = 0; i < childOrdinals.Length; i++)
+                {
+                    childOrdinals[i] = reference.ChildKey.Ordinals[Array.IndexOf(reference.ParentKey.Ordinals, index.KeyOrdinals[i])];
+                }
             }
             var key = BuildIndexKeyUnchecked(child, childOrdinals, values, index.Metadata.KeyOrders);
             statement.GetOrCreateDeferredForeignKeys(this).ChangeWitness(statement, reference, index, key,
@@ -52,7 +54,7 @@ internal sealed partial class SqlPlanExecutor
             if (action != SqlCatalogReferentialAction.NoAction || !statement.IsDeferred(constraint)) { continue; }
             if (replacement is not null && !ReferencedKeyChanged(reference.ParentKey, values, replacement, statement.Metrics)) { continue; }
             var keys = reference.ParentKey.Read(values);
-            if (keys.Contains(null)) { continue; }
+            if (keys.HasNull()) { continue; }
 
             var index = DeferredParentIndex(reference, statement);
             var key = BuildIndexKeyUnchecked(parent, index.KeyOrdinals, values, index.Metadata.KeyOrders);
@@ -67,8 +69,15 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private SqlLiveIndex DeferredParentIndex(SqlBoundReference reference, SqlStatementContext statement)
-        => GetLiveIndexes(reference.Parent, statement).First(index => index.Metadata.IsUnique &&
-            index.Metadata.Predicate is null && SameConstraintColumns(index.Metadata.ColumnNames, reference.Constraint.ReferencedColumns));
+    {
+        foreach (var index in GetLiveIndexes(reference.Parent, statement))
+        {
+            if (index.Metadata.IsUnique && index.Metadata.Predicate is null &&
+                SameConstraintColumns(index.Metadata.ColumnNames, reference.Constraint.ReferencedColumns)) { return index; }
+        }
+        // The parent's unique index stays as long as the constraint names it.
+        throw new System.Diagnostics.UnreachableException();
+    }
 
     internal async ValueTask ValidateDeferredKeyAsync(SqlBoundReference reference, SqlLiveIndex index, IndexKey key,
         object? offendingValue, SqlStatementContext statement, CancellationToken cancellationToken)

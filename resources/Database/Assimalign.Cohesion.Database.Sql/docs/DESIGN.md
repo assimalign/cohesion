@@ -1020,12 +1020,14 @@ first segment a database could take (a leading dot is safe) and link components 
 A default RootPath is refused with its own message; an empty RootPath remains in-memory. An in-memory engine has no
 space unless TempDirectory is explicitly set. The options snapshot includes TempDirectory,
 TempSpaceQuota and StatementTempSpaceQuota. Root plain SELECT sorts, including CTAS source roots, eligible plain hash aggregation/DISTINCT, hash joins and normalized join buffers consume this substrate as described below; other operators retain their current memory policy.
+Transactions write [undo that no longer fits in memory](#transaction-undo-limit) to the same space.
 
 TempSpaceQuota is nullable: an explicit nonnegative physical-byte cap, or min(10 GiB, 25% of
 available bytes) measured after startup sweeping. An unavailable probe uses zero until CreateRun
 retries successfully. Zero refuses page growth. StatementTempSpaceQuota is nullable: an explicit nonnegative cap, or four times
 StatementMemoryBudget (saturating at Int64.MaxValue). Quotas include 8 KiB framing and both
 input and output files during a merge, and are released when the run/statement is disposed.
+Undo counts in TempSpaceQuota only, and its bytes are released when its transaction ends.
 
 The floor delegate uses a lock-free published database snapshot, so the temp monitor cannot
 invert the engine registry/storage lock order. File engines reserve at least one database, even before
@@ -1500,8 +1502,8 @@ inputs keep CS05067 and never enable a root spill that would starve a later grou
 Ordered sequence deferral stays in memory. A staged volatile input or join writes its
 already evaluated source rows in input order on refusal, finishing all predicates before
 keys and projections at their original evaluation boundary. Its temporary input and output
-share one statement quota. If SortRows key scratch refuses first, a pooled adapter captures
-LINQ's existing tuple buffer, drains its evaluated prefix and spools the unevaluated suffix
+share one statement quota. If SortRows key scratch refuses first, the refusal carries the rows
+and keys evaluated so far. The spooled sort drains that prefix and spools the unevaluated suffix
 before allocating the arena. Previously evaluated keys are never evaluated again.
 
 No TempSpace, a nonfixed ordering collation, an unsupported codec value, a second key
@@ -1965,12 +1967,16 @@ records the covered cells and transport-specific exclusions.
 
 ## Transaction undo limit
 
-CS05067 also covers the shared 64 MiB transaction undo ledger limit.
-The diagnostic advises committing in smaller transactions. The coordinator
+CS05067 also covers a statement whose undo found no room in the
+[transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+The ledger moves undo past 64 MiB to the engine's temporary space, next to the files of queries,
+so the code means that this space is full, unavailable or absent. The message has the reason and
+advises committing in smaller transactions. The quota of one statement, `StatementTempSpaceQuota`,
+does not count undo, because undo outlives its statement. The coordinator
 rolls back the physical statement and discards its undo suffix. Earlier writes
 remain available for commit or rollback. The ledger includes row locations,
-encoded keys, full-text receipts and a fixed charge for each retained row-link
-or deferred-state before-image. A successful statement retains that charge,
+encoded keys, full-text receipts, row links after a savepoint (4 or 20 bytes each) and a fixed
+charge for each retained deferred-state before-image. A successful statement retains that charge,
 independently of its statement memory grant.
 
 ## Savepoint conformance (#1726, XT-5)
@@ -4067,7 +4073,7 @@ failures, cancellation and abandoned enumeration. Cache reservations hold no row
 | Join output | Projection method and enumerator locals; normalized child charges release when the parent drops those lists, all remaining charges in finally. | `ProjectJoinRowsAsync` retains outputs at `rows.Add` or `SqlRowCollector.Add`; `rows` passes to the result set. `EnumerateJoinRowsAsync` retains each flat step with no index or hash in `buffered[level]` until the enumerator finishes. `EnumerateNormalizedJoinRowsAsync` retains child buffers at `Retain`; `outer.Rows` and `results[...]` live until the parent node finishes; on the materialized fallback, the root output also stays in `results[plan.Tree]` until enumeration finishes. Hash builds keep their existing admission; normalized builds are disposed after their parent consumes them, and flat builds in the enumerator's `finally`. The base counterpart is `ExecuteJoinAsync`'s matches list, held through projection until that method returns. |
 | Bounded body | Projection method until return, then subquery materializer until copying finishes. | `ExecuteBoundedSubqueryBodyAsync` passes its explicit retention argument to `ProjectAndSortRows` or `ProjectJoinRowsAsync`; their output-list additions retain at most two rows. The unordered `ProjectAndSortRows` addition is shared by every unordered SELECT using the materialized projection path, including unbounded scans and fallbacks. `rows` passes to the result set; bounded-body rows are cleared in `MaterializePlainSubqueryAsync` after copying values into the existing statement/frame cache. |
 | Unordered DISTINCT | Projection method owns both seen and rows until return; Deduplicate owns base seen until it returns. | `ProjectUnorderedDistinct` and the DISTINCT branch in `ProjectJoinRowsAsync` retain the same first output in `seen.Add` and `rows.Add`; `seen` lives until the pipeline returns, and `rows` passes to the result set after pagination following the full drain. The base counterpart is `Deduplicate` over the full projected list; its `seen` lives until `Deduplicate` returns. |
-| Ordering and output | Collector until Finish/disposal; explicit sources, selected lists and outputs until their consumer returns; SortRows owns evaluated keys until sorting returns. | All plain scan, system-view, constant, join and group outputs retain lists in `ProjectAndSortRows`, `ProjectJoinRowsAsync` or `SqlRowCollector.Add`. The collector keeps output rows, ordering-key arrays and stable-sort entries in `_rows`/`_ordered` until `Finish`, which clears entries and transfers output rows to the result set; the collector's backing-array capacity lives until its consumer returns. Unbounded or deferred-collation sorts keep every entry; bounded sorts keep at most OFFSET + LIMIT. Volatile and sequence fallbacks also retain source/completed-group lists (`sources`, `selected`, `matches`) through projection. `SortRows` keeps evaluated keys and LINQ stable-sort scratch until the sort returns; its sorted list lives through its consumer. Output list capacity survives pagination but is never an admission cost; only the kept row count is charged. |
+| Ordering and output | Collector until Finish/disposal; explicit sources, selected lists and outputs until their consumer returns; SortRows owns evaluated keys until sorting returns. | All plain scan, system-view, constant, join and group outputs retain lists in `ProjectAndSortRows`, `ProjectJoinRowsAsync` or `SqlRowCollector.Add`. The collector keeps output rows, ordering-key arrays and stable-sort entries in `_rows`/`_ordered` until `Finish`, which clears entries and transfers output rows to the result set; the collector's backing-array capacity lives until its consumer returns. Unbounded or deferred-collation sorts keep every entry; bounded sorts keep at most OFFSET + LIMIT. Volatile and sequence fallbacks also retain source/completed-group lists (`sources`, `selected`, `matches`) through projection. `SortRows` keeps evaluated keys and the array of row positions it sorts until the sort returns; its sorted list lives through its consumer. Output list capacity survives pagination but is never an admission cost; only the kept row count is charged. |
 | Correlated and sequence output | Each materialization method until return; collector entries until Finish/disposal. | `MaterializeOrdinaryCorrelatedSelectAsync` and `MaterializeSequenceSelectAsync` retain the same collector rows/keys; the latter keeps augmented source rows until its final projection completes. Their output lists, and `MaterializeUnorderedSequenceSelectAsync`'s `returned`, pass to the result set. The enclosing frame's current `Row` and prepared-expression `Evaluated` values survive until the next row or frame release. |
 | Materialized relations and subqueries | RelationRows.Reserved until executor exit (nested view scope until restoration); frame value reservations until frame release, correlated vectors until BeginRow. | `MaterializeRelationAsync` copies derived/view rows into lists cached in `_materializedRelations`; independent relation and CTE caches live for the statement executor, with catalog-view scopes restored after materialization. Join-local `derivedRows` references last through the join consumer. `MaterializePlainSubqueryAsync` copies scalar/EXISTS/IN values into statement/frame arrays: independent values live for the statement, correlated values until the frame advances or clears; child result rows and temporary copy lists also overlap during materialization. |
 | Set operands | Operand method until return, then set consumer until it returns; seen/counts have the set consumer lifetime. | `MaterializeSetOperandAsync` retains converted operand rows; `ExecuteSetOperationAsync` retains output `rows`, a UNION DISTINCT `seen`, or INTERSECT/EXCEPT `left`, `right`, `counts` and optional `seen` through the set consumer. Its final `MaterializeSelect` can overlap these with projected/sorted output; that output passes to the result set. |
@@ -8637,7 +8643,7 @@ catalog reference. Sharing avoids copying every definition for every unchanged B
 The first admitted data statement or every end path releases the configuration pin exactly once;
 construction and canceled gate waits unwind both registrations. Offline storage retains
 recovery-owned cleanup. SET takes no data locks. Lock order is root state, manager registration,
-context end latch; coordinator tracking follows manager release. No storage/page latch spans
+context end latch. No storage/page latch spans
 those operations. End cores run outside root state; operation admission excludes configuration
 during data work. Auto-commit creates no configuration pin.
 If kernel disposal has claimed the private pin, cleanup leaves its abort to the kernel and
@@ -8807,8 +8813,10 @@ A staged replacement shares the retirement of its base until it commits.
 
 Planning uses the retired image when present. Function execution captures the current catalog
 before checking for retirement, so a concurrent publication leaves it a matching image either
-way. A transaction's fixed BEGIN image supplies system relations only. TRUNCATE visibility
-selects the physical owners within the statement's image. A retired plan bypasses plan reuse.
+way. A transaction's fixed BEGIN image supplies system relations only. TRUNCATE and rewrite
+visibility select the physical owners within the statement's image and show them under its
+names ([atomic TRUNCATE](#catalog-atomic-truncate-storage-replacement-1716-sq-t1)). A retired
+plan bypasses plan reuse.
 
 After a lock wait the executor checks the definitions behind its grants. A stale binding raises
 `SqlDefinitionChangedException`. The session recognizes the type because a diagnostic code
@@ -11411,23 +11419,63 @@ and frozen missing values are copied. CONTINUE moves the exact volatile cursor/b
 durable last reservation. RESTART removes the counter so allocation resumes at START.
 Failed preparation and crash recovery use the kind 14 reclamation intent.
 
-A short-lived coordinator snapshot pin brackets catalog publication: it is active before the
-swap and rolled back just afterwards. Its sequence is a visibility marker, with no persisted
-record. A statement whose fixed MVCC snapshot cannot see that marker retains the pre-truncation
-table descriptions, indexes and directly dependent views, even when binding starts after
+A short-lived visibility marker (`BeginVisibilityMarkerAsync`) brackets catalog publication: it is
+active before the swap and rolled back just afterwards. It is a coordinator snapshot pin whose
+sequence snapshots do record as active, with no persisted record. A statement whose fixed MVCC
+snapshot cannot see that marker reads the retired owner, even when binding starts after
 publication. This covers BEGIN, auto-commit and ReadCommitted statements without allocating a
 catalog capture or an extra planner field on ordinary stored reads. The fixed visibility snapshot
-is passed on the planning call stack. Multiple truncations choose the earliest owner the
-snapshot predates. A retained definition image supplies the base tables and indexes. A table
-already present by identity needs no substitution. A writer rebinds before apply and reports
-CS04006 if its fixed snapshot still names a retired owner. The volatile
+is passed on the planning call stack.
+
+The statement binds names against its catalog image and reads the rows of its snapshot (#2315).
+`SqlCatalog.ShowRetiredOwners` walks each table of the image back through the replacements whose
+markers the snapshot cannot see. Markers are serialized, so the walk stops at the first marker
+the snapshot sees and reaches the earliest owner it predates. A retirement entry keeps, in
+memory only, the replacement as it was published. The walk maps each present column to a
+physical ordinal of the retired owner, one replacement at a time: the name at the published
+replacement's ordinal leads to the column of that name in the replaced owner, because TRUNCATE
+copies the layout and a rewrite keeps the names. The shown description has the present table
+and column names over the retired owner's object identity, physical layout, stored types,
+collations and missing values.
+
+- A column dropped since is a dropped ordinal of the shown description.
+- A column added since by ADD COLUMN takes an ordinal after the retired layout and reads its
+  missing value.
+- A column the rewrite made (an identity or stored generated ADD COLUMN) has no value in the
+  retired rows. It is left out, so `SELECT *` omits it and its name is unknown (CS01015).
+- A virtual column keeps its present expression. One that was added after a column the rewrite
+  made is left out as well, because its expression may read that column.
+- A table that keeps no column in this way is unknown (CS01014).
+- After ALTER COLUMN TYPE the shown column keeps the stored type.
+
+The retired owner's indexes are shown under the present column names. An index on a column that
+is no longer shown is left out, and so is a partial index whose predicate names a renamed
+column, because its text names the stored columns; the plan then scans. A view of the image
+keeps its present text, and its table and column identities move to the retired owner, so the
+binder's ownership checks accept the shown description. Owned sequences move the same way. A
+table dropped after its replacement has no name in the image, so a statement naming it gets
+CS01014, and a name another table took means that table. When nothing was renamed, added or left
+out, the retired description serves unchanged. A table of the image that is itself a retired
+owner needs no substitution.
+
+The derived image is cached per source image and owner set in `_shownImages`, a weak table keyed
+by the source image, so the cache lives exactly as long as that image. A miss first drops the
+entries that name a reclaimed owner, which bounds the entries per image by the owner sets open
+snapshots can still have. `_shownOwners`, a second weak table keyed by the shown description,
+recognizes it as retired and maps each renamed index to the retired one whose tree it reads.
+The catalog releases its own image at the next publication, and the garbage collector releases
+both caches after the last statement that holds the image or the derived image ends.
+
+A writer rebinds before apply and reports CS04006 if its fixed snapshot still names a retired
+owner, under the old name or a new one. The volatile
 association lasts until reclamation retires its owner; no snapshot survives reopen. Retired tree
 handles leave the mutable manager after publication but remain in the catalog alongside their
-exact immutable index descriptions until reclamation. Retained reads bind those descriptions
-and resolve those handles, preserving index seeks. Join read validation accepts these
-protected retired definitions only for read-only statements. The outer statement's DML status
-propagates through WITH, INSERT SELECT sources, derived/view bodies and subquery materialization,
-so every DML join source checks its definition before reading retired rows.
+exact immutable index descriptions until reclamation. Retained reads bind those descriptions,
+or shown copies mapped back to them, and resolve those handles, preserving index seeks. Join
+read validation accepts these protected retired definitions only for read-only statements. The
+outer statement's DML status propagates through WITH, INSERT SELECT sources, derived/view bodies
+and subquery materialization, so every DML join source checks its definition before reading
+retired rows.
 Catalog-image equivalence includes each table's index descriptions, so a cached view image
 cannot hide an index created before retirement while table and view descriptions stay identical.
 Retirements are published as an ordered immutable array. Serialized monotonic markers let
@@ -12764,11 +12812,12 @@ but every reader validates independently. Each execution owns its executor,
 cursors, grants, buffers, cancellation, counters and spill handles. Entries
 retain no index tree, session, transaction or result set.
 
-Eight buckets of up to sixteen entries cap each open database at 128 plans.
-A reader takes one immutable array. Admission prepends to a replacement array,
-keeping the newest prefix that fits both limits. A single compare-exchange
-publishes it. A losing writer stops. A change in either generation or the
-function environment can replace the directory in one operation.
+The entries live in the root's
+[shared statement store](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538).
+Eight buckets of up to sixteen entries cap each open database at 128 plans, and
+the entry whose last use is the oldest leaves first. A change in either generation
+or the function environment can replace the directory, and the store in it, in one
+operation.
 
 Each bucket holds at most 2 MiB of estimated weight, 16 MiB in total. Text over
 40,960 UTF-16 characters bypasses lookup and publication. Charge 1,024 units

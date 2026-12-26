@@ -21,12 +21,7 @@ internal sealed partial class GraphStore
     internal Action? OnLabelEntryRead { get; set; }
     internal Action? OnLabelIndexChanged { get; set; }
 
-    // The live postings of a label. The number affects plan cost only: snapshot visibility and
-    // the full predicate remain authoritative.
-    internal long EstimateLabelCount(string label)
-    {
-        lock (_sync) { return _labelTokens.TryGetValue(label, out var tokens) ? _labelPostings.Sum(tokens) : 0; }
-    }
+    internal long EstimateLabelCount(string label) => EstimatePostings(_labelTokens, label, _labelPostings);
 
     private static Guid[] ResolveLabelIds(IReadOnlyList<string> labels, IReadOnlyDictionary<string, Guid> ids)
     {
@@ -59,19 +54,14 @@ internal sealed partial class GraphStore
         return record;
     }
 
-    private async ValueTask EnsureLabelsAsync(TransactionContext context, CancellationToken token)
-    {
-        if (!_indexes.TryGetIndex(labelsId, treeName, out _))
-        { await _indexes.CreateIndexAsync(context, labelsId, new IndexDefinition(treeName), token).ConfigureAwait(false); }
-    }
-
     private async ValueTask InsertLabelsAsync(GraphRecord record, ulong location, TransactionContext context, CancellationToken token)
     {
         foreach (Guid label in record.LabelIds!)
         {
+            bool counted = _labelPostings.IsCounted(label);
             await InsertIndexAsync(labelsId, PostingKey(label, record.Id), location, context, token).ConfigureAwait(false);
-            _labelPostings.Add(label, 1);
             OnLabelIndexChanged?.Invoke();
+            _labelPostings.Add(label, 1, counted);
             token.ThrowIfCancellationRequested();
         }
     }
@@ -80,9 +70,10 @@ internal sealed partial class GraphStore
     {
         foreach (Guid label in record.LabelIds!)
         {
+            bool counted = _labelPostings.IsCounted(label);
             await DeleteIndexEntryAsync(labelsId, PostingKey(label, record.Id), location, context, token).ConfigureAwait(false);
-            _labelPostings.Add(label, -1);
             OnLabelIndexChanged?.Invoke();
+            _labelPostings.Add(label, -1, counted);
             token.ThrowIfCancellationRequested();
         }
     }

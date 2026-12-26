@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,7 +42,9 @@ internal sealed partial class SqlPlanExecutor
         var locks = statement.Coordinator.LockManager;
         var owner = statement.Transaction.Sequence;
         var intent = plan.Clause.IsUpdate ? LockMode.IntentExclusive : LockMode.IntentShared;
-        foreach (var table in plan.Targets.Select(t => t.Table).DistinctBy(t => t.ObjectId).OrderBy(t => t.ObjectId))
+        var tables = new List<SqlCatalogTable>(plan.Targets.Count);
+        foreach (var target in plan.Targets) { tables.Add(target.Table); }
+        foreach (var table in SortForLocking(tables))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var resource = LockResource.Object(table.ObjectId);
@@ -66,8 +67,8 @@ internal sealed partial class SqlPlanExecutor
         var shared = input is SqlJoinPlan ? new bool[plan.OutputColumns.Count] : null;
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
         int width = plan.OutputColumns.Count;
-        var orderedOutputs = ordering.Count == 0 ? null : (input is SqlSelectPlan single
-            ? single.OrderByProjections : ((SqlJoinPlan)input).OrderByProjections)?.Values.ToHashSet();
+        var orderedOutputs = ordering.Count == 0 ? null : OutputSlots(input is SqlSelectPlan single
+            ? single.OrderByProjections : ((SqlJoinPlan)input).OrderByProjections);
         if (orderedOutputs is not null && OrderingUsesSequence(projections, orderedOutputs))
         {
             // NEXT VALUE FOR shares one value across projections of the same

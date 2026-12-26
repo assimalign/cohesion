@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,7 +63,7 @@ internal sealed partial class SqlPlanExecutor
         var evaluator = ExecutionEvaluator(null, cancellationToken);
         // The name list binds to the first matching ordinal (PostgreSQL CopyGetAttnums).
         var names = new HashSet<string>(options.ForceQuote, StringComparer.OrdinalIgnoreCase);
-        var forced = projections.Select(projection => options.ForceQuoteAll || names.Remove(projection.Name)).ToArray();
+        var forced = projections.MapToArray(projection => options.ForceQuoteAll || names.Remove(projection.Name));
         var row = new StringBuilder();
         // Do not dispose a StreamWriter with pending data after cancellation or failure: its
         // Dispose would write again without the operation token. The encoder owns no resource.

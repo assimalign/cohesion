@@ -257,7 +257,7 @@ internal static partial class GraphPlanExecutor
                 input = StreamGroupsAsync(grouping, input, operation, parameters, token);
                 if (globals is not null) { input = RestoreCallImportsAsync(input, globals, layout, budget, token); }
             }
-            var distinct = plan.Distinct is null ? null : new HashSet<object?[]>(GraphRowComparer.Instance);
+            var distinct = plan.Distinct is null ? null : new HashSet<object?[]>(new GraphRowComparer(budget.Memory));
             long offset = plan.SortPage?.Offset ?? 0;
             long? limit = plan.SortPage?.Limit;
             long accepted = 0;
@@ -300,7 +300,7 @@ internal static partial class GraphPlanExecutor
             if (globals is not null) { input = RestoreCallImportsAsync(input, globals, layout, budget, token); }
         }
         using var top = new GraphTopRows(budget.Memory, plan.SortPage, token);
-        var seen = plan.Distinct is null ? null : new HashSet<object?[]>(GraphRowComparer.Instance);
+        var seen = plan.Distinct is null ? null : new HashSet<object?[]>(new GraphRowComparer(budget.Memory));
         long ordinal = 0;
         await foreach (var binding in input.ConfigureAwait(false))
         {
@@ -385,7 +385,7 @@ internal static partial class GraphPlanExecutor
         var columns = plan.Projections.Select((projection, i) => new DatabaseColumn
         { Name = projection.Name, Ordinal = i, Type = projection.Type, IsNullable = projection.ResultNullable ?? false }).ToArray();
         using var top = new GraphTopRows(budget.Memory, plan.SortPage, token);
-        var distinct = plan.Distinct is null ? null : new HashSet<object?[]>(GraphRowComparer.Instance);
+        var distinct = plan.Distinct is null ? null : new HashSet<object?[]>(new GraphRowComparer(budget.Memory));
         bool valueColumnsAdded = false;
         bool early = !plan.Writes && plan.SortPage is not { Keys.Count: > 0 };
         long offset = early ? plan.SortPage?.Offset ?? 0 : 0;
@@ -415,7 +415,7 @@ internal static partial class GraphPlanExecutor
                         { valueColumnsAdded |= !compositeColumns[i]; compositeColumns[i] = true; }
                     }
                 }
-                if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns, scalarsOnly); }
+                if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns, scalarsOnly, budget.Memory); }
                 if (distinct is not null && !distinct.Add(row)) { continue; }
                 if (distinct is not null) { distinctMemory.Add(80); distinctMemory.RetainValue(row, token); }
                 if (accepted++ < offset) { continue; }
@@ -424,7 +424,7 @@ internal static partial class GraphPlanExecutor
             }
         }
         var rows = top.Rows();
-        if (valueColumnsAdded) { foreach (var row in rows) { GraphResultRowEncoder.Validate(row.Values, compositeColumns, scalarsOnly); } }
+        if (valueColumnsAdded) { foreach (var row in rows) { GraphResultRowEncoder.Validate(row.Values, compositeColumns, scalarsOnly, budget.Memory); } }
         retained.Add(32 + 8L * rows.Count);
         var paged = early ? rows.Select(row => row.Values).ToArray() : GraphSortPage.Apply(rows, plan.SortPage, token);
         if (paths)

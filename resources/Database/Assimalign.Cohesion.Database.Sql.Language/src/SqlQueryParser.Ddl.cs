@@ -173,7 +173,7 @@ public sealed partial class SqlQueryParser
                 Expect(ref lexer, TokenType.Equals, "'='");
                 if (lexer.Current.Type == TokenType.String)
                 {
-                    config = UnquoteStringLiteral(CurrentText(ref lexer));
+                    config = CurrentStringValue(ref lexer);
                     Advance(ref lexer);
                 }
                 else { AddExpectedDiagnostic(ref lexer, "a configuration name in single quotes"); }

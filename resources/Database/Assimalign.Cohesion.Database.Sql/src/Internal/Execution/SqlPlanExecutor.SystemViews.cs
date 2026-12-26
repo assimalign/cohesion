@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -119,7 +118,7 @@ internal sealed partial class SqlPlanExecutor
                     for (int ordinal = 0; ordinal < table.Columns.Count; ordinal++)
                     {
                         var column = table.Columns[ordinal];
-                        var sequence = column.Identity is null ? null : catalog.Sequences.FirstOrDefault(sequence => sequence.IsIdentity && sequence.OwnerTableId == table.ObjectId && string.Equals(sequence.OwnerColumn, column.Name, StringComparison.OrdinalIgnoreCase));
+                        var sequence = column.Identity is null ? null : catalog.Sequences.Find(sequence => sequence.IsIdentity && sequence.OwnerTableId == table.ObjectId && string.Equals(sequence.OwnerColumn, column.Name, StringComparison.OrdinalIgnoreCase));
                         yield return
                         [
                             database, table.Schema, table.Name, column.Name, (long)ordinal + 1,
@@ -168,8 +167,9 @@ internal sealed partial class SqlPlanExecutor
                             yield return [database, table.Schema, key.Name, database, table.Schema, table.Name, key.Columns[ordinal], (long)ordinal + 1];
                         }
                     }
-                    foreach (var constraint in table.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Reference))
+                    foreach (var constraint in table.Constraints)
                     {
+                        if (constraint.Kind != SqlCatalogConstraintKind.Reference) { continue; }
                         for (int ordinal = 0; ordinal < constraint.Columns.Count; ordinal++)
                         {
                             yield return [database, table.Schema, constraint.Name, database, table.Schema, table.Name, constraint.Columns[ordinal], (long)ordinal + 1];
@@ -178,8 +178,9 @@ internal sealed partial class SqlPlanExecutor
                     break;
 
                 case "REFERENTIAL_CONSTRAINTS":
-                    foreach (var constraint in table.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Reference))
+                    foreach (var constraint in table.Constraints)
                     {
+                        if (constraint.Kind != SqlCatalogConstraintKind.Reference) { continue; }
                         // Foreign keys store a target column set, not an index
                         // identity. Prefer its primary key, then a stable unique
                         // index name when multiple indexes enforce that same set.
@@ -188,11 +189,14 @@ internal sealed partial class SqlPlanExecutor
                         if (catalog.TryGetTable(constraint.ReferencedSchema!, constraint.ReferencedTable!, out var target))
                         {
                             referencedTable = target;
-                            referencedConstraint = SystemKeyConstraints(catalog, target)
-                                .Where(key => SameConstraintColumns(key.Columns, constraint.ReferencedColumns))
-                                .OrderByDescending(key => key.IsPrimaryKey)
-                                .ThenBy(key => key.Name, StringComparer.OrdinalIgnoreCase)
-                                .FirstOrDefault().Name;
+                            bool primary = false;
+                            foreach (var key in SystemKeyConstraints(catalog, target))
+                            {
+                                if (!SameConstraintColumns(key.Columns, constraint.ReferencedColumns)) { continue; }
+                                if (referencedConstraint is null || key.IsPrimaryKey && !primary || key.IsPrimaryKey == primary &&
+                                    StringComparer.OrdinalIgnoreCase.Compare(key.Name, referencedConstraint) < 0)
+                                { (referencedConstraint, primary) = (key.Name, key.IsPrimaryKey); }
+                            }
                         }
                         yield return
                         [
@@ -206,8 +210,9 @@ internal sealed partial class SqlPlanExecutor
                     break;
 
                 case "CHECK_CONSTRAINTS":
-                    foreach (var constraint in table.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Check))
+                    foreach (var constraint in table.Constraints)
                     {
+                        if (constraint.Kind != SqlCatalogConstraintKind.Check) { continue; }
                         yield return [database, table.Schema, constraint.Name, constraint.CheckExpression];
                     }
                     break;
@@ -285,9 +290,12 @@ internal sealed partial class SqlPlanExecutor
         foreach (var sequence in catalog.Sequences)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var owner = sequence.OwnerTableId == 0
-                ? null
-                : (tablesById ??= catalog.Tables.ToDictionary(table => table.ObjectId)).GetValueOrDefault(sequence.OwnerTableId);
+            if (tablesById is null && sequence.OwnerTableId != 0)
+            {
+                tablesById = new(catalog.Tables.Count);
+                foreach (var table in catalog.Tables) { tablesById.Add(table.ObjectId, table); }
+            }
+            var owner = sequence.OwnerTableId == 0 ? null : tablesById!.GetValueOrDefault(sequence.OwnerTableId);
             yield return [database, sequence.Schema, owner?.Name, "SEQUENCE", sequence.Name,
                 SystemOwner(owner?.Owner ?? DatabaseObjectOwner.Adhoc), owner?.OwningSchema];
         }
@@ -412,8 +420,9 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogSnapshot catalog, SqlCatalogTable table)
     {
         var indexes = catalog.GetIndexes(table.ObjectId);
-        foreach (var index in indexes.Where(index => index.IsUnique && index.Predicate is null))
+        foreach (var index in indexes)
         {
+            if (!index.IsUnique || index.Predicate is not null) { continue; }
             yield return (index.Name, index.ColumnNames, index.IsPrimaryKey);
         }
     }

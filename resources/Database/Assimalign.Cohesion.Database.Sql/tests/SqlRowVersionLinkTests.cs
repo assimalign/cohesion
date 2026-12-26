@@ -1,9 +1,14 @@
 using System;
+using System.Collections;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -31,5 +36,66 @@ public sealed class SqlRowVersionLinkTests
         links.TryGet(20000, new(2), out var successor).ShouldBeTrue();
         successor.ShouldBe(20001UL);
         allocated.ShouldBeGreaterThan(100_000);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Lineage: a rollback to a savepoint and a failed statement restore every link of the writer (#2167)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Undo_ChangedLinks_ShouldEqualTheirStateBefore(bool failed)
+    {
+        // Arrange: links of an earlier writer, then links of this one before and after a first savepoint.
+        await using var engine = SqlDatabaseEngine.Create("links", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
+        var database = await engine.CreateDatabaseAsync("d");
+        var links = database.DataStorage.RowVersionLinks;
+        for (ulong id = 1; id <= 8; id++) { links.Add(id, 100 + id, new(1)); }
+        await using var session = await database.CreateSessionAsync();
+        await using var transaction = await session.BeginTransactionAsync();
+        var context = transaction.Context;
+        var random = new Random(4);
+        await ChangeAsync();
+        var outer = await database.Coordinator.CreateSavepointAsync(context);
+        string start = Read();
+        await ChangeAsync();
+        var inner = await database.Coordinator.CreateSavepointAsync(context);
+        string middle = Read();
+        ulong[] tracked = Tracked();
+
+        // Act
+        if (failed) { await Should.ThrowAsync<InvalidOperationException>(() => ChangeAsync(fail: true)); }
+        else
+        {
+            await ChangeAsync();
+            await database.Coordinator.RollbackToSavepointAsync(context, inner);
+        }
+        string undone = Read();
+        ulong[] trackedAfter = Tracked();
+        await database.Coordinator.RollbackToSavepointAsync(context, outer);
+
+        // Assert
+        middle.ShouldNotBe(start);
+        undone.ShouldBe(middle);
+        tracked.ShouldNotBeEmpty();
+        tracked.ShouldBeSubsetOf(trackedAfter);
+        Read().ShouldBe(start);
+
+        async Task ChangeAsync(bool fail = false) => await database.Coordinator.ApplyStatementAsync(context, _ =>
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                ulong id = (ulong)random.Next(1, 20);
+                if (random.Next(3) == 0) { links.Forget(id, context.Sequence); }
+                else { links.Add(id, (ulong)random.Next(200, 300), context.Sequence); }
+            }
+            return fail ? throw new InvalidOperationException() : 0;
+        });
+
+        string Read()
+        {
+            var all = (IDictionary)typeof(SqlRowVersionLinks).GetField("_links", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(links)!;
+            return links.RetainedCount + ": " + string.Join(", ", Enumerable.Range(1, 20).Select(id => (ulong)id)
+                .Select(id => $"{id} {all[id]}"));
+        }
+
+        ulong[] Tracked() => [.. Enumerable.Range(1, 20).Select(id => (ulong)id).Where(links.HasUndoLink)];
     }
 }

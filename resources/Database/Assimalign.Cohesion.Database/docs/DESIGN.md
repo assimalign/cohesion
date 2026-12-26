@@ -147,8 +147,7 @@ and excludes operation admission and every end state transition under its state 
 model supplies synchronous configuration that can refuse and never waits for engine locks. Only
 a successful context replacement publishes the level. There is no new public interface or virtual
 hook. SQL supplies its early-statement policy; other model behavior remains unchanged. Lock order
-is root state, manager registration, context end latch; coordinator tracking follows manager
-release. End cores run outside root state. Identity remains fixed throughout configuration. This intentionally deviates from database-area.md rule 6 (state fixed at construction): SQL SET TRANSACTION may change isolation before the first data statement (#1012), signed off by the owner on 2026-11-02 as rule 6's one exception (#1769). The protected seam stays non-virtual and field-backed; other construction state remains fixed.
+is root state, manager registration, context end latch. End cores run outside root state. Identity remains fixed throughout configuration. This intentionally deviates from database-area.md rule 6 (state fixed at construction): SQL SET TRANSACTION may change isolation before the first data statement (#1012), signed off by the owner on 2026-11-02 as rule 6's one exception (#1769). The protected seam stays non-virtual and field-backed; other construction state remains fixed.
 
 ## Returned language results (#1789)
 
@@ -181,6 +180,24 @@ Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaul
 The move preserves helper contents and their internal, assembly-local type identities. Test-only
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
+
+## Shared statement store (#1538)
+
+`shared/Engine/DatabaseStatementCache.cs` keeps what a model knows about the statements of one open
+database. A model derives its entry from `DatabaseStatementEntry`, which has the text and a weight.
+SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Graph
+keeps plans too and adds the parameter kinds and the version of its catalog. Documents keeps parsed
+statements under the text alone.
+
+The hash of the text selects one of eight buckets. A bucket is an immutable array, so a reader takes
+no lock. A writer builds a new array and publishes it with one compare-exchange. A writer that loses
+gives up, and the next execution of its text adds the entry.
+
+A bucket holds at most 16 entries and 2 MiB of estimated weight, and a text over 40,960 characters
+is not kept. When a new entry does not fit, the entries whose last use is the oldest leave. Time is
+the number of added entries. A use therefore writes to an entry only when another entry came in
+since its last use, and a database that repeats the same statements writes nothing shared. A
+statement in use stays while texts that run once pass through its bucket.
 
 ## Engine failure diagnostics (#1247, #1364)
 

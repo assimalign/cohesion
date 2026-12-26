@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -32,12 +31,14 @@ internal class SqlSubqueryValues
     {
         _parent = parent;
         _scope = scope;
-        Queries = queries?.ToDictionary(query => query.Slot) ?? [];
+        Queries = queries is null ? [] : new Dictionary<int, SqlSubqueryBinding>(queries.Count);
         StatementValues = ownStatementValues || parent is null ? [] : parent.StatementValues;
-        HasCorrelatedQueries = lazy || Queries.Values.Any(query => query.IsCorrelated);
+        HasCorrelatedQueries = lazy;
         for (int i = 0; queries is not null && i < queries.Count; i++)
         {
-            if (queries[i].IsRowCount) { HasRowCounts = true; break; }
+            Queries.Add(queries[i].Slot, queries[i]);
+            HasCorrelatedQueries |= queries[i].IsCorrelated;
+            HasRowCounts |= queries[i].IsRowCount;
         }
         Evaluated = HasCorrelatedQueries || HasRowCounts ? new() : null;
     }

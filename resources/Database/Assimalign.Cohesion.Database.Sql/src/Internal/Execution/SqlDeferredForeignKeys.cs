@@ -163,10 +163,17 @@ internal sealed class SqlDeferredForeignKeys
         cancellationToken.ThrowIfCancellationRequested();
         // Compute the grant before allocating a before-image proportional to named modes
         // or pending entries. Repeated identical SET commands retain no history.
-        if (selected is null ? _all == deferred && _modes.Count == 0 :
-            selected.All(constraint => !constraint.IsDeferrable || IsDeferred(constraint) == deferred))
-        { return; }
-        int removedCount = deferred ? 0 : _pending.Count(pair => selected is null || selected.Contains(pair.Key.Item1));
+        bool unchanged = selected is not null || _all == deferred && _modes.Count == 0;
+        if (selected is not null)
+        {
+            foreach (var constraint in selected) { unchanged &= !constraint.IsDeferrable || IsDeferred(constraint) == deferred; }
+        }
+        if (unchanged) { return; }
+        int removedCount = 0;
+        if (!deferred)
+        {
+            foreach (var pair in _pending) { if (selected is null || selected.Contains(pair.Key.Item1)) { removedCount++; } }
+        }
         long cost = 320L + 96L * (_modes.Count + (selected?.Count ?? 0)) + 96L * removedCount;
         CheckBudget(statement, cost);
         var previous = _modes;
@@ -176,7 +183,12 @@ internal sealed class SqlDeferredForeignKeys
         {
             foreach (var constraint in selected) { if (constraint.IsDeferrable) { next[constraint] = deferred; } }
         }
-        var removed = deferred ? [] : _pending.Where(pair => selected is null || selected.Contains(pair.Key.Item1)).ToArray();
+        var removed = new KeyValuePair<(SqlCatalogConstraint, IndexKey), Entry>[removedCount];
+        if (removedCount != 0)
+        {
+            int position = 0;
+            foreach (var pair in _pending) { if (selected is null || selected.Contains(pair.Key.Item1)) { removed[position++] = pair; } }
+        }
         Change(statement, cost, () =>
         {
             _all = priorAll;

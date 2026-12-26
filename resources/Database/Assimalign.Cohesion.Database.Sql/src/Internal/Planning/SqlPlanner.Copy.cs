@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -30,8 +29,7 @@ internal sealed partial class SqlPlanner
         var (output, source, _) = QueryOutput(input);
         // Duplicate display names are legal in a query. Bind text conversion by ordinal
         // using private column names, and keep the original labels for HEADER and FORCE_QUOTE.
-        var ordinals = Enumerable.Range(0, output.Count)
-            .Select(i => "c" + i.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var ordinals = output.MapToArray((_, i) => "c" + i.ToString(CultureInfo.InvariantCulture));
         var columns = new SqlCatalogColumn[output.Count];
         for (int i = 0; i < columns.Length; i++)
         {
@@ -42,7 +40,7 @@ internal sealed partial class SqlPlanner
                 collation: (type.ElementType ?? type).Type is DatabaseType.String or DatabaseType.Character && candidate.Priority >= 2
                     ? candidate.Collation : null, domainName: domain);
         }
-        return SqlQueryExecutor.BindCopyCasts(columns, ordinals, output.Select(p => p.Name).ToArray(),
+        return SqlQueryExecutor.BindCopyCasts(columns, ordinals, output.MapToArray(p => p.Name),
             _catalog.DefaultCollation, _functions, _cancellationToken);
     }
 }

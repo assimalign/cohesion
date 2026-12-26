@@ -19,7 +19,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal static class GraphRecordCodec
 {
     // Entity and tree registration records share one version fence during open and recovery.
-    internal const byte FormatVersion = 7;
+    internal const byte FormatVersion = 8;
 
     // Set in the kind byte of an entity record that keeps parts of its body in overflow chains.
     internal const byte OverflowFlag = 0x80;
@@ -280,6 +280,15 @@ internal static class GraphRecordCodec
             _ => throw new ArgumentException(ErrorMessages.IndexScalarUnsupported, nameof(value))
         };
     }
+
+    // Whether Key takes a value, so that an exact index can hold it.
+    internal static bool IsIndexed(object? value) => value switch
+    {
+        null or bool or string => true,
+        double number => double.IsFinite(number),
+        float number => float.IsFinite(number),
+        _ => IsNumber(value),
+    };
 
     internal static int KeyLength(object? value)
     {

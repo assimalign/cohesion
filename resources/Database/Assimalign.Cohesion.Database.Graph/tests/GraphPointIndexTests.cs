@@ -217,6 +217,47 @@ public sealed class GraphPointIndexTests
             .ShouldNotContain(row => Equals(row[2], "PointIndexSeek"));
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph] - A point index wins over a scan that is at most twice as cheap")]
+    [InlineData(20, 10, 10, "nodes", "nodes")]
+    [InlineData(21, 10, 10, "nodes", null)]
+    [InlineData(10, 20, 20, "edges", "edges")]
+    [InlineData(10, 21, 21, "edges", null)]
+    [InlineData(20, 15, 12, "nodes", "nodes")]
+    [InlineData(20, 15, 12, "nodes edges", "edges")]
+    [InlineData(10, 15, 12, "nodes edges", "nodes")]
+    public async Task Explain_NearlyEqualScans_ShouldTakeThePointIndex(int sources, int edges, int targets, string indexes, string? expected)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("near", GraphTextIndexTests.Quiet());
+        var db = await engine.CreateDatabaseAsync("graph");
+        await using var session = await db.CreateSessionAsync();
+        var values = new Dictionary<string, object?>
+        {
+            ["s"] = Enumerable.Range(0, sources).Select(k => (object?)(long)k).ToArray(),
+            ["t"] = Enumerable.Range(0, targets).Select(k => (object?)(long)k).ToArray(),
+            ["e"] = Enumerable.Range(0, edges).Select(k => (object?)new Dictionary<string, object?>
+            { ["k"] = (long)k, ["s"] = (long)(k % sources), ["t"] = (long)(k % targets) }).ToArray(),
+            ["q"] = GraphPoint.Create(7203, 3, 0),
+        };
+        await session.ExecuteAsync("FOR k IN $s INSERT (:S {k:k,p:point({x:k,y:0})})", values);
+        await session.ExecuteAsync("FOR k IN $t INSERT (:T {k:k})", values);
+        await session.ExecuteAsync("FOR e IN $e MATCH (s:S {k:e.s}),(t:T {k:e.t}) INSERT (s)-[:R {k:e.k,p:point({x:e.k,y:0})}]->(t)", values);
+        const string query = "MATCH (s:S)-[r:R]->(t:T) WHERE point.distance(s.p,$q)<=1 AND point.distance(r.p,$q)<=1 RETURN r.k ORDER BY r.k";
+        if (indexes.Contains("nodes")) { await session.ExecuteAsync("CREATE POINT INDEX nodes FOR (n:S) ON n.p"); }
+        if (indexes.Contains("edges")) { await session.ExecuteAsync("CREATE POINT INDEX edges FOR ()-[n:R]-() ON n.p"); }
+
+        // Act
+        var plan = await RowsAsync(session, "EXPLAIN " + query, values);
+        var rows = await RowsAsync(session, query, values);
+
+        // Assert
+        var seek = plan.SingleOrDefault(row => Equals(row[2], "PointIndexSeek"));
+        seek?[4].ShouldBe(expected);
+        (seek is null).ShouldBe(expected is null);
+        seek?[6].ShouldBe((long)(expected == "nodes" ? sources : edges));
+        rows.Select(row => (long)row[0]!).ShouldBe([2, 3, 4]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph] - Statement-local insertions and replacements supersede committed point entries")]
     [InlineData(false)] [InlineData(true)]
     public async Task Execute_StatementOverlay_ShouldIncludeNewCoordinatesOnce(bool edge)

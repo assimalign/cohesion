@@ -38,15 +38,18 @@ internal static class SqlPredicateImplication
         return proof;
     }
 
-    internal static IEnumerable<SqlBoundExpression> Conjuncts(SqlBoundExpression expression)
+    internal static List<SqlBoundExpression> Conjuncts(SqlBoundExpression? expression)
     {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is SqlBoundLogical { IsOr: false } logical)
+        var terms = new List<SqlBoundExpression>();
+        if (expression is not null) { Add(expression); }
+        return terms;
+
+        void Add(SqlBoundExpression current)
         {
-            foreach (var operand in logical.Operands)
-            { foreach (var term in Conjuncts(operand)) { yield return term; } }
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            if (current is not SqlBoundLogical { IsOr: false } logical) { terms.Add(current); return; }
+            foreach (var operand in logical.Operands) { Add(operand); }
         }
-        else { yield return expression; }
     }
 
     private static bool Implies(SqlBoundExpression query, SqlBoundExpression predicate, int offset)
@@ -186,14 +189,13 @@ internal static class SqlPredicateImplication
                 SqlExpressionEvaluator.SameOutputTypeInfo(q.Element, p.Element) &&
                 SameCollation(q.Collation, p.Collation) && SameList(q.Arguments, p.Arguments, offset),
             (SqlBoundJsonAccess q, SqlBoundJsonAccess p) => q.Source == p.Source && q.AsText == p.AsText &&
-                Same(q.Operand, p.Operand, offset) && q.Steps.Length == p.Steps.Length && q.Steps.Zip(p.Steps).All(pair =>
-                    pair.First.SelectorType == pair.Second.SelectorType && pair.First.IsIndex == pair.Second.IsIndex &&
-                    Same(pair.First.Selector, pair.Second.Selector, offset)),
+                Same(q.Operand, p.Operand, offset) && AllPairs(q.Steps, p.Steps, (first, second) =>
+                    first.SelectorType == second.SelectorType && first.IsIndex == second.IsIndex && Same(first.Selector, second.Selector, offset)),
             (SqlBoundJsonFunction q, SqlBoundJsonFunction p) => SqlPersistedExpression.SameJsonFunction(q.Syntax, p.Syntax) &&
                 q.Syntax.Path is SqlLiteralExpression && p.Syntax.Path is SqlLiteralExpression &&
                 SqlPersistedExpression.AreEquivalent(q.Syntax.Path, p.Syntax.Path) && Same(q.Context, p.Context, offset) &&
-                q.Passing.Zip(p.Passing).All(pair => pair.First.Type == pair.Second.Type && pair.First.DecimalScale == pair.Second.DecimalScale &&
-                    Same(pair.First.Value, pair.Second.Value, offset)) &&
+                AllPairs(q.Passing, p.Passing, (first, second) => first.Type == second.Type && first.DecimalScale == second.DecimalScale &&
+                    Same(first.Value, second.Value, offset)) &&
                 Same(q.Conversion, p.Conversion, offset) && SameOptional(q.EmptyDefault, p.EmptyDefault, offset) && SameOptional(q.ErrorDefault, p.ErrorDefault, offset),
             (SqlBoundIsJson q, SqlBoundIsJson p) => q.Source == p.Source && q.JsonKind == p.JsonKind && q.IsNegated == p.IsNegated && q.WithUniqueKeys == p.WithUniqueKeys &&
                 Same(q.Operand, p.Operand, offset),
@@ -202,12 +204,12 @@ internal static class SqlPredicateImplication
             (SqlBoundUnary q, SqlBoundUnary p) => q.Operator == p.Operator && q.Operator != SqlUnaryOperator.Not && Same(q.Operand, p.Operand, offset),
             (SqlBoundRegexpCall { Function.Name: "REGEXP_MATCH" or "REGEXP_SPLIT_TO_ARRAY" }, _) => false,
             (SqlBoundCall q, SqlBoundCall p) => ReferenceEquals(q.Function, p.Function) && q.Function.Volatility == SqlFunctionVolatility.Immutable &&
-                SameCollation(q.Collation, p.Collation) && (q.Targets ?? []).SequenceEqual(p.Targets ?? []) && SameList(q.Arguments, p.Arguments, offset),
+                SameCollation(q.Collation, p.Collation) && AllPairs(q.Targets ?? [], p.Targets ?? [], (first, second) => first == second) && SameList(q.Arguments, p.Arguments, offset),
             (SqlBoundCast q, SqlBoundCast p) => (q.Target.Storage.Type == DatabaseType.Array
                 ? SqlExpressionEvaluator.SameOutputTypeInfo(q.Target.Storage, p.Target.Storage) : q.Target.Storage.Equals(p.Target.Storage)) &&
                 q.Target.IsDomain == p.Target.IsDomain &&
                 q.Target.Name.Equals(p.Target.Name, StringComparison.OrdinalIgnoreCase) && ReferenceEquals(q.Target.Check, p.Target.Check) && q.SourceType == p.SourceType && q.Assignment == p.Assignment &&
-                q.Collation == p.Collation && q.Casts.SequenceEqual(p.Casts) && Same(q.Operand, p.Operand, offset),
+                q.Collation == p.Collation && AllPairs(q.Casts, p.Casts, ReferenceEquals) && Same(q.Operand, p.Operand, offset),
             (SqlBoundCoalesce q, SqlBoundCoalesce p) => q.ResultType == p.ResultType && SameList(q.Arguments, p.Arguments, offset),
             (SqlBoundDistinct q, SqlBoundDistinct p) => q.IsNegated == p.IsNegated && SameCollation(q.Collation, p.Collation) &&
                 Same(q.Left, p.Left, offset) && Same(q.Right, p.Right, offset),
@@ -224,9 +226,8 @@ internal static class SqlPredicateImplication
             (SqlBoundSpecialForm q, SqlBoundSpecialForm p) => q.Name == p.Name && q.FirstCharacterComparand == p.FirstCharacterComparand &&
                 q.SecondCharacterComparand == p.SecondCharacterComparand && SameCollation(q.Collation, p.Collation) && SameList(q.Arguments, p.Arguments, offset),
             (SqlBoundCase q, SqlBoundCase p) => q.ResultType == p.ResultType && SameOptional(q.Input, p.Input, offset) &&
-                SameOptional(q.ElseResult, p.ElseResult, offset) && q.Whens.Length == p.Whens.Length &&
-                q.Whens.Zip(p.Whens).All(pair => SameCollation(pair.First.Collation, pair.Second.Collation) &&
-                    Same(pair.First.Condition, pair.Second.Condition, offset) && Same(pair.First.Result, pair.Second.Result, offset)),
+                SameOptional(q.ElseResult, p.ElseResult, offset) && AllPairs(q.Whens, p.Whens, (first, second) => SameCollation(first.Collation, second.Collation) &&
+                    Same(first.Condition, second.Condition, offset) && Same(first.Result, second.Result, offset)),
             _ => false,
         };
     }
@@ -265,7 +266,17 @@ internal static class SqlPredicateImplication
         => query is null ? predicate is null : predicate is not null && Same(query, predicate, offset);
 
     private static bool SameCollations(SqlBoundCollation[] query, SqlBoundCollation[] predicate)
-        => query.Length == predicate.Length && query.Zip(predicate).All(pair => SameCollation(pair.First, pair.Second));
+        => AllPairs(query, predicate, SameCollation);
+
+    private static bool AllPairs<T>(IReadOnlyList<T> query, IReadOnlyList<T> predicate, Func<T, T, bool> same)
+    {
+        if (query.Count != predicate.Count) { return false; }
+        for (int i = 0; i < query.Count; i++)
+        {
+            if (!same(query[i], predicate[i])) { return false; }
+        }
+        return true;
+    }
 
     private static bool Constant(SqlBoundExpression expression, out object? value)
     {
@@ -276,7 +287,7 @@ internal static class SqlPredicateImplication
         bool literal = expression switch
         {
             SqlBoundUnary unary => unary.Operator is SqlUnaryOperator.Plus or SqlUnaryOperator.Negate && Constant(unary.Operand, out _),
-            SqlBoundCast cast => !cast.Target.IsDomain && cast.Casts.All(conversion => conversion is null || SqlStandardCasts.Contains(conversion)) && Constant(cast.Operand, out _),
+            SqlBoundCast cast => !cast.Target.IsDomain && cast.Casts.TrueForAll(conversion => conversion is null || SqlStandardCasts.Contains(conversion)) && Constant(cast.Operand, out _),
             _ => false,
         };
         if (!literal) { return false; }
@@ -309,32 +320,32 @@ internal static class SqlPredicateImplication
             SqlBoundColumn column => column.Ordinal >= start && column.Ordinal < start + count,
             SqlBoundDomainArgument domain => Local(domain.Operand),
             SqlBoundConstant => expression is not SqlBoundParameterConstant,
-            SqlBoundLogical { IsOr: false } logical => logical.Operands.All(Local),
+            SqlBoundLogical { IsOr: false } logical => logical.Operands.TrueForAll(Local),
             SqlBoundBinary binary => Local(binary.Left) && Local(binary.Right),
-            SqlBoundArray array => array.Items.All(Local),
-            SqlBoundArrayCall call => call.Arguments.All(Local),
+            SqlBoundArray array => array.Items.TrueForAll(Local),
+            SqlBoundArrayCall call => call.Arguments.TrueForAll(Local),
             SqlBoundArraySubscript subscript => Local(subscript.Operand) &&
                 (subscript.LowerBound is null || Local(subscript.LowerBound)) && (subscript.UpperBound is null || Local(subscript.UpperBound)),
             SqlBoundQuantifiedArrayComparison quantified => Local(quantified.Operand) && Local(quantified.Array),
-            SqlBoundJsonAccess json => Local(json.Operand) && json.Steps.All(step => Local(step.Selector)),
+            SqlBoundJsonAccess json => Local(json.Operand) && json.Steps.TrueForAll(step => Local(step.Selector)),
             SqlBoundJsonFunction json => json.Syntax.Path is SqlLiteralExpression && Local(json.Context) && Local(json.Conversion) &&
-                json.Passing.All(argument => Local(argument.Value)) &&
+                json.Passing.TrueForAll(argument => Local(argument.Value)) &&
                 (json.EmptyDefault is null || Local(json.EmptyDefault)) && (json.ErrorDefault is null || Local(json.ErrorDefault)),
             SqlBoundIsJson json => Local(json.Operand),
             SqlBoundIsNull test => Local(test.Operand),
             SqlBoundBooleanTest test => Local(test.Operand),
             SqlBoundUnary unary => unary.Operator != SqlUnaryOperator.Not && Local(unary.Operand),
-            SqlBoundCall call => call.Function.Volatility == SqlFunctionVolatility.Immutable && call.Arguments.All(Local),
+            SqlBoundCall call => call.Function.Volatility == SqlFunctionVolatility.Immutable && call.Arguments.TrueForAll(Local),
             SqlBoundCast cast => Local(cast.Operand),
-            SqlBoundCoalesce coalesce => coalesce.Arguments.All(Local),
+            SqlBoundCoalesce coalesce => coalesce.Arguments.TrueForAll(Local),
             SqlBoundDistinct distinct => Local(distinct.Left) && Local(distinct.Right),
             SqlBoundBetween between => Local(between.LowOperand) && Local(between.HighOperand) && Local(between.Low) && Local(between.High),
             SqlBoundRegex regex => Local(regex.Operand) && Local(regex.Pattern) && (regex.Escape is null || Local(regex.Escape)),
             SqlBoundLike like => Local(like.Operand) && Local(like.Pattern) && Local(like.Escape),
-            SqlBoundIn member => Local(member.Operand) && member.Candidates.All(Local),
-            SqlBoundSpecialForm special => special.Arguments.All(Local),
+            SqlBoundIn member => Local(member.Operand) && member.Candidates.TrueForAll(Local),
+            SqlBoundSpecialForm special => special.Arguments.TrueForAll(Local),
             SqlBoundCase conditional => (conditional.Input is null || Local(conditional.Input)) &&
-                (conditional.ElseResult is null || Local(conditional.ElseResult)) && conditional.Whens.All(when => Local(when.Condition) && Local(when.Result)),
+                (conditional.ElseResult is null || Local(conditional.ElseResult)) && conditional.Whens.TrueForAll(when => Local(when.Condition) && Local(when.Result)),
             _ => false,
         };
         referencesColumn = containsColumn;
@@ -342,7 +353,7 @@ internal static class SqlPredicateImplication
     }
 
     internal static string Describe(IReadOnlyList<SqlBoundExpression> proof, IReadOnlyList<SqlCatalogColumn> columns, int offset = 0)
-        => string.Join(" AND ", proof.Select(term => Term(term, columns, offset)));
+        => string.Join(" AND ", proof.MapToArray(term => Term(term, columns, offset)));
 
     private static string Term(SqlBoundExpression expression, IReadOnlyList<SqlCatalogColumn> columns, int offset)
     {
@@ -352,7 +363,7 @@ internal static class SqlPredicateImplication
         {
             SqlBoundColumn column => columns[column.Ordinal - offset].Name,
             SqlBoundDomainArgument domain => Render(domain.Operand),
-            SqlBoundLogical logical => "(" + string.Join(" AND ", logical.Operands.Select(Render)) + ")",
+            SqlBoundLogical logical => "(" + string.Join(" AND ", logical.Operands.MapToArray(Render)) + ")",
             SqlBoundConstant constant => constant.Value switch
             {
                 null => "NULL", true => "TRUE", false => "FALSE",
@@ -362,37 +373,37 @@ internal static class SqlPredicateImplication
                 _ => Convert.ToString(constant.Value, CultureInfo.InvariantCulture)!,
             },
             SqlBoundBinary binary => "(" + Render(binary.Left) + " " + Operator(binary.Operator) + " " + Render(binary.Right) + ")",
-            SqlBoundArray array => "ARRAY[" + string.Join(", ", array.Items.Select(Render)) + "]",
+            SqlBoundArray array => "ARRAY[" + string.Join(", ", array.Items.MapToArray(Render)) + "]",
             SqlBoundArraySubscript subscript => "(" + Render(subscript.Operand) + ")[" +
                 (subscript.LowerBound is null ? "" : Render(subscript.LowerBound)) + (subscript.IsSlice ? ":" : "") +
                 (subscript.UpperBound is null ? "" : Render(subscript.UpperBound)) + "]",
             SqlBoundQuantifiedArrayComparison quantified => Render(quantified.Operand) + " " + Operator(quantified.Operator) + " " +
                 quantified.Quantifier.ToString().ToUpperInvariant() + " (" + Render(quantified.Array) + ")",
             SqlBoundArrayCall { IsConcat: true } call => "(" + Render(call.Arguments[0]) + " || " + Render(call.Arguments[1]) + ")",
-            SqlBoundArrayCall call => call.Name + "(" + string.Join(", ", call.Arguments.Select(Render)) + ")",
-            SqlBoundJsonAccess json => "(" + Render(json.Operand) + string.Concat(json.Steps.Select((step, index) =>
+            SqlBoundArrayCall call => call.Name + "(" + string.Join(", ", call.Arguments.MapToArray(Render)) + ")",
+            SqlBoundJsonAccess json => "(" + Render(json.Operand) + string.Concat(json.Steps.MapToArray((step, index) =>
                 (json.AsText && index == json.Steps.Length - 1 ? " ->> " : " -> ") + Render(step.Selector))) + ")",
             SqlBoundIsJson json => Render(json.Operand) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.JsonKind.ToString().ToUpperInvariant()
                 + (json.WithUniqueKeys ? " WITH UNIQUE KEYS" : string.Empty),
             SqlBoundJsonFunction json => SqlExpressionRenderer.Render(json.Syntax),
             SqlBoundIsNull test => Render(test.Operand) + (test.IsNegated ? " IS NOT NULL" : " IS NULL"),
-            SqlBoundCall call => call.Function.Name + "(" + string.Join(", ", call.Arguments.Select(Render)) + ")",
+            SqlBoundCall call => call.Function.Name + "(" + string.Join(", ", call.Arguments.MapToArray(Render)) + ")",
             SqlBoundUnary unary => unary.Operator + "(" + Render(unary.Operand) + ")",
             SqlBoundCast cast => "CAST(" + Render(cast.Operand) + " AS " + cast.TargetText + ")",
             SqlBoundBooleanTest test => Render(test.Operand) + " IS " + (test.IsNegated ? "NOT " : "") + test.TruthValue,
-            SqlBoundCoalesce coalesce => "COALESCE(" + string.Join(", ", coalesce.Arguments.Select(Render)) + ")",
+            SqlBoundCoalesce coalesce => "COALESCE(" + string.Join(", ", coalesce.Arguments.MapToArray(Render)) + ")",
             SqlBoundDistinct distinct => Render(distinct.Left) + (distinct.IsNegated ? " IS NOT DISTINCT FROM " : " IS DISTINCT FROM ") + Render(distinct.Right),
             SqlBoundBetween between => Render(between.LowOperand) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") + Render(between.Low) + " AND " + Render(between.High),
             SqlBoundRegex regex => Render(regex.Operand) + " " + regex.Operator + " " + Render(regex.Pattern) +
                 (regex.Escape is null ? "" : " ESCAPE " + Render(regex.Escape)),
             SqlBoundLike like => Render(like.Operand) + (like.IsNegated ? " NOT" : "") + (like.IsCaseInsensitive ? " ILIKE " : " LIKE ") + Render(like.Pattern) + " ESCAPE " + Render(like.Escape),
-            SqlBoundIn member => Render(member.Operand) + (member.IsNegated ? " NOT IN (" : " IN (") + string.Join(", ", member.Candidates.Select(Render)) + ")",
+            SqlBoundIn member => Render(member.Operand) + (member.IsNegated ? " NOT IN (" : " IN (") + string.Join(", ", member.Candidates.MapToArray(Render)) + ")",
             SqlBoundSpecialForm { Name: "@@" or "&&" or "||" or "<->" } search =>
                 "(" + Render(search.Arguments[0]) + " " + search.Name + " " + Render(search.Arguments[1]) + ")",
             SqlBoundSpecialForm { Name: "!!" } negation => "!!(" + Render(negation.Arguments[0]) + ")",
-            SqlBoundSpecialForm special => special.Name + "(" + string.Join(", ", special.Arguments.Select(Render)) + ")",
+            SqlBoundSpecialForm special => special.Name + "(" + string.Join(", ", special.Arguments.MapToArray(Render)) + ")",
             SqlBoundCase conditional => "CASE " + (conditional.Input is null ? "" : Render(conditional.Input)) +
-                string.Join(" ", conditional.Whens.Select(when => "WHEN " + Render(when.Condition) + " THEN " + Render(when.Result))) +
+                string.Join(" ", conditional.Whens.MapToArray(when => "WHEN " + Render(when.Condition) + " THEN " + Render(when.Result))) +
                 (conditional.ElseResult is null ? "" : " ELSE " + Render(conditional.ElseResult)) + " END",
             _ => expression.Kind.ToString(),
         };

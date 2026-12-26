@@ -62,13 +62,14 @@ public sealed partial class SqlSetInnerSpillTests
                 // Archived 1439d9ff6 on .NET 10.0.13 (both architectures); re-measured on .NET 11.0.0 x64 (24,000 B less per shape).
                 // #1524 saves 24 bytes per table scan, two per execution.
                 // #2319 saves 8 bytes per boxed statement context.
+                // #2272 takes LINQ and its closures off the path of a statement.
                 long expected = (RuntimeInformation.ProcessArchitecture, shape) switch
                 {
-                    (Architecture.Arm64 or Architecture.X64, 0) => 64384000,
-                    (Architecture.Arm64 or Architecture.X64, 1) => 63624000,
-                    (Architecture.Arm64 or Architecture.X64, 3) => 67152000,
-                    (Architecture.Arm64 or Architecture.X64, 4) => 62376000,
-                    (Architecture.Arm64 or Architecture.X64, 9) => 45776000,
+                    (Architecture.Arm64 or Architecture.X64, 0) => 64312000,
+                    (Architecture.Arm64 or Architecture.X64, 1) => 63552000,
+                    (Architecture.Arm64 or Architecture.X64, 3) => 67080000,
+                    (Architecture.Arm64 or Architecture.X64, 4) => 62304000,
+                    (Architecture.Arm64 or Architecture.X64, 9) => 45136000,
                     _ => throw new InvalidOperationException("Record the archived base for this architecture."),
                 };
                 measured.ShouldBe(expected);

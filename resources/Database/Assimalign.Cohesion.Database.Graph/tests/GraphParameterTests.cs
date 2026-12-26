@@ -259,7 +259,7 @@ public sealed class GraphParameterTests
             var inline = await RowsAsync(session, template.Replace("VALUE", literal, StringComparison.Ordinal));
             var bound = await RowsAsync(session, template.Replace("VALUE", "$p", StringComparison.Ordinal), parameters);
             bound.Select(row => ((GraphNode)row[0]!).Id).ShouldBe(inline.Select(row => ((GraphNode)row[0]!).Id));
-            bound.Count.ShouldBe(value is null && template.Contains("WHERE", StringComparison.Ordinal) ? 0 : 1);
+            bound.Count.ShouldBe(value is null ? 0 : 1);
         }
         (await session.ExecuteAsync("INSERT (:Bound {x: @p})", parameters, CancellationToken.None)).AffectedCount.ShouldBe(1);
         (await session.ExecuteAsync($"INSERT (:Inline {{x: {literal}}})", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(1);
