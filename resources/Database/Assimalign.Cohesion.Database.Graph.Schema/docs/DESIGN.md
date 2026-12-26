@@ -67,6 +67,7 @@ The language parser and engine enforce their own limits when the statements run.
 |---|---|
 | Implied labels | A node declaration has one identifying label and no implication rules. |
 | `CLOSED` | The mode governs the entire graph, including elements outside the declaration. |
+| An endpoint for any node or for a label that is not a node type | `Edge` names declared nodes, so each endpoint is the label of a node type in the declaration. |
 | Named constraints | `Required` and member types are part of an element definition. They have no separate constraint identity. |
 | A full-text index across labels | An index callback selects fields on a single node or edge type. |
 | A point extent | A point selector identifies the property. The bounds depend on the data's coordinate range. |

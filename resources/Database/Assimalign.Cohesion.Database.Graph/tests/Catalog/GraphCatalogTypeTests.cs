@@ -143,7 +143,7 @@ public sealed class GraphCatalogTypeTests
         }
         else
         {
-            (decoded.EdgeType!.SourceNodeType, decoded.EdgeType.TargetNodeType).ShouldBe(("N", "M"));
+            (decoded.EdgeType!.SourceLabel, decoded.EdgeType.TargetLabel).ShouldBe(("N", "M"));
             decoded.EdgeType.Properties.ShouldHaveSingleItem().Required.ShouldBeTrue();
         }
         foreach (byte version in new byte[] { 3, 4, 5 })

@@ -71,6 +71,25 @@ public sealed class GraphSchemaExecutionTests
         GraphSchemaTests.AssertRoundTrip(schema);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Edge endpoints are labels of declared nodes and keep those node types (#1878)")]
+    public async Task ExecuteAsync_EdgeEndpoints_ShouldReferenceDeclaredNodes()
+    {
+        // Arrange
+        var schema = Articles();
+        await using var engine = GraphDatabaseEngine.Create("endpoints", new());
+        var database = await CreateArticlesAsync(engine, schema, CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(async () =>
+            await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE DROP {(:Article =>)}", cancellationToken: CancellationToken.None));
+
+        // Assert
+        schema.Statements[0].GraphType!.Edges.ShouldAllBe(edge =>
+            edge.SourceKind == GqlGraphEndpointKind.Label && edge.TargetKind == GqlGraphEndpointKind.Label);
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03011");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph.Schema] - An in-memory graph enforces the declared properties and exposes the indexes")]
     public async Task ExecuteAsync_InMemory_ShouldEnforceTheDeclaration()
     {

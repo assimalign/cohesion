@@ -408,7 +408,7 @@ public sealed class GraphTypeTests
                 case 0: await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ADD {(:Person => :Entity {name :: STRING NOT NULL, age :: INT64}), (:Place =>), (:Person)-[:VISITS => {count :: INT64 NOT NULL}]->(:Place)}", CancellationToken.None); break;
                 case 1: await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE ALTER {(:New =>)}", CancellationToken.None); break;
                 case 2: await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE DROP {(:Person =>)}", CancellationToken.None); break;
-                default: await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:Absent)-[:T =>]->(:Absent)}", CancellationToken.None); break;
+                default: await GraphStatements.RunAsync(session, "ALTER CURRENT GRAPH TYPE SET {(:Absent =>)-[:T =>]->(:Absent)}", CancellationToken.None); break;
             }
         });
 

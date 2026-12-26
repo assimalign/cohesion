@@ -708,11 +708,24 @@ public sealed partial class GraphDatabase : DatabaseInstance
     internal static void ValidateEdgeType(GraphEdgeTypeDeclaration type, IReadOnlyList<string> sourceLabels,
         IReadOnlyList<string> targetLabels, IReadOnlyDictionary<string, object?>? properties, bool deferRequired, bool existingData)
     {
-        if (!deferRequired && (!sourceLabels.Contains(type.SourceNodeType, StringComparer.Ordinal) || !targetLabels.Contains(type.TargetNodeType, StringComparer.Ordinal)))
-        { throw DatabaseException.CreateGraphFailure(existingData ? "CG03010" : "CG03013", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-            ErrorMessages.GraphEdgeEndpointViolation, type.RelationshipType, type.SourceNodeType, type.TargetNodeType)); }
+        // An empty endpoint label matches any node.
+        if (!deferRequired && ((type.SourceLabel.Length != 0 && !sourceLabels.Contains(type.SourceLabel, StringComparer.Ordinal))
+            || (type.TargetLabel.Length != 0 && !targetLabels.Contains(type.TargetLabel, StringComparer.Ordinal))))
+        { throw DatabaseException.CreateGraphFailure(existingData ? "CG03010" : "CG03013", EndpointViolation(type)); }
         ValidateEdgeProperties(type, properties, deferRequired);
     }
+
+    // The message names only the endpoints that have a label.
+    private static string EndpointViolation(GraphEdgeTypeDeclaration type)
+        => (type.SourceLabel.Length, type.TargetLabel.Length) switch
+        {
+            (0, _) => string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphEdgeTargetViolation,
+                type.RelationshipType, type.TargetLabel),
+            (_, 0) => string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphEdgeSourceViolation,
+                type.RelationshipType, type.SourceLabel),
+            _ => string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphEdgeEndpointViolation,
+                type.RelationshipType, type.SourceLabel, type.TargetLabel),
+        };
 
     private static void ValidateEdgeProperties(GraphEdgeTypeDeclaration type, IReadOnlyDictionary<string, object?>? properties,
         bool deferRequired)

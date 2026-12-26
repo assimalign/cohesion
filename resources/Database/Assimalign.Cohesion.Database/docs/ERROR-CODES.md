@@ -620,9 +620,9 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03008 | Schema — database-wide index/constraint name is already used |
 | CG03009 | Constraints — duplicate constraint kind or incompatible property type rule |
 | CG03010 | Constraints — existing data violates a new named constraint, a proposed graph type, or the requirements for closing the current type |
-| CG03011 | Schema — graph-type declaration or ADD/ALTER/DROP element name is invalid, an edge references an absent node type, identifying and implied labels overlap, or a request closes an absent type |
+| CG03011 | Schema — graph-type declaration or ADD/ALTER/DROP element name is invalid, an edge endpoint asks for a node type that the resulting type does not declare, a remaining edge type names the label of a dropped node type, identifying and implied labels overlap, or a request closes an absent type |
 | CG03012 | Constraints — a node write omits an implied label required by its node type |
-| CG03013 | Constraints — a relationship or endpoint-label write violates its edge type's source/target node-type membership |
+| CG03013 | Constraints — a relationship or endpoint-label write leaves the source or target node without the label its edge type requires |
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | CG03015 | Unknown full-text analyzer |
 | CG03016 | Verify found a missing database, an unfinished creation or files that prevent opening the database. |
