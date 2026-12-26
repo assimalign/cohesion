@@ -10,4 +10,8 @@ internal sealed record SqlSpatialPath(SqlCatalogIndex Index, PostingIndex Postin
 {
     [global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]
     internal SqlSpatialComparisonCost? Comparison { get; init; }
+
+    // All terms of the ranges and the overflow, when costing read them.
+    [global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]
+    internal IndexKey[]? Terms { get; init; }
 }

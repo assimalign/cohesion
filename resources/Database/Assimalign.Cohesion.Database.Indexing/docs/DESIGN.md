@@ -268,7 +268,8 @@ Nonempty nodes retain their split headroom. An emptied term keeps its dictionary
 entry and, if promoted, its root page until the structure is dropped. The
 dictionary therefore grows with the vocabulary ever indexed. EnumerateTerms
 pays one dictionary value read for each empty term and skips it when the
-physical count is zero.
+physical count is zero. With includeEmpty it returns the term, and a reader
+with a work limit counts it.
 Reclaiming emptied terms belongs to #1626.
 
 IndexException reports a duplicate physical owner, conflicting document version,
@@ -1836,7 +1837,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | SQL checks the kind-8 marker for the current format 51 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 52 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |

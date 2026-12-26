@@ -295,6 +295,12 @@ internal sealed partial class SqlPlanExecutor
             return MaterializeSelect(best, plan.Projections, [], limit, null, false, evaluator,
                 plan.OrderByProjections, cancellationToken, retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
         }
+        if (plan is SqlNearestSelectPlan { Path: { } path } nearest && TryNearest(nearest, path, evaluator, statement, cancellationToken) is { } closest)
+        {
+            statement.Metrics.AccessPath = "spatial-nearest:" + path.Index.Name;
+            return MaterializeSelect(closest, plan.Projections, [], plan.Limit, plan.Offset, false, evaluator,
+                plan.OrderByProjections, cancellationToken, retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
+        }
         // The access path narrows the candidate set; the full WHERE stays the
         // residual predicate for both paths, so seek results are equivalent to
         // scan results by construction.

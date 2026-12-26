@@ -332,7 +332,7 @@ internal sealed partial class SqlPlanner
                 select.IsDistinct, orderByProjections);
         }
 
-        return new SqlSelectPlan(
+        var plan = new SqlSelectPlan(
             table!,
             projections,
             where,
@@ -341,6 +341,7 @@ internal sealed partial class SqlPlanner
             BindCount(select.Offset, "OFFSET"),
             select.IsDistinct,
             SelectOrderedAccessPath(table!, select, projections, ordering, where, evaluator), orderByProjections);
+        return ordering.Count == 0 ? plan : WithNearest(plan, select, evaluator);
     }
 
     /// <summary>Resolves a read source and requests the statement's one catalog image at binding time.</summary>
