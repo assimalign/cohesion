@@ -141,7 +141,7 @@ public sealed class SqlOnUpdateTests : IDisposable
         await using var query = await opened.CreateSessionAsync(CancellationToken.None);
 
         // Assert
-        opened.Catalog.RecordSpaceFormatVersion.ShouldBe(52);
+        opened.Catalog.RecordSpaceFormatVersion.ShouldBe(53);
         opened.Catalog.TryGetTable("dbo", "c", out var child).ShouldBeTrue();
         child.Constraints.Single().OnUpdate.ShouldBe(expected);
         child.Constraints.Single().OnDelete.ShouldBe(SqlCatalogReferentialAction.SetNull);
@@ -230,7 +230,7 @@ public sealed class SqlOnUpdateTests : IDisposable
         // Assert
         error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
         error.Message.ShouldContain("data-storage format 29", Case.Sensitive);
-        error.Message.ShouldContain("supports only format 52", Case.Sensitive);
+        error.Message.ShouldContain("supports only format 53", Case.Sensitive);
         Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).ShouldBe(before.Keys, ignoreOrder: true);
         foreach (var file in before) { File.ReadAllBytes(file.Key).ShouldBe(file.Value); }
     }

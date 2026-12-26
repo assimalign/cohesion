@@ -10,7 +10,11 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>Private, versioned output tuples; representation is independent of sort identity.</summary>
+/// <summary>
+/// Private, versioned output tuples; representation is independent of sort identity. A value that a
+/// table stores outside its row stays there: the tuple holds the pointer and the number of the
+/// value's column (<see cref="SqlLargeValueSources"/>).
+/// </summary>
 internal static class SqlTempRowCodec
 {
     // A starting capacity for sequential writers, never a logical row limit.
@@ -49,7 +53,7 @@ internal static class SqlTempRowCodec
             if (reserveGrowth && length > previous) { metrics.ReservePlainSelectMemory(length - previous, budget); }
             buffer = new byte[Math.Max(InitialBufferBytes, length)];
         }
-        if (!WriteMeasured(row, buffer, out int written)) { throw EncodingRefusal(budget); }
+        if (!WriteMeasured(row, metrics, buffer, out int written)) { throw EncodingRefusal(budget); }
         return written;
     }
 
@@ -57,7 +61,10 @@ internal static class SqlTempRowCodec
     // Parameters can also deliver these CLR primitives without SqlValue coercion.
     private const byte byteTag = 20, ushortTag = 21, uintTag = 22, ulongTag = 23, charTag = 24;
 
-    private const byte utf8StringTag = 25, utf8CharacterTag = 26, arrayTag = 27, enumTag = 28, spatialTag = 29;
+    private const byte utf8StringTag = 25, utf8CharacterTag = 26, arrayTag = 27, enumTag = 28, spatialTag = 29, largeValueTag = 30;
+
+    // The column's number, then the pointer's location, length and checksum.
+    private const int largeValueBytes = (2 * sizeof(int)) + sizeof(ulong) + sizeof(uint);
 
     internal static bool TryGetLength(ReadOnlySpan<object?> row, out int length)
     {
@@ -75,6 +82,7 @@ internal static class SqlTempRowCodec
                 decimal or Guid => 16,
                 string text => TextLength(text),
                 SqlCharacter character => TextLength(character.Value),
+                SqlLargeValue => largeValueBytes,
                 SqlEnumValue label => 10 + Encoding.UTF8.GetByteCount(label.TypeName) +
                     Encoding.UTF8.GetByteCount(label.Label.Text) + label.Label.Key.Length,
                 DatabaseGeometry or DatabaseGeography => 4 + DatabaseValueCodec.EncodeComponent(value).Length,
@@ -107,6 +115,7 @@ internal static class SqlTempRowCodec
                 SqlArray array => array.Size,
                 SqlJsonbValue jsonb => SqlHashJoinTable.ValueBytes(jsonb),
                 decimal or Guid or DateTimeOffset => 32,
+                SqlLargeValue => SqlLargeValue.RetainedBytes,
                 _ => 24,
             };
         }
@@ -115,23 +124,23 @@ internal static class SqlTempRowCodec
 
     private static long Align(long bytes) => (bytes + 7) & ~7L;
 
-    internal static bool TryEncode(ReadOnlySpan<object?> row, out byte[] bytes)
+    internal static bool TryEncode(ReadOnlySpan<object?> row, SqlStatementMetrics metrics, out byte[] bytes)
     {
         bytes = [];
         if (!TryGetLength(row, out int length)) { return false; }
         bytes = new byte[length];
-        return WriteMeasured(row, bytes, out _);
+        return WriteMeasured(row, metrics, bytes, out _);
     }
 
     /// <summary>Writes into caller-owned scratch. Scalar cells require no allocation.</summary>
-    internal static bool TryWrite(ReadOnlySpan<object?> row, Span<byte> destination, out int written)
+    internal static bool TryWrite(ReadOnlySpan<object?> row, SqlStatementMetrics metrics, Span<byte> destination, out int written)
     {
         written = 0;
         if (!TryGetLength(row, out int length) || destination.Length < length) { return false; }
-        return WriteMeasured(row, destination, out written);
+        return WriteMeasured(row, metrics, destination, out written);
     }
 
-    private static bool WriteMeasured(ReadOnlySpan<object?> row, Span<byte> destination, out int written)
+    private static bool WriteMeasured(ReadOnlySpan<object?> row, SqlStatementMetrics metrics, Span<byte> destination, out int written)
     {
         written = 0;
         destination[0] = version;
@@ -149,6 +158,7 @@ internal static class SqlTempRowCodec
                 SqlEnumValue => enumTag,
                 DatabaseGeometry or DatabaseGeography => spatialTag,
                 SqlArray => arrayTag,
+                SqlLargeValue => largeValueTag,
                 SqlJsonbValue => (byte)DatabaseType.JsonBinary,
                 DateOnly => (byte)DatabaseType.Date, TimeOnly => (byte)DatabaseType.Time,
                 DateTime => (byte)DatabaseType.DateTime, DateTimeOffset => (byte)DatabaseType.DateTimeOffset,
@@ -187,6 +197,13 @@ internal static class SqlTempRowCodec
                     for (int i = 0; i < 4; i++) { BinaryPrimitives.WriteInt32LittleEndian(target[(i * 4)..], parts[i]); }
                     offset += 16; break;
                 case Guid item: item.TryWriteBytes(target); offset += 16; break;
+                case SqlLargeValue large:
+                    var sources = metrics.BeginSpill().LargeValues ??= new SqlLargeValueSources();
+                    BinaryPrimitives.WriteInt32LittleEndian(target, sources.Add(large));
+                    BinaryPrimitives.WriteUInt64LittleEndian(target[4..], large.Pointer.Location);
+                    BinaryPrimitives.WriteInt32LittleEndian(target[12..], large.Pointer.Length);
+                    BinaryPrimitives.WriteUInt32LittleEndian(target[16..], large.Pointer.Checksum);
+                    offset += largeValueBytes; break;
                 case SqlEnumValue label:
                     // Temporary rows can be read without a table descriptor.
                     // Retain the type, ID, key and display label together.
@@ -265,7 +282,7 @@ internal static class SqlTempRowCodec
         return 4 + text.Length * 2;
     }
 
-    internal static bool TryDecode(ReadOnlySpan<byte> bytes, out object?[] row)
+    internal static bool TryDecode(ReadOnlySpan<byte> bytes, SqlLargeValueSources? largeValues, out object?[] row)
     {
         row = [];
         if (bytes.Length < 5 || bytes[0] != version) { return false; }
@@ -287,6 +304,7 @@ internal static class SqlTempRowCodec
                     or (byte)DatabaseType.DateTime or (byte)DatabaseType.TimeSpan or ulongTag => 8,
                 (byte)DatabaseType.DateTimeOffset => 10,
                 (byte)DatabaseType.Decimal or (byte)DatabaseType.Guid => 16,
+                largeValueTag => largeValueBytes,
                 (byte)DatabaseType.String or (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary or (byte)DatabaseType.Character
                     or utf8StringTag or utf8CharacterTag or arrayTag or enumTag or spatialTag => -1,
                 _ => -2,
@@ -394,6 +412,12 @@ internal static class SqlTempRowCodec
                     result[i] = new DateTimeOffset(ticks, TimeSpan.FromMinutes(minutes)); break;
                 case (byte)DatabaseType.TimeSpan: result[i] = new TimeSpan(BinaryPrimitives.ReadInt64LittleEndian(source)); break;
                 case (byte)DatabaseType.Guid: result[i] = new Guid(source); break;
+                case largeValueTag:
+                    var pointer = new SqlLargeValuePointer(BinaryPrimitives.ReadUInt64LittleEndian(source[4..]),
+                        BinaryPrimitives.ReadInt32LittleEndian(source[12..]), BinaryPrimitives.ReadUInt32LittleEndian(source[16..]));
+                    if (pointer.Location == 0 || pointer.Length <= 0 ||
+                        largeValues?.Find(BinaryPrimitives.ReadInt32LittleEndian(source), pointer) is not { } marker) { return false; }
+                    result[i] = marker; break;
                 case byteTag: result[i] = source[0]; break;
                 case ushortTag: result[i] = BinaryPrimitives.ReadUInt16LittleEndian(source); break;
                 case uintTag: result[i] = BinaryPrimitives.ReadUInt32LittleEndian(source); break;

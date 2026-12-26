@@ -95,7 +95,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         output[plan.KeySlots[i]] = scan.OrderBy[i].Key is SqlBoundSlot slot
                             ? output[slot.Ordinal - scan.Table.Columns.Count]
-                            : source[((SqlBoundColumn)scan.OrderBy[i].Key).Ordinal];
+                            : SqlLargeValue.Read(source[((SqlBoundColumn)scan.OrderBy[i].Key).Ordinal]);
                     }
                     yield return output;
                 }

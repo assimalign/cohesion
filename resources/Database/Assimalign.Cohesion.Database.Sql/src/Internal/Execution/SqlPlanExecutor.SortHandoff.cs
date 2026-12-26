@@ -93,7 +93,7 @@ internal sealed partial class SqlPlanExecutor
                     var keys = new object?[orderBy.Count];
                     for (int i = 0; i < keys.Length; i++) { token.ThrowIfCancellationRequested(); keys[i] = evaluator.Evaluate(orderBy[i].Key, row); }
                     if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
-                        || !SqlTempRowCodec.TryEncode(row, out var value)) { throw handoff.Failure; }
+                        || !SqlTempRowCodec.TryEncode(row, _metrics, out var value)) { throw handoff.Failure; }
                     SqlRowCollector.ObserveSpill?.Invoke("append"); SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
                 }
             }
@@ -107,7 +107,7 @@ internal sealed partial class SqlPlanExecutor
             try
             { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
                 source.Statement, reader, offset?.Count ?? 0, limit?.Count ?? -1, owner, grant, maximumDecodedRowBytes,
-                ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+                _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
             catch (Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
             try
             {
@@ -124,7 +124,7 @@ internal sealed partial class SqlPlanExecutor
                     int index = order[i];
                     var entry = handoff.Buffer![index];
                     if (!SqlTempSortKeyCodec.TryEncode(entry.Keys, columns, families, out var key)
-                        || !SqlTempRowCodec.TryEncode(entry.Row, out var value)) { throw handoff.Failure; }
+                        || !SqlTempRowCodec.TryEncode(entry.Row, _metrics, out var value)) { throw handoff.Failure; }
                     handoff.Buffer[index] = default;
                     DrainRow(index); entry = default;
                     yield return (key, value);

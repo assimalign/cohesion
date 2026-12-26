@@ -20,6 +20,7 @@ internal sealed class SqlStatementSpill
     internal SqlExecutionException? FirstRefusal;
     internal SqlExecutionException? LastRefusal;
     internal bool Chained;
+    internal SqlLargeValueSources? LargeValues;
 
     private sealed class DebugView { public DebugView(SqlStatementSpill value) { } }
 }

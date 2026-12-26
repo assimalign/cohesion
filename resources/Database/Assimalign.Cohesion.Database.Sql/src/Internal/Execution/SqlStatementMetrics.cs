@@ -149,6 +149,9 @@ internal sealed class SqlStatementMetrics
         return state;
     }
 
+    // The columns that temporary rows point into. A statement without such a row has none.
+    internal SqlLargeValueSources? LargeValueSources => Spill?.LargeValues;
+
     // Keep wire-only state in the shared statement object, rather than every context copy.
     internal SqlResultPreparation? ResultPreparation { get; set; }
 

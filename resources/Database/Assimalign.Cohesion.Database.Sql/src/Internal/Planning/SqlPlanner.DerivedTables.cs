@@ -67,6 +67,7 @@ internal sealed partial class SqlPlanner
         {
             var child = PlanQuery(derived.Query);
             var source = BindDerivedOutput(child, derived.Alias!, derived.Columns, derived.Query, dependencies.Count > 0);
+            KeepLargeValues(child);
             if (lateral is not null && dependencies.Remove(lateral.Id))
             {
                 source = new SqlRelationSource(lateral.Bind(source.Derived!));
@@ -253,17 +254,45 @@ internal sealed partial class SqlPlanner
     private static (IReadOnlyList<SqlProjection> Projections, IReadOnlyList<SqlCatalogColumn> Columns,
         IReadOnlyList<SqlRelationBinding>? Bindings) QueryOutput(SqlPlan plan)
     {
-        while (true)
-        {
-            if (plan is SqlSubqueryPlan wrapper) { plan = wrapper.Input; }
-            else if (plan is SqlCorrelatedSubqueryPlan correlated) { plan = correlated.Input; }
-            else if (plan is SqlWithPlan with) { plan = with.Input; }
-            else { break; }
-        }
-        if (plan is not SqlRelationPlan relation)
+        if (RowSource(plan) is not SqlRelationPlan relation)
         {
             throw new SqlPlanningException("CS05013", ErrorMessages.QuerySourceRequired);
         }
         return (relation.OutputProjections, relation.OutputColumns, relation.OutputBindings);
+    }
+
+    /// <summary>
+    /// Lets the rows of a derived table, a view or a CTE keep the markers of values stored outside
+    /// their rows, so that a column the enclosing query never uses is never read. The plan is new
+    /// and has no other holder yet, so its projections are marked in place.
+    /// </summary>
+    /// <param name="body">The plan of the relation's body.</param>
+    private static void KeepLargeValues(SqlPlan body)
+    {
+        var projections = RowSource(body) switch
+        {
+            SqlSelectPlan select => select.Projections,
+            SqlJoinPlan join => join.Projections,
+            _ => [],
+        };
+        for (int index = 0; index < projections.Count; index++)
+        {
+            projections[index].KeepsLargeValue = projections[index].ColumnOrdinal is not null;
+        }
+    }
+
+    // The plan that makes a body's rows, below the wrappers that prepare its subqueries and CTEs.
+    private static SqlPlan RowSource(SqlPlan plan)
+    {
+        while (true)
+        {
+            switch (plan)
+            {
+                case SqlSubqueryPlan wrapper: plan = wrapper.Input; break;
+                case SqlCorrelatedSubqueryPlan correlated: plan = correlated.Input; break;
+                case SqlWithPlan with: plan = with.Input; break;
+                default: return plan;
+            }
+        }
     }
 }

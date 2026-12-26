@@ -548,7 +548,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
             long emitted = 0;
             while (outputReader.TryRead(bytes, out int size, token))
             {
-                if (!SqlTempRowCodec.TryDecode(bytes.AsSpan(0, size), out var row) || row.Length != _width) { Damage(); yield break; }
+                if (!SqlTempRowCodec.TryDecode(bytes.AsSpan(0, size), _metrics.LargeValueSources, out var row) || row.Length != _width) { Damage(); yield break; }
                 if ((emitted++ & 1023) == 0) { _observe?.Invoke("join-unmatched-live", emitted); }
                 yield return _keys.UnmatchedRow(row);
             }
@@ -566,7 +566,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
     private BuildRecord Decode(ReadOnlySpan<byte> bytes)
     {
         if (_reader is not null) { _observe?.Invoke("join-probe-decode", 1); }
-        if (bytes.Length <= headerBytes || !SqlTempRowCodec.TryDecode(Unpack(bytes[headerBytes..]), out var cells))
+        if (bytes.Length <= headerBytes || !SqlTempRowCodec.TryDecode(Unpack(bytes[headerBytes..]), _metrics.LargeValueSources, out var cells))
         { Damage(); return default; }
         long ordinal = BinaryPrimitives.ReadUInt32BigEndian(bytes[4..]);
         int storedHash = BinaryPrimitives.ReadInt32BigEndian(bytes);
@@ -584,7 +584,7 @@ internal sealed class SqlHashJoinSpill : IDisposable
     }
     private byte[] Encode(ReadOnlySpan<object?> row)
     {
-        if (!SqlTempRowCodec.TryGetLength(row, out int size) || size + 32L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes))
+        if (!SqlTempRowCodec.TryGetLength(row, out int size) || size + 32L > _bound || !SqlTempRowCodec.TryEncode(row, _metrics, out var bytes))
         { Refuse(); return []; }
         return bytes;
     }

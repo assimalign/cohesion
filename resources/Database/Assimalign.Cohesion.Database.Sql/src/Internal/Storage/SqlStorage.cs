@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlStorage")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlStorage.DebugView))]
-internal sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
+internal sealed partial class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
 {
     internal const ulong CatalogOwner = 0;
 

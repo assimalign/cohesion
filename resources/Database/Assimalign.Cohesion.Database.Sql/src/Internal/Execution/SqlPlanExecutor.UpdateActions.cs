@@ -357,7 +357,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             var row = seeds[key];
                             var output = associations is null ? row.NewValues : DmlReturningRow(associations[key.Location].Values, row.NewValues);
-                            returned.Add(ProjectRow(output, plan.Returning!, evaluator, cancellationToken));
+                            returned.Add(ProjectReturning(output, plan.Returning!, evaluator, cancellationToken));
                         }
                     }
                     return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
@@ -402,17 +402,16 @@ internal sealed partial class SqlPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (row.Location.PageId.Value < 0) { continue; }
-            TombstoneVersion(statement, bracket, row.Location.PageId, row.Location.SlotIndex);
+            TombstoneVersion(statement, bracket, row.Table, row.Location.PageId, row.Location.SlotIndex, row.NewVersion);
             await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(row.Table, statement), row.Table, row.OldValues,
                 SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex), cancellationToken, row.NewValues).ConfigureAwait(false);
         }
         foreach (var row in updates.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var location = _storage.InsertRow(bracket, row.Table.ObjectId, row.NewVersion);
+            var location = _storage.InsertVersion(bracket, row.Table.ObjectId, row.NewVersion, statement.Coordinator.VersionStore);
             if (row.Location.PageId.Value >= 0)
             { _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex), SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence); }
-            statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
             try
             { await InsertIndexEntriesAsync(statement, bracket, GetLiveIndexes(row.Table, statement), row.Table, row.NewValues, SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false); }
             catch (IndexUniqueViolationException failure) { throw TranslateUniqueViolation(row.Table, failure); }

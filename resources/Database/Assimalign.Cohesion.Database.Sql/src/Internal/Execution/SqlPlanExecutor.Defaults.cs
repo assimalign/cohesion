@@ -51,7 +51,7 @@ internal sealed partial class SqlPlanExecutor
     {
         _metrics?.RecordRowRead();
         var values = SqlRowCodec.DecodeStored(record.Span, pageId, slotIndex, table,
-            out writer, out deleter, out int storedColumnCount);
+            out writer, out deleter, out int storedColumnCount, this);
 
         for (int ordinal = storedColumnCount; ordinal < values.Length; ordinal++)
         {

@@ -54,6 +54,8 @@
     <value>A lock wait exceeded the configured lock timeout.</value>
   </data>
   <data name="RowTooLarge" xml:space="preserve"><value>Row for table '{0}' is too big: size {1} bytes, maximum size {2} bytes.</value></data>
+  <data name="LargeValuePointerInvalid" xml:space="preserve"><value>The pointer to a value stored outside the row is malformed.</value></data>
+  <data name="LargeValueDamaged" xml:space="preserve"><value>The value of column '{0}' of table '{1}.{2}' is stored outside its row, and a part of it is missing or damaged.</value></data>
   <data name="PartialPredicateDependencies" xml:space="preserve"><value>Persisted index predicate column dependencies do not match its expression.</value></data>
   <data name="PartialPredicateMetadataInvalid" xml:space="preserve"><value>Index predicate metadata requires nonempty text and cannot declare dependencies without a predicate.</value></data>
   <data name="InvalidIndexInclude" xml:space="preserve"><value>INCLUDE requires distinct column names outside the key, at most 32 key and included columns together, and a secondary index.</value></data>

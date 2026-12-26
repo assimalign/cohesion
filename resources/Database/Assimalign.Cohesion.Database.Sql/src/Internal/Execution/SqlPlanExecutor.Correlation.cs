@@ -512,13 +512,15 @@ internal sealed partial class SqlPlanExecutor
     private async ValueTask<object?[]> ProjectCorrelatedRowAsync(object?[] source, IReadOnlyList<SqlProjection> projections,
         SqlExpressionEvaluator evaluator, SqlStatementContext statement, bool sequences, CancellationToken cancellationToken)
     {
+        AdmitLargeValues(source, projections);
         var output = new object?[projections.Count];
         for (int index = 0; index < output.Length; index++)
         {
             var projection = projections[index];
             await PrepareSubqueriesAsync(projection.Value, source, statement, cancellationToken).ConfigureAwait(false);
             output[index] = projection.ColumnOrdinal is int ordinal
-                ? sequences ? evaluator.DeliverColumn(source, ordinal) : SqlBinaryValue.CopyShared(source[ordinal])
+                ? KeepsMarker(projection, source[ordinal]) ? source[ordinal]
+                : sequences ? evaluator.DeliverColumn(source, ordinal) : SqlBinaryValue.CopyShared(source[ordinal])
                 : NormalizeGroupValue(evaluator.Evaluate(projection.Value!, source, copySharedBinary: true), projection.Type);
             if (output[index] is byte[])
             {
