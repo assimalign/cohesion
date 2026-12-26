@@ -29,6 +29,9 @@ internal sealed partial class DocumentPlanner
     private readonly bool _estimateSinglePath;
     private readonly IReadOnlyDictionary<OqlInExpression, DocumentInList?>? _inLists;
 
+    private readonly DocumentStatement? _shared;
+    private Dictionary<OqlSelectExpression, DocumentLogicalPlan>? _selects;
+
     // The nested queries of the statement being planned. Null while an access is chosen again.
     private IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? _queries;
 
@@ -42,11 +45,13 @@ internal sealed partial class DocumentPlanner
     /// <param name="estimateSinglePath">Whether description planning includes uncontested estimates and ordering eligibility.</param>
     /// <param name="functions">The functions of the engine, or <see langword="null"/> for the standard functions.</param>
     /// <param name="inLists">The lists of <c>IN</c> conditions that the statement has read, or <see langword="null"/> when it has read none.</param>
+    /// <param name="shared">The statement that the sessions share, or <see langword="null"/> when the caller brought its own syntax tree.</param>
     public DocumentPlanner(DocumentCatalog catalog, TransactionSnapshot snapshot, IReadOnlyDictionary<string, object?>? parameters,
         CancellationToken cancellationToken = default, bool estimateSinglePath = false, DocumentFunctionCatalog? functions = null,
-        IReadOnlyDictionary<OqlInExpression, DocumentInList?>? inLists = null)
+        IReadOnlyDictionary<OqlInExpression, DocumentInList?>? inLists = null, DocumentStatement? shared = null)
     {
         _catalog = catalog;
+        _shared = shared;
         _inLists = inLists;
         _functions = functions ?? DocumentFunctionCatalog.Standard;
         _cancellationToken = cancellationToken;
@@ -59,10 +64,12 @@ internal sealed partial class DocumentPlanner
     {
         try
         {
-            if (expression is OqlMergeExpression or OqlInsertExpression { Select: OqlSetOperationExpression } or OqlUpsertExpression { Select: OqlSetOperationExpression } ||
-                HasSubquery(expression, _cancellationToken)) { return PlanNested(expression); }
+            bool nested = expression is OqlMergeExpression or OqlInsertExpression { Select: OqlSetOperationExpression } or OqlUpsertExpression { Select: OqlSetOperationExpression } ||
+                HasSubquery(expression, _cancellationToken);
             _cancellationToken.ThrowIfCancellationRequested();
-            return PlanCore(expression, operation: operation);
+            var plan = nested ? PlanNested(expression) : PlanCore(expression, operation: operation);
+            if (_selects is not null) { _shared!.Keep(_selects); }
+            return plan;
         }
         catch (DocumentPlanningException error) when (error.Diagnostics[0] is { Code: "CD00008", Start: int start } &&
             (statementText ?? expression.Text) is { } text && (uint)start < (uint)text.Length)
@@ -114,8 +121,22 @@ internal sealed partial class DocumentPlanner
 
     internal DocumentPlan Plan(OqlSelectExpression query, IReadOnlySet<string>? outerNames = null, DocumentOperation? operation = null)
     {
-        var logical = CreateLogicalPlan(query, _cancellationToken, _parameters, _functions, outerNames);
+        var logical = PlanSelect(query, outerNames);
         return PlanAccess(logical, ResolveCollection(query.Collection, query.Location), outerNames, operation);
+    }
+
+    // A repeated statement keeps the logical plans of its first planning. Only LIMIT and OFFSET can read a parameter.
+    private DocumentLogicalPlan PlanSelect(OqlSelectExpression query, IReadOnlySet<string>? outerNames)
+    {
+        if (_shared?.Selects?.TryGetValue(query, out var known) == true)
+        {
+            if (query.Limit is null && query.Offset is null) { return known; }
+            var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(query), _parameters, _cancellationToken);
+            return known with { Limit = evaluator.PagingCount(query.Limit, "LIMIT"), Offset = evaluator.PagingCount(query.Offset, "OFFSET") ?? 0 };
+        }
+        var logical = CreateLogicalPlan(query, _cancellationToken, _parameters, _functions, outerNames);
+        if (_shared is { Selects: null }) { (_selects ??= new(ReferenceEqualityComparer.Instance))[query] = logical; }
+        return logical;
     }
 
     // Runs again, from the same logical plan, once subqueries have supplied the lists of a deferred path.

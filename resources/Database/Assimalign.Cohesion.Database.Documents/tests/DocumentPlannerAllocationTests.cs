@@ -22,8 +22,8 @@ public sealed class DocumentPlannerAllocationTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - ANY and UNNEST: Should keep exact planning allocations without subqueries")]
-    [InlineData("SELECT RAW 1 FROM items d WHERE ANY v IN d.tags SATISFIES v.n = 1 END", 5264L)]
-    [InlineData("SELECT RAW 1 FROM items d UNNEST d.tags AS v WHERE v.n = 1", 6464L)]
+    [InlineData("SELECT RAW 1 FROM items d WHERE ANY v IN d.tags SATISFIES v.n = 1 END", 5280L)]
+    [InlineData("SELECT RAW 1 FROM items d UNNEST d.tags AS v WHERE v.n = 1", 6480L)]
     public async Task Plan_ArrayScopeWithoutSubqueries_ShouldKeepExactAllocationBytesAsync(string query, long expected)
     {
         // Arrange

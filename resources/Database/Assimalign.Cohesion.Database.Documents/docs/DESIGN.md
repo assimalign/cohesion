@@ -400,6 +400,8 @@ plan executor rather than an index-management side channel.
 ```mermaid
 flowchart TD
     Text["OQL text"] --> Parse["OqlQueryParser and profile"]
+    Text -->|"repeated text"| Kept["DatabaseStatementCache"]
+    Kept --> Logical
     Parse --> Ast["OqlQueryStatement and diagnostics"]
     Ast --> Logical["Query semantics or index-DDL validation"]
     Logical --> Physical["DocumentPlanner access path or catalog operation"]
@@ -420,6 +422,44 @@ flowchart TD
 The engine references the model language package and the Database root. Its Catalog component
 uses Documents Storage and shared indexing/transactions, never engine types.
 There are no Hosting references.
+
+## Repeated statements (#1538)
+
+Each open `DocumentDatabase` keeps the statements that its sessions ran, so a repeated text is
+parsed once. An embedded session and a server session look the text up in the same place. The key
+is the whole text by ordinal comparison, so an application gains by passing values as parameters.
+
+| Part of an execution | Repeated statement |
+| --- | --- |
+| Syntax tree and diagnostics | Kept from the first execution |
+| Logical plan of each SELECT: predicate, projections, grouping, ordering, window plan | Kept from the first planning that succeeds |
+| LIMIT and OFFSET | Computed again, because they can read a parameter |
+| Parameter snapshot and the check for missing names | Runs again |
+| Collection and index lookup, access path, estimates | Runs again on the snapshot of the operation |
+| Writes, index DDL, MERGE branches, EXPLAIN | Planned again from the kept tree |
+
+`DocumentStatement` therefore holds nothing that comes from the catalog, from a snapshot or from a
+parameter value. DDL has nothing to invalidate: the next execution finds the new index, misses the
+dropped collection, or reads the collection that took the name, and an older snapshot still finds
+its own. The access is worth choosing again, because it depends on the values: an IN list, a range
+and the estimates of competing indexes all read them. The functions of an engine and its parser
+options are fixed when it is built, and a permission is checked by the session at each execution, so
+neither is part of the key.
+
+A SELECT that planning rewrites has no kept logical plan, because every planning builds a new node:
+a nested SELECT that reads its FROM from a name of an outer query, and the source of a MERGE.
+
+Several executions read one statement at the same time. The tree and the logical plans have no
+state that an execution changes; evaluation caches belong to the execution. A caller that passes
+a tree of its own (`DocumentQueryRequest`) takes no part, because the text of a tree does not
+identify it. A text with an error is not kept, so its diagnostics come from the parser every time.
+
+The store is `DatabaseStatementCache<TEntry>` in the root's
+[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538), with
+its limits: 128 statements and 16 MiB of estimated weight for each open database, no statement over
+2 MiB of weight and no text over 40,960 characters. The weight of a statement is what the parser
+allocated for it plus its text. That is an upper bound for the tree, and it leaves room for the
+logical plans, which mostly point into the tree.
 
 ## Sessions and authority
 
@@ -840,8 +880,9 @@ before ordinary catalog lookup or mutation. Virtual sources do not provide mutab
 DocumentNestedPlan owns the root statement plan and an immutable-use, reference-keyed map of
 OqlSubqueryExpression to DocumentNestedQueryPlan. Planning binds every nested SELECT once,
 with its own grouping, metadata and lexical scope. The scoped visitor records free outer names, preserves inner shadowing and propagates transitive captures to deeper queries; only deterministic queries with no outer dependencies cache.
-There is no cross-statement plan cache in Documents: a reused request rebuilds root and nested
-plans against the current operation snapshot, so CREATE/DROP INDEX cannot retain stale access.
+A repeated statement keeps its logical plans, and every execution chooses the access of the root
+and of each nested query again ([Repeated statements](#repeated-statements-1538)), so
+CREATE/DROP INDEX cannot retain stale access.
 Captured outer paths are constant within one inner grouping invocation; grouping validation
 permits them in projection, HAVING and ordering while preserving local grouping restrictions.
 Scalar/array access constraints and ordered-index presence/domain proofs exclude resolved outer
