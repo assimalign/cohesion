@@ -1129,13 +1129,13 @@ size and budget. Exhausting the statement quota after admitting a chain reports
 CK05002. Neither case repeats an expression.
 
 Fitting statements use the existing charges. A later refusal restarts only when no
-restart-sensitive expression can be repeated, restoring its visit count; otherwise it keeps
-the original refusal. If an ordinary memory/quota/floor fallback cannot finish, it preserves
-that original memory code/message, with its temp cause retained as diagnostic exception data.
-The 1,000,000-visit cap and CS05084/CS05094 are unchanged. EXPLAIN ANALYZE includes the stage's
-spilled bytes, runs and merge passes. Stage runs close on completion and every failure or
-owner termination; consumed-run cleanup cannot replace the computed outcome. Startup sweeping
-removes crash leftovers. No persistent or wire format changes.
+restart-sensitive expression can be repeated, restoring its visit count; otherwise it keeps the
+original refusal. If an ordinary memory/quota/floor fallback cannot finish, it preserves that
+original memory code/message, with its temp cause retained as diagnostic exception data. The
+recomputation of frames keeps its limit of 1,000,000 visits (CS05084). EXPLAIN ANALYZE includes
+the stage's spilled bytes, runs and merge passes. Stage runs close on completion and every
+failure or owner termination; consumed-run cleanup cannot replace the computed outcome. Startup
+sweeping removes crash leftovers. No persistent or wire format changes.
 
 Views render, compare and reload window expressions and named definitions through canonical SQL;
 no disk or wire version changes. Reference semantics were re-derived from PostgreSQL
@@ -5895,9 +5895,10 @@ functions that return JSONB. The operators evaluate as residual predicates.
 An identical bound predicate can establish
 partial-index membership when an ordinary key comparison supplies seek bounds.
 A stronger containment condition supplies no implication proof.
-Cohesion charges document reading and each search to the statement work and
-memory budgets (CS05094), observes cancellation during traversal and applies
-the JSONB admission limit of 128 levels.
+One use of an operator may take 1,000,000 steps to read its documents and to
+search them. Its memory counts for the statement. CS05094 reports both limits.
+The search observes cancellation, and the JSONB admission limit of 128 levels
+applies.
 
 ### IS JSON
 
@@ -6128,7 +6129,7 @@ misses within a descent, such as a missing member or an incompatible
 container for an accessor. Other method errors still apply. Lax unwrapping
 may select an item both from a parent and from a descendant. For example,
 `lax $.**.a` on `[{"a":1}]` produces two copies of 1. Each inspected item
-counts toward the statement visit cap, including items outside the requested
+counts toward the visit limit of the path, including items outside the requested
 levels.
 
 #### PASSING
@@ -6185,8 +6186,11 @@ existential and exposes neither match positions nor subexpression selection.
 CS02086 reports the existing pattern length, depth, repetition, class and
 automaton limits.
 
-Paths and window-frame recomputation share a 1,000,000-visit statement cap.
-Each predicate, pair, inspected item and regex work estimate is charged.
+One evaluation of a path takes at most 1,000,000 visits. Each predicate, pair,
+inspected item and regex work estimate counts. The count starts again with each
+call of a function, each row and each path of JSON_TABLE, so a long table never
+reaches the limit with paths that are cheap for one row. The timeout of the
+statement and its cancellation token end a statement that takes too long.
 Transient sequences, PASSING values and encoded regex subjects use
 StatementMemoryBudget. CS05094 reports those limits and the 65,536 UTF-16-unit
 path and 256-level path grammar limits. The regex compiler shares the statement
@@ -6441,8 +6445,9 @@ engine reuses the prepared argument values for columns. In this case
 PostgreSQL can evaluate volatile arguments more often. The forward cursor can stop at
 LIMIT before evaluating later columns or sibling paths. PostgreSQL's
 TableFuncScan fills a tuplestore first. Each requested row path still
-finishes before its first row. The statement memory and work limits above
-cover retained sequences, nested expansion and output evaluation.
+finishes before its first row. The statement memory limit above covers
+retained sequences, nested expansion and output evaluation. The visit limit
+above holds for each row path and for each typed column by itself.
 Views and SQL functions store the same canonical query text as for other
 table functions.
 
@@ -6842,6 +6847,8 @@ under the effective collation. Duplicates are ignored. A NULL element matches
 nothing, including another NULL element. Each predicate propagates a NULL array.
 `@>` and `<@` also accept pairs of JSONB values. A mix of JSONB and SQL arrays,
 or incompatible SQL operands, raises CS02055.
+The three operators compare elements in pairs, and one comparison of two arrays
+takes at most 1,000,000 steps (CS05094).
 
 Concatenation resolves compatible types to a common element type. Given an array
 operand, an untyped string on the other side is array input and an untyped NULL

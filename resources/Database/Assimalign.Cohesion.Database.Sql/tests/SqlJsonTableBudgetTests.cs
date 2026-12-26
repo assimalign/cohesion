@@ -37,8 +37,8 @@ public sealed class SqlJsonTableBudgetTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - JSON_TABLE cannot suppress the statement visit cap or reset it per outer row")]
-    public async Task ExecuteAsync_WorkLimit_ShouldCountAcrossInvocations()
+    [Fact(DisplayName = "Cohesion Test [Sql] - JSON_TABLE has one visit limit for each path, not for all outer rows")]
+    public async Task ExecuteAsync_ManyInvocations_ShouldNotReachTheWorkLimit()
     {
         await using var engine = SqlDatabaseEngine.Create("jt-work", new() { StatementMemoryBudget = 131072 });
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
@@ -47,9 +47,8 @@ public sealed class SqlJsonTableBudgetTests
         string sql = "SELECT count(*) FROM generate_series(1,1000) s(k) CROSS JOIN JSON_TABLE('" + doc +
             "', '$[*]' PASSING s.k AS k COLUMNS (i FOR ORDINALITY) EMPTY ON ERROR) jt";
 
-        (await SqlJsonTableTests.FailureAsync(session, sql)).ShouldBe("CS05094");
-        var metrics = session.LastStatementMetrics.ShouldNotBeNull();
-        SqlJsonPathExecution.VisitsFor(metrics).ShouldBeGreaterThan(990000L);
+        // More than 1,000 visits for each of 1,000 outer rows.
+        (await SqlJsonTableTests.RowsAsync(session, sql)).ShouldBe([[500_000L]]);
         SqlJsonTableTests.Released(session);
     }
 

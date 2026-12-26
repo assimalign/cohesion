@@ -108,7 +108,6 @@ internal sealed partial class SqlPlanExecutor
     {
         var metrics = statement.Metrics;
         var work = metrics.Analysis(path);
-        long visits = SqlJsonPathExecution.VisitsFor(metrics);
         long budget = _definitions.StatementMemoryBudget;
         // The search queue, its result, one posting cursor and the ranges of a ring.
         long workspace = 64 * 1024 + 160L * path.Count;
@@ -235,7 +234,6 @@ internal sealed partial class SqlPlanExecutor
         IEnumerable<object?[]>? GiveUp()
         {
             if (work is not null) { work.SpatialFallbacks++; }
-            SqlJsonPathExecution.RestoreVisits(metrics, visits);
             return null;
         }
     }

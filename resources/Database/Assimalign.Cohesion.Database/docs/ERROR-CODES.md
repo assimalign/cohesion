@@ -409,7 +409,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
-| CS05094 | SQL/JSON path size, statement work, transient result memory, JSONB operator work or memory, array operation work, or per-value JSONB normalization budget exceeded (54000) |
+| CS05094 | SQL/JSON path size, transient result memory or per-value JSONB normalization budget exceeded, or more than 1,000,000 steps in one evaluation of a SQL/JSON path, a JSONB operator or an array comparison (54000) |
 | CS05095 | A streaming COPY consumer was given another statement kind |
 | CS05096 | COPY TO requires the CopyTo consumer API |
 | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |

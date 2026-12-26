@@ -386,27 +386,6 @@ public sealed class SqlSpatialNearestTests
         session.LastStatementMetrics!.AccessPath.ShouldBe("scan");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Spatial nearest: Should leave the whole SQL/JSON allowance to the sort")]
-    public async Task Select_JsonConditionWithoutMatches_ShouldCountTheVisitsOfTheSort()
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("nearest-json", new());
-        await using var session = await SetupAsync(engine);
-        const string sql = "SELECT id FROM t WHERE JSON_EXISTS(JSON_OBJECT('kind' VALUE kind), '$.kind ? (@ == 77)') ORDER BY g <-> ST_Point(50, 50) LIMIT 3";
-
-        // Act
-        (await RowsAsync(session, sql)).ShouldBeEmpty();
-        long visits = SqlJsonPathExecution.VisitsFor(session.LastStatementMetrics!);
-        var plan = await RowsAsync(session, "EXPLAIN ANALYZE " + sql);
-        await ExecuteAsync(session, "DROP INDEX near ON t");
-        (await RowsAsync(session, sql)).ShouldBeEmpty();
-
-        // Assert
-        plan.ShouldContain(row => ((string?)row[5] ?? "").Contains("NEAREST unused: the search gave up after ", StringComparison.Ordinal));
-        visits.ShouldBeGreaterThan(2601);
-        visits.ShouldBe(SqlJsonPathExecution.VisitsFor(session.LastStatementMetrics!));
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql] - Spatial nearest: Should keep the snapshot of a reader and the rows of a writer")]
     public async Task Select_OpenTransactions_ShouldReadTheirOwnVersions()
     {
