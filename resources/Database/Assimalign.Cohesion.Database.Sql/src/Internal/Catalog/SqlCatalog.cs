@@ -489,7 +489,7 @@ internal sealed partial class SqlCatalog
             int[] dropped = [.. slot.Table.DroppedColumnOrdinals, slot.Table.GetPhysicalOrdinal(ordinal)];
             updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, columns, slot.Table.PrimaryKeyColumns,
                 slot.Table.Owner, slot.Table.OwningSchema, slot.Table.Constraints, dropped);
-            ReplaceTable(slot, updated, publication, droppedIndexes, cancellationToken);
+            ReplaceTable(slot, updated, publication, droppedIndexes, cancellationToken: cancellationToken);
         }
         IndexReclamationRequested?.Invoke();
         return updated;
@@ -940,7 +940,7 @@ internal sealed partial class SqlCatalog
     private SqlCatalogTable? FindTableByObjectId(ulong objectId)
         => _tableNames.TryGetValue(objectId, out var name) ? _tables[name].Table : null;
 
-    private void ReplaceTable(TableSlot slot, SqlCatalogTable updated, SqlCatalogScriptPublication? publication, IReadOnlyList<IndexSlot>? droppedIndexes = null, CancellationToken cancellationToken = default)
+    private void ReplaceTable(TableSlot slot, SqlCatalogTable updated, SqlCatalogScriptPublication? publication, IReadOnlyList<IndexSlot>? droppedIndexes = null, string? actualObject = null, CancellationToken cancellationToken = default)
     {
         ValidateColumns(updated.Schema, updated.Name, updated.Columns, updated.PrimaryKeyColumns);
         byte[] record = EncodeTable(updated);
@@ -953,7 +953,8 @@ internal sealed partial class SqlCatalog
             var publishRegistrations = StageRegistrations(transaction, droppedIndexes, []);
             ulong next = _nextObjectId;
             var owned = StageOwnedSequences(transaction, slot.Table, updated, ref next);
-            var publishChange = StageCatalogChange(transaction, next, publication: publication, actualObject: SqlObjectIdentity.Table(updated.Schema, updated.Name));
+            var publishChange = StageCatalogChange(transaction, next, publication: publication,
+                actualObject: actualObject ?? SqlObjectIdentity.Table(updated.Schema, updated.Name));
             return () =>
             {
                 publishChange();
@@ -1949,6 +1950,44 @@ internal sealed partial class SqlCatalog
             updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, slot.Table.Columns,
                 slot.Table.PrimaryKeyColumns, slot.Table.Owner, slot.Table.OwningSchema, constraints, slot.Table.DroppedColumnOrdinals);
             ReplaceTable(slot, updated, publication, cancellationToken: cancellationToken);
+        }
+        IndexReclamationRequested?.Invoke();
+        return updated;
+    }
+
+    internal ValueTask<SqlCatalogTable> DropPrimaryKeyAsync(string schema, string name, string keyName,
+        CancellationToken cancellationToken = default, SqlCatalogScriptPublication? publication = null)
+        => WriteAsync(() => DropPrimaryKeyAttempt(schema, name, keyName, cancellationToken, publication), cancellationToken);
+
+    // The table record without the key and the deletion of the key's index record and
+    // registration commit in one catalog write, so a crash leaves the old key or none. The
+    // key's columns keep NOT NULL: CREATE TABLE and ADD CONSTRAINT store it on each column.
+    private SqlCatalogTable DropPrimaryKeyAttempt(
+        string schema,
+        string name,
+        string keyName,
+        CancellationToken cancellationToken,
+        SqlCatalogScriptPublication? publication)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(keyName);
+        cancellationToken.ThrowIfCancellationRequested();
+        SqlCatalogTable updated;
+        lock (Writer())
+        {
+            ThrowIfOffline();
+            var slot = GetSlot(schema, name);
+            if (!_indexes.TryGetValue((slot.Table.ObjectId, keyName), out var key) || !key.Index.IsPrimaryKey)
+            {
+                throw new SqlCatalogException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.DropConstraintCoreAsyncSqlCatalog, keyName, schema, name));
+            }
+
+            updated = new SqlCatalogTable(slot.Table.ObjectId, schema, name, slot.Table.Columns, [],
+                slot.Table.Owner, slot.Table.OwningSchema, slot.Table.Constraints, slot.Table.DroppedColumnOrdinals);
+            // A script names DROP CONSTRAINT on a key by its index, as it does for a UNIQUE constraint.
+            ReplaceTable(slot, updated, publication, [key], SqlObjectIdentity.Index(schema, name, key.Index.Name), cancellationToken);
         }
         IndexReclamationRequested?.Invoke();
         return updated;

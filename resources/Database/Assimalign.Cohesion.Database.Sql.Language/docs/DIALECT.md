@@ -4082,6 +4082,19 @@ CREATE TABLE IF NOT EXISTS succeeds without validating key declarations when the
 exists and leaves it unchanged, matching PostgreSQL parse_utilcmd.c:202 (without its NOTICE).
 Refusing repeated FOREIGN KEY child columns is stricter than PostgreSQL.
 
+`ALTER TABLE t DROP CONSTRAINT name` drops a primary key (#2266). The key and its index go in
+one catalog commit, so after a crash the table has its old key or none. The key's columns stay
+NOT NULL, as in PostgreSQL; `ALTER COLUMN c DROP NOT NULL` removes that afterwards. A foreign
+key whose referenced columns are the key's, on another table or on the table itself, refuses
+the drop with CS03056, and the message names the foreign key and its table. DROP INDEX and
+DROP CONSTRAINT on a unique index that a foreign key uses give the same message. The refusal
+stands even when another unique index covers the same columns. DROP INDEX on a primary key's
+index stays refused with CS03056, and the message names the DROP CONSTRAINT statement. A new
+primary key can be added afterwards, on other columns or under the old name. Statements bound
+after the drop do not use the key: ON CONFLICT without a target arbitrates on the remaining
+unique indexes, and a cached plan binds again. CASCADE or RESTRICT after the constraint name is
+a syntax error (CS00003).
+
 ## Grouping and aggregate functions (#1020)
 
 ### Aggregate FILTER and Boolean/statistical functions (#1720, SQ-H1)
@@ -7943,8 +7956,8 @@ An earlier target passes through the destructive-change gate (CS03105).
 Verify compares the target to the record (CS03103). The engine tracks only scripts.
 SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
 
-The add-on can add a named primary key to a table without one. SQL cannot drop or
-replace a primary key, redefine a domain in place, or declare principals and grants.
+The add-on can add, drop or replace a named primary key, as a destructive change.
+SQL cannot redefine a domain in place or declare principals and grants.
 The add-on refuses those plans before any script runs in that database. SQL has no
 column-reorder operation. The add-on ignores declaration order for surviving columns
 and appends new columns. A pure reorder records a revision with no table change.

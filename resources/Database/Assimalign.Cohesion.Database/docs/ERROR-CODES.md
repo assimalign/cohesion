@@ -298,7 +298,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03050 | Duplicate definition, including a repeated enum label |
 | CS03053 | Schema/constraints |
 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
-| CS03056 | A dependency prevents a column change, including a generated expression input or a unique index required by a foreign key. |
+| CS03056 | A dependency prevents a column, index or key change, including a generated expression input, a primary key's index, or a primary key or unique index whose columns a foreign key references. |
 | CS03059 | Schema/constraints, including a non-immutable call in an array CHECK |
 | CS03061 | Schema/constraints |
 | CS03065 | Schema/constraints |
