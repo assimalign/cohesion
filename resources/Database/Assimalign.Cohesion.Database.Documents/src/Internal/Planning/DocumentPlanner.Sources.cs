@@ -13,7 +13,7 @@ internal sealed partial class DocumentPlanner
         { throw new DocumentPlanningException("CD01033", ErrorMessages.FromSourceAliasRequired, query.Source!.Location); }
         Validate(query.Source!, allowAggregate: false, functions: _functions);
         ValidateMetadata(query.Source!, null, storedSource: false, outerNames);
-        var logical = PlanSelect(query, outerNames);
+        var logical = PlanLogical(query, outerNames);
         return new DocumentFromPlan(logical, query.Source is OqlSubqueryExpression derived
             ? nested is not null ? nested[derived].Plan : PlanCore(derived.Query) : null);
     }

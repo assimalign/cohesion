@@ -36,16 +36,15 @@ public sealed partial class SqlSortSpillConformanceTests
         {
             var run = statement.CreateRun();
             object?[] row = [1L];
-            SqlTempRowCodec.TryEncode(row, out var bytes).ShouldBeTrue();
+            SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var bytes).ShouldBeTrue();
             run.Append(bytes, CancellationToken.None); run.Seal(CancellationToken.None);
             // The result borrows the statement until the root delivers it.
             // Reflection keeps the ordering probe portable.
             var constructor = typeof(SqlSpilledResultSet).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
                 .Single(candidate => candidate.GetParameters()[2].ParameterType == typeof(StorageTempRun));
             var parameters = constructor.GetParameters();
-            var arguments = new List<object?> { columns.Columns, statement, run, 0L, -1L, session, 262144L, SqlTempRowCodec.DecodedBytes(row) };
-            if (parameters.Length >= 9) { arguments.Add(false); }
-            for (int parameter = 9; parameter < parameters.Length; parameter++) { arguments.Add(parameters[parameter].DefaultValue); }
+            var arguments = new List<object?> { columns.Columns, statement, run, 0L, -1L, session, 262144L, SqlTempRowCodec.DecodedBytes(row), null, false };
+            for (int parameter = 10; parameter < parameters.Length; parameter++) { arguments.Add(parameters[parameter].DefaultValue); }
             var result = (SqlSpilledResultSet)constructor.Invoke(arguments.ToArray());
             // Act
             await session.DisposeAsync();

@@ -54,7 +54,9 @@ internal enum SqlBoundExpressionKind : byte
     /// <summary>A Boolean truth test.</summary>
     BooleanTest,
 
-    /// <summary><see cref="SqlBoundBetween"/>: <c>[NOT] BETWEEN</c>.</summary>
+    /// <summary>
+    /// <see cref="SqlBoundBetween"/>: <c>[NOT] BETWEEN [SYMMETRIC]</c>.
+    /// </summary>
     Between,
 
     /// <summary><see cref="SqlBoundIn"/>: <c>[NOT] IN</c> over a value list.</summary>

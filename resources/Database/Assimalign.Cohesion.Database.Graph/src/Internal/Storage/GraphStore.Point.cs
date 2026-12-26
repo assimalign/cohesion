@@ -28,20 +28,13 @@ internal sealed partial class GraphStore
         var definition = new GraphRecord(3, id, Label: name, PropertyKey: "", Revision: 4);
         byte[] bytes = await EncodeAsync(definition, context.Sequence).ConfigureAwait(false);
         reserve(4096L + bytes.Length);
-        var entries = new List<(Reference Reference, IndexKey Key)>();
+        var entries = new List<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)>();
         void Stage(byte kind, ulong element)
         {
             var found = Find(kind, element, snapshot)!.Value;
             if (PointKey(name, snapshot, found.Record) is not { } key) { return; }
             visit(1);
-            reserve(64L + key.Length);
-            if (entries.Count == entries.Capacity)
-            {
-                int capacity = entries.Capacity == 0 ? 4 : checked(entries.Capacity * 2);
-                reserve(24 + 48L * (capacity - entries.Capacity));
-                entries.Capacity = capacity;
-            }
-            entries.Add((found.Reference, key));
+            AddEntry(entries, key, found.Reference, reserve);
         }
         if (relationship)
         {
@@ -51,6 +44,7 @@ internal sealed partial class GraphStore
         {
             foreach (ulong node in StreamLabelIds([owner], snapshot, token, () => visit(1), reserve)) { Stage(1, node); }
         }
+        SortEntries(entries);
         await BuildTreeAsync(definition, bytes, entries, context, reserve, token).ConfigureAwait(false);
     }
 

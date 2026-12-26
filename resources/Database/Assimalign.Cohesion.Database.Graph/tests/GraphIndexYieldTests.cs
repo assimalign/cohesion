@@ -70,7 +70,7 @@ public sealed class GraphIndexYieldTests
         var database = await engine.CreateDatabaseAsync("graph", guard.Token);
         await using var session = await database.CreateSessionAsync(guard.Token);
         await session.ExecuteAsync("INSERT (:N {p:'survive',q:1})", cancellationToken: guard.Token);
-        await GraphTextIndexReviewTests.PopulateAsync(session, 130, "abcdefghij");
+        await GraphIndexBuildData.InsertAsync(session, text, guard.Token);
         await session.ExecuteAsync("CREATE INDEX kept FOR (n:N) ON (n.q)", cancellationToken: guard.Token);
         var owners = database.DataStorage.GetIndexOwners(0).Select(item => item.OwnerId).ToArray();
         var registrations = GraphTextIndexTests.Registrations(database).ToArray();

@@ -19,6 +19,24 @@ internal sealed partial class SqlPlanner
         foreach (var child in Children(expression)) { ValidateInference(child, scope); }
     }
 
+    // An update that moves a unique key decides which later proposals conflict, and may take a key
+    // that another update of the statement gives up. A foreign key refers to such a key as well.
+    private static bool MovesUniqueKey(SqlCatalogTable table, SqlOnConflictPlan plan)
+    {
+        foreach (var index in plan.UniqueIndexes)
+        {
+            // A predicate may depend on any column.
+            if (index.Predicate is not null) { return true; }
+            foreach (string name in index.ColumnNames)
+            {
+                int ordinal = FindColumnOrdinal(table, name);
+                if (table.Columns[ordinal].Generation is not null) { return true; }
+                for (int i = 0; i < plan.Assignments.Count; i++) { if (plan.Assignments[i].Ordinal == ordinal) { return true; } }
+            }
+        }
+        return false;
+    }
+
     private SqlOnConflictPlan? BindOnConflict(SqlInsertExpression insert, SqlCatalogTable table)
     {
         if (insert.OnConflict is not { } clause) { return null; }
@@ -35,7 +53,7 @@ internal sealed partial class SqlPlanner
             ValidatePredicate(targetWhere, scope, "ON CONFLICT target WHERE");
             inference = scope.BindPredicate(targetWhere);
         }
-        var indexes = _catalog.GetIndexes(table.ObjectId);
+        var indexes = ReadIndexes(table.ObjectId);
         var arbiters = new List<SqlCatalogIndex>();
         if (clause.TargetKind == SqlOnConflictTargetKind.None)
         {
@@ -44,7 +62,7 @@ internal sealed partial class SqlPlanner
         }
         else if (clause.TargetKind == SqlOnConflictTargetKind.Constraint)
         {
-            if (!_catalog.TryGetIndex(table.ObjectId, clause.ConstraintName!, out var index) || !index.IsUnique || index.Predicate is not null)
+            if (!TryReadIndex(table.ObjectId, clause.ConstraintName!, out var index) || !index.IsUnique || index.Predicate is not null)
             {
                 string reason = table.Constraints.Exists(constraint => string.Equals(constraint.Name, clause.ConstraintName, StringComparison.OrdinalIgnoreCase))
                     ? ErrorMessages.UpsertConstraintNotUnique : ErrorMessages.UpsertConstraintMissing;

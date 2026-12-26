@@ -113,7 +113,7 @@ internal sealed partial class SqlPlanExecutor
             foreach (var replacement in replacements)
             {
                 var output = DmlReturningRow(associations[SqlRecordLocation.Pack(replacement.PageId, replacement.SlotIndex)].Values, replacement.NewValues);
-                returned!.Add(ProjectRow(output, plan.Returning!, evaluator, cancellationToken));
+                returned!.Add(ProjectReturning(output, plan.Returning!, evaluator, cancellationToken));
             }
         }
 
@@ -123,7 +123,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 RecheckDmlTargets(plan.Table, associations, statement, cancellationToken);
                 int applied = 0;
-                foreach (var (pageId, slotIndex, oldValues, newValues, _) in replacements)
+                foreach (var (pageId, slotIndex, oldValues, newValues, newVersion) in replacements)
                 {
                     if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                     EnsureLatestVersion(plan.Table, pageId, slotIndex, statement.Transaction.Sequence);
@@ -134,7 +134,7 @@ internal sealed partial class SqlPlanExecutor
                     // sequence. The index entries mirror the row versions exactly:
                     // the old location's entries get the same deleter, the new
                     // location gets fresh entries with the same writer.
-                    TombstoneVersion(statement, bracket, pageId, slotIndex);
+                    TombstoneVersion(statement, bracket, plan.Table, pageId, slotIndex, newVersion);
                     await TombstoneIndexEntriesAsync(
                         statement, indexes, plan.Table, oldValues, SqlRecordLocation.Pack(pageId, slotIndex), cancellationToken, newValues).ConfigureAwait(false);
 
@@ -145,17 +145,16 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var (pageId, slotIndex, _, newValues, newVersion) in replacements)
                 {
                     if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
-                    var location = _storage.InsertRow(bracket, plan.Table.ObjectId, newVersion);
+                    var location = _storage.InsertVersion(bracket, plan.Table.ObjectId, newVersion, statement.Coordinator.VersionStore);
                     _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(pageId, slotIndex),
                         SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence);
-                    statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
                     await InsertIndexEntriesAsync(
                         statement, bracket, indexes, plan.Table, newValues, SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
                     if (returned is not null && !HasSequenceProjection(plan.Returning))
                     {
                         var output = DmlReturningRow(
                             associations[SqlRecordLocation.Pack(pageId, slotIndex)].Values, newValues);
-                        returned.Add(ProjectRow(output, plan.Returning!, evaluator, cancellationToken));
+                        returned.Add(ProjectReturning(output, plan.Returning!, evaluator, cancellationToken));
                     }
                 }
 
@@ -235,7 +234,7 @@ internal sealed partial class SqlPlanExecutor
                         foreach (var deletion in deletions.Values)
                         {
                             if (deletion.Table.ObjectId == plan.Table.ObjectId && returningTargets!.Contains(SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex)))
-                            { returned!.Add(ProjectRow(associations![SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex)].Values, plan.Returning!, evaluator, cancellationToken)); }
+                            { returned!.Add(ProjectReturning(associations![SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex)].Values, plan.Returning!, evaluator, cancellationToken)); }
                         }
                     }
                     return await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
@@ -254,7 +253,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                             EnsureLatestVersion(deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, statement.Transaction.Sequence);
-                            TombstoneVersion(statement, bracket, deletion.Location.PageId, deletion.Location.SlotIndex);
+                            TombstoneVersion(statement, bracket, deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, replacement: null);
                             await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(deletion.Table, statement), deletion.Table, deletion.Values,
                                 SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
                             if (returned is not null && !HasSequenceProjection(plan.Returning) && deletion.Table.ObjectId == plan.Table.ObjectId &&
@@ -262,23 +261,22 @@ internal sealed partial class SqlPlanExecutor
                             {
                                 var output = associations![
                                     SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex)].Values;
-                                returned.Add(ProjectRow(output, plan.Returning!, evaluator, cancellationToken));
+                                returned.Add(ProjectReturning(output, plan.Returning!, evaluator, cancellationToken));
                             }
                         }
                         foreach (var update in updates.Values)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            TombstoneVersion(statement, bracket, update.Location.PageId, update.Location.SlotIndex);
+                            TombstoneVersion(statement, bracket, update.Table, update.Location.PageId, update.Location.SlotIndex, update.NewVersion);
                             await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
                                 SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
                         }
                         foreach (var update in updates.Values)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            var location = _storage.InsertRow(bracket, update.Table.ObjectId, update.NewVersion);
+                            var location = _storage.InsertVersion(bracket, update.Table.ObjectId, update.NewVersion, statement.Coordinator.VersionStore);
                             _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex),
                                 SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence);
-                            statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
                             try
                             {
                                 await InsertIndexEntriesAsync(statement, bracket, GetLiveIndexes(update.Table, statement), update.Table, update.NewValues,

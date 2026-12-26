@@ -208,6 +208,24 @@ public sealed class StorageJournalFailureTests
         journal.ReadAll().Select(record => record.Lsn).ShouldBe([durable, written]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Storage] - Journal: a disposed journal confirms only what was already durable")]
+    public void EnsureDurable_AfterDispose_ShouldConfirmOnlyEarlierLsns()
+    {
+        // Arrange
+        using var stream = new FaultingMemoryStream();
+        var journal = StorageJournal.Create(new StorageStream(new SimulatedDurableFileHandle(stream)));
+        long durable = journal.AppendCommit(1);
+        journal.EnsureDurable(durable);
+        long buffered = journal.AppendCommit(2);
+
+        // Act
+        journal.Dispose();
+
+        // Assert: a commit that waits for its group finds what the close itself has flushed.
+        Should.NotThrow(() => journal.EnsureDurable(durable));
+        Should.Throw<ObjectDisposedException>(() => journal.EnsureDurable(buffered));
+    }
+
     /// <summary>
     /// A storage whose journal fails writes on demand, with an append buffer of one small frame:
     /// every append drains the buffered frame ahead of it, and a page image is written directly.

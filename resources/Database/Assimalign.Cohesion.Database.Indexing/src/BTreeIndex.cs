@@ -97,6 +97,7 @@ public sealed partial class BTreeIndex
     private readonly long _rootPageId;
     private readonly Func<TransactionSequence>? _pruneBound;
     private readonly BTreePruneQueue? _pruneQueue;
+    private readonly TransactionSequence? _creator; // Null for an index of an earlier run: every snapshot is younger.
     private Separator? _nextPruneBoundary;
 
     internal BTreeIndex(
@@ -108,7 +109,8 @@ public sealed partial class BTreeIndex
         long rootPageId,
         Func<TransactionSequence>? pruneBound = null,
         StoragePageLatch? structureLatch = null,
-        BTreePruneQueue? pruneQueue = null)
+        BTreePruneQueue? pruneQueue = null,
+        TransactionSequence? creator = null)
     {
         _storage = storage;
         _transactionSource = transactionSource;
@@ -120,6 +122,7 @@ public sealed partial class BTreeIndex
         _latch = structureLatch ?? BTreeLatches.Get(storage, rootPageId);
         _pruneBound = pruneBound;
         _pruneQueue = pruneQueue;
+        _creator = creator;
     }
 
     /// <summary>
@@ -1098,16 +1101,10 @@ public sealed partial class BTreeIndex
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var key = node.GetKey(index);
-                    var stop = reverse ? range.Start : range.End;
-                    if (stop.HasValue)
+                    if (IsPastEnd(key, range, reverse))
                     {
-                        int comparison = key.SequenceCompareTo(stop.Value.Encoded.Span);
-                        if ((reverse ? comparison < 0 : comparison > 0) ||
-                            (comparison == 0 && !(reverse ? range.IsStartInclusive : range.IsEndInclusive)))
-                        {
-                            cursor.Completed = true;
-                            return;
-                        }
+                        cursor.Completed = true;
+                        return;
                     }
                     cursor.EntriesExamined++;
                     examined++;
@@ -1121,14 +1118,18 @@ public sealed partial class BTreeIndex
                         var entry = new BTreeCursor.Entry(key.ToArray(), node.GetEntryReference(index), node.GetWriter(index));
                         cursor.Continuation = entry;
                         cursor.Boundary = null;
-                        if (visible)
-                        {
-                            cursor.CopyPayload(cursor.Count, node.GetPayload(index));
-                            cursor.Entries[cursor.Count++] = entry;
-                        }
+                        if (visible) { cursor.Add(entry, node.GetPayload(index)); }
                     }
                     if (cursor.Count == (cursor.BatchSizeOverride > 0 ? cursor.BatchSizeOverride : cursor.ReadLimit) ||
-                        examined == BTreeCursor.ExaminationLimit) { return; }
+                        examined == BTreeCursor.ExaminationLimit)
+                    {
+                        // The next entry can already show that this one was the last. A lookup with
+                        // one result then needs no second descent.
+                        int next = index + (reverse ? -1 : 1);
+                        cursor.Completed = next >= 0 && next < node.EntryCount
+                            ? IsPastEnd(node.GetKey(next), range, reverse) : (reverse ? node.PrevLeaf : node.NextLeaf) < 0;
+                        return;
+                    }
                 }
                 if (lastExamined >= 0 && !lastVisible)
                 {
@@ -1141,6 +1142,14 @@ public sealed partial class BTreeIndex
             cursor.Completed = true;
         }
         finally { _latch.ExitRead(); }
+    }
+
+    private static bool IsPastEnd(ReadOnlySpan<byte> key, in IndexKeyRange range, bool reverse)
+    {
+        if ((reverse ? range.Start : range.End) is not { } end) { return false; }
+        int comparison = key.SequenceCompareTo(end.Encoded.Span);
+        return (reverse ? comparison < 0 : comparison > 0) ||
+            comparison == 0 && !(reverse ? range.IsStartInclusive : range.IsEndInclusive);
     }
 
     private Separator CopyFence((long PageId, int Slot) fence)

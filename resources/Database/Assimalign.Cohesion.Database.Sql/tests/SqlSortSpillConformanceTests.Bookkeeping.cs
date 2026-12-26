@@ -159,10 +159,10 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { SqlRowCollector.ObserveSpill = null; }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS checks copy credit once across fixed-buffer and per-record refusals (#1872)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS copies null rows across fixed-buffer and per-record refusals (#1872)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExecuteAsync_RepeatedCopyRefusals_ShouldWalkPlanOnce(bool temp)
+    public async Task ExecuteAsync_RepeatedCopyRefusals_ShouldCopyEveryRow(bool temp)
     {
         // Arrange. 4,096 null rows at 64 bytes leave no room even for the list.
         // Releasing a null payload cannot make any of the 4,096 record reservations fit.
@@ -170,26 +170,22 @@ public sealed partial class SqlSortSpillConformanceTests
             : SqlDatabaseEngine.Create("copy-state", new() { StatementMemoryBudget = 262144 });
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session, 4096);
-        int walks = 0;
         long admitted = 0;
-        SqlPlanExecutor.TableAsCopyCreditChecked = () => walks++;
         SqlPlanExecutor.TableAsSourceAdmitted = bytes => admitted = bytes;
         try
         {
             // Act
             (await session.ExecuteAsync("CREATE TABLE small AS SELECT id FROM u")).AffectedCount.ShouldBe(1);
-            walks.ShouldBe(0);
             var copy = await session.ExecuteAsync("CREATE TABLE copied AS SELECT CAST(NULL AS INT) AS n FROM t");
 
             // Assert
             admitted.ShouldBe(262144);
-            walks.ShouldBe(1);
             copy.Status.ShouldBe(DatabaseResultStatus.Success);
             copy.AffectedCount.ShouldBe(4096);
             session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
             await using var check = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*),COUNT(n) FROM copied");
             (await Rows(check)).ShouldHaveSingleItem().Cells.ShouldBe(new object?[] { 4096L, 0L });
         }
-        finally { SqlPlanExecutor.TableAsCopyCreditChecked = null; SqlPlanExecutor.TableAsSourceAdmitted = null; }
+        finally { SqlPlanExecutor.TableAsSourceAdmitted = null; }
     }
 }

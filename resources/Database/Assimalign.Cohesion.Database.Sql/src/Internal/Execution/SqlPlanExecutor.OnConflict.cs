@@ -56,8 +56,14 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (arbiters[index].Metadata.Predicate is not null) { unique.Add(arbiters[index]); partialArbiters = true; }
             }
+            List<SqlUpsertWrite>? writes = null;
         RetryArbitration:
             cancellationToken.ThrowIfCancellationRequested();
+            if (batch is not null) { batch.ReleaseStaged(); }
+            else if (writes is not null)
+            {
+                foreach (var abandoned in writes) { ReleaseStagedRow(statement, abandoned.Record); }
+            }
             var hashes = new List<ulong>();
             // Build each proposal's keys once, sharing them between locking, arbitration and
             // pending inserts. Without side-effecting defaults the full batch precedes lookup.
@@ -85,7 +91,7 @@ internal sealed partial class SqlPlanExecutor
             var arbiterOrdinals = arbiters.MapToArray(arbiter => unique.IndexOf(arbiter));
             var pending = new Dictionary<(string Index, IndexKey Key), SqlUpsertWrite?>();
             var affected = new HashSet<ulong>();
-            var writes = new List<SqlUpsertWrite>();
+            writes = [];
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
             var bound = _definitions.Get(table, cancellationToken);
             int[]? assigned = bound.Domains.Count == 0 ? null : plan.Assignments.MapToArray(static assignment => assignment.Ordinal);
@@ -133,6 +139,9 @@ internal sealed partial class SqlPlanExecutor
                 }
                 if (conflict is { } reference)
                 {
+                    // Without batches the pending keys above find such a row.
+                    if (plan.DoUpdate && batch?.HasWrittenRow(reference) == true)
+                    { throw new SqlPlanningException("CS05036", ErrorMessages.UpsertRepeatedRow); }
                     var row = LockResource.Entry(table.ObjectId, reference);
                     // DO NOTHING needs only the arbiter key and the visibility check below
                     // (PostgreSQL nodeModifyTable.c:1207-1211). DO UPDATE locks before WHERE.
@@ -167,7 +176,7 @@ internal sealed partial class SqlPlanExecutor
                     if (assigned is not null) { CheckDomains(bound, updated, evaluator, assigned); }
                     ValidateRows(table, [updated], statement, cancellationToken, checksOnly: true);
                     affected.Add(reference);
-                    write = new(reference, oldValues, updated, SqlRowCodec.Encode(table, updated, statement.Transaction.Sequence));
+                    write = new(reference, oldValues, updated, ReserveStagedRow(statement, SqlRowCodec.Encode(table, updated, statement.Transaction.Sequence), batch, isUpdate: true));
                     StorageCorruptionException DamagedRow() => new(pageId, string.Format(CultureInfo.CurrentCulture,
                         ErrorMessages.UpsertLiveRowDamaged, table.Schema, table.Name, slotIndex, (long)pageId));
                     for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
@@ -180,7 +189,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 // PostgreSQL nodeModifyTable.c:1121-1232 arbitrates before heap/index insertion.
                 // Only proposals that survive arbitration need a physical record and write keys.
-                else { write = new(null, null, proposal.Values, SqlRowCodec.Encode(table, proposal.Values, statement.Transaction.Sequence)); }
+                else { write = new(null, null, proposal.Values, ReserveStagedRow(statement, SqlRowCodec.Encode(table, proposal.Values, statement.Transaction.Sequence), batch)); }
                 writes.Add(write);
                 for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
                 {
@@ -194,13 +203,15 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
 
-            if (!plan.DoUpdate && writes.Count == 0)
+            if (!plan.DoUpdate && writes.Count == 0 && batch?.TracksParents != true)
             {
                 // Visibility has been checked under the arbiter keys. With no writes to
                 // protect, new arbitration grants need not block UPDATE until transaction end.
-                locks.ReleaseSince(mark);
-                return returning is null ? new SqlQueryResult(DatabaseResultStatus.Success, 0)
-                    : MaterializeProjected(returning, [], 0);
+                // Each release visits every lock of the transaction, so a statement of several
+                // batches does it once, at its end (ExecuteInsertSelectAsync).
+                if (batch?.Savepoint is null) { locks.ReleaseSince(mark); }
+                return await InsertResultAsync(batch, 0, ReturnedRows(batch, returning, 0), returning, statement,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             foreach (var write in writes)
@@ -258,7 +269,7 @@ internal sealed partial class SqlPlanExecutor
             // original statement snapshot. Refresh committed visibility, never the all-writers
             // ConstraintCurrentSnapshot used by lock-protected referential walks and DDL.
             ValidateRows(table, writes.ConvertAll(static write => write.Values), statement, cancellationToken, references: references,
-                updates: pendingUpdates, skipChecks: true,
+                updates: pendingUpdates, skipChecks: true, batch: batch,
                 foreignKeySnapshot: statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? statement.Transaction.Snapshot : null);
             if (ContendedUpsertParent(references, statement) is { } parent)
             {
@@ -279,12 +290,13 @@ internal sealed partial class SqlPlanExecutor
             }
             await AcquireParentRowLocksAsync(released, statement, cancellationToken, validate: false).ConfigureAwait(false);
 
-            var returned = returning is null ? null : new List<object?[]>(writes.Count);
+            var returned = ReturnedRows(batch, returning, writes.Count);
             if (HasSequenceProjection(returning))
             {
                 foreach (var write in writes)
                 {
-                    AddReturned(batch, returned!, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                    AddReturned(batch, returned!, batch is null ? ProjectReturning(write.Values, returning!, evaluator, cancellationToken)
+                            : ProjectRow(write.Values, returning!, evaluator, cancellationToken));
                 }
             }
             applyStarted = true;
@@ -297,7 +309,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         var (pageId, slotIndex) = SqlRecordLocation.Unpack(oldReference);
                         EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);
-                        TombstoneVersion(statement, bracket, pageId, slotIndex);
+                        TombstoneVersion(statement, bracket, table, pageId, slotIndex, write.Record);
                         await TombstoneIndexEntriesAsync(statement, indexes, table, write.OldValues!, oldReference, cancellationToken, write.Values).ConfigureAwait(false);
                     }
                 }
@@ -306,20 +318,20 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var write in writes)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var location = _storage.InsertRow(bracket, table.ObjectId, write.Record);
+                    var location = _storage.InsertVersion(bracket, table.ObjectId, write.Record, statement.Coordinator.VersionStore);
                     if (write.OldLocation is { } predecessor)
                     { _storage.RowVersionLinks.Add(predecessor, SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence); }
-                    statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
+                    if (plan.DoUpdate && batch is { HasMore: true }) { batch.AddWrittenRow(location.PageId, location.SlotIndex); }
                     await InsertIndexEntriesAsync(statement, bracket, indexes, table, write.Values,
                         SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
                     if (returned is not null && !HasSequenceProjection(returning))
                     {
-                        AddReturned(batch, returned, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                        AddReturned(batch, returned, batch is null ? ProjectReturning(write.Values, returning!, evaluator, cancellationToken)
+                            : ProjectRow(write.Values, returning!, evaluator, cancellationToken));
                     }
                 }
                 AfterInsertApplied?.Invoke();
-                return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, writes.Count)
-                    : MaterializeProjected(returning!, returned, writes.Count), cancellationToken).ConfigureAwait(false);
+                return await InsertResultAsync(batch, writes.Count, returned, returning, statement, cancellationToken).ConfigureAwait(false);
             }, durable: false, cancellationToken).ConfigureAwait(false);
 
         }

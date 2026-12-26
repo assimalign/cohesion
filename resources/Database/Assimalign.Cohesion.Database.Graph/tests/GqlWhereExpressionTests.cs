@@ -68,6 +68,26 @@ public sealed class GqlWhereExpressionTests
         Arithmetic(1UL, 1d).ShouldBeOfType<double>().ShouldBe(2d);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph] - WHERE: a list element can be subtracted from a group")]
+    [InlineData("(a.age + 1) - [3, 4][0] = 40")]
+    [InlineData("(a.age)-[3, 4][-1] = 38")]
+    [InlineData("(a.age)-[(a.age)-[2][0]][0] = 2")]
+    [InlineData("NOT (a.age) <-[5][0]")]
+    public async Task Execute_GroupMinusListElement_ShouldSubtractAsync(string predicate)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
+        var database = await engine.CreateDatabaseAsync("element", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("INSERT (:Person {age: 42})", cancellationToken: CancellationToken.None);
+
+        // Act
+        var rows = await ValuesAsync(session, "MATCH (a:Person) WHERE " + predicate + " RETURN a.age");
+
+        // Assert
+        rows.ShouldBe([42L]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph] - WHERE: value errors are coded and the session remains usable")]
     [InlineData("a.age / 0")]
     [InlineData("a.age % 0")]

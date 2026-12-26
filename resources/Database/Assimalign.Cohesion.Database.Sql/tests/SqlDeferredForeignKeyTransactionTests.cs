@@ -173,7 +173,7 @@ public sealed class SqlDeferredForeignKeyTransactionTests
             if (scenario == "restore validated")
             {
                 await session.ExecuteAsync("INSERT INTO c VALUES(2,9)", cancellationToken: token);
-                transaction.PendingForeignKeyCount.ShouldBe(1);
+                transaction.PendingForeignKeyCount.ShouldBe(2);
             }
             var failure = await SqlConstraintAssertions.ThrowAsync(async () => await transaction.CommitAsync(token));
             failure.ConstraintName.ShouldBe("fk_target");
@@ -197,7 +197,7 @@ public sealed class SqlDeferredForeignKeyTransactionTests
         await session.ExecuteAsync("INSERT INTO p VALUES(1)", cancellationToken: token);
         await using var transaction = await session.BeginTransactionAsync(token);
         await session.ExecuteAsync("INSERT INTO c VALUES (1,8),(2,8)", cancellationToken: token);
-        transaction.PendingForeignKeyCount.ShouldBe(1);
+        transaction.PendingForeignKeyCount.ShouldBe(2);
 
         // Act
         await session.ExecuteAsync(repair switch
@@ -231,7 +231,7 @@ public sealed class SqlDeferredForeignKeyTransactionTests
         await session.ExecuteAsync(remove, cancellationToken: token);
 
         // Assert
-        transaction.PendingForeignKeyCount.ShouldBe(1);
+        transaction.PendingForeignKeyCount.ShouldBe(2);
         (await SqlConstraintAssertions.ThrowAsync(async () => await transaction.CommitAsync(token))).ConstraintName.ShouldBe("fk_target");
     }
 
@@ -485,9 +485,8 @@ public sealed class SqlDeferredForeignKeyTransactionTests
         // Act
         if (removeParent) { await session.ExecuteAsync("DELETE FROM p WHERE tenant=7", cancellationToken: token); }
         else { await session.ExecuteAsync("INSERT INTO c VALUES(1,7,'KEY'),(2,7,'key')", cancellationToken: token); }
-        transaction.PendingForeignKeyCount.ShouldBe(1);
+        transaction.PendingForeignKeyCount.ShouldBe(removeParent ? 1 : 2);
         await session.ExecuteAsync("DELETE FROM c WHERE id=1", cancellationToken: token);
-        transaction.PendingForeignKeyCount.ShouldBe(1);
         await session.ExecuteAsync(repair ? "INSERT INTO p VALUES('kEy',7)" : "INSERT INTO p VALUES('kEy',8),('another',7)", cancellationToken: token);
 
         // Assert

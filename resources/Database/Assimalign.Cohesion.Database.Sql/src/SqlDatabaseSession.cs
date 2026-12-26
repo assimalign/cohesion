@@ -86,6 +86,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private readonly IsolationLevel _isolationLevel = IsolationLevel.Snapshot;
     private SqlStatementMetrics? _lastStatementMetrics;
     private (ulong Definition, ulong Storage)? _failedGeneration;
+    private bool _failedDuringPublication;
     private TimeSpan? _statementTimeout;
     private CancellationTokenSource? _statementTimer;
     private CancellationToken _statementCallerToken;
@@ -598,10 +599,18 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private bool CanRebind(SqlQueryRequest request, SqlStatementMetrics? previousMetrics)
     {
         if (SelfCommitted(request, previousMetrics)) { return false; }
-        // Twice in the same catalog means the transaction still sees a retired owner.
+        // Twice in the same catalog means the transaction still sees a retired owner. If a
+        // publication was not over at the first failure, the second snapshot cannot see what it
+        // replaces. The second attempt then waits for the publisher's lock, and a third one decides.
         var generation = _database.Catalog.BindingGeneration;
-        if (_failedGeneration == generation) { return false; }
+        if (_failedGeneration == generation)
+        {
+            if (!_failedDuringPublication) { return false; }
+            _failedDuringPublication = false;
+            return true;
+        }
         _failedGeneration = generation;
+        _failedDuringPublication = _database.Catalog.IsPublishingReplacement;
         return true;
     }
 

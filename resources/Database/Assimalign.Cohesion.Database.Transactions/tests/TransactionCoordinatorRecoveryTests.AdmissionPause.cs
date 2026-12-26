@@ -43,7 +43,7 @@ public partial class TransactionCoordinatorRecoveryTests
         finally { gate.Release(allowCheckpoint: false); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Transactions] - Offline interrupts semaphore waiters queued before a pause (#1283)")]
+    [Fact(DisplayName = "Cohesion Test [Transactions] - Offline interrupts waiters of the gate queued before a pause (#1283)")]
     public async Task WaitAsync_OfflineWhileQueuedBeforePause_ShouldWakeWithoutThePermit()
     {
         // Arrange: the writer queued while there was no pause and cannot get the permit.
@@ -513,11 +513,14 @@ public partial class TransactionCoordinatorRecoveryTests
         else
         {
             await coordinator.DisposeAsync();
-            await waiting.WaitAsync(guard.Token); gate.Release();
+            // The storage closes next, so nobody may enter behind the last transaction.
+            await Should.ThrowAsync<ObjectDisposedException>(() => waiting.WaitAsync(guard.Token));
+            await Should.ThrowAsync<ObjectDisposedException>(async () => await gate.WaitAsync(guard.Token, "Undo", drain: true));
+            return;
         }
         // Assert: draining operations never wait behind the pause.
         coordinator.BeforeCheckpoint = null;
-        if (exit != 2 && !storage.IsOffline) { coordinator.Checkpoint(guard.Token); }
+        if (!storage.IsOffline) { coordinator.Checkpoint(guard.Token); }
         await gate.WaitAsync(guard.Token, "Undo", drain: true); gate.Release();
     }
 
@@ -616,7 +619,7 @@ public partial class TransactionCoordinatorRecoveryTests
         var admission = gate.WaitAsync(guard.Token, "Statement").AsTask();
         var lockWaiter = coordinator.LockManager.AcquireAsync(other.Sequence, resource, LockMode.Exclusive, guard.Token).AsTask();
         lockWaiter.IsCompleted.ShouldBeFalse();
-        // Act: undo must take the semaphore without waiting on checkpoint recovery.
+        // Act: undo must take the gate without waiting on checkpoint recovery.
         if (partial) { await coordinator.RollbackToUndoMarkerAsync(writer, marker!, guard.Token).AsTask().WaitAsync(guard.Token); }
         else { await coordinator.RollbackAsync(writer, guard.Token).AsTask().WaitAsync(guard.Token); }
         await lockWaiter.WaitAsync(guard.Token);

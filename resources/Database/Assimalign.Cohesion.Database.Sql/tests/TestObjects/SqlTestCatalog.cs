@@ -35,6 +35,15 @@ internal static class SqlTestCatalog
     internal static SqlStorage OpenStorage(SqlStorageStrategy strategy, string name)
         => strategy.OpenStorage(name);
 
+    /// <summary>
+    /// Opens the three files in <paramref name="directory"/> without the engine's format check.
+    /// </summary>
+    internal static SqlStorage OpenStorage(string directory)
+        => SqlStorage.Open(
+            StorageStream.FromFile(Path.Combine(directory, "sql.dat"), FileMode.Open, FileShare.Read),
+            StorageStream.FromFile(Path.Combine(directory, "sql.log"), FileMode.Open, FileShare.Read),
+            StorageStream.FromFile(Path.Combine(directory, "sql.bak"), FileMode.Open, FileShare.Read), checkpointOnOpen: false);
+
     internal static SqlCatalog Open(SqlStorage storage) => SqlCatalog.Open(storage);
 
     internal static SqlCatalog Open(SqlStorage storage, Collation collation)

@@ -39,6 +39,20 @@ public sealed class DocumentDatabaseEventSourceTests
         return DatabaseContractTests.AssertOpenRefusalEventAsync(DocumentDatabaseEventSource.Log, 5);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - A refused caller is logged with the issuer and the subject that no principal stands for")]
+    public Task HandshakeRefused_CallerWithoutPrincipal_ShouldNameIssuerAndSubject()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertCallerRefusalEventAsync(DocumentDatabaseEventSource.Log, 5);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - Each way a handshake ends sends its bytes and writes its events")]
+    public Task Handshake_EachEnd_ShouldHaveItsRecord()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertHandshakeRecordAsync(DocumentDatabaseEventSource.Log, DocumentDatabaseEventSource.Log.ResetThrottlesForTest, "Documents");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - DocumentDatabaseEventSource: Should be named for its assembly")]
     public void GetName_DocumentDatabaseEventSource_ShouldEqualAssemblyName()
     {
@@ -48,6 +62,13 @@ public sealed class DocumentDatabaseEventSourceTests
         // Assert
         name.ShouldBe(typeof(DocumentDatabaseEventSource).Assembly.GetName().Name);
         name.ShouldBe("Assimalign.Cohesion.Database.Documents");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(DocumentDatabaseEventSource.Log, 7, 9);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - DocumentDatabaseEventSource: Should generate a manifest in strict mode")]

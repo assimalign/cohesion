@@ -328,6 +328,9 @@ internal sealed partial class DocumentPlanner
         {
             switch (access)
             {
+                case DocumentOrderingPath { Candidates.Count: 0, Consumed: not null } any:
+                    AddAccess(any.Input, parent);
+                    break;
                 case DocumentOrderingPath ordering:
                     AddAccess(ordering.Consumed?.Path ?? ordering.Input, parent, ordering);
                     foreach (var candidate in ordering.Candidates)
@@ -389,7 +392,7 @@ internal sealed partial class DocumentPlanner
                 case DocumentDeferredPath deferred:
                     int deferredId = nodes.Count;
                     Add("DeferredAccess", parent, detail: "subquery_lists=" + deferred.Lists.Count.ToString(CultureInfo.InvariantCulture) +
-                        "; chosen=when_lists_are_read");
+                        "; chosen=" + (deferred.HasOuterValues ? "for_each_outer_document" : "when_lists_are_read"));
                     AddAccess(deferred.Input, deferredId);
                     break;
                 case DocumentScanPath { Estimate: { } counted } limited:
@@ -514,6 +517,7 @@ internal sealed partial class DocumentPlanner
     private static string SelectDetail(DocumentLogicalPlan logical, DocumentAccessPath? access = null)
         => access is DocumentDeferredPath deferred ? SelectDetail(logical, deferred.Input) :
             $"filter={logical.Query.Predicate is not null}; grouped={logical.IsGrouped}; order_keys={logical.Query.OrderBy.Count}; limit={logical.Limit?.ToString(CultureInfo.InvariantCulture) ?? "none"}; offset={logical.Offset.ToString(CultureInfo.InvariantCulture)}" +
+            (logical.AsksForAnyRow ? "; row=any" : "") +
             (logical.Query.OrderBy.Count == 0 ? "" : "; ordering=" + OrderingDetail(logical) +
                 (logical.OrdersByIdentity ? "; sort=elided"
                     : access is DocumentOrderingPath { Consumed: not null } ? "; consumed=True; sort=elided"

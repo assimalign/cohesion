@@ -157,7 +157,7 @@ public sealed class BTreeIndexManager
             long rootPageId = BTreeIndex.CreateRoot(_options.Storage, storageTransaction, objectId);
             index = new BTreeIndex(
                 _options.Storage, _options.TransactionSource, _options.LockManager, objectId, definition, rootPageId, _options.PruneBound,
-                pruneQueue: _options.PruneQueue);
+                pruneQueue: _options.PruneQueue, creator: transaction.Sequence);
             _indexes[key] = index;
             AddMaintenanceIndex(objectId, index);
         }

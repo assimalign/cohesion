@@ -14,7 +14,7 @@ Each `CohesionSharedSource` declaration selects one named subfolder of its owner
 | `Database.Sql.Language` | `Types` | SQL type resolution, cast rules, persisted expression walks, type modifiers, namespace names and temporal readers |
 | `Database.Sql.Schema` | `Defaults` | SQL default literal rendering |
 | `Database.Sql.Schema` | `MigrationLowering` | Column definitions and ALTER operations for the schema script renderer |
-| `Database.Storage` | `JournalFormat` | Journal frame codec, CRC-32C, recovery analysis and the header slot layout and verifier, compiled into Storage and the five model engines so each can pre-scan a journal before its format gate (#1744) |
+| `Database.Storage` | `JournalFormat` | CRC-32C and the header slot layout and verifier, compiled into Storage and the five model engines. SQL, Documents and Blob check stored content with the first. Every engine tells from page 0 whether a creation finished with the second (#1744) |
 | `Database.Transactions` | `RecordDirectory` | The versions of a catalog's named records in memory, for Blob and Documents |
 
 Owners use their full `Assimalign.Cohesion.` project names in declarations. The Database SDK
@@ -81,7 +81,7 @@ report Degraded during a physical SQL table rewrite.
 
 The schema add-on owns its history in dbo.__cohesion_schema. It evaluates any return
 to an earlier declaration against the last applied record with the usual destructive-change
-gate. Verify compares the declaration with that record. SQL catalog format 52 stores a script receipt in a kind-12
+gate. Verify compares the declaration with that record. SQL catalog format 53 stores a script receipt in a kind-12
 header and ordered continuations. The catalog commits all changes to a receipt together.
 An invalid chain reports CS06059. A different format reports CS06041 before mutation.
 
@@ -156,7 +156,7 @@ These are permanent commitments, not MVP scoping — features that contradict th
 - **Each language opts into its clauses.** SQL, OQL and GQL each declare a `QueryLanguageProfile`. The lexer can recognize a keyword even when the parser reports its clause as unsupported (`CK00001`). The three engines test every advertised clause against a live database.
 - **Schema ownership protects definitions.** SQL rejects direct ad-hoc changes to schema-owned definitions. Documents refuses drops and index changes on schema-owned collections. Graph protects the node types, edge types, indexes and constraints owned by a database declaration. Blob refuses to drop schema-owned containers. KeyValuePair has one implicit key space and no schema owner.
 - **Catalog discovery is database-scoped.** SQL exposes read-only [system views](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1) in `INFORMATION_SCHEMA` for standard metadata and `COHESION_SCHEMA` for engine-specific metadata such as indexes and ownership.
-- **Identity is database-scoped.** Authentication and authorization attach to the database, not the server — there are no server-level principals granted across databases. The rejected pattern is the SQL Server-style login-vs-user split: a second principal directory layered on top of the real one, managed forever in parallel. The wire startup already binds `(database, principal)` in one handshake — that is deliberate and stays. An authenticator proves who a caller is, and the caller's role (owner, writer or reader) counts in the session's database only. Direction for #177: the principals are stored in the database they belong to.
+- **Identity is database-scoped.** Authentication and authorization attach to the database, not the server — there are no server-level principals granted across databases. The rejected pattern is the SQL Server-style login-vs-user split: a second principal directory layered on top of the real one, managed forever in parallel. The wire startup already binds `(database, principal)` in one handshake — that is deliberate and stays. An authenticator proves who a caller is, and the caller's role (owner, writer or reader) counts in the session's database only. That role comes from the principals that the database stores ([Principals stored in a database](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)). A principal stands for a subject or a group of an outside issuer, so no directory of logins lies above the databases.
 - **External integration happens through explicit hooks, not shared databases.** Warehouses, ETL, and reporting tools will integrate by tapping purpose-built engine seams (future direction: change-feed/CDC-style hooks on the engines) — never by pointing analytical workloads at operational databases. The hooks are the sanctioned path that keeps the separation principle real when integration pressure arrives. (Future epic; no contracts pre-built.)
 
 ## 3. Architecture
@@ -185,7 +185,7 @@ Dependency direction is strictly downward. Model engines depend on kernel projec
 - **`Database`** — the public area root: the abstract bases of the concrete-first rule (`DatabaseEngine`, `DatabaseInstance`, `DatabaseSession`, `DatabaseExecutionSession<TRequest>`, `DatabaseLanguageSession<TRequest>`, `DatabaseTransaction`, `DatabaseServer`, `DatabaseServerSession`, `DatabaseEngineWorker`; added beside the interfaces in phase 3 of the concrete-types plan, #1259, which phase 6, #1262, deleted), the kept composition seams (`IDatabaseApplication`, `IDatabaseApplicationBuilder`, `IDatabaseApplicationContext`), `DatabaseException`, `DatabaseNotFoundException`, `DatabaseName`, lifecycle enums, and the `DatabaseObjectOwner`/`DatabaseObjectLockedException` ownership contract four model catalogs persist. It holds no schema type and `DatabaseInstance` has no capability member (owner decisions 50 and 51 of 2026-10-09). It rolls up the child roots so their common vocabulary arrives transitively. A shape that differs by model belongs in that model family, never here. SQL and the SDK Tasks share [Database.Sql.Schema](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md) for relational declarations, compilation, serialization and migration planning.
 - **`Database.Storage`** — the physical layer: slotted pages, buffer pool with pin/evict, free-space map, journal (WAL) streams, backup/recovery seams. The buffer pool verifies each page's CRC-32C on load and stamps it on write-back. [Recovery](../../../resources/Database/Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#recovery-replay-rules) replays full page images and committed changes from the journal. Durability policy (fsync cadence, group commit) is an engine-level option surfaced through storage. Data pages carry an owner tag driving **per-owner record chains** (2026-07-14): owner-scoped inserts, iteration, and transactional chain release, so a model's "scan one object" costs O(object) instead of O(storage) — the SQL engine keys chains by table object id.
 - **`Database.Transactions`** — the transaction kernel with `TransactionManager` (begin/commit/rollback under an `IsolationLevel`; sealed, composed per database by `TransactionCoordinator`), `TransactionSnapshot` (MVCC visibility: xmin/xmax/active-set), `LockManager` (shared/update/exclusive + intent modes, deadlock detection), and an internal transaction log (the seam that binds transaction lifecycle to the WAL). `TransactionId` identifies a transaction. `TransactionSequence` orders versions for MVCC.
-- **`Database.Indexing`** — shared index infrastructure: order-preserving byte-comparable `IndexKey` encoding, `BTreeIndex` (point/range search, insert/delete), `BTreeCursor` streaming iteration, compressed, stamped posting lists with per-document length and physical ranking counters (#1626), built on shared pages so index updates ride the same WAL/transaction path as data. B+Tree inserts and deletes take the writer's `TransactionContext`. Current B-tree page format 3 adds optional leaf payloads while preserving empty-payload packing; formats 1 and 2 refuse at open (#1809). Every SQL, Documents, Graph and KeyValuePair index has a separate physical page owner in Storage's resident structure directory (#1808). SQL, Documents and Graph DROP INDEX reclaim exactly their owner after the last reader snapshot; bounded builds charge their workspace. SQL format 52 uses registration kind 3, table extension 10, B-tree index extension 4 and posting index extension 5. Documents uses index format 8 and KeyValuePair uses entry format 5. All models require storage and journal format 5. **SQL was the first live consumer** (2026-07-14); Documents now uses the same package for OQL `CREATE INDEX`/`DROP INDEX`, transactional write-path maintenance, planner seeks, and recovery. Graph adjacency lookups and the KV primary structure follow the same seams.
+- **`Database.Indexing`** — shared index infrastructure: order-preserving byte-comparable `IndexKey` encoding, `BTreeIndex` (point/range search, insert/delete), `BTreeCursor` streaming iteration, compressed, stamped posting lists with per-document length and physical ranking counters (#1626), built on shared pages so index updates ride the same WAL/transaction path as data. B+Tree inserts and deletes take the writer's `TransactionContext`. Current B-tree page format 3 adds optional leaf payloads while preserving empty-payload packing; formats 1 and 2 refuse at open (#1809). Every SQL, Documents, Graph and KeyValuePair index has a separate physical page owner in Storage's resident structure directory (#1808). SQL, Documents and Graph DROP INDEX reclaim exactly their owner after the last reader snapshot; bounded builds charge their workspace. SQL format 53 uses registration kind 3, table extension 10, B-tree index extension 4 and posting index extension 5. Documents uses index format 8 and KeyValuePair uses entry format 5. All models require storage and journal format 5. **SQL was the first live consumer** (2026-07-14); Documents now uses the same package for OQL `CREATE INDEX`/`DROP INDEX`, transactional write-path maintenance, planner seeks, and recovery. Graph adjacency lookups and the KV primary structure follow the same seams.
 - **`Database.Types`** — the shared scalar type system: type identity, comparison/collation, binary encoding. Anything that ends up inside an `IndexKey` or a stored value goes through here so ordering is consistent across models.
   It also owns `DatabaseVector`, a dense value with 1 through 16,000 finite binary32 components and a byte-comparable encoding. Indexing supplies four distance definitions, a bounded exact nearest-neighbor scan and a versioned, page-backed HNSW graph for up to 2,000 coordinates (#1627). Models admit vectors only when their own storage and query contracts support them.
 - **`Database.Types.Spatial`** depends only on Types and supplies planar operations on geometry, great-circle relations on geography and measurements on a sphere of a specified radius or the WGS84 spheroid. It supplies Hilbert cell keys, candidate ranges and exact nearest-neighbour search for a model-owned B-tree. See the [Spatial design](../../../resources/Database/Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md). The area root aggregates Spatial. SQL accepts spatial columns and parameters through the shared value codecs. Typed SQL schemas still reject spatial declarations.
@@ -301,9 +301,9 @@ open/create/drop behavior are unchanged; persisted formats are unchanged.
 ### 3.4 Service surface
 
 - **`Database.Protocol`** — shared wire mechanism: the bounded big-endian frame envelope (`u32 length + u8 type`), startup/authentication, session lifecycle, errors, version negotiation, and immutable `ProtocolMessageFamily` / `ProtocolChannel` binding. Each model package owns its request and result vocabulary. SQL and Key-Value retain their deployed model message identifiers and payload layouts; Blob owns bounded chunk transfer, Documents owns nested JSON results, and Graph owns path-shaped results alongside its existing catalog exchange. No sockets or model payload policy live in this child root.
-- **The per-model servers** — the network front-end. **Servers are per-model** (2026-07-13): each model ships its own `{Model}DatabaseServer` fronting exactly one engine (`SqlDatabaseServer` in `Database.Sql`, `KeyValueDatabaseServer` in `Database.KeyValuePair`), which is where model-specific wire behavior grows. The **root bases are the only area-wide requirement**: a model server derives from `DatabaseServer` (its `Engine` and `Sessions`), and its sessions from `DatabaseServerSession`, against `Connections` and the protocol child root (via the root's rollup). **Each model package carries its own full copy of the server machinery** — accept loop, session table, the session state machine and frame pump, authentication/idle/session-limit guardrails, two-phase drain — per-model duplication chosen by the owner (2026-07-14) with the second model's extraction evidence in hand: model independence outweighs the duplication/drift cost, and **wire-behavior parity is maintained by the protocol contract plus per-model E2E suites, not by shared code** (see the decision log and the preserved evidence table in §3.10). "Running" lives on the server; engines beneath it are data machines with no lifecycle.
+- **The per-model servers** — the network front-end. **Servers are per-model** (2026-07-13): each model ships its own `{Model}DatabaseServer` fronting exactly one engine (`SqlDatabaseServer` in `Database.Sql`, `KeyValueDatabaseServer` in `Database.KeyValuePair`), which is where model-specific wire behavior grows. The **root bases are the only area-wide requirement**: a model server derives from `DatabaseServer` (its `Engine` and `Sessions`), and its sessions from `DatabaseServerSession`, against `Connections` and the protocol child root (via the root's rollup). **Each model package carries its own copy of the server machinery** — accept loop, session table, the session state machine and frame pump, authentication/idle/session-limit guardrails, two-phase drain — per-model duplication chosen by the owner (2026-07-14) with the second model's extraction evidence in hand: model independence outweighs the duplication/drift cost, and **wire-behavior parity is maintained by the protocol contract plus per-model E2E suites, not by shared code** (see the decision log and the preserved evidence table in §3.10). The login, which no model varies, is [shared source](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session): one file, compiled into each model. "Running" lives on the server; engines beneath it are data machines with no lifecycle.
 - **`Database.Client`** — the shared client core: connection settings, pooling, handshake, framing, and a generic model-exchange seam. A pool fixes its message family at composition and rejects an exchange from another family. Per-model `.Client` projects own parameter encoding and result materialization.
-- **`Database.Security`** — the authentication contract the per-model servers drive from their handshake (`DatabaseAuthenticator`, which returns the caller as a `ClaimsPrincipal`) and the roles (`DatabaseRole`). The root's `DatabaseServerSession` holds them and checks the role before every request ([Principals and roles](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)). Which role a request needs is for its model to say.
+- **`Database.Security`** — the authentication contract the per-model servers drive from their handshake (`DatabaseAuthenticator`, which returns the caller as a `ClaimsPrincipal`) and the roles (`DatabaseRole`). The root's `DatabaseServerSession` holds them and checks the role before every request ([Principals and roles](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)). Each database stores which callers have which role, and the engines read that from their storage. Which role a request needs is for its model to say.
 
 #### Request flow when one host runs more than one model
 
@@ -387,8 +387,9 @@ packages register deferred engines on, each by the name it reserves — `Databas
 engine owns under `sql.AddDatabase(...)`. The other four models use the same engine builder contract.
 `AddKeyValueEngine`, `AddGraphEngine`,
 `AddDocumentsEngine` and `AddBlobEngine` take `(name, builder => ...)`, and each builder offers `Options`
-(values only, copied when the engine is built), `AddDatabase(name)` (opened, or created, before
-the build returns, and never dropped while declared), `AddServer(options => ...)` beside
+(values only, copied when the engine is built), `AddDatabase(name, configure)` (opened, or created,
+before the build returns, and never dropped while declared; its callback declares the principals of
+the database with `AddPrincipal`), `AddServer(options => ...)` beside
 `AddServer(engine => ...)` in all five models, `AddWorker` and `Build`/`BuildAsync`. The engine name is written once: no options type
 carries one, and a standalone engine is `XDatabaseEngine.Create(name, options)`, which copies its
 options too. The root contract references no hosting library (O34). `Database.Hosting`
@@ -405,8 +406,9 @@ callers own registered instances.
 
 Provisioning belongs to the model (owner decisions 49 to 58 of 2026-10-09).
 `sql.AddDatabase(name, database => ...)` declares a
-database on the SQL engine builder with its default collation, scripts and provisioning
-mode. Apply may create a missing database. Verify requires it to exist. The declared
+database on the SQL engine builder with its default collation, principals, scripts and
+provisioning mode. Apply may create a missing database. Verify requires it to exist, with every
+declared principal stored. The declared
 collation must match. Suppliers run after open and before any script in that database.
 The [SQL provisioning contract](../../../resources/Database/Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#provisioning-with-declared-scripts)
 covers admission and recovery. The engine refuses to drop a database
@@ -468,14 +470,17 @@ Temporary files share engine and statement quotas; in-memory
 engines need an explicit temp directory. Delivery owns bounded readers and no database locks.
 Membership equality probes use a partitioned temp hash index. Ordered quantified comparisons reduce
 to extrema and NULL/empty flags. Recursive CTEs spool the working range and shared result, and
-UNION indexes previously accepted rows. Ordered DISTINCT's seen set, joined DML, SQL/JSON,
+UNION indexes previously accepted rows. Ordered DISTINCT's seen set, joined DML,
 deferred collations and cells the temp codec cannot encode retain their refusals. The planner
 refuses non-equi FULL joins with `CS05070`. The SQL project DESIGN holds the eligibility and
 lifetime details.
 Spilling only adds capability: a statement that completes at the prior statement grant and temp
-quota still completes there, with the same rows, CLR types and metadata (#1789). Charging DML
+quota still completes there, with the same rows, CLR types and metadata (#1789). One exception:
+a statement with arrays, SQL/JSON or regular expressions keeps 1/8 of its budget for them where
+temporary files are available, so state that cannot spill refuses at 7/8. Charging DML
 sources to the shared grant can refuse statements that completed before #1828. EXPLAIN output differs only in the hash_budget value and the added hash_status field. Index builds also charge
-their build workspace (#1808), so a build whose chunk does not fit the grant refuses CS05067.
+their build workspace (#1808). A SQL build sorts its entries in runs of up to half the grant and
+refuses CS05067 only when one entry does not fit.
 Full-text and spatial index builds sort their entries in temporary files when the grant is used up.
 Result corrections are recorded under their own issue, including ungrouped typed-NULL
 CASE/COALESCE refusing CS02011 instead of returning text under Int64 metadata (#1788).
@@ -557,9 +562,9 @@ The integration architecture, in the order the work items landed:
   refusal (`TransactionCoordinator.AbandonLockWaits`). Journal admission pauses and physical
   rewrite progress are Degraded with their existing codes and bounded detail. Health reads
   `OpenDatabases`, pending reopens and `FailedOpens` from immutable snapshots without opening,
-  reopening, waiting for databases or taking engine lifecycle locks. Create, open and drop
-  lifecycle calls take the engine's completion gate; success publishes its clear in the core's
-  section. Stored databases never attempted by this process are absent. A failed open of stored
+  reopening, waiting for databases or taking engine lifecycle locks. At most one create, open or
+  drop runs for a database name, and it publishes its outcome before it gives the name back.
+  Stored databases never attempted by this process are absent. A failed open of stored
   data remains Unhealthy, including a manual reopen with `ReopenOfflineDatabases = false`, with
   the structured failure code when present, exception type name, invariant UTC failure time and
   consecutive attempt count; exception messages never enter health. Successful open or create,
@@ -586,7 +591,7 @@ The integration architecture, in the order the work items landed:
   A bind failure fails start with `CK07102`. The wire protocol's
   `Ping` remains distinct from readiness.
 - **Backup/restore (#161):** becomes an **engine-level, per-model operation on the data-machine contract** — a data machine that can be snapshotted while running (checkpoint + copy of the file sets; PITR later via WAL archiving per R11), not a host service (embedded consumers need it identically, R10). The storage layer already reserves the backup seams (`.bak` asset naming in the strategy contract). Design note only; the contract lands with #161.
-- **Authorization (#177 family):** the shared part is one role per session, checked before every request ([Principals and roles](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)); every model admits owners only. Design note for the rest: each database stores its principals, each model says which role a request needs, and **rights on single objects are enforced in the model packages** (SQL over its catalog objects).
+- **Authorization (#177 family):** the shared part is one role per session, checked before every request ([Principals and roles](../../../resources/Database/Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)); each database stores the principals that give a caller its role; every model admits owners only. Design note for the rest: each model says which role a request needs, and **rights on single objects are enforced in the model packages** (SQL over its catalog objects).
 
 #### Diagnostics: one event source per assembly
 
@@ -725,8 +730,9 @@ full copy of the machinery. The trade-off was stated and accepted: model
 independence (each server free to evolve pump, framing, and guardrails without
 coordinating a shared base) outweighs the duplication/drift cost; wire-behavior
 parity is maintained by the protocol contract and per-model E2E suites, not by
-shared code. The copies are near-identical today and sanctioned to diverge; no
-linked-source or shared-internals mechanism may be used to fake independence.
+shared code. The copies are near-identical today and sanctioned to diverge. No
+shared server assembly exists. Behavior that no model varies lives once, in the root
+base or in the root's `shared/Engine/` source (`database-area.md`, rule 8).
 The evidence table above stays the honest record: the machinery *is* common
 today — sharing it was rejected as a policy choice about coupling, not because
 commonality was disproven.

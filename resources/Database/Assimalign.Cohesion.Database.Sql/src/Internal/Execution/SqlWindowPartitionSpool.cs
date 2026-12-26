@@ -103,7 +103,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
             _metrics.ReleasePlainSelectMemory(prior);
             _reserved -= prior;
         }
-        if (!SqlTempRowCodec.TryWrite(record, _buffer, out size)) { throw SqlTempRowCodec.EncodingRefusal(_budget); }
+        if (!SqlTempRowCodec.TryWrite(record, _metrics, _buffer, out size)) { throw SqlTempRowCodec.EncodingRefusal(_budget); }
         Span<byte> position = stackalloc byte[sizeof(long)];
         BinaryPrimitives.WriteInt64LittleEndian(position, _rows.Position);
         _rows.Append(_buffer.AsSpan(0, size), _token);
@@ -165,7 +165,7 @@ internal sealed class SqlWindowPartitionSpool : IDisposable
             }
             _rowReader!.Seek(position);
         }
-        if (!_rowReader!.TryRead(_buffer, out int size, _token) || !SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, size), out var row))
+        if (!_rowReader!.TryRead(_buffer, out int size, _token) || !SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, size), _metrics.LargeValueSources, out var row))
         {
             throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged);
         }

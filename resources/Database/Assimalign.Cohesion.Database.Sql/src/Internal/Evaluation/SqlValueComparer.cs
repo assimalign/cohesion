@@ -40,6 +40,7 @@ internal static class SqlValueComparer
         uint => 11,
         ulong => 12,
         char => 13,
+        SqlLargeValue large => ComparisonFamily(SqlLargeValue.Read(large)!),
         _ => 0,
     };
 
@@ -126,6 +127,10 @@ internal static class SqlValueComparer
         {
             return comparable.CompareTo(right);
         }
+        if (left is SqlLargeValue || right is SqlLargeValue)
+        {
+            return Compare(SqlLargeValue.Read(left)!, SqlLargeValue.Read(right)!, collation);
+        }
         string hint = left is DateOnly && right is string || left is string && right is DateOnly ? ErrorMessages.SqlValueComparerCompareSqlExecution : string.Empty;
         throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode,
             string.Format(CultureInfo.CurrentCulture, ErrorMessages.ValuesNotComparable, left.GetType().Name, right.GetType().Name, hint));
@@ -183,6 +188,7 @@ internal static class SqlValueComparer
             DateOnly date => date.ToDateTime(TimeOnly.MinValue).Ticks.GetHashCode(),
             DateTime timestamp => timestamp.Ticks.GetHashCode(),
             DateTimeOffset instant => instant.UtcTicks.GetHashCode(),
+            SqlLargeValue large => GetHashCode(SqlLargeValue.Read(large), collation),
             _ => value.GetHashCode(),
         };
     }

@@ -418,7 +418,8 @@ internal sealed partial class SqlPlanner
 
     /// <summary>A projection that passes a source column through, with the collation <c>DISTINCT</c> compares it under.</summary>
     private SqlProjection PassThrough(string name, int ordinal, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator scope, bool merged = false, bool explicitName = false, Location? location = null)
+        SqlExpressionEvaluator scope, bool merged = false, bool explicitName = false, Location? location = null,
+        bool keepsLargeValue = false)
     {
         var output = merged ? scope.MergedColumn(ordinal) : null;
         var column = output?.Column ?? columns[ordinal];
@@ -433,7 +434,7 @@ internal sealed partial class SqlPlanner
             Value = value, Collation = new SqlBoundCollation(output is null ? scope.ResolveColumnCollation(ordinal) : column.Collation ?? _catalog.DefaultCollation),
             Metadata = CaptureProjectionMetadata(new SqlCollationCandidate(column.Collation, column.Collation is null ? 0 : 2, location), column),
             ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength, IsNullable = column.IsNullable,
-            HasUnresolvedResult = column.HasUnresolvedResult,
+            HasUnresolvedResult = column.HasUnresolvedResult, KeepsLargeValue = keepsLargeValue,
             HasSynthesizedName = (!explicitName || ambiguousStoredAlias) && column.HasSynthesizedName,
         };
     }
@@ -727,7 +728,7 @@ internal sealed partial class SqlPlanner
             return;
         }
 
-        if (expression is SqlBetweenExpression { IsNegated: false } between &&
+        if (expression is SqlBetweenExpression { IsNegated: false, IsSymmetric: false } between &&
             UnwrapCollation(between.Operand) is SqlColumnReferenceExpression)
         {
             TryAddPredicate(table, between.Operand, SqlBinaryOperator.GreaterOrEqual, between.Low, predicates, scope: scope);
@@ -952,8 +953,11 @@ internal sealed partial class SqlPlanner
         var onConflict = BindOnConflict(insert, table);
         if (insert.SelectSource is not null)
         {
+            // Asked before the source binds: what the source reads does not count.
+            bool writeReadsTarget = SqlWindowBinding.MayRead(table);
+            bool holdsConflicts = onConflict is { DoUpdate: true } && (writeReadsTarget || MovesUniqueKey(table, onConflict));
             var plan = PlanInsertSelect(table, targetOrdinals, insert.SelectSource, insert.Overriding, insert.Columns is null);
-            return plan with { Returning = returning, OnConflict = onConflict };
+            return plan with { Returning = returning, OnConflict = onConflict, HoldsConflicts = holdsConflicts, WriteReadsTarget = writeReadsTarget };
         }
 
         if (insert.IsDefaultValues)

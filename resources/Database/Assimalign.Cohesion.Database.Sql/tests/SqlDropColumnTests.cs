@@ -436,7 +436,7 @@ public sealed class SqlDropColumnTests : IDisposable
 
     // ── Row size ───────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - DROP COLUMN: dropped columns behind the last live one cost later versions nothing, so a row near the size limit stays writable")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - DROP COLUMN: dropped columns behind the last live one cost later versions nothing, so a row near the size limit keeps its value")]
     public async Task DropColumn_RepeatedTrailingDrops_ShouldNotGrowLaterVersions()
     {
         // Arrange: one row a few dozen bytes under the largest record a page holds.

@@ -181,10 +181,21 @@ internal sealed partial class SqlPlanExecutor
     /// An unindexed step without a safe hash key reads its inner once and uses a nested
     /// loop. Safe hash steps retain budgeted rows and probe only matching hash buckets.
     /// </summary>
-    private async IAsyncEnumerable<object?[]> EnumerateJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
-        bool[] sharedColumns, [EnumeratorCancellation] CancellationToken cancellationToken,
+    private IAsyncEnumerable<object?[]> EnumerateJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
+        bool[] sharedColumns, CancellationToken cancellationToken,
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows,
         (int Binding, IReadOnlyList<object?[]> Rows)? dmlTarget = null, bool streamRoot = false, SqlDatabaseSession? spillOwner = null)
+    {
+        plan = CheckDerivedText(plan, statement, derivedRows, cancellationToken);
+        return HasTextHash(plan)
+            ? EnumerateTextJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, dmlTarget, streamRoot, spillOwner)
+            : EnumerateJoinPlanRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, dmlTarget, streamRoot, spillOwner);
+    }
+
+    private async IAsyncEnumerable<object?[]> EnumerateJoinPlanRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
+        bool[] sharedColumns, [EnumeratorCancellation] CancellationToken cancellationToken,
+        IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows,
+        (int Binding, IReadOnlyList<object?[]> Rows)? dmlTarget, bool streamRoot, SqlDatabaseSession? spillOwner)
     {
         // Every earlier step is retained by a later loop. Only the final index inner
         // is a fresh read for each delivered pair. Delivery detaches selected binary cells only.
@@ -440,7 +451,7 @@ internal sealed partial class SqlPlanExecutor
         var values = new object?[access.OuterOrdinals.Count];
         for (int i = 0; i < values.Length; i++)
         {
-            object? original = outer[access.OuterOrdinals[i]];
+            object? original = SqlLargeValue.Read(outer[access.OuterOrdinals[i]]);
             if (original is null)
             {
                 return null;

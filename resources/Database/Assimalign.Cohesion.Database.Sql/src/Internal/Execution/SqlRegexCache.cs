@@ -177,14 +177,14 @@ internal sealed class SqlRegexCache : IDisposable
 
     private void Reserve(long bytes)
     {
-        if (_metrics is not null) { _metrics.ReserveHashMemory(bytes, _budget); }
+        if (_metrics is not null) { SqlJsonPathExecution.Charge(_metrics, bytes, _budget); }
         else if (bytes > _budget - _reserved) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         _reserved += bytes;
     }
 
     private void Release(long bytes)
     {
-        _metrics?.ReleaseHashMemory(bytes);
+        if (_metrics is not null) { SqlJsonPathExecution.Credit(_metrics, bytes); }
         _reserved -= bytes;
     }
 

@@ -162,6 +162,7 @@ public sealed class GraphEarlyFilterTests
     [InlineData("MATCH (a:P)-[:R]->(b)-[:R]->(c) WHERE b.k = 7 RETURN c.k", 8 + 9 + 1)]
     [InlineData("MATCH (a:P)-[:R]->{1,5}(b) WHERE a.k = 6 RETURN b.k", 8 + 4)]
     [InlineData("MATCH (a:P)-[h:R]->{1,2}(b), (c:P) WHERE size(h) = 2 AND a.k = 6 RETURN b.k", 8 + 2 + 8)]
+    [InlineData("MATCH (a:P)-[h:R]->{1,2}(b), (c:P), (d:P) WHERE a.k = 6 AND size(h) + 100 = c.k RETURN d.k", 8 + 2 + 8 + 8)]
     [InlineData("MATCH (a:P), (b:P) WHERE EXISTS { (a)-[:S]->(:Q {k: 1}) } AND b.k = 0 RETURN a.k", null)]
     public async Task Execute_ConditionOfAnEarlyVariable_ShouldReadLessAsync(string statement, int? most)
     {

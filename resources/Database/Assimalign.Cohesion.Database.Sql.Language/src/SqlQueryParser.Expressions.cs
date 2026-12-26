@@ -312,14 +312,7 @@ public sealed partial class SqlQueryParser
                 var low = ParseOperand(ref lexer, OperandRule.Restricted);
                 ExpectKeyword(ref lexer, "AND", "AND between the BETWEEN bounds");
                 var high = ParseOperand(ref lexer, OperandRule.PatternOperand);
-                var location = Location.Create(1, 1, pos, pos);
-                var forward = new SqlBetweenExpression(left, low, high, notBefore, location);
-                // PostgreSQL combines both orientations with OR. Negation
-                // distributes over them as two NOT BETWEEN predicates with AND.
-                left = Nest(ref lexer, symmetric
-                    ? new SqlLogicalExpression(notBefore ? SqlLogicalOperator.And : SqlLogicalOperator.Or,
-                        [forward, new SqlBetweenExpression(left, high, low, notBefore, location)], forward.Depth, location)
-                    : forward);
+                left = Nest(ref lexer, new SqlBetweenExpression(left, low, high, notBefore, symmetric, Location.Create(1, 1, pos, pos)));
             }
             else if (IsWord(ref lexer, "IN"))
             {

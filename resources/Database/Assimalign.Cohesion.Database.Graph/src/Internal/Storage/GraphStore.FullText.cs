@@ -15,6 +15,15 @@ internal sealed partial class GraphStore
 {
     private PostingIndexManager _postings = null!;
 
+    private PostingIndexManager PostingIndexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _postings;
+        }
+    }
+
     // The engine resolves the catalog generation and applies its analyzer. Storage
     // sees only the version and encoded terms, including an empty document marker.
     internal delegate (PostingTerm[] Terms, int Length)? TextReader(string name, TransactionSnapshot snapshot,
@@ -26,7 +35,14 @@ internal sealed partial class GraphStore
         => new(registration.ObjectId, treeName, registration.RootPageId);
 
     private volatile bool _hasSearchIndexes;
-    internal bool HasSearchIndexes => _hasSearchIndexes || HasPointIndexes;
+    internal bool HasSearchIndexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _hasSearchIndexes || HasPointIndexes;
+        }
+    }
 
     // Keep the accounting callbacks out of the ordinary insert closure.
     private ValueTask<ulong> ApplyInsertAsync(TransactionContext context, Func<StorageTransaction, ValueTask<ulong>> insert,
@@ -43,7 +59,7 @@ internal sealed partial class GraphStore
             return location;
         }, token);
 
-    private PostingIndex Postings(ulong owner) => _postings.TryGetIndex(owner, treeName, out var index)
+    private PostingIndex Postings(ulong owner) => PostingIndexes.TryGetIndex(owner, treeName, out var index)
         ? index : throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
 
     private Found? SearchDefinition(string name, TransactionSnapshot snapshot, ulong revision)
@@ -214,8 +230,7 @@ internal sealed partial class GraphStore
                 ulong location = Insert(bracket, bytes, context);
                 AfterTextIndexMutation?.Invoke("publish-definition");
                 return ValueTask.FromResult(location);
-            }, token).ConfigureAwait(false);
-            OpenIndexes();
+            }, token, publishes: true).ConfigureAwait(false);
             Add(definition, inserted, context.Sequence);
             AfterTextIndexMutation?.Invoke("build-published");
             succeeded = true;
