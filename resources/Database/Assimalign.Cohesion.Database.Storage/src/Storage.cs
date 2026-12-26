@@ -65,7 +65,9 @@ using Assimalign.Cohesion.Database.Storage.Units;
 public abstract class Storage : IAsyncDisposable, IDisposable
 {
     private readonly StorageBufferPool _bufferPool;
-    private readonly StorageRecoveredStream? _recoveredView;
+    // Set while the pages are read as recovery is going to leave them: for the whole life of a storage
+    // over a read-only file, and in an open that is checked before recovery writes.
+    private StorageRecoveredStream? _recoveredView;
     internal long ProbeRetainedPageBytes => _recoveredView is null ? 0 : _recoveredView.RetainedPageBytes + (long)_bufferPool.Count * Page.Size;
     internal long ProbeIndexedRecordCount => _recoveredView?.IndexedRecordCount ?? 0;
     private readonly StorageFreeSpaceMap _freeSpaceMap;
@@ -270,7 +272,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// All page-based operations (record storage, indexes, catalog metadata) are performed
     /// against this stream through the <see cref="PageManager"/>.
     /// </remarks>
-    public StorageStream Data { get; }
+    public StorageStream Data { get; private set; }
 
     /// <summary>
     /// Gets the journal stream providing sequential I/O for the <c>.log</c> file.
@@ -1167,10 +1169,16 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// </exception>
     /// <remarks>With a read-only data stream, recovery is a lazy in-memory view; no original stream is written and no checkpoint runs.</remarks>
     /// <param name="cancellationToken">Cancels journal replay and page reconstruction between records.</param>
+    /// <param name="validate">
+    /// Checks the recovered pages before recovery writes any of them. While it runs, this storage reads each page
+    /// as the journal leaves it and refuses every change. When it throws, the open fails and all files stay as they were.
+    /// </param>
     /// <exception cref="OperationCanceledException">Recovery was canceled; the journal remains available for retry.</exception>
-    protected unsafe void OpenExisting(bool checkpointOnOpen = true, CancellationToken cancellationToken = default)
+    protected unsafe void OpenExisting(bool checkpointOnOpen = true, CancellationToken cancellationToken = default, Action? validate = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var file = Data;
+        bool readOnly = _recoveredView is not null;
         var header = ReadHeader(out long[] anchor, out _, out var headerReadFailure);
         NameComponents();
         _checkpointActives = anchor;
@@ -1181,7 +1189,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // committed changes after it, which also overwrites the stolen writes of transactions that
         // never committed (#1253).
         AttachJournal();
-        using var staged = _recoveredView is null ? new StorageRecoveryBuffer(_bufferPool.Capacity) : null;
+        using var staged = !readOnly ? new StorageRecoveryBuffer(_bufferPool.Capacity) : null;
         bool covered = false;
         _journal!.EnsureInitialized(cancellationToken, headerReadFailure is null ? null
             : first => covered = JournalCoversHeader(first, header, anchor), staged);
@@ -1194,7 +1202,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 ExceptionDispatchInfo.Capture(headerReadFailure).Throw();
             }
 
-            if (_recoveredView is null) { StorageEventSource.Log.HeaderReadFallback(this, _headerSlot, header.Generation, header.LsnFloor, headerReadFailure); }
+            if (!readOnly) { StorageEventSource.Log.HeaderReadFallback(this, _headerSlot, header.Generation, header.LsnFloor, headerReadFailure); }
         }
         bool journalHadRecords = _journal!.LastLsn > 0;
         long checkpointLsn;
@@ -1208,12 +1216,27 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // Zero unless the event source is listening: the recovery's start and stop events then
         // bracket the replay and the page scan, and the stop is written whether or not they
         // complete, so its activity always closes.
-        long recoveryStarted = _recoveredView is null ? StorageEventSource.Log.RecoveryStart(this) : 0;
+        long recoveryStarted = !readOnly ? StorageEventSource.Log.RecoveryStart(this) : 0;
         try
         {
-            var recovery = _recoveredView is null
-                ? StorageRecovery.Run(Data, _journal, RequiresDurableFlush, protectedPages, _bufferPool.Capacity, cancellationToken, staged)
-                : _recoveredView.Initialize(_journal, protectedPages, cancellationToken);
+            StorageRecoveryPlan plan;
+            if (validate is null && !readOnly)
+            {
+                plan = StorageRecovery.GetPlan(_journal, file.Length, protectedPages, cancellationToken);
+                StorageRecovery.Write(file, _journal, plan, RequiresDurableFlush, _bufferPool.Capacity, cancellationToken, staged);
+            }
+            else
+            {
+                // The rest of the open reads the recovered pages out of the journal.
+                if (_recoveredView is null)
+                {
+                    _recoveredView = new StorageRecoveredStream(file);
+                    Data = new StorageStream(_recoveredView);
+                    _bufferPool.IsReadOnly = _journal.IsReadOnly = true;
+                }
+                plan = _recoveredView.Initialize(_journal, protectedPages, cancellationToken);
+            }
+            var recovery = plan.ToResult();
 
             // Sequence assignment resumes above both the journal's highest observed
             // sequence and the header floor persisted at the last checkpoint — the
@@ -1247,7 +1270,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             for (long i = 1; i < pageCount; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Data.ReadPageHeader((PageId)i, pageHeader);
+                bool stamped = _recoveredView?.TryReadHeader(i, pageHeader) == true;
+                if (!stamped) { Data.ReadPageHeader((PageId)i, pageHeader); }
 
                 PageType type;
                 ulong pageOwner;
@@ -1265,7 +1289,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 // distinct nonzero type and retain a checksum over their metadata and body.
                 bool leftoverAnchor = type == PageType.CheckpointAnchor && !protectedPages.Contains(i);
                 if (!leftoverAnchor && (type is PageType.Free or PageType.Reclaimed
-                    || System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(pageHeader.AsSpan(Page.ChecksumFieldOffset)) == 0))
+                    || !stamped && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(pageHeader.AsSpan(Page.ChecksumFieldOffset)) == 0))
                 {
                     pageBuffer ??= new byte[Page.Size];
                     Data.ReadPage((PageId)i, pageBuffer);
@@ -1333,27 +1357,40 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 // named a base no record in the journal produced — the following open refused the file
                 // set with a chain gap (#1253 review). Nothing has been appended since open, which
                 // RaiseLsnFloor requires.
-                if (_recoveredView is null) { StorageEventSource.Log.JournalTailLost(this, strayLsn, redoLsn); }
+                if (!readOnly) { StorageEventSource.Log.JournalTailLost(this, strayLsn, redoLsn); }
                 _journal.RaiseLsnFloor(strayLsn);
                 redoLsn = strayLsn;
             }
 
             Volatile.Write(ref _redoLsn, redoLsn);
+            _pageManager = CreatePageManager();
 
-            if (_recoveredView is null) { StorageEventSource.Log.RecoveryStop(this, succeeded: true, recovery.RebuiltPages.Count, recovery.MaxSequence, redoLsn, recoveryStarted); }
+            if (validate is not null && !readOnly)
+            {
+                validate();
+
+                // Nothing is in the files yet. What the open has read so far stays right: recovery
+                // writes the same pages that the view returned.
+                _journal.IsReadOnly = false;
+                StorageRecovery.Write(file, _journal, plan, RequiresDurableFlush, _bufferPool.Capacity, cancellationToken, staged);
+                _recoveredView = null;
+                Data = file;
+                _bufferPool.IsReadOnly = false;
+                _pageManager = CreatePageManager();
+            }
+
+            if (!readOnly) { StorageEventSource.Log.RecoveryStop(this, succeeded: true, recovery.RebuiltPages.Count, recovery.MaxSequence, redoLsn, recoveryStarted); }
             recoveryStarted = 0;
         }
         finally
         {
             // A recovery that threw: its stop carries zeros and Error, and the open's exception is the failure.
             // A no-op after the stop above, and while nobody listens.
-            if (_recoveredView is null) { StorageEventSource.Log.RecoveryStop(this, succeeded: false, 0, 0, 0, recoveryStarted); }
+            if (!readOnly) { StorageEventSource.Log.RecoveryStop(this, succeeded: false, 0, 0, 0, recoveryStarted); }
         }
 
-        _pageManager = new StoragePageManager(Data, _bufferPool, _freeSpaceMap) { WroteOutsideJournal = ForgetShadow };
-
         // Everything the journal described is now in the data file; start it clean.
-        if (_recoveredView is null && journalHadRecords && checkpointOnOpen)
+        if (!readOnly && journalHadRecords && checkpointOnOpen)
         {
             Checkpoint();
         }
@@ -1369,6 +1406,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         }
 
         CountOpen();
+
+        StoragePageManager CreatePageManager() => new(Data, _bufferPool, _freeSpaceMap) { WroteOutsideJournal = ForgetShadow };
     }
 
     /// <summary>

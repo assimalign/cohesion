@@ -58,7 +58,7 @@ public sealed class StorageProbeSecondPassTests
         // Assert: clustered frames also retain the existing chunked-call ceiling.
         _output.WriteLine($"{pages} pages x {deltas} deltas: {probe.IndexedRecordCount} records; {bytes.Length} journal bytes; {frames.Values.Sum(pageFrames => pageFrames.Sum(frame => (long)frame.Length))} page-frame bytes; {totalBytes} replay bytes; {totalCalls} replay calls; {maximumBytes} maximum bytes per page; {probe.RetainedIndexBytes} retained index bytes.");
         bounded.ShouldBeTrue("each page must stay within its own frame bytes plus at most 4 KiB per gap, and one read per record");
-        probe.RetainedIndexBytes.ShouldBeLessThanOrEqualTo(8 * probe.IndexedRecordCount + 56L * pages + 256);
+        probe.RetainedIndexBytes.ShouldBeLessThanOrEqualTo(8 * probe.IndexedRecordCount + (72L + Page.HeaderSize) * pages + 256);
         if (pages == 1) { totalCalls.ShouldBeLessThanOrEqualTo(2 + bytes.Length / (128 * 1024)); }
     }
 

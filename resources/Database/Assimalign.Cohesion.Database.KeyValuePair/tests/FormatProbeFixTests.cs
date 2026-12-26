@@ -81,11 +81,11 @@ public sealed class FormatProbeFixTests
             var refusal = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
             await engine.DisposeAsync();
 
-            // Assert: a real recovery pair proves the writable open ran before refusal.
+            // Assert: a real recovery pair proves the writable open ran before refusal. A refused open is no open to close.
             refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(mode == "clean-index" ? "CK06101" : "CV06107");
             ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(1);
             ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(1);
-            ForDatabase(recorder).Count(e => e.EventName == "StorageClosed").ShouldBe(1);
+            ForDatabase(recorder).ShouldNotContain(e => e.EventName == "StorageClosed");
             // StorageOffline and ShutdownFlushSkipped belong to failed writes, not a clean refusal.
             ForDatabase(recorder).Where(e => e.EventId is 10 or 12).ShouldBeEmpty();
             FormatProbeCrash.AssertUnchanged(root, before);
