@@ -723,8 +723,8 @@ without visiting later elements; with no qualifying element it returns MISSING. 
 MISSING input, and return NULL for NULL or non-array input. The
 [dialect](DIALECT.md#array-and-first-comprehensions-1728) records the reference and defaults.
 All child expressions participate in parameter/numeric, function, aggregate and metadata
-validation even for empty input. Aggregates inside a comprehension are
-refused; a comprehension may be an aggregate argument. Closed comprehensions and quantified
+validation even for empty input. A comprehension may contain aggregates where its clause allows
+them, and it may be an aggregate argument. Closed comprehensions and quantified
 predicates are constant for VALUES/constructor validation when all paths bind local variables;
 registered calls remain nonconstant. No rendering, wire or storage contract changes.
 
