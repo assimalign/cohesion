@@ -146,20 +146,6 @@ public sealed class SqlJsonConstructorExecutionTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - JSON conversion charges visits for SQL array elements")]
-    public void Evaluate_JsonArrayConversion_ShouldStopAtStatementVisitCap()
-    {
-        using var work = new SqlJsonPathExecution();
-        work.Enter();
-        work.Visit(SqlStatementMetrics.StatementWorkVisitLimit - 2);
-
-        var failure = Should.Throw<DatabaseException>(() => SqlJsonPathMethodsTests.Evaluate("JSON_ARRAY(ARRAY[1,NULL,2])"));
-
-        failure.Diagnostics[0].Code.ShouldBe("CS05094");
-        work.Visits.ShouldBe(SqlStatementMetrics.StatementWorkVisitLimit);
-        work.Retained.ShouldBe(0);
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql] - Cancellation during a JSON transition releases its accumulated state")]
     public async Task ExecuteAsync_JsonAggregateCancellation_ShouldReleaseStatementGrant()
     {

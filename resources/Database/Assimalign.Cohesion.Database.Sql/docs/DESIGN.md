@@ -223,8 +223,6 @@ range. A unique seek always sorts.
 
 The statement is charged 64 KiB, 160 bytes for each row of LIMIT plus OFFSET and
 64 bytes for each row that the search measures. Without this memory it sorts.
-A search that gives up takes back its SQL/JSON path visits, so the sort has the
-whole allowance of the statement.
 
 ### Errors that could be hidden by a scan
 
@@ -616,9 +614,12 @@ terms, potentially failing comparands and normalized join trees keep their
 written boundary. This preserves work and errors that evaluating a synthesized
 row could otherwise expose.
 
-Result construction charges the existing scalar statement ledger for work,
-live buffers and the result. The count check uses CK02007, grant exhaustion
-uses CS05067 and excessive scanning work uses CS05094. The builder observes
+Result construction charges the existing scalar statement ledger for live
+buffers and the result. The count check uses CK02007 and grant exhaustion uses
+CS05067. An array holds at most 65,535 elements, so reading one needs no limit
+of its own. The operators `@>`, `<@` and `&&` compare elements of two arrays in
+pairs. One of these comparisons takes at most 1,000,000 steps (CS05094, see
+[Work limit of one evaluation](#work-limit-of-one-evaluation)). The builder observes
 cancellation while examining or copying elements, and releases temporary grants
 on completion or failure. The row collector or consumer owns a returned value.
 Storage format 44 and the existing array cell and catalog descriptors carry the
@@ -3933,11 +3934,13 @@ selectors consult the root error policy.
 `SqlJsonPathExecution` charges the statement for input values, the admitted
 document, active levels, path items, variable conversions and current row and
 payload. Nested cursors release their own reservations in finally blocks
-because joins can close suspended cursors out of order. Path work, advances
-and column evaluations share the statement visit counter and cancellation
-token. Eligible joins and groups can consume this cursor directly while
-its JSON grant is active. Retained results, groups and sorts continue to
-pay their own charges. LIMIT can close the scan between outputs.
+because joins can close suspended cursors out of order. The document, each
+row path and each column is an evaluation with a
+[work limit of its own](#work-limit-of-one-evaluation). It ends before the row
+is visible, so a cursor holds no count while the expressions above it run.
+Every advance checks the cancellation token. Eligible joins and groups can
+consume this cursor directly while its JSON grant is active. Retained results,
+groups and sorts continue to pay their own charges. LIMIT can close the scan between outputs.
 
 The [dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#json_table)
 records PostgreSQL 17.11 defaults and differences. The PostgreSQL 16
@@ -11417,9 +11420,10 @@ and string elements with ordinal equality. [PostgreSQL 16.15 `jsonb_op.c`](https
 
 The statement's SQL/JSON scope reserves document and comparison workspace
 and releases it when the operator returns. Document bytes, visited elements
-and comparison lengths count toward the shared one-million-visit work limit. That limit also
-bounds repeated array searches, and work charging checks cancellation. The
-JSONB reader's 128-level limit bounds recursion through both operands.
+and comparison lengths count toward the
+[work limit of one evaluation](#work-limit-of-one-evaluation), which is one use of the
+operator. That limit also bounds repeated array searches, and work charging checks
+cancellation. The JSONB reader's 128-level limit bounds recursion through both operands.
 
 The syntax renderer writes the operator with its generic precedence. The same
 canonical SQL fields persist the expression for views, defaults, generation,
@@ -11447,8 +11451,8 @@ until that call finishes. NULL context or path skips the arguments.
 Missing names and failed variable conversions escape filter and ON ERROR
 processing. RETURNING conversion continues through the local cast registry.
 When a PASSING argument needs deferred subquery preparation, the executor
-admits the JSON context before materializing that query. Both this admission
-and the synchronous call's later admission charge statement work.
+admits the JSON context before materializing that query. This admission is an
+evaluation of its own, and the synchronous call admits the context again.
 
 Canonical rendering inserts PASSING after the path expression and preserves
 case-sensitive aliases. View, CHECK, DEFAULT, generation, partial-index
@@ -11494,13 +11498,10 @@ compilation through `SqlRegexCache` when a bound path is checked again.
 The JSON/regex grant charges the compiled pattern, the decoded subject
 and encoded match buffer. Matching charges the product of the subject
 size and the engine's conservative matcher work estimate against the
-JSON/window visit cap. The pattern grammar, flags and refusal limits
+work limit of the evaluation. The pattern grammar, flags and refusal limits
 are in the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#path-regular-expressions).
 
-The statement execution scope shares the existing 1,000,000-visit cap
-with window-frame recomputation. Operator evaluation, input admission,
-array unwrapping, descent candidates, predicate pairs, numeric work and final
-serialization all charge this scope. Predicate temporary memory is released
+Memory counts for the statement. Predicate temporary memory is released
 after each primitive predicate or pair. The descent walker releases the
 temporary sorted member list when it leaves its object. A mapped variable's
 memory charge survives predicate frames and is released on exit from the
@@ -11531,6 +11532,23 @@ method cases in the engine test suite derive their expectations from
 [PostgreSQL 17.11 path execution](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 
+### Work limit of one evaluation
+
+One evaluation takes at most 1,000,000 visits (`SqlJsonPathExecution.EvaluationVisitLimit`),
+and CS05094 refuses it otherwise. The limit stops one path that runs away, such as a
+predicate that compares two long sequences in pairs. It says nothing about the number of
+rows: a statement that evaluates a cheap path for each row of a long table ends with its
+timeout or its cancellation token, which every visit checks.
+
+An evaluation is one call of JSON_VALUE, JSON_QUERY or JSON_EXISTS, one JSONB operator or
+one of the array operators `@>`, `<@` and `&&`. JSON_TABLE evaluates once to read its
+document, once for the path of each level and context item, and once for each typed column
+of a row. `BeginEvaluation` starts the count at zero and gives the count of the evaluation
+around it back at the end. So a function in PASSING counts for itself, and the function
+that uses its value goes on where the argument interrupted it. Operator evaluation, input
+admission, array unwrapping, descent candidates, predicate pairs, numeric work and final
+serialization all count. The recomputation of window frames has a limit of its own for the
+statement (CS05084).
 
 ## JSON constructors and aggregates
 
@@ -11560,9 +11578,9 @@ The normalizer retains its independent per-value admission cap.
 
 The writer reads each SQL array's element descriptor, including its decimal
 scale and JSON identity, and passes elements through scalar serialization. It
-charges each element visit to the statement work limit. The existing builder and
-scalar conversion reservations cover the output and scratch, and array keys
-raise CS02097 when evaluated.
+checks cancellation for each element. The existing builder and scalar conversion
+reservations cover the output and scratch, and array keys raise CS02097 when
+evaluated.
 
 ## JSON access (#1722, SQ-N1)
 

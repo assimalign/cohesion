@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -11,6 +12,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlJsonPathExecution : IDisposable
 {
+    // The limit stops one path, containment or overlap that runs away. It says nothing about a statement
+    // with many rows: that one ends with its cancellation token, which every visit checks.
+    internal const int EvaluationVisitLimit = 1_000_000;
     private static readonly AsyncLocal<SqlJsonPathExecution?> _current = new();
     private static readonly ConditionalWeakTable<SqlStatementMetrics, SqlJsonPathExecution> _statements = new();
     [ThreadStatic] private static SqlStatementMetrics? _planningMetrics;
@@ -25,7 +29,8 @@ internal sealed class SqlJsonPathExecution : IDisposable
     private readonly CancellationToken _cancellationToken;
     private long _reserved;
     private long _retained;
-    private long _visits;
+    private int _visits;
+    private int _evaluations;
 
     internal static void CheckArraySize(long bytes)
     {
@@ -61,11 +66,6 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal static bool IsStatement(SqlStatementMetrics metrics) => Current?.Metrics == metrics;
     internal static SqlJsonPathExecution ForStatement(SqlStatementMetrics metrics, long budget, CancellationToken token)
         => _statements.GetValue(metrics, key => new SqlJsonPathExecution(key, budget, token));
-    internal static long VisitsFor(SqlStatementMetrics metrics)
-        => _statements.TryGetValue(metrics, out var work) ? work._visits : 0;
-    // The work of an abandoned attempt does not count for the statement.
-    internal static void RestoreVisits(SqlStatementMetrics metrics, long visits)
-    { if (_statements.TryGetValue(metrics, out var work)) { work._visits = visits; } }
     internal static SqlJsonPathExecution ForExpression(CancellationToken token)
         => _planningMetrics is { } metrics ? ForStatement(metrics, _planningBudget, _planningToken)
             : Current ?? new SqlJsonPathExecution(cancellationToken: token);
@@ -73,6 +73,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     // planning without an AsyncLocal allocation on ordinary statements.
     internal static PlanningScope BeginPlanning(SqlStatementMetrics metrics, long budget, CancellationToken token)
         => new(metrics, budget, token);
+    // Of the running evaluation, or of the last one.
     internal long Visits => _visits;
     internal long Reserved => _reserved;
     internal long Retained => _retained;
@@ -83,11 +84,15 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal void Visit(long units)
     {
         CheckCancellation();
-        // Like window recomputation, path work has one statement-wide cap.
-        if (units > SqlStatementMetrics.StatementWorkVisitLimit - (Metrics?.WindowFrameWorkVisits ?? 0) - _visits)
-        { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
-        _visits += units;
+        if (units > EvaluationVisitLimit - _visits)
+        {
+            throw new SqlExecutionException("CS05094", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.JsonEvaluationWorkLimit, EvaluationVisitLimit));
+        }
+        _visits += (int)units;
     }
+    // An evaluation inside another one, such as a PASSING argument, counts for itself.
+    internal EvaluationScope BeginEvaluation() => new(this);
     internal void Reserve(long bytes)
     {
         if (bytes < 0 || bytes > _budget - (Metrics is { } metrics
@@ -199,6 +204,18 @@ internal sealed class SqlJsonPathExecution : IDisposable
         public void Dispose()
         { _planningMetrics = _previousMetrics; _planningBudget = _previousBudget; _planningToken = _previousToken; }
         private sealed class DebugView { public DebugView(PlanningScope value) { _ = value; } }
+    }
+    [System.Diagnostics.DebuggerDisplay("SQL/JSON evaluation scope")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(EvaluationScope.DebugView))]
+    internal readonly struct EvaluationScope : IDisposable
+    {
+        private readonly SqlJsonPathExecution _work;
+        private readonly int _outerVisits;
+        internal EvaluationScope(SqlJsonPathExecution work)
+        { _work = work; _outerVisits = work._visits; work._visits = 0; work._evaluations++; }
+        public void Dispose()
+        { if (--_work._evaluations != 0) { _work._visits = _outerVisits; } }
+        private sealed class DebugView { public DebugView(EvaluationScope value) { _ = value; } }
     }
     private sealed class DebugView { public DebugView(SqlJsonPathExecution value) { _ = value; } }
 }

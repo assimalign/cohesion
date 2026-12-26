@@ -313,9 +313,6 @@ internal sealed class SqlStatementMetrics
         if (_accessPath is not JoinWork state) { state = new([]) { ScalarPath = _accessPath as string }; _accessPath = state; }
         if (state.ObservationState is not WindowFrameWork work)
         { work = new() { Analysis = state.Operators }; state.ObservationState = work; }
-        long jsonVisits = SqlJsonPathExecution.VisitsFor(this);
-        if (jsonVisits != 0 && work.Visits >= StatementWorkVisitLimit - jsonVisits)
-        { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
         if (work.Visits == StatementWorkVisitLimit)
         {
             throw new SqlExecutionException("CS05084", string.Format(System.Globalization.CultureInfo.CurrentCulture,

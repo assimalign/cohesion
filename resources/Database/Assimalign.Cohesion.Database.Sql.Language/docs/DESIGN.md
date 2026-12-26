@@ -1579,18 +1579,17 @@ cast, and JSON_VALUE uses domain coercion for JSON/JSONB domains even without CH
 (parse_expr.c:4727-4733; execExprInterp.c:4977-4990,5016-5035). The live corpus covers these
 parameter and domain cases without a grammar or format change.
 
-A JSON-only execution scope shares SqlStatementMetrics' existing retained-memory ledger
-and the database StatementMemoryBudget. Path visits and window-frame recomputation share
-the existing 1,000,000-visit statement cap; each inspected member, array item and serialized item is
-charged. Parsed paths are limited to 65,536 UTF-16 units and 256 accessors. Wildcard
-access recursively pushes one match at a time, retaining only final results; strict
-EXISTS completes the walk to detect later errors while retaining one result reference.
-Synchronous planning uses a stack-owned budget scope; JSON-only weak statement state
-keeps one work counter through binding, costing and execution. Direct wildcard proofs show
-n+1 visits and 32n result-reference bytes; lax EXISTS stops at two visits. Cached
-table versions retain separate read/write JSON usage. Only plans reaching JSON expressions
-or definitions activate a scope; unrelated definitions and DROP add no ordinary query cost.
-Nested statements retain separate work and memory ledgers.
+A JSON-only execution scope shares SqlStatementMetrics' existing retained-memory ledger and the
+database StatementMemoryBudget. One evaluation of a path takes at most 1,000,000 visits; each
+inspected member, array item and serialized item counts. Parsed paths are limited to 65,536
+UTF-16 units and 256 accessors. Wildcard access recursively pushes one match at a time,
+retaining only final results; strict EXISTS completes the walk to detect later errors while
+retaining one result reference. Synchronous planning uses a stack-owned budget scope; JSON-only
+weak statement state keeps one memory ledger through binding, costing and execution. Direct
+wildcard proofs show n+1 visits and 32n result-reference bytes; lax EXISTS stops at two visits.
+Cached table versions retain separate read/write JSON usage. Only plans reaching JSON
+expressions or definitions activate a scope; unrelated definitions and DROP add no ordinary
+query cost. Nested statements retain separate memory ledgers.
 
 | Code | Condition |
 | --- | --- |
@@ -1601,7 +1600,7 @@ Nested statements retain separate work and memory ledgers.
 | CS02083 | ERROR ON EMPTY (2203F) |
 | CS02084 | JSONB input or path context number exceeds exponent, precision or scale bounds (22003) |
 | CS05093 | Result cardinality or scalar-kind error (22034/2203B) |
-| CS05094 | Path size, statement work or memory budget, or JSONB normalization budget (54000) |
+| CS05094 | Path size, work of one evaluation, statement memory, or JSONB normalization budget (54000) |
 
 
 ## JSON access (#1722, SQ-N1)

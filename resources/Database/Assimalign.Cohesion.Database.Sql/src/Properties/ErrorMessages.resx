@@ -135,8 +135,11 @@
   <data name="JsonbKeyArrayOperands" xml:space="preserve">
     <value>Operator {0} requires a JSONB left operand and TEXT[] or a JSONB array of strings and nulls on the right.</value>
   </data>
+  <data name="JsonEvaluationWorkLimit" xml:space="preserve">
+    <value>One evaluation of a SQL/JSON path, a JSONB operator or an array comparison takes more than {0} steps.</value>
+  </data>
   <data name="JsonPathBudget" xml:space="preserve">
-    <value>SQL/JSON work or result exceeds the statement budget.</value>
+    <value>A SQL/JSON path is too long, or its memory exceeds the statement budget.</value>
   </data>
   <data name="JsonPathInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON path syntax.</value>

@@ -177,7 +177,7 @@ internal sealed class SqlJsonConstructorWriter : IDisposable
         Append("[");
         for (int index = 0; index < array.Values.Length; index++)
         {
-            _work.Visit();
+            _work.CheckCancellation();
             if (index != 0) { Append(","); }
             AppendValue(SqlValue.FromObject(array.Values[index]), element);
         }
