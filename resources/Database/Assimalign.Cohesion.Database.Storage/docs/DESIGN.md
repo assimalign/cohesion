@@ -2332,13 +2332,12 @@ Recovery never replays onto page 0 either: nothing journals it, so an image of i
 An open over a data stream whose `CanWrite` is false is a recovered read-only view. The existing
 model storage factories own these streams; no new public interface or producer-to-consumer
 visibility grant is needed. When journal analysis finds applicable page records, engines
-gate the recovered view before physical recovery. KeyValuePair does it in one
-[checked open](#checked-open-2277). SQL borrows the open
-streams through read-only wrappers with independent cursors. Both also check when no
-slot proves a generation above one, and SQL when a declaration asks to resume bootstrap. Other
-engines open read-only handles and dispose the probes before opening the files for writing.
+gate the recovered view before physical recovery. KeyValuePair, Graph, Documents and Blob do it
+in one [checked open](#checked-open-2277), at every open. SQL borrows the open
+streams through read-only wrappers with independent cursors. It also checks when no
+slot proves a generation above one, and when a declaration asks to resume bootstrap.
 
-Without applicable records the writable open can run the gates directly. Empty physical
+Without applicable records SQL's writable open can run the gates directly. Empty physical
 plans write nothing, `checkpointOnOpen` is false, and an unwritten store writes nothing
 on disposal. The source-shared JournalFormat module provides the frame reader and analysis.
 The preliminary scan stops at the first full image of an existing page above zero. Only
@@ -2388,7 +2387,7 @@ workspace is a returned 256 KiB journal chunk (or one larger frame), one page-he
 optional 8 KiB page for existing owner-scan checksum verification. Model-decoded catalog metadata
 follows the gate-read pages. No journal-size cap refuses an otherwise openable database; there is no
 temporary file and no dependence on query spill. SQL borrows the streams prepared for the in-memory
-open. Graph, Documents and Blob borrow closed `MemoryStream` buffers through non-writable views.
+open.
 
 A probe is invisible to Storage lifecycle telemetry: no HeaderReadFallback, RecoveryStart,
 RecoveryStop, JournalTailLost, open/close counting or current-storages gauge transition. Only the
@@ -2666,9 +2665,9 @@ the journal's checkpoint record, and under a deferred open-time checkpoint it wo
 truncate records the owner never analyzed. Skipping it is crash-equivalent (as if
 the process stopped right after recovery, which the next open already handles), and
 it also avoids writes when an instance-level recheck refuses an open. Engine format
-preflights use the recovered view described above (#1744), alone or in a checked open. Its disposal
+checks use the recovered view described above (#1744), alone or in a checked open. Its disposal
 always skips shutdown writes. A refused clean or crashed file set stays byte-identical;
-only an accepted open acquires writable handles and runs physical redo.
+only an accepted open runs physical redo.
 
 With a background checkpointer (#902) checkpoints race live transactions, so the
 emptiness check hardened from "no page write locks" to an **active-transaction count**

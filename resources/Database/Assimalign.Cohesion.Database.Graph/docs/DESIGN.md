@@ -233,8 +233,8 @@ allocation repairs.
 
 Open checks the entity and registration formats and the positive tree, posting and
 vector roots, including the vector reference dictionary. The catalog gate requires
-format 12 (CG06019) before writes, using the recovered read-only view for a dirty
-file. The catalog decoder reports invalid dimension or metric bytes with CG06006.
+format 12 (CG06019) on the recovered pages, before recovery writes any of them.
+The catalog decoder reports invalid dimension or metric bytes with CG06006.
 On open this diagnostic accompanies CK06003 and CG06018. Recovery scrubs uncommitted
 creators and restores uncommitted deletions, including vector entries through
 PurgeWritersAsync. Abandoned registrations and generations with no remaining
@@ -349,7 +349,7 @@ including the final dictionary installation. Revision 2 identifies a posting ind
 slot holds its catalog name and the key is empty. The creator stamp of the definition
 and catalog controls first use. A root alone cannot make an index searchable.
 At open Graph checks the entity, registration, B-tree and posting formats and then
-catalog format 12 through the recovered read-only view when replay is needed.
+catalog format 12 on the recovered pages, before recovery writes any of them.
 Positive posting registrations attach to the same maintenance directory as the
 B-trees. Recovery scrubs uncommitted creators and restores uncommitted deletions.
 A failed publication, cancellation or interrupted build leaves committed owners
@@ -898,24 +898,26 @@ defines identifying and additional labels, property types and endpoint reference
 
 ## Refused opens preserve every file (#1744)
 
+The strategy opens the three files once. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277): Storage
+plans the recovery, shows the recovered pages, and calls `GraphDatabase.EnsureFormats` before it
+writes any of them. One storage serves the check and the database, so the journal is replayed once.
+A torn page is rebuilt from the journal before the check reads it. An open that has started ignores
+its cancellation token: a handshake that runs out of time must not send the next client back to the
+start of a long recovery.
+
+A refused open releases the three files and changes none of them, committed and uncommitted crash
+records included. It reports a recovery that started and did not succeed, and counts no open. The
+Storage DESIGN records the replay rules, the retained-byte bound and the inventory of the checks.
+
 GraphStore.EnsureIndexFormat and GraphCatalog.EnsureFormat read graph headers, physical index
 definition revisions, signed index registrations and roots, and catalog v12 records including
-index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
-view before acquiring writable file handles.
+index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered
+liveness.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
 catalog v3 and B-tree page format 2 therefore reports only CK06101 in `Diagnostics`
 before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
 repeated opens preserve that order (FormatOrderIntegrationTests, #1809, #1644).
-A refusal preserves the data, journal and backup files byte for byte, including
-committed and uncommitted crash records. Acceptance discards the probe, opens the original files
-and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
-its journal before the gate reads it. No format version or diagnostic identity changes.
-The journal-only pre-scan stops at the first full image of an existing page above zero and delegates to the recovered probe; only the no-image path runs full analysis. When that analysis finds no applicable page records (in the data set), the engine skips the full recovered
-probe. The writable open defers checkpointing, physical recovery has no writes, and all format
-gates precede logical scrub/checkpoint. Otherwise the recovered probe remains read-only, is
-asserted read-only at the strategy boundary, and is disposed before writable handles open.
-The probe reports no Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits PageChecksumFailed (Error): the probe refuses the open, so no writable replay can double-count that corruption. Its frame codec and analysis come from Storage's JournalFormat shared-source module. The Storage DESIGN records the
-source-shared journal analysis, common replay rules, retained-byte bound and gate inventory.
 
 ## Unknown entity properties (#1249, #1738, GQ-D3)
 
@@ -1057,7 +1059,7 @@ tombstones. Dropping an absent named object reports CG01021. Oversized encoded c
 metadata reports CG02009.
 
 The [catalog format](#catalog-on-disk-format) identifies each constraint and its owner.
-The engine checks the recovered read-only view when replay is needed.
+The open checks it on the recovered pages, before recovery writes any of them.
 
 Constraint-free property reads skip constraint-list allocation. The NativeAOT sample checks
 named creation, discovery, enforcement and independent drops. CREATE INDEX checks the shared
@@ -4752,7 +4754,7 @@ A statement that fails after allocating overflow pages rolls its storage bracket
 back, and Storage returns those pages to the free pool (#2143). The overflow owner
 holds no page the failed statement allocated.
 
-The preflight checks the recovered view of owners 1 to 3 before any write, including an unclean
+The open checks the recovered pages of owners 1 to 3 before any write, including an unclean
 image of an earlier format.
 
 **What the chains do not change.** The label index has one posting for each label and version, so
@@ -4778,8 +4780,9 @@ catalog GUID after each node label and a label-postings tree. Format 5 (#1633) r
 a persisted relationship-type postings tree; format 6 adds the two typed fields. Format 7 (#1234)
 gives each large part a chain of its own and shares the chains between versions. Format 8 (#1535)
 adds the element directory and moves the index definitions to owner 3.
-The version fence refuses the old labeled-node layout with CG06017 before any write, using the
-recovered preflight when replay is needed and leaving clean and crashed file sets byte-identical (#1744). There is no backfill, upgrade path or legacy reader.
+The version fence refuses the old labeled-node layout with CG06017 on the recovered pages, before
+any write, and leaves clean and crashed file sets byte-identical (#1744). There is no backfill,
+upgrade path or legacy reader.
 Open attaches the persisted trees and reads the index definitions. A posting holds the catalog
 identity of a label or type but not its name, so open reads one live record for each identity in
 use, and that record names every label it carries. Open reads no other element. An element with
@@ -4802,12 +4805,13 @@ ordered by key, record location and writer), which the index manager checks on e
 page when the store attaches it. The store opens after the coordinator's recovery scrub, so
 `GraphStore.EnsureIndexFormat(storage)` makes the same check first from the registration records
 (zero-stamped, so the scrub never changes them) and the root pages, writing nothing. The Graph
-engine calls it before recovery and refuses a database whose indexes use an earlier page format
-with "Database 'x' cannot be opened. CK06101: …" (the `IndexFormatException` as its inner
-exception). Clean and crashed databases are left byte-identical: the gate precedes all writes,
-using Storage's recovered read-only view when replay is needed (#1744). There is no upgrade path (owner decision of 2026-10-02; #1152). The fence runs one way
-only: engines before #1194 check neither the page format nor anything this store changed, so they
-cannot detect a database this engine wrote and must not open one (owner review of #1194).
+open of the storage calls it before recovery writes a page and refuses a database whose indexes use
+an earlier page format with "Database 'x' cannot be opened. CK06101: …" (the `IndexFormatException`
+as its inner exception). Clean and crashed databases are left byte-identical: the check reads the
+recovered pages before all writes (#1744). There is no upgrade path (owner decision of 2026-10-02;
+#1152). The fence runs one way only: engines before #1194 check neither the page format nor
+anything this store changed, so they cannot detect a database this engine wrote and must not open
+one (owner review of #1194).
 
 Physical references use the high 48 bits for the page ID and low 16 bits for the slot.
 Readers check page allocation, data-page owner, record identity and both stamps before they

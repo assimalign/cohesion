@@ -82,9 +82,6 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     /// </summary>
     internal const string DataFileSet = "blob";
 
-    // Deterministic work observation at the model gate; no diagnostic or public seam.
-    internal Action? FormatCheckStarting { get; set; }
-
     private readonly BlobDatabaseEngineOptions _options;
     private readonly Dictionary<string, BlobDatabase> _databases = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _sync = new();
@@ -665,17 +662,6 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
             BlobStorage? storage = null;
             try
             {
-                bool formatsChecked = false;
-                if (!create && (_options.StorageStrategy is not null || DatabaseRecoveryPreflight.Required(directory, _memory, name, DataFileSet)))
-                {
-                    using var probe = _options.StorageStrategy is { } probeStrategy
-                        ? probeStrategy.OpenStorage(name, null, readOnly: true)
-                        : OpenStorage(directory, _memory, name, create: false, null, readOnly: true);
-                    DatabaseRecoveryPreflight.AssertRecovered(probe);
-                    FormatCheckStarting?.Invoke();
-                    BlobDatabase.EnsureFormats(probe);
-                    formatsChecked = true;
-                }
                 storage = _options.StorageStrategy is { } strategy
                     ? create ? strategy.CreateStorage(name, _options.Durability) : strategy.OpenStorage(name, _options.Durability)
                     : OpenStorage(directory, _memory, name, create, _options.Durability);
@@ -696,7 +682,7 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
 
                 // A created database reports the name it was created with; an opened one the
                 // spelling its storage header kept from its creation, whatever spelling opened it.
-                var database = new BlobDatabase(create ? name : DatabaseFileNames.GetOpenedName(name, storage.Name), this, storage, recover: !create, formatsChecked);
+                var database = new BlobDatabase(create ? name : DatabaseFileNames.GetOpenedName(name, storage.Name), this, storage, recover: !create);
                 ConfigureJournalAdmission(database, JournalSizeLimit, storage);
                 _databases.Add(name, database);
                 return new ValueTask<DatabaseInstance>(database);
@@ -716,7 +702,7 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
 
     // A database's files: in its directory, or, for an in-memory engine, the memory the engine
     // keeps for it, created empty or opened again with the bytes its last storage left.
-    private static BlobStorage OpenStorage(string? directory, DatabaseMemoryFiles? memory, string name, bool create, StorageCommitDurability? durability, bool readOnly = false)
+    private static BlobStorage OpenStorage(string? directory, DatabaseMemoryFiles? memory, string name, bool create, StorageCommitDurability? durability)
     {
         StorageStream? data = null, journal = null, backup = null;
         try
@@ -725,7 +711,7 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
             {
                 bool found = memory is not null && (create
                     ? memory.TryCreate(name, DataFileSet, out data, out journal, out backup)
-                    : memory.TryOpen(name, DataFileSet, out data, out journal, out backup, readOnly));
+                    : memory.TryOpen(name, DataFileSet, out data, out journal, out backup));
                 if (!found)
                 {
                     throw create
@@ -735,10 +721,12 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
             }
             else
             {
-                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly, out data, out journal, out backup);
+                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly: false, out data, out journal, out backup);
             }
 
-            return create ? BlobStorage.Create(data!, journal!, backup!, name, durability) : BlobStorage.Open(data!, journal!, backup!, checkpointOnOpen: false, readOnly ? null : durability);
+            return create
+                ? BlobStorage.Create(data!, journal!, backup!, name, durability)
+                : BlobStorageStrategy.OpenExisting(data!, journal!, backup!, durability);
         }
         catch
         {

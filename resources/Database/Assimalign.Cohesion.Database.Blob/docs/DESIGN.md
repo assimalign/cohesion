@@ -82,20 +82,21 @@ same time, each with the locks of its own blob.
 
 ## Refused opens preserve every file (#1744)
 
-The preflight decodes owner-zero catalog metadata through Storage's recovered read-only view,
-including the catalog record version refusal. Chunk pages have no independent open-time format
-gate. Cache has no persisted-format open gate.
-A refusal preserves the data, journal and backup files byte for byte, including
-committed and uncommitted crash records. Acceptance discards the probe, opens the original files
-and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
-its journal before the gate reads it. No format version or diagnostic identity changes.
-The journal-only pre-scan stops at the first full image of an existing page above zero and delegates to the recovered probe; only the no-image path runs full analysis. When that analysis finds no applicable page records (in the data set), the engine skips the full recovered
-probe. The writable open defers checkpointing, physical recovery has no writes, and all format
-gates precede logical scrub/checkpoint. Otherwise the recovered probe remains read-only, is
-asserted read-only at the strategy boundary, and is disposed before writable handles open.
-Blob catalog decoding precedes AnalyzeAndScrub and CompleteRecovery on the clean writable path; a successful recovered probe suppresses that duplicate constructor decode. BlobCatalog.Open still decodes the catalog after scrub. A failed constructor gate disposes its coordinator before propagating the refusal.
-The probe reports no Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits PageChecksumFailed (Error): the probe refuses the open, so no writable replay can double-count that corruption. Its frame codec and analysis come from Storage's JournalFormat shared-source module. The Storage DESIGN records the
-source-shared journal analysis, common replay rules, retained-byte bound and gate inventory.
+The strategy opens the three files once. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277): Storage
+plans the recovery, shows the recovered pages, and calls `BlobDatabase.EnsureFormats` before it
+writes any of them. One storage serves the check and the database, so the journal is replayed once.
+A torn page is rebuilt from the journal before the check reads it. An open that has started ignores
+its cancellation token: a handshake that runs out of time must not send the next client back to the
+start of a long recovery.
+
+A refused open releases the three files and changes none of them, committed and uncommitted crash
+records included. It reports a recovery that started and did not succeed, and counts no open. The
+Storage DESIGN records the replay rules, the retained-byte bound and the inventory of the checks.
+
+The check decodes owner-zero catalog metadata, including the catalog record version. Chunk pages
+have no format check of their own at an open. BlobCatalog.Open decodes the catalog again after the
+scrub. Cache stores no format that an open could check.
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
 
