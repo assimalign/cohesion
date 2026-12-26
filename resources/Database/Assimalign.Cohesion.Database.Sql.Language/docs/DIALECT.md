@@ -122,6 +122,12 @@ errors (CS00003). Specify all four finite numeric bounds in any order, with
 xmin < xmax and ymin < ymax. A partial, nonfinite or inverted box also fails
 with CS00003.
 
+Rows of any number can be indexed. When the index entries exceed
+StatementMemoryBudget, CREATE INDEX sorts them in temporary files. It refuses
+with CS05067 only where the engine has no temporary space, which an in-memory
+engine gets from an explicit TempDirectory. FULLTEXT indexes and ALTER TABLE
+statements that rewrite the table build these indexes the same way.
+
 GEOMETRY requires a declared SRID (CS05112). Zero counts. The closed extent
 is required except at SRID 4326, where omission means (-180 -90, 180 90).
 A shape can extend beyond the box. GEOGRAPHY uses the whole sphere at 4326
@@ -610,7 +616,8 @@ are syntax errors (CS00003). Both index and function configurations accept
 `simple` and `english` without accent folding. The default is fixed at
 `english`, matching pg_catalog.english on the PostgreSQL 16.15 reference
 server. There is no session setting. An unknown name reports CS05101 and a
-nonconstant function configuration reports CS05102.
+nonconstant function configuration reports CS05102. A build whose entries exceed
+the memory budget uses temporary files, as a [spatial index](#spatial-indexes) does.
 
 `COHESION_SCHEMA.INDEXES` reports one row per key with DIRECTION
 `FULLTEXT (english)` or `FULLTEXT (simple)` and NULL in NULL_PLACEMENT.

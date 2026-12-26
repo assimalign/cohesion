@@ -289,9 +289,13 @@ distinguishes SQL NULL from an empty vector.
 
 CREATE INDEX reserves an owner with durable abandonment intent, creates
 the fixed root under the table lock and scans visible records. It charges
-64 KiB plus 48 bytes per document and 192 bytes per lexeme plus UTF-8 key
-and position bytes to StatementMemoryBudget before retention (CS05067).
-It sorts the streams by document and by term then document. BulkBuild
+64 KiB plus 48 bytes per document and 192 bytes per posting plus the bytes
+of its term and payload to StatementMemoryBudget before retention. The
+first refusal hands every entry to one external sort in the temp space.
+The sort takes the grant that the entries leave, at least 64 KiB, and
+shares the statement's temp quota. Without temp space or that grant the
+build refuses CS05067. Rewriting a table builds its posting indexes the same way.
+The streams are sorted by document and by term then document. BulkBuild
 installs them in bounded storage transactions, with journal checks,
 checkpoint opportunities and cancellation between transactions. The
 builder commits to settle snapshot visibility. It registers no writes of its
@@ -1117,6 +1121,8 @@ sample before its release accounting can be credited twice until the next accept
 Ordinary refresh does not wait on a contended probe gate; while stalled, the estimate still
 subtracts the engine's own reservations but has no page-count or age bound on staleness.
 It does not reserve blocks against unrelated writers.
+
+[Full-text and spatial index builds](#build-and-maintenance) sort their entries in this space.
 
 One directory belongs to one spilling engine. Two engines over one root start and can open
 different databases; the second spill refuses with CK05005 and names TempDirectory as the way out.
