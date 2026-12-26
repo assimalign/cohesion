@@ -21,7 +21,7 @@ public sealed class GraphExactIndexRetirementTests
 {
     [Theory(DisplayName = "Cohesion Test [Graph] - A pinned dropped exact tree validates and finds a Snapshot writer's own values (#1644)")]
     [InlineData(false)] [InlineData(true)]
-    public async Task Execute_PinnedDroppedExactIndex_ShouldMaintainOwnWritesAsync(bool oversized)
+    public async Task Execute_PinnedDroppedExactIndex_ShouldMaintainOwnWritesAsync(bool longValue)
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("exact-pinned", GraphTextIndexTests.Quiet());
@@ -32,22 +32,13 @@ public sealed class GraphExactIndexRetirementTests
         await using var transaction = await writer.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
         await current.ExecuteAsync("DROP INDEX exact_p", cancellationToken: CancellationToken.None);
 
-        // Act / Assert
-        if (oversized)
-        {
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await writer.ExecuteAsync(
-                "INSERT (:N {p:$pattern})", GraphTextIndexTests.Bind(new string('x', 2048)), CancellationToken.None));
-            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");
-            (await GraphTextIndexTests.RowsAsync(current, "MATCH (n:N) RETURN n.p")).ShouldBeEmpty();
-        }
-        else
-        {
-            await writer.ExecuteAsync("INSERT (:N {p:'x'})", cancellationToken: CancellationToken.None);
-            (await GraphTextIndexTests.RowsAsync(writer, "EXPLAIN MATCH (n:N {p:'x'}) RETURN n.p")).ShouldContain(row => Equals(row[2], "IndexSeek"));
-            (await GraphTextIndexTests.RowsAsync(writer, "MATCH (n:N {p:'x'}) RETURN n.p")).ShouldHaveSingleItem()[0].ShouldBe("x");
-            await transaction.CommitAsync(CancellationToken.None);
-            (await GraphTextIndexTests.RowsAsync(current, "MATCH (n:N {p:'x'}) RETURN n.p")).ShouldHaveSingleItem();
-        }
+        // Act / Assert: the two long values share an index key.
+        string value = longValue ? new string('x', 2048) : "x";
+        await writer.ExecuteAsync("INSERT (:N {p:$pattern}),(:N {p:$pattern || 'y'})", GraphTextIndexTests.Bind(value), CancellationToken.None);
+        (await GraphTextIndexTests.RowsAsync(writer, "EXPLAIN MATCH (n:N {p:$pattern}) RETURN n.p", value)).ShouldContain(row => Equals(row[2], "IndexSeek"));
+        (await GraphTextIndexTests.RowsAsync(writer, "MATCH (n:N {p:$pattern}) RETURN n.p", value)).ShouldHaveSingleItem()[0].ShouldBe(value);
+        await transaction.CommitAsync(CancellationToken.None);
+        (await GraphTextIndexTests.RowsAsync(current, "MATCH (n:N {p:$pattern}) RETURN n.p", value)).ShouldHaveSingleItem();
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Exact tree owner pages survive an old pin and retire after it releases (#1644)")]

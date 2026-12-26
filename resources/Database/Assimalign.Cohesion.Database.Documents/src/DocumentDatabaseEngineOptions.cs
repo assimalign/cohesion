@@ -22,8 +22,11 @@ namespace Assimalign.Cohesion.Database.Documents;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.DocumentDatabaseEngineOptions.DebugView))]
 public sealed class DocumentDatabaseEngineOptions
 {
-    // Test override. Production uses the shared transaction limit.
+    // Test override: the undo bytes of a transaction, in memory and in temporary files.
     internal int? UndoLedgerLimit { get; set; }
+
+    // Test override: the undo bytes a transaction keeps in memory before it uses temporary files.
+    internal int? UndoMemoryLimit { get; set; }
 
     /// <summary>
     /// Gets or sets the maximum retained statement memory for SELECT sources, groups, results and aggregates, compound distinct keys, right-side multiset keys and counters, sort buffers, output, and RETURNING rows.
@@ -35,6 +38,9 @@ public sealed class DocumentDatabaseEngineOptions
     /// Exhausting the execution budget rolls back the statement's writes with <c>CD05018</c>.
     /// OQL parsing has a separate allowance of this size, with a floor of 1 MiB.
     /// Exceeding the parse limit gives <c>CD05025</c>.
+    /// The parameters of one wire request, and the content of one stored document, have a separate
+    /// allowance of this size with the same floor. A request over it is refused with
+    /// <c>CD05018</c> before its JSON is parsed.
     /// </summary>
     public long StatementMemoryBudget { get; set; } = 64L * 1024 * 1024;
 
@@ -236,6 +242,7 @@ public sealed class DocumentDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         UndoLedgerLimit = UndoLedgerLimit,
+        UndoMemoryLimit = UndoMemoryLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         RootPath = RootPath,

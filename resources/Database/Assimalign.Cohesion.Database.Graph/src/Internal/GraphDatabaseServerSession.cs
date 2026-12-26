@@ -481,9 +481,15 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
+    private long RequestMemoryLimit => DatabaseRequestMemory.Limit(_engine.EngineOptions.QueryMemoryBudget);
+
     private async Task ExecuteAsync(ProtocolFrame frame, DatabaseKeyWriter rowWriter, CancellationToken cancellationToken)
     {
-        GraphProtocolExecuteMessage message = GraphProtocolExecuteMessage.Decode(frame.Payload.Span);
+        // Values that need more memory than one statement may retain are left encoded.
+        bool tooLarge = DatabaseRequestMemory.Exceeds(frame.Payload.Span, RequestMemoryLimit, GraphRequestMemory.Value);
+        GraphProtocolExecuteMessage message = tooLarge
+            ? GraphProtocolExecuteMessage.Create(DatabaseRequestMemory.ReadStatement(frame.Payload.Span))
+            : GraphProtocolExecuteMessage.Decode(frame.Payload.Span);
         // Result-shape validation has no AST of its own; retain this exchange's complete text span.
         _statementLocation = Location.Create(1, 1 + message.Statement.Count(character => character == '\n'), 0, message.Statement.Length);
         Dictionary<string, object?>? parameters = null;
@@ -541,6 +547,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             {
                 result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
+                    if (tooLarge)
+                    {
+                        throw new GraphPlanningException("CG05020", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                            ErrorMessages.RequestMemoryExceeded, RequestMemoryLimit));
+                    }
                     if (invalidScalar) { throw new GraphPlanningException("CG03003", ErrorMessages.PropertyKindUnsupported); }
                     return paths ? ParsePathsRequest(message.Statement, parameters) : ParseScalarRequest(message.Statement, parameters);
                 }, cancellationToken).ConfigureAwait(false);
@@ -622,7 +633,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    // The Execute exchange carries scalar and composite rows; entity and path projections use ExecutePaths.
+    // The Execute exchange carries scalar, list and map columns, also with nodes, relationships and paths
+    // inside a list or map. A column that is itself an entity or a path uses ExecutePaths.
     // A parse or validation failure is written and propagates unchanged. The filter takes the
     // failures ExecuteAsync answers as statement failures; anything else is an unexpected fault,
     // which the pump reports once, as SessionFaulted.

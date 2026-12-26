@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 
@@ -8,11 +9,19 @@ using Assimalign.Cohesion.Database.Graph.Protocol;
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 /// <summary>Graph value equality, independent of materialization and CLR numeric tags.</summary>
+[DebuggerDisplay("GraphValueComparer")]
+[DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class GraphValueComparer : IEqualityComparer<object?>
 {
-    internal static readonly GraphValueComparer Instance = new();
+    internal static readonly GraphValueComparer Instance = new(memory: null);
 
-    private GraphValueComparer() { }
+    private readonly GraphQueryMemory? _memory;
+
+    // With a statement's memory, a list or map that the statement retains is hashed once.
+    internal GraphValueComparer(GraphQueryMemory? memory)
+    {
+        _memory = memory;
+    }
 
     public new bool Equals(object? left, object? right)
     {
@@ -37,22 +46,18 @@ internal sealed class GraphValueComparer : IEqualityComparer<object?>
 
     public int GetHashCode(object? value)
     {
+        int values = 0;
+        return Hash(value, ref values);
+    }
+
+    private int Hash(object? value, ref int values)
+    {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        values++;
         if (value is null) { return 0; }
         if (TryNumber(value, out var number)) { return number.GetHashCode(); }
         if (value is float or double) { return Convert.ToDouble(value, CultureInfo.InvariantCulture).GetHashCode(); }
-        if (value is object?[] list)
-        {
-            var compositeHash = new HashCode(); compositeHash.Add(4);
-            foreach (var item in list) { compositeHash.Add(GetHashCode(item)); }
-            return compositeHash.ToHashCode();
-        }
-        if (value is IReadOnlyDictionary<string, object?> map)
-        {
-            int compositeHash = 0;
-            foreach (var entry in map) { compositeHash ^= HashCode.Combine(StringComparer.Ordinal.GetHashCode(entry.Key), GetHashCode(entry.Value)); }
-            return HashCode.Combine(5, map.Count, compositeHash);
-        }
+        if (value is object?[] or IReadOnlyDictionary<string, object?>) { return HashContainer(value, ref values); }
         switch (value)
         {
             case GraphNode node: return HashCode.Combine(1, node.Id);
@@ -66,6 +71,37 @@ internal sealed class GraphValueComparer : IEqualityComparer<object?>
             case string text: return StringComparer.Ordinal.GetHashCode(text);
             default: return value.GetHashCode();
         }
+    }
+
+    private int HashContainer(object container, ref int values)
+    {
+        if (_memory is not null && _memory.TryGetHash(container, out var known))
+        {
+            values += known.Values - 1;
+            return known.Code;
+        }
+        int before = values - 1;
+        int code;
+        if (container is object?[] list)
+        {
+            var hash = new HashCode(); hash.Add(4);
+            foreach (var item in list) { hash.Add(Hash(item, ref values)); }
+            code = hash.ToHashCode();
+        }
+        else
+        {
+            var map = (IReadOnlyDictionary<string, object?>)container;
+            int entries = 0;
+            foreach (var entry in map) { entries ^= HashCode.Combine(StringComparer.Ordinal.GetHashCode(entry.Key), Hash(entry.Value, ref values)); }
+            code = HashCode.Combine(5, map.Count, entries);
+        }
+        int hashed = values - before;
+        if (hashed >= GraphQueryMemory.MinimumKnownValues)
+        {
+            GraphQueryMemory.CallContainerTestHook?.Invoke(container, "hash");
+            _memory?.KeepHash(container, (code, hashed));
+        }
+        return code;
     }
 
     internal static bool IsNumber(object value) => value is sbyte or short or int or long or byte or ushort or uint or ulong or float or double or decimal;
@@ -128,5 +164,13 @@ internal sealed class GraphValueComparer : IEqualityComparer<object?>
         var divisor = BigInteger.GreatestCommonDivisor(BigInteger.Abs(numerator), denominator);
         number = (numerator / divisor, denominator / divisor);
         return true;
+    }
+
+    private sealed class DebugView
+    {
+        public DebugView(GraphValueComparer value)
+        {
+            _ = value;
+        }
     }
 }

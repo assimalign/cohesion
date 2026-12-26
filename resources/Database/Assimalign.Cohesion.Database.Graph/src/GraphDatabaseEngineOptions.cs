@@ -21,13 +21,18 @@ namespace Assimalign.Cohesion.Database.Graph;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.GraphDatabaseEngineOptions.DebugView))]
 public sealed class GraphDatabaseEngineOptions
 {
-    // Test override. Production uses the shared transaction limit.
+    // Test override: the undo bytes of a transaction, in memory and in temporary files.
     internal int? UndoLedgerLimit { get; set; }
+
+    // Test override: the undo bytes a transaction keeps in memory before it uses temporary files.
+    internal int? UndoMemoryLimit { get; set; }
 
     /// <summary>
     /// Gets or sets the execution memory limit per statement. The default is 256 MiB.
     /// GQL parsing, including start-up scripts, has a separate allowance of one quarter of
     /// this budget, with a floor of 1 MiB. Exceeding the parse limit gives <c>CG05034</c>.
+    /// The parameter values of one wire request have a separate allowance of the whole budget, with
+    /// the same floor. A request over it is refused with <c>CG05020</c> before they are decoded.
     /// </summary>
     /// <remarks>
     /// Positive. The default admits 100,000 one-property rows for SET, FOR/INSERT,
@@ -228,6 +233,7 @@ public sealed class GraphDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         UndoLedgerLimit = UndoLedgerLimit,
+        UndoMemoryLimit = UndoMemoryLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         RootPath = RootPath,

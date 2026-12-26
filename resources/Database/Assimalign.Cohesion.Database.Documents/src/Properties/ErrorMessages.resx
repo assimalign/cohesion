@@ -9,6 +9,7 @@
   <data name="ParameterNameDuplicate" xml:space="preserve"><value>Duplicate document parameter name.</value></data>
   <data name="StatementInvalid" xml:space="preserve"><value>The OQL statement has error diagnostics.</value></data>
   <data name="StatementFailed" xml:space="preserve"><value>The document statement did not complete successfully.</value></data>
+  <data name="RequestMemoryExceeded" xml:space="preserve"><value>The values of the request need more memory than the limit of {0} bytes.</value></data>
   <data name="ResultTooLarge" xml:space="preserve"><value>A document result exceeds the maximum frame size.</value></data>
   <data name="NestedWorkExceeded" xml:space="preserve"><value>The statement exceeded its shared expression evaluation work budget.</value></data>
   <data name="ServerShuttingDown" xml:space="preserve"><value>The server is shutting down.</value></data>
@@ -297,7 +298,7 @@
   <data name="GeoQueryInvalid" xml:space="preserve"><value>Expected a valid WGS84 GeoJSON geometry and, for GEO_WITHIN_DISTANCE, a finite nonnegative distance in metres.</value></data>
   <data name="PlanarShape" xml:space="preserve"><value>Expected finite [x, y] coordinate pairs, a nonnegative finite circle radius or a simple polygon with at least three vertices.</value></data>
   <data name="VectorString" xml:space="preserve"><value>Supply a numeric array. Base64 string vectors are unsupported.</value></data>
-  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>{0} Commit in smaller transactions.</value></data>
   <data name="DatabaseFilesBusy" xml:space="preserve"><value>Database '{0}' cannot be accessed because another engine or process is using or creating it. Close it there and retry.</value></data>
   <data name="DatabaseFilesNoExclusiveLocks" xml:space="preserve"><value>Database '{0}' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync on an engine that does not declare the database, then start this engine again.</value></data>
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>

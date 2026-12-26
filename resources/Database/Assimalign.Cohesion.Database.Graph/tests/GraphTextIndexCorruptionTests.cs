@@ -39,12 +39,12 @@ public sealed class GraphTextIndexCorruptionTests
                 File.Open(Path.Combine(directory, "graph.bak"), FileMode.Open, FileAccess.ReadWrite), checkpointOnOpen: false))
             {
                 ulong propertyOwner;
-                using (var definitions = storage.GetUnitIterator(2))
+                using (var definitions = storage.GetUnitIterator(GraphStore.DefinitionsOwner))
                 {
                     do { definitions.MoveNext().ShouldBeTrue(); } while (definitions.Current.Data.Span[16] != 3);
                     propertyOwner = BinaryPrimitives.ReadUInt64LittleEndian(definitions.Current.Data.Span[18..]);
                 }
-                ulong owner = mutation is "kind" ? 0UL : mutation is "revision" ? 2UL : 1UL;
+                ulong owner = mutation is "kind" ? 0UL : mutation is "revision" ? GraphStore.DefinitionsOwner : 1UL;
                 using var records = storage.GetUnitIterator(owner);
                 bool changed = false;
                 while (records.MoveNext())

@@ -44,7 +44,7 @@ internal sealed class GraphResultRowEncoder : IDisposable
         {
             var value = row.GetValue(i);
             bool tagged = _compositeColumns![i];
-            if (tagged && (GraphCompositeValues.IsComposite(value) || value is byte or ushort or uint or ulong or decimal or DatabaseVector or GraphPoint))
+            if (tagged && NeedsTag(value))
             {
                 _writer!.Write((byte)1);
                 long lengthOffset = _stream.Position; _writer.Write(0);
@@ -63,7 +63,9 @@ internal sealed class GraphResultRowEncoder : IDisposable
         return _stream.ToArray();
     }
 
-    internal static void Validate(object?[] row, IReadOnlyList<bool> compositeColumns)
+    // Refuses a row above the format's bounds before the first row is returned or sent. Only a
+    // result that goes over the wire measures the content of its nodes, relationships and paths.
+    internal static void Validate(object?[] row, IReadOnlyList<bool> compositeColumns, bool wire, GraphQueryMemory memory)
     {
         long size = 0;
         try
@@ -71,14 +73,18 @@ internal sealed class GraphResultRowEncoder : IDisposable
             for (int i = 0; i < row.Length; i++)
             {
                 var value = row[i];
-                size += compositeColumns[i] && (GraphCompositeValues.IsComposite(value) || value is byte or ushort or uint or ulong or decimal or DatabaseVector or GraphPoint)
-                    ? 5L + GraphCompositeEncoding.Measure(value) : GraphCompositeEncoding.ScalarLength(value) + (compositeColumns[i] ? 1L : 0);
+                size += compositeColumns[i] && NeedsTag(value)
+                    ? 5L + GraphCompositeEncoding.Measure(value, wire, memory) : GraphCompositeEncoding.ScalarLength(value) + (compositeColumns[i] ? 1L : 0);
             }
             if (size > GraphValueCodec.MaxPayloadLength) { throw new DatabaseTypeException(ErrorMessages.CompositeLimit); }
         }
         catch (DatabaseTypeException error)
         { throw new GraphPlanningException("CG02013", error.Message, null, error); }
     }
+
+    // The tuple codec has no form for these values, so a marked column writes them as one tagged component.
+    private static bool NeedsTag(object? value) => GraphCompositeValues.IsComposite(value) || value is byte or ushort or uint or ulong
+        or decimal or DatabaseVector or GraphPoint or GraphNode or GraphRelationship or GraphPath;
 
     public void Dispose() { _writer?.Dispose(); _stream?.Dispose(); }
 

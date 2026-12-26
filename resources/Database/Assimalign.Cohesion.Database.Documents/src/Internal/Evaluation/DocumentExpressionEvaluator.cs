@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -76,6 +77,7 @@ internal sealed partial class DocumentExpressionEvaluator
                 OqlMetaExpression meta => ReadMetadata(meta, document),
                 OqlArrayExpression or OqlObjectExpression => Construct(expression, document, group),
                 OqlPathExpression path => ReadPath(path, document),
+                OqlNavigationExpression step => Navigate(step, document, group),
                 OqlUnaryExpression unary => Unary(unary.Operator, Evaluate(unary.Operand, document, group)),
                 OqlBinaryExpression binary => Binary(binary, document, group),
                 OqlInExpression membership => In(membership, document, group),
@@ -148,7 +150,8 @@ internal sealed partial class DocumentExpressionEvaluator
                 foreach (var child in DocumentPlanner.PredicateChildren(membership)) { ValidateInputs(child); }
                 PrepareList(membership);
                 break;
-            case OqlComprehensionExpression or OqlQuantifiedExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
+            case OqlComprehensionExpression or OqlQuantifiedExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression or
+                OqlNavigationExpression:
                 foreach (var child in DocumentPlanner.PredicateChildren(expression)) { ValidateInputs(child); }
                 break;
             case OqlLiteralExpression { Value: JsonElement json } literal:
@@ -290,16 +293,16 @@ internal sealed partial class DocumentExpressionEvaluator
 
     private object? Star(DocumentEvaluationContext document)
     {
-        if (_starSourceName is null) { return ReadJson(document.Content); }
+        if (_starSourceName is null) { return ReadContent(document); }
         var members = new List<KeyValuePair<string, object?>>
-        { new(_starSourceName, ReadJson(document.Content)) };
+        { new(_starSourceName, ReadContent(document)) };
         // Preserve source order and the object constructor's last non-MISSING rule.
         var frames = new Stack<DocumentVariableBinding>();
         for (var frame = document.Bindings; frame is not null; frame = frame.Parent)
         {
             frames.Push(frame);
         }
-        foreach (var frame in frames) { if (IsWindowBinding(frame)) { continue; } members.Add(new(frame.Name, frame.Value is DocumentEvaluationContext source ? ReadJson(source.Content) : frame.Value)); }
+        foreach (var frame in frames) { if (IsWindowBinding(frame)) { continue; } members.Add(new(frame.Name, frame.Value is DocumentEvaluationContext source ? ReadContent(source) : frame.Value)); }
         return DocumentJsonValue.Object(members, _writeVerb, _constructorMaxDepth);
     }
 
@@ -351,7 +354,7 @@ internal sealed partial class DocumentExpressionEvaluator
     internal bool KeepsArray(OqlExpression collection, DocumentNestedExecutionContext? nested)
         => collection is OqlParameterExpression ||
            collection is OqlSubqueryExpression subquery && nested is not null && nested.KeepsResult(subquery) ||
-           collection is OqlArrayExpression && _state?.Constructors is { } constructors &&
+           collection is (OqlArrayExpression or OqlObjectExpression) && _state?.Constructors is { } constructors &&
            constructors.TryGetValue((collection, _constructorMaxDepth), out var entry) && entry.Constant;
 
     private object? FirstValue(OqlComprehensionExpression expression, JsonElement array, object? value,
@@ -404,12 +407,13 @@ internal sealed partial class DocumentExpressionEvaluator
         if (found is not null)
         {
             start = 1;
-            object? value = found.Value is DocumentEvaluationContext source ? ReadJson(source.Content) : found.Value;
+            object? value = found.Value is DocumentEvaluationContext source ? ReadContent(source) : found.Value;
             if (value is DocumentMissing) { return DocumentMissing.Instance; }
             if (value is not JsonElement json)
             { return start == path.Segments.Count ? value : DocumentMissing.Instance; }
             current = json;
         }
+        else if (IsUnread(document)) { throw new UnreachableException(); }
         for (int i = start; i < path.Segments.Count; i++)
         {
             var segment = path.Segments[i];
@@ -425,6 +429,13 @@ internal sealed partial class DocumentExpressionEvaluator
         }
         return ReadJson(current);
     }
+
+    private static object? ReadContent(DocumentEvaluationContext row)
+        => IsUnread(row) ? throw new UnreachableException() : ReadJson(row.Content);
+
+    // A document that was not read, because the plan says that nothing needs it. It must not look like a
+    // document without fields.
+    private static bool IsUnread(DocumentEvaluationContext row) => row.Content.ValueKind == JsonValueKind.Undefined && row.Id is not null;
 
     private object? ReadMetadata(OqlMetaExpression expression, DocumentEvaluationContext document)
     {

@@ -64,9 +64,9 @@ public sealed partial class GraphStoreTests
         await fixture.Coordinator.RollbackAsync(current, CancellationToken.None);
         fixture.Coordinator.RunVersionPurgePass(CancellationToken.None).ShouldBeGreaterThan(0);
         var latest = await fixture.Begin();
-        // Two replaced versions and one deleted relationship each leave two adjacency
-        // entries and one type posting. A visibility-only scan cannot prove their removal.
-        (await reopened.PruneIndexesAsync(fixture.Coordinator.PruneBound, CancellationToken.None)).ShouldBe(3L * (2 + 1));
+        // Two replaced versions and one deleted relationship each leave two adjacency entries, one type
+        // posting and one directory entry. A visibility-only scan cannot prove their removal.
+        (await reopened.PruneIndexesAsync(fixture.Coordinator.PruneBound, CancellationToken.None)).ShouldBe(3L * (2 + 1 + 1));
         reopened.EstimateRelationshipTypeCount(type).ShouldBe(240);
         reopened.ScanRelationshipTypes([type], latest.Snapshot, CancellationToken.None).Select(edge => edge.Id).ShouldBe(found.Select(edge => edge.Id));
     }
@@ -215,7 +215,7 @@ public sealed partial class GraphStoreTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Type postings: failed first creation rolls back new tree registrations (#1633)")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Type postings: a failed first relationship leaves no entry and no name (#1633)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task CreateRelationshipAsync_FirstPostingFailure_ShouldPermitRetryAsync(bool cancel)
@@ -242,10 +242,11 @@ public sealed partial class GraphStoreTests
         { await Should.ThrowAsync<InvalidOperationException>(() => fixture.Store.CreateRelationshipAsync(edge, type, writer, CancellationToken.None).AsTask()); }
         fixture.Store.OnRelationshipTypeIndexChanged = null;
 
-        // Assert: a failed first tree never publishes its registration or name/token directory.
+        // Assert: the node registered every tree, so the failure removes entries only.
         changed.ShouldBe(1);
         fixture.Store.ScanRelationshipTypes(["FIRST"], writer.Snapshot, CancellationToken.None).ShouldBeEmpty();
-        using (var registrations = fixture.Storage.GetUnitIterator(1)) { registrations.MoveNext().ShouldBeFalse(); }
+        fixture.Store.FindRelationship(edge.Id, writer.Snapshot).ShouldBeNull();
+        fixture.Store.EstimateRelationshipTypeCount("FIRST").ShouldBe(0);
         await fixture.Store.CreateRelationshipAsync(edge, type, writer, CancellationToken.None);
         await fixture.Coordinator.CommitAsync(writer, CancellationToken.None);
         var reader = await fixture.Begin();

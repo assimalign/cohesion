@@ -161,9 +161,10 @@ internal static partial class DocumentPlanExecutor
         return matches;
     }
 
-    // Reads the documents one after the other. Each is lent until the next one is asked for.
+    // Reads the documents one after the other. Each is lent until the next one is asked for. A select
+    // that needs no content gets the ids and the versions of the catalog.
     private static IEnumerable<DocumentEvaluationContext> ReadDocuments(DocumentOperation operation,
-        IEnumerable<DocumentCatalogEntry> entries, bool keepsBytes, DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
+        IEnumerable<DocumentCatalogEntry> entries, bool readsContent, bool keepsBytes, DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
     {
         using var lent = evaluator.Memory.Reserve();
         foreach (var entry in entries)
@@ -171,6 +172,12 @@ internal static partial class DocumentPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
             lent.Rewind(0);
+            if (!readsContent)
+            {
+                lent.Charge(128L);
+                yield return new DocumentEvaluationContext(default, entry.Id, entry.Version);
+                continue;
+            }
             lent.Charge(128L + entry.Length);
             using var json = operation.ReadDocument(entry, out var content);
             yield return new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, keepsBytes ? content : default);

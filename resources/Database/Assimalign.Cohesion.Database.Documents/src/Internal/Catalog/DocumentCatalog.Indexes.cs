@@ -17,6 +17,7 @@ using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
@@ -240,13 +241,12 @@ internal sealed partial class DocumentCatalog
                     throw Duplicate(metadata, context.Snapshot, holder, duplicate, memory, token);
                 }
                 invalidKey?.Throw();
-                var location = await ApplyAsync(context, bracket =>
+                await ApplyAsync(context, bracket =>
                 {
                     var inserted = _storage.InsertEntry(bracket, encoded);
                     _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
                     return new ValueTask<(PageId PageId, int SlotIndex)>(inserted);
-                }, token).ConfigureAwait(false);
-                Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
+                }, token, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
                 AfterIndexRetirementMutation?.Invoke("build-published");
             }, cancellationToken, beginChunk: () =>
             {
@@ -680,7 +680,7 @@ internal sealed partial class DocumentCatalog
             ? index : throw new DocumentCatalogException("CD06105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogResolveIndexDocumentCatalog, metadata.Name));
 
     private async ValueTask<T> ApplyAsync<T>(TransactionContext context,
-        Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken)
+        Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken, Action<T>? committed)
     {
         // Lock/latch order: caller's database writer lock -> coordinator apply
         // gate -> index latch -> storage page latch. The lock of a directory is
@@ -688,7 +688,7 @@ internal sealed partial class DocumentCatalog
         // Cursors release their index latch before we read catalog/content pages.
         try
         {
-            return await _coordinator.ApplyStatementAsync(context, apply, durable: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return await _coordinator.ApplyStatementAsync(context, apply, durable: false, cancellationToken, committed).ConfigureAwait(false);
         }
         catch
         {
@@ -700,9 +700,9 @@ internal sealed partial class DocumentCatalog
     }
 
     private async ValueTask<T> ApplyIndexBuildAsync<T>(TransactionContext context,
-        Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken)
+        Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken, Action<T>? committed = null)
     {
-        try { return await _coordinator.ApplyStatementAsync(context, apply, durable: true, cancellationToken: cancellationToken).ConfigureAwait(false); }
+        try { return await _coordinator.ApplyStatementAsync(context, apply, durable: true, cancellationToken, committed).ConfigureAwait(false); }
         catch { OpenIndexes(); throw; }
     }
 

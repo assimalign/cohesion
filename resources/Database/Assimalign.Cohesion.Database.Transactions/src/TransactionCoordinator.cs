@@ -125,19 +125,29 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     {
     }
 
-    /// <summary>Creates the composition with index maintenance run under its apply gate.</summary>
+    /// <summary>
+    /// Creates the composition with index maintenance run under its apply gate, and with temporary
+    /// files for the undo of large transactions.
+    /// </summary>
     /// <param name="storage">The storage owning physical brackets and sequence allocation.</param>
     /// <param name="journal">The same storage's journal.</param>
     /// <param name="records">The model's stamped record access.</param>
-    /// <param name="indexPruner">Prunes a bounded index batch below the supplied safe horizon.</param>
-    /// <param name="undoLedgerLimit">Maximum undo bytes per transaction. A null limit uses 64 MiB.</param>
-    /// <exception cref="ArgumentOutOfRangeException">The supplied limit is not positive.</exception>
+    /// <param name="indexPruner">Prunes a bounded index batch below the supplied safe horizon, or null for a
+    /// model without such indexes.</param>
+    /// <param name="undoSpace">The engine's temporary space, or null to keep every undo ledger in memory. The
+    /// engine disposes it after this coordinator.</param>
+    /// <param name="undoLedgerLimit">Maximum undo bytes per transaction, in memory and in temporary files. Null
+    /// leaves the limit to the quota and the free-space floor of <paramref name="undoSpace"/>, or without a space
+    /// to a quarter of the available memory, at least 64 MiB and at most 10 GiB.</param>
+    /// <param name="undoMemoryLimit">Undo bytes per transaction that stay in memory when there is a temporary
+    /// space. Null uses 64 MiB.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A supplied limit is not positive.</exception>
     /// <exception cref="ArgumentNullException">A required dependency is null.</exception>
     /// <exception cref="InvalidOperationException">Another live coordinator is bound to the storage.</exception>
     public TransactionCoordinator(Storage storage, StorageJournal journal, TransactionRecordSpace records,
-        Func<TransactionSequence, CancellationToken, ValueTask<long>> indexPruner,
-        int? undoLedgerLimit = null)
-        : this(storage, journal, records, TimeProvider.System, indexPruner ?? throw new ArgumentNullException(nameof(indexPruner)), undoLedgerLimit)
+        Func<TransactionSequence, CancellationToken, ValueTask<long>>? indexPruner,
+        StorageTempSpace? undoSpace = null, long? undoLedgerLimit = null, int? undoMemoryLimit = null)
+        : this(storage, journal, records, TimeProvider.System, indexPruner, undoSpace, undoLedgerLimit, undoMemoryLimit)
     {
     }
 
@@ -151,12 +161,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
 
     private TransactionCoordinator(Storage storage, StorageJournal journal, TransactionRecordSpace records, TimeProvider time,
         Func<TransactionSequence, CancellationToken, ValueTask<long>>? indexPruner,
-        int? undoLedgerLimit = null)
+        StorageTempSpace? undoSpace = null, long? undoLedgerLimit = null, int? undoMemoryLimit = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(journal);
         ArgumentNullException.ThrowIfNull(records);
         if (undoLedgerLimit is <= 0) { throw new ArgumentOutOfRangeException(nameof(undoLedgerLimit)); }
+        if (undoMemoryLimit is <= 0) { throw new ArgumentOutOfRangeException(nameof(undoMemoryLimit)); }
         _storage = storage;
         _journal = journal;
         _records = records;
@@ -167,7 +178,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         var locks = new Transactions.LockManager();
         _applyGate = TransactionCheckpointInterlock.ForStorage(storage);
         _versionStore = new RecordSpaceVersionStore(storage, records, _applyGate,
-            undoLedgerLimit ?? UndoLedger.DefaultLimit);
+            new UndoLedgerBudget(undoSpace, undoLedgerLimit, undoMemoryLimit));
         _log = new GatedJournalLog(this);
 
         // The manager over the gated journal log: the statement apply admits a bracket
@@ -854,6 +865,12 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// same journal confirms the changes.
     /// </param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <param name="committed">
+    /// Runs with the apply result once the bracket has committed. The transaction cannot end before it
+    /// returns, not even on another thread, so an undo finds what it did. State in memory that the
+    /// undo repairs is changed here and not after this method returns. The statement stays applied
+    /// when it throws.
+    /// </param>
     /// <returns>The apply result.</returns>
     /// <exception cref="TransactionAbortedException">
     /// The transaction has ended, or its commit, rollback or abort has begun: the
@@ -876,7 +893,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         TransactionContext context,
         Func<StorageTransaction, ValueTask<T>> apply,
         bool durable = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<T>? committed = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(apply);
@@ -905,6 +923,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 {
                     var result = await apply(bracket).ConfigureAwait(false);
                     bracket.Commit(awaitDurability: durable);
+                    committed?.Invoke(result);
                     return result;
                 }
                 catch (Exception statementFailure)

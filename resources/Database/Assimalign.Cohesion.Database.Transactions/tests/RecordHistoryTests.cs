@@ -5,14 +5,13 @@ using System.Linq;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Documents.Internal;
-using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 
-namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
+namespace Assimalign.Cohesion.Database.Transactions.Tests;
 
 public sealed class RecordHistoryTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Documents.Catalog] - History: random changes match a plain list in both directions (#1529)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - History: random changes match a plain list in both directions (#1529)")]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
@@ -67,7 +66,7 @@ public sealed class RecordHistoryTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - History: the newest version whose writer the snapshot sees decides (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - History: the newest version whose writer the snapshot sees decides (#1529)")]
     public void Find_WritersOutOfOrder_ShouldTakeTheNewestVisibleVersion()
     {
         // Arrange: writer 5 began last but wrote first, and each writer replaced the version before its own.
@@ -89,7 +88,7 @@ public sealed class RecordHistoryTests
         third.ShouldBeSameAs(versions[2]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - History: a deleted name is absent for the snapshots that see the deletion (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - History: a deleted name is absent for the snapshots that see the deletion (#1529)")]
     public void Find_DeletedAndWrittenAgain_ShouldFollowEachSnapshot()
     {
         // Arrange
@@ -113,7 +112,7 @@ public sealed class RecordHistoryTests
         ofDeleter.ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - History: an undo takes back the deletion of its own version and of the one below (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - History: an undo takes back the deletion of its own version and of the one below (#1529)")]
     public void Restore_OwnVersionAndTheOneBelow_ShouldTakeTheirDeletionBack()
     {
         // Arrange: writer 3 has replaced the version of writer 2, and then its own one.
@@ -131,7 +130,7 @@ public sealed class RecordHistoryTests
         versions.Select(version => version.Deleter.Value).ShouldBe([2UL, 0UL, 0UL, 0UL]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents.Catalog] - History: a lookup on a version that is removed goes on with the older ones (#1529)")]
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - History: a lookup on a version that is removed goes on with the older ones (#1529)")]
     public void Remove_VersionUnderLookup_ShouldKeepItsWayBack()
     {
         // Arrange

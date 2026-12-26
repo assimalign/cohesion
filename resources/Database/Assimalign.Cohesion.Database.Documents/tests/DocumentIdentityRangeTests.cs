@@ -18,7 +18,8 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 /// </summary>
 public sealed class DocumentIdentityRangeTests
 {
-    private const string query = "SELECT RAW META(d).id FROM items d WHERE ";
+    // The projection names a field that no document has, so that the documents are read.
+    private const string query = "SELECT RAW IFMISSING(d.none, META(d).id) FROM items d WHERE ";
 
     private static readonly Dictionary<string, object?> _parameters = new() { ["low"] = "b", ["high"] = "c", ["number"] = 2 };
 
@@ -74,7 +75,7 @@ public sealed class DocumentIdentityRangeTests
         await using var fixture = await CreateAsync();
 
         // Act
-        var rows = await fixture.RowsAsync("SELECT RAW META(d).id FROM items d " + clauses);
+        var rows = await fixture.RowsAsync("SELECT RAW IFMISSING(d.none, META(d).id) FROM items d " + clauses);
 
         // Assert
         rows.ShouldBe(expected);
@@ -245,9 +246,9 @@ public sealed class DocumentIdentityRangeTests
     [InlineData("SELECT d.n % 2 AS odd, COUNT(*) AS n FROM items d WHERE META(d).id >= 'c' GROUP BY d.n % 2", new[] { "0 1", "1 2" }, 3)]
     [InlineData("SELECT DISTINCT RAW d.n % 2 FROM items d WHERE META(d).id <= 'b'", new[] { "1", "0" }, 2)]
     [InlineData("SELECT RAW META(d).id FROM items d WHERE META(d).id < 'c' ORDER BY d.n DESC LIMIT 1", new[] { "b" }, 2)]
-    [InlineData("SELECT RAW META(d).id FROM items d WHERE META(d).id < 'b' UNION ALL SELECT RAW META(d).id FROM items d WHERE META(d).id > 'd'", new[] { "a", "e" }, 2)]
-    [InlineData("SELECT RAW x FROM (SELECT RAW META(d).id FROM items d WHERE META(d).id > 'c') AS x", new[] { "d", "e" }, 2)]
-    [InlineData("SELECT RAW META(d).id FROM items d WHERE META(d).id > 'd' AND EXISTS (SELECT RAW 1 FROM items s WHERE META(s).id < 'b')", new[] { "e" }, 2)]
+    [InlineData("SELECT RAW IFMISSING(d.none, META(d).id) FROM items d WHERE META(d).id < 'b' UNION ALL SELECT RAW IFMISSING(d.none, META(d).id) FROM items d WHERE META(d).id > 'd'", new[] { "a", "e" }, 2)]
+    [InlineData("SELECT RAW x FROM (SELECT RAW IFMISSING(d.none, META(d).id) FROM items d WHERE META(d).id > 'c') AS x", new[] { "d", "e" }, 2)]
+    [InlineData("SELECT RAW IFMISSING(d.none, META(d).id) FROM items d WHERE META(d).id > 'd' AND EXISTS (SELECT RAW s.n FROM items s WHERE META(s).id < 'b')", new[] { "e" }, 2)]
     public async Task Execute_RangeWithOtherClauses_ShouldComposeAsync(string statement, string[] expected, long documentsRead)
     {
         // Arrange

@@ -35,7 +35,7 @@ public sealed class DocumentSecondPassRegressionTests
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await DocumentSubqueryTests.SeedAsync(session);
-        const string query = "SELECT RAW META(items).id FROM items ORDER BY META(items).id LIMIT 2";
+        const string query = "SELECT RAW IFMISSING(none, META(items).id) FROM items ORDER BY META(items).id LIMIT 2";
         // Act
         var plan = await DocumentSubqueryTests.RowsAsync(session, "EXPLAIN " + query);
         var rows = await DocumentSubqueryTests.RowsAsync(session, query);

@@ -198,23 +198,23 @@ public sealed class GraphIndexSecondFixTests
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Exact build validation retains scan-first errors and refuses before allocating pages (#1644)")]
     [InlineData(true, 9, "CG05004", 10, 9)]
-    [InlineData(true, 10, "CG02009", 10, 10)]
-    [InlineData(true, 11, "CG02009", 10, 10)]
-    [InlineData(true, 20, "CG02009", 10, 10)]
+    [InlineData(true, 10, "CG03003", 10, 10)]
+    [InlineData(true, 11, "CG03003", 10, 10)]
+    [InlineData(true, 20, "CG03003", 10, 10)]
     [InlineData(false, 9, "CG05004", 10, 9)]
     [InlineData(false, 10, "CG05004", 11, 10)]
     [InlineData(false, 11, "CG05004", 12, 10)]
     [InlineData(false, 19, "CG05004", 20, 10)]
     [InlineData(false, 20, null, 20, 10)]
-    public async Task Execute_ExactBuild_ShouldPreserveValidationOrderAsync(bool oversized, long grant, string? code, long work, long postings)
+    public async Task Execute_ExactBuild_ShouldPreserveValidationOrderAsync(bool point, long grant, string? code, long work, long postings)
     {
-        // Arrange: the final value crosses the exact-key limit while fitting in a node record.
+        // Arrange: the final value is one that an exact index refuses.
         await using var engine = GraphDatabaseEngine.Create("exact-order", GraphTextIndexTests.Quiet());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         for (int i = 0; i < 10; i++)
         {
-            await session.ExecuteAsync("INSERT (:N {p:$pattern})", GraphTextIndexTests.Bind(oversized && i == 9 ? new string('x', 1100) : "short"), CancellationToken.None);
+            await session.ExecuteAsync("INSERT (:N {p:$pattern})", GraphTextIndexTests.Bind(point && i == 9 ? GraphPoint.Create(7203, 1, 2) : "short"), CancellationToken.None);
         }
         long pages = database.DataStorage.PageManager.PageCount;
         long visited = database.Store.LabelEntriesVisited;
@@ -240,7 +240,7 @@ public sealed class GraphIndexSecondFixTests
         {
             (await GraphStatements.RowsAsync(session, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
         }
-        _output.WriteLine($"oversized={oversized}; grant={grant}; code={failure?.Diagnostics[0].Code ?? "success"}; work={work}; label_postings={postings}; new_pages={(code is null ? "success" : (database.DataStorage.PageManager.PageCount - pages).ToString())}");
+        _output.WriteLine($"point={point}; grant={grant}; code={failure?.Diagnostics[0].Code ?? "success"}; work={work}; label_postings={postings}; new_pages={(code is null ? "success" : (database.DataStorage.PageManager.PageCount - pages).ToString())}");
     }
 
     private static async Task VerifyAfterReceiptRepairAsync(GraphStorage storage, TransactionCoordinator coordinator, ulong id, bool text, CancellationToken token)

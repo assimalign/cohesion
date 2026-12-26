@@ -42,7 +42,7 @@ internal static class GraphIndexCrashImage
         var catalog = GraphCatalog.Open(storage, coordinator);
         var store = GraphStore.Open(storage, coordinator);
         var context = await coordinator.BeginAsync(IsolationLevel.Snapshot, cancellationToken);
-        ulong id = 0;
+        ulong id = store.GetIndexIdentities(context.Snapshot).Single().Id;
         StoredGraphNode node = default;
         using (var records = storage.GetUnitIterator(2))
         {
@@ -50,11 +50,10 @@ internal static class GraphIndexCrashImage
             {
                 var bytes = records.Current.Data.Span;
                 ulong candidate = BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(18));
-                if (bytes[16] == 3) { id = candidate; }
-                else if (bytes[16] == 1 && store.FindNode(candidate, context.Snapshot) is { } found && found.Labels.Contains("N")) { node = found; }
+                if (bytes[16] == 1 && store.FindNode(candidate, context.Snapshot) is { } found && found.Labels.Contains("N")) { node = found; }
             }
         }
-        if (id == 0 || node.Id == 0) { throw new InvalidOperationException("Expected seeded node and index."); }
+        if (node.Id == 0) { throw new InvalidOperationException("Expected a seeded node."); }
         if (revision)
         {
             var label = catalog.FindLabel("N", context.Snapshot) ?? throw new InvalidOperationException("Expected seeded label.");
@@ -70,10 +69,10 @@ internal static class GraphIndexCrashImage
             {
                 // The public store drop is exact-only. Stamp the text definition with the
                 // same deleter as the real catalog DROP; recovery reads these physical stamps.
-                Mutate(storage, 2, id, bytes => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(8), context.Sequence.Value));
+                Mutate(storage, GraphStore.DefinitionsOwner, id, bytes => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(8), context.Sequence.Value));
             }
         }
-        Mutate(storage, revision ? 2UL : 1UL, id, bytes =>
+        Mutate(storage, revision ? GraphStore.DefinitionsOwner : 1UL, id, bytes =>
         {
             if (revision) { BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(26), 2); }
             else { BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(26), -BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(26))); }
@@ -96,7 +95,7 @@ internal static class GraphIndexCrashImage
         while (records.MoveNext())
         {
             var record = records.Current; byte[] bytes = record.Data.ToArray();
-            if (bytes[16] != (owner == 2 ? 3 : 4) || BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(18)) != id) { continue; }
+            if (bytes[16] != (owner == 1 ? 4 : 3) || BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(18)) != id) { continue; }
             mutation(bytes);
             using var bracket = storage.BeginTransaction();
             storage.UpdateEntry(bracket, record.PageId, record.SlotIndex, bytes); bracket.Commit(); return;

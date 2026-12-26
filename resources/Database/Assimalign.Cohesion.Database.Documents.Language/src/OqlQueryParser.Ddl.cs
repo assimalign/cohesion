@@ -124,7 +124,7 @@ public sealed partial class OqlQueryParser
                 var property = Current;
                 Expect(TokenType.String, "a quoted root property");
                 Expect(TokenType.RightBracket, "']'");
-                path = ParsePath(token, Unquote(property.Text));
+                path = ParsePath(token, [new(Unquote(property.Text), null)], isTarget: true);
             }
             else { path = ParseDocumentPath(); }
             if (Failed) { break; }

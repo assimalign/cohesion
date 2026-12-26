@@ -255,8 +255,6 @@ public sealed class GraphClientWireTests
     [InlineData("INSERT (a:X) RETURN NULLIF(a,1)")]
     [InlineData("INSERT (a:X) RETURN [a][0]")]
     [InlineData("INSERT (a:X) RETURN {n:a}.n")]
-    [InlineData("INSERT (a:X) RETURN [a]")]
-    [InlineData("INSERT (a:X) RETURN {n: a}")]
     [InlineData("INSERT (a:X) RETURN CASE WHEN a.age > 1 THEN a ELSE 1 END")]
     [InlineData("INSERT (n:Injected) RETURN n")]
     [InlineData("INSERT (a:Person {name: 'X'}) RETURN a")]

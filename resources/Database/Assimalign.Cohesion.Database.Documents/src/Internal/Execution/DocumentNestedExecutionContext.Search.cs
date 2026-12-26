@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 using Assimalign.Cohesion.Database.Types.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;

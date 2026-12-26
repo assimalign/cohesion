@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Documents.Language;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 

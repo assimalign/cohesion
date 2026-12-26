@@ -71,6 +71,30 @@ public sealed partial class SqlPlanCacheTests
         database.PlanCache.Weight.ShouldBe(0);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - A repeated statement outlives the texts that run once")]
+    public async Task ExecuteAsync_TextsThatRunOnce_ShouldKeepTheRepeatedOne()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("cache-repeated", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        const string sql = "SELECT 'repeated' AS n";
+        await WarmAsync(session, sql);
+        int hits = 0;
+        const int rounds = 4 * SqlPlanCache.EntryLimit;
+
+        // Act
+        database.PlanCache.Planned = (_, hit) => hits += hit ? 1 : 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            await ReadAsync(session, $"SELECT {i} AS n");
+            await ReadAsync(session, sql);
+        }
+
+        // Assert
+        hits.ShouldBe(rounds);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - Distinct literals in a shared bucket keep their exact statement identities (#1780)")]
     public async Task ExecuteAsync_FullText_ShouldDisambiguateBucket()
     {

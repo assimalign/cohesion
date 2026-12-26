@@ -80,8 +80,14 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
     /// </summary>
     public async Task<List<string>> RowsAsync(string query, IReadOnlyDictionary<string, object?>? parameters = null,
         DocumentDatabaseSession? session = null)
+        => await ReadAsync(await (session ?? Session).ExecuteAsync(query, parameters, CancellationToken.None));
+
+    public async Task<List<string>> RowsAsync(DocumentQueryRequest request)
+        => await ReadAsync(await Session.ExecuteAsync(request, CancellationToken.None));
+
+    private static async Task<List<string>> ReadAsync(DatabaseResult executed)
     {
-        await using var result = (DatabaseResultSet)await (session ?? Session).ExecuteAsync(query, parameters, CancellationToken.None);
+        await using var result = (DatabaseResultSet)executed;
         var rows = new List<string>();
         await foreach (var row in result.GetRowsAsync(CancellationToken.None))
         {

@@ -1020,12 +1020,14 @@ first segment a database could take (a leading dot is safe) and link components 
 A default RootPath is refused with its own message; an empty RootPath remains in-memory. An in-memory engine has no
 space unless TempDirectory is explicitly set. The options snapshot includes TempDirectory,
 TempSpaceQuota and StatementTempSpaceQuota. Root plain SELECT sorts, including CTAS source roots, eligible plain hash aggregation/DISTINCT, hash joins and normalized join buffers consume this substrate as described below; other operators retain their current memory policy.
+Transactions write [undo that no longer fits in memory](#transaction-undo-limit) to the same space.
 
 TempSpaceQuota is nullable: an explicit nonnegative physical-byte cap, or min(10 GiB, 25% of
 available bytes) measured after startup sweeping. An unavailable probe uses zero until CreateRun
 retries successfully. Zero refuses page growth. StatementTempSpaceQuota is nullable: an explicit nonnegative cap, or four times
 StatementMemoryBudget (saturating at Int64.MaxValue). Quotas include 8 KiB framing and both
 input and output files during a merge, and are released when the run/statement is disposed.
+Undo counts in TempSpaceQuota only, and its bytes are released when its transaction ends.
 
 The floor delegate uses a lock-free published database snapshot, so the temp monitor cannot
 invert the engine registry/storage lock order. File engines reserve at least one database, even before
@@ -1964,12 +1966,16 @@ records the covered cells and transport-specific exclusions.
 
 ## Transaction undo limit
 
-CS05067 also covers the shared 64 MiB transaction undo ledger limit.
-The diagnostic advises committing in smaller transactions. The coordinator
+CS05067 also covers a statement whose undo found no room in the
+[transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+The ledger moves undo past 64 MiB to the engine's temporary space, next to the files of queries,
+so the code means that this space is full, unavailable or absent. The message has the reason and
+advises committing in smaller transactions. The quota of one statement, `StatementTempSpaceQuota`,
+does not count undo, because undo outlives its statement. The coordinator
 rolls back the physical statement and discards its undo suffix. Earlier writes
 remain available for commit or rollback. The ledger includes row locations,
-encoded keys, full-text receipts and a fixed charge for each retained row-link
-or deferred-state before-image. A successful statement retains that charge,
+encoded keys, full-text receipts, row links after a savepoint (4 or 20 bytes each) and a fixed
+charge for each retained deferred-state before-image. A successful statement retains that charge,
 independently of its statement memory grant.
 
 ## Savepoint conformance (#1726, XT-5)
@@ -12703,11 +12709,12 @@ but every reader validates independently. Each execution owns its executor,
 cursors, grants, buffers, cancellation, counters and spill handles. Entries
 retain no index tree, session, transaction or result set.
 
-Eight buckets of up to sixteen entries cap each open database at 128 plans.
-A reader takes one immutable array. Admission prepends to a replacement array,
-keeping the newest prefix that fits both limits. A single compare-exchange
-publishes it. A losing writer stops. A change in either generation or the
-function environment can replace the directory in one operation.
+The entries live in the root's
+[shared statement store](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538).
+Eight buckets of up to sixteen entries cap each open database at 128 plans, and
+the entry whose last use is the oldest leaves first. A change in either generation
+or the function environment can replace the directory, and the store in it, in one
+operation.
 
 Each bucket holds at most 2 MiB of estimated weight, 16 MiB in total. Text over
 40,960 UTF-16 characters bypasses lookup and publication. Charge 1,024 units
@@ -12961,6 +12968,9 @@ SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default
 budget is smaller, as QueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
 statement parse under a grant that execution then refuses. Parsing can refuse with CS05114
 before execution. Caller-parsed requests have already used the caller's allowance.
+The parameter values of one wire request have an allowance of this size too, checked before they are
+decoded
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 Execution has a separate grant of the same size. It bounds concurrently retained hash builds in one
 statement, including nested queries: each table reserves 104 bytes, arrays reserve both old and
 new storage during doubling, and retained rows charge their arrays and conservatively sized
