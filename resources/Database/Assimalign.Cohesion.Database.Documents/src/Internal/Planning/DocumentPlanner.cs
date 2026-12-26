@@ -142,12 +142,12 @@ internal sealed partial class DocumentPlanner
         {
             if (logical.Query.OrderBy[position].Expression is OqlCallExpression { Name: "PLANAR_DISTANCE" or "GEO_DISTANCE" } distance)
             {
-                access = SpatialNearest(logical, distance, position, indexes, access, outerNames is not null, operation);
+                access = SpatialNearest(logical, distance, position, indexes, access, nonSourceNames, operation);
                 break;
             }
             if (logical.Query.OrderBy[position].Expression is OqlCallExpression call && DocumentVectors.IsDistance(call.Name))
             {
-                access = VectorAccess(logical, call, position, indexes, access, outerNames is not null);
+                access = VectorAccess(logical, call, position, indexes, access);
                 break;
             }
         }
@@ -391,14 +391,18 @@ internal sealed partial class DocumentPlanner
     {
         string? reason = null;
         var ids = IdentityRange(predicate, alias);
-        if (outerNames is null && unnest is not { Count: > 0 } &&
-            SpatialRange(predicate, alias, indexes, ref reason) is { } spatial)
-        {
-            analyzed = [];
-            lists = null;
-            return ids is null ? spatial : spatial with { IdentityRange = ids };
-        }
+        var spatial = unnest is { Count: > 0 } ? null : SpatialRange(predicate, alias, indexes, variables, ref reason);
         var input = ChooseScalarAccess(collectionId, predicate, alias, ids, indexes, out analyzed, out lists, variables, unnest, outerNames);
+        if (spatial is not null)
+        {
+            // Nothing counts the documents of a spatial range before they are read. A range of ids limits them.
+            if (input is DocumentScanPath || !IsFew(ref input, collectionId, rows: 1, out _))
+            {
+                analyzed = [];
+                return ids is null ? spatial : spatial with { IdentityRange = ids };
+            }
+            reason = "few_documents";
+        }
         if (ids is not null) { input = input with { IdentityRange = ids }; }
         // Reading a few known documents costs less than choosing again.
         if (Expected(input) < fewDocuments) { lists = null; }

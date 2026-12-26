@@ -137,13 +137,14 @@ internal sealed partial class DocumentPlanner
     }
 
     // The access that finds the documents of the condition, whatever the order of the rows asks for.
-    private static DocumentAccessPath WithoutOrder(DocumentAccessPath access) => access switch
+    internal static DocumentAccessPath WithoutOrder(DocumentAccessPath access) => access switch
     {
         DocumentOrderingPath ordering => WithoutOrder(ordering.Input),
         DocumentDeferredPath deferred => WithoutOrder(deferred.Input),
         DocumentExactSpatialPath exact => WithoutOrder(exact.Input),
         DocumentExactDistancePath exact => WithoutOrder(exact.Input),
-        DocumentSpatialNearestPath or DocumentVectorPath => new DocumentScanPath { IdentityRange = access.IdentityRange },
+        DocumentSpatialNearestPath nearest => nearest.Input,
+        DocumentVectorPath vector => vector.Input,
         _ => access,
     };
 

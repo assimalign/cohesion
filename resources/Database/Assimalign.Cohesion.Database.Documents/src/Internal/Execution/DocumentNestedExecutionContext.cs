@@ -30,6 +30,7 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
     private LinkedList<CachedLookup>? _lookupOrder;
 
     internal long RetainedBytes => _retained.Bytes;
+    internal long Work { get => _work; set => _work = value; }
     internal DocumentVariableBinding? Bindings { get; private set; }
     internal DocumentVariableBinding? ProjectionBindings { get; set; }
     internal DocumentVariableBinding? ProjectionBase { get; set; }

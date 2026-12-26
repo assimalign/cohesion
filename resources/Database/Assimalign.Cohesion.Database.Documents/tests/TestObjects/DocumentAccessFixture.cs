@@ -37,9 +37,11 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
 
     public DocumentCollection Items { get; }
 
-    public static async Task<DocumentAccessFixture> CreateAsync(DocumentDatabaseEngineOptions? options = null)
+    public static Task<DocumentAccessFixture> CreateAsync(DocumentDatabaseEngineOptions? options = null)
+        => OpenAsync(DocumentDatabaseEngine.Create("access", options ?? new()));
+
+    public static async Task<DocumentAccessFixture> OpenAsync(DocumentDatabaseEngine engine)
     {
-        var engine = DocumentDatabaseEngine.Create("access", options ?? new());
         var database = await engine.CreateDatabaseAsync("access", CancellationToken.None);
         var session = await database.CreateSessionAsync(CancellationToken.None);
         return new DocumentAccessFixture(engine, database, session, await session.CreateCollectionAsync("items", CancellationToken.None));
