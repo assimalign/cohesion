@@ -491,7 +491,8 @@ statement snapshot, own writes, cancellation and work/memory budgets. EXISTS is 
 WHERE, CASE, projections, ORDER BY, comprehensions and list predicates.
 
 Full query bodies (RETURN, WITH, NEXT, UNION, CALL, ordering, paging and writes), parenthesized
-EXISTS, COUNT/COLLECT blocks and bare pattern predicates are CK00001. Empty/unbraced EXISTS
+EXISTS, COUNT/COLLECT blocks and bare pattern predicates are CK00001. `(n.total) - [5, 6][0]` is
+no pattern: it subtracts an element of a list. Empty/unbraced EXISTS
 uses CG00013; incompatible static/runtime pattern arguments use CG01019/CG02016. A malformed
 hand-built body or absent bound subplan uses CG05027. EXPLAIN includes SemiApply/AntiSemiApply,
 the inner plan and correlated names. These scalar results use existing InMemory/TCP framing.
