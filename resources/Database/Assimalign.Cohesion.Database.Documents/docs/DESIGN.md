@@ -756,7 +756,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, the document that indexes read during a write, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, groups, compound state, pending mutations, the document that indexes read during a write, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
 | `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
 | `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
@@ -1124,14 +1124,16 @@ DocumentNestedExecutionContext owns a lazy cache keyed by collection Guid and or
 It calls Catalog.FindDocument with the current operation snapshot and reads content inside that
 operation; it never uses public GetAsync. Hits and misses are cached across aliases and subqueries.
 The least-recently-used lookup cache owns at most one eighth of StatementMemoryBudget (8 MiB
-by default), including NEST arrays. Eviction drops the entire entry and its array; oversized
-entries bypass caching. Repeated evicted keys call FindDocument in the same operation and snapshot.
+by default), including NEST arrays, and makes room when the rows need the memory
+([Memory that only saves reading](#reading-in-portions-and-ranges-of-ids-2323)). Eviction drops the
+entire entry and its array; oversized entries bypass caching. Repeated evicted keys call
+FindDocument in the same operation and snapshot.
 Current cursor rows have separate conservative reservations, released when their binding frame
 advances. Blocking rows charge content, stored identities and NEST arrays themselves, so cache
 eviction never releases their ownership. NEST arrays are cached alongside document values.
-Cache entries, keys, content and arrays reserve conservative retained bytes before allocation where sizes are known;
-all cache retention shares CD05018. Evaluation/lookup/cache-hit work shares CD05020. Reservations
-release on success, failure and cancellation. RavenDB uses the analogous statement loader cache in
+Cache entries, keys, content and arrays reserve conservative retained bytes before allocation where
+sizes are known. Evaluation/lookup/cache-hit work shares CD05020. Reservations release on success,
+failure and cancellation. RavenDB uses the analogous statement loader cache in
 src/Raven.Server/Documents/Queries/Results/QueryResultRetrieverBase.cs:921-931 (local reference).
 
 Joined frames retain a DocumentEvaluationContext for stored values, so content paths, metadata,
@@ -1146,6 +1148,8 @@ identity while resident, and tiny-grant differential tests force eviction across
 Event-gated Snapshot/ReadCommitted tests pin both cached and first-time lookups during
 an intervening writer commit. Both transports, the parity corpus and NativeAOT exercise the feature.
 There is no new public engine interface, assembly reference, friend grant, disk or wire contract.
+A condition on a joined document can limit what is read of the source that names it
+([Ids of a joined document](#ids-of-a-joined-document)).
 
 ### Stored document queries
 
@@ -2054,8 +2058,9 @@ encoded value. DELETE retains the stored bytes and old version when RETURNING ne
 The operation's statement memory owner charges the active row, pending key slots and content,
 cached lookup data and projected results. Each selected action reserves `256 + 2 x key length`
 bytes for its slot and `32 + image bytes` for a retained image, with no image charge for a
-count-only DELETE. The lookup cache is capped at one eighth of `DocumentDatabaseEngineOptions.StatementMemoryBudget`.
-Scoped reservations unwind when their row or statement ends, including on errors and cancellation.
+count-only DELETE. The lookup cache is capped at one eighth of
+`DocumentDatabaseEngineOptions.StatementMemoryBudget` and makes room for the actions. Scoped
+reservations unwind when their row or statement ends, including on errors and cancellation.
 
 After all decisions, ReturningRows preflights each requested row in source order. UPDATE and
 INSERT reserve the document versions used by the subsequent writes. DELETE returns the original
@@ -4646,6 +4651,89 @@ These conditions choose neither access:
 - NOT IN, and a condition below OR or NOT
 - a list, value or id that calls a function
 
+### Ids of a joined document
+
+```sql
+SELECT RAW META(o).id FROM orders AS o LEFT JOIN customers AS c ON META(c).id = o.customerId
+WHERE c.name = 'x'
+```
+
+An order is in this result only when it names a customer that the WHERE accepts. An index on the
+name finds these few customers, and an index on `orders (customerId)` finds their orders. So the
+planner adds a condition that the statement could have had:
+`o.customerId IN (SELECT RAW META(c).id FROM customers AS c WHERE c.name = 'x')`. It is a list as in
+the section before. The executor reads the ids first and chooses the access with them. The list
+decides what is read and nothing else. The join and the complete WHERE decide the rows, so any other
+access gives the same result.
+
+A joined document supplies such a list when all of these hold:
+
+- It is bound by INNER or LEFT JOIN. A NEST binds an array.
+- An AND term of the WHERE compares one of its values with constants, by `=`, `<`, `<=`, `>`, `>=`,
+  BETWEEN, IN or LIKE. A missing document passes none of these, so a LEFT JOIN has the same rows as
+  an INNER JOIN.
+- An index finds these documents, or the condition names their ids or a range of them.
+- The key of the join is `META(source).id`, or a path of `source` that is in one of its indexes. The
+  source is the first one, which is a stored collection, or the document of an earlier JOIN.
+- The first source is expected to read at least 16 documents without the list.
+
+The last JOIN comes first. With `JOIN regions AS r ON META(r).id = c.regionId WHERE r.name = 'y'`
+the ids of the regions limit the customers, and the ids of these customers limit the orders.
+
+**How many ids are worth it.** Every id costs its document, a seek and its share of the source, and
+the join reads the document again. The planner computes the largest number of ids that costs less
+than the documents that are read without them. It is never more than 512:
+
+| List | Ids up to |
+| --- | --- |
+| Every list | `read / (2 + source / joined)`. `read` is the number of documents that are read without the list, `source` and `joined` are the sizes of the two collections |
+| A page without ORDER BY, which ends when it is full | Also the square root of `page * joined / (2 + source / joined)` |
+| A list that limits a joined document, for the ids of the next list | Also `ids * joined / read`, with `ids` for the most that the next list takes |
+
+An estimate above this number leaves the list out. An estimate from a sample can be too low, so the
+executor counts again. It gives the ids up when an index finds more documents than this number, and
+when only the whole collection is left to find them. The statement then goes on as if the list were
+not there.
+
+**What the ids lead to.** One id can belong to most of the source, such as a customer with half of
+all orders. A list of more than 16 values is only sampled, so the executor counts the documents of
+all ids before it uses them. It reads without the ids when they lead to more than a third of the
+source, or to at least as many documents as the conditions of the statement itself.
+
+**Subqueries.** A subquery that depends on the document of an outer query runs for each one of them.
+The ids are the same for every run, so they are read and counted once. A run looks for an access
+with the values of its outer document and takes it when it finds no more documents than the ids.
+
+**Work and memory.** The statement did not ask for the list, so it must not fail because of it. The
+work for the ids is given back, and the ids, at most 512, are not counted in its memory. No run
+reads more documents of the source than it would without the ids.
+
+**Errors.** An order that names no customer of the list is not read, so it raises no error. The key
+of a JOIN has to be a string, NULL or MISSING, and any other value is CD02028, but only in a
+document that is read.
+
+EXPLAIN shows the ids below DeferredAccess as SubqueryExpression with the detail `JOIN`. The number
+of documents above which they are given up is `most_rows`.
+
+**Cost.** 20,000 customers have three orders each, in memory, with an index on the name and one on
+the reference:
+
+| Condition | Rows | Documents read | Time | Without the list |
+| --- | --- | --- | --- | --- |
+| One customer | 3 | 5 | 0.05 ms | 80,000 documents, 155 ms |
+| 1 customer in 100 | 597 | 995 | 3 ms | The same |
+| 1 customer in 40 | 1,494 | 2,490 | 6 ms | The same |
+| 1 customer in 100, `LIMIT 20` | 20 | 226 | 1.2 ms | 3,031 documents, 3.4 ms |
+| 1 customer in 100, `ORDER BY o.total LIMIT 20` | 20 | 995 | 2.6 ms | 80,000 documents, 140 ms |
+| Every second customer | 29,928 | 80,000 | 200 ms | The list is left out |
+
+These parts are not there:
+
+- a reference without an index. All orders are read then, whatever the condition finds
+- a key that belongs to an item of UNNEST or to a document of an outer query
+- a condition with a function, below OR or NOT, or between two documents of the statement
+- a page in the order of a joined document, which could begin with that document
+
 ### Reading in portions and ranges of ids (#2323)
 
 A SELECT reads its input while it builds its result. The catalog hands out the ids of a collection
@@ -4678,11 +4766,18 @@ statement would have to read all of them.
 
 **Lists of an index.** A search in an index finds the ids of its documents before the first document
 is read. Each one takes 224 bytes and its id during the search, and 80 bytes and its id in the
-finished list, which is handed over in blocks of 64. The memory of a block is free once its
-documents are read. A list that needs more than half of the memory the statement has left is given
-up, and the collection is read instead, by UPDATE and DELETE as well. An intersection leaves out an
-input that is too long. A spatial index needs a workspace of 64 KiB, and it is given up without
-one. A full-text search is the exception: it keeps all of its hits.
+finished list, until its document is read. A list that needs more than half of the memory the
+statement has left is given up, and the collection is read instead, by UPDATE and DELETE as well. An
+intersection leaves out an input that is too long. A spatial index needs a workspace of 64 KiB, and
+it is given up without one. A full-text search is the exception: it keeps all of its hits.
+
+**Memory that only saves reading.** The list of an index and the documents that a join has looked up
+are kept only to read less. They count against the budget, and they make room when the rows of the
+statement need it. The looked-up documents go first, one after the other, beginning with the one
+that was not used for the longest time. The newest list goes after them, as a whole, and the
+documents behind the last one that it named are read from the collection. So a statement that has
+enough memory without an index also has enough with it. `DocumentAggregateMemory` counts this memory
+apart from `Bytes`, because its callers measure what they release by the difference of two readings.
 
 **Ranges of ids.** `META(alias).id` compared with a text by `<`, `<=`, `>`, `>=` or BETWEEN limits
 the ids that are read. The text is a value that no document changes, as for a list of ids. AND

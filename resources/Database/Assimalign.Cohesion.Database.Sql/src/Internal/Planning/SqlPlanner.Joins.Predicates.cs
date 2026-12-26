@@ -28,9 +28,11 @@ internal sealed partial class SqlPlanner
         var nullable = new bool[plan.Bindings.Count];
         foreach (var step in plan.Steps) { nullable[step.Binding] = step.Kind == SqlJoinType.LeftOuter; }
         var edges = new List<(int From, int To, Collation Collation)>();
+        List<(int Binding, SqlBoundExpression Term)>? demanded = null;
         foreach (var term in SqlPredicateImplication.Conjuncts(plan.Where))
         {
-            AddFilter(term, null);
+            // The WHERE cannot restrict the added table of an outer join below the join. But every result satisfies it.
+            if (AddFilter(term, null) is int binding) { (demanded ??= []).Add((binding, term)); }
             AddEqualities(term, null);
         }
         foreach (var step in plan.Steps)
@@ -97,7 +99,22 @@ internal sealed partial class SqlPlanner
                 steps[0] = steps[0] with { Access = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, 1, false, driver) };
             }
         }
-        return PlanPartialJoinAccess(plan with { Inputs = inputs, Steps = steps, FirstBinding = first });
+        plan = plan with { Inputs = inputs, Steps = steps, FirstBinding = first };
+        // A join that starts at one row needs no way to it.
+        if (!pinFirst && steps.Length > 0 && inputs[first].Access is not SqlIndexSeekPath { IsUniqueEquality: true })
+        {
+            if (demanded is not null)
+            {
+                foreach (var (binding, term) in demanded)
+                {
+                    filters[binding].Add(term);
+                    // A comparison with a constant also says that a result has a row of that table.
+                    if (CollectBounds(term, binding)) { nullable[binding] = false; }
+                }
+            }
+            plan = AddRoutes(plan, filters, predicates, nullable);
+        }
+        return PlanPartialJoinAccess(plan);
 
         int BindingOf(int ordinal)
         {
@@ -108,52 +125,55 @@ internal sealed partial class SqlPlanner
             return -1;
         }
 
-        void AddFilter(SqlBoundExpression term, SqlJoinStep? step)
+        // Returns the table of a term that cannot restrict it, because an outer join adds the table later.
+        int? AddFilter(SqlBoundExpression term, SqlJoinStep? step)
         {
             var columns = new HashSet<int>();
-            if (!JoinRestrictionColumns(term, columns, plan.Columns) || columns.Count == 0) { return; }
+            if (!JoinRestrictionColumns(term, columns, plan.Columns) || columns.Count == 0) { return null; }
             int binding = -1;
             foreach (int ordinal in columns)
             {
                 int owner = BindingOf(ordinal);
-                if (binding >= 0 && owner != binding) { return; }
+                if (binding >= 0 && owner != binding) { return null; }
                 binding = owner;
             }
             if (
-                (step?.Kind == SqlJoinType.LeftOuter ? binding != step.Binding : nullable[binding])) { return; }
+                (step?.Kind == SqlJoinType.LeftOuter ? binding != step.Binding : nullable[binding])) { return binding; }
             // Derived text can come straight from a parameter or an application call, without the
             // stored row's guarantee of valid Unicode, and then its comparison fails.
             if (plan.Bindings[binding].Source.Derived is { } derived && !IsTextCheckable(derived) &&
-                columns.Exists(ordinal => IsText(plan.Columns[ordinal].Type))) { return; }
+                columns.Exists(ordinal => IsText(plan.Columns[ordinal].Type))) { return null; }
             filters[binding].Add(term);
             CollectBounds(term, binding);
+            return null;
         }
 
-        void CollectBounds(SqlBoundExpression term, int binding)
+        bool CollectBounds(SqlBoundExpression term, int binding)
         {
             if (term is SqlBoundBetween { IsNegated: false, IsSymmetric: false } between)
             {
-                AddBound(between.LowOperand, between.Low, SqlBinaryOperator.GreaterOrEqual, between.LowCollation);
-                AddBound(between.HighOperand, between.High, SqlBinaryOperator.LessOrEqual, between.HighCollation);
+                return AddBound(between.LowOperand, between.Low, SqlBinaryOperator.GreaterOrEqual, between.LowCollation) |
+                    AddBound(between.HighOperand, between.High, SqlBinaryOperator.LessOrEqual, between.HighCollation);
             }
-            else if (term is SqlBoundBinary binary && binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.LessThan
+            if (term is SqlBoundBinary binary && binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.LessThan
                 or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual)
             {
-                if (binary.Left is SqlBoundColumn) { AddBound(binary.Left, binary.Right, binary.Operator, binary.Collation); }
-                else { AddBound(binary.Right, binary.Left, Flip(binary.Operator), binary.Collation); }
+                return binary.Left is SqlBoundColumn ? AddBound(binary.Left, binary.Right, binary.Operator, binary.Collation)
+                    : AddBound(binary.Right, binary.Left, Flip(binary.Operator), binary.Collation);
             }
+            return false;
 
-            void AddBound(SqlBoundExpression column, SqlBoundExpression comparand, SqlBinaryOperator op, SqlBoundCollation collation)
+            bool AddBound(SqlBoundExpression column, SqlBoundExpression comparand, SqlBinaryOperator op, SqlBoundCollation collation)
             {
-                if (column is not SqlBoundColumn key || !collation.IsFixed) { return; }
+                if (column is not SqlBoundColumn key || !collation.IsFixed) { return false; }
                 var referenced = new HashSet<int>();
-                if (!JoinRestrictionColumns(comparand, referenced, plan.Columns) || referenced.Count != 0) { return; }
+                if (!JoinRestrictionColumns(comparand, referenced, plan.Columns) || referenced.Count != 0) { return false; }
                 try
                 {
-                    TryJoinBound(binding, key.Ordinal - plan.Bindings[binding].Offset, op,
+                    return TryJoinBound(binding, key.Ordinal - plan.Bindings[binding].Offset, op,
                         ScopelessEvaluator.Evaluate(comparand, []), collation.Resolve(null));
                 }
-                catch (DatabaseException) { /* Evaluation failures belong to the original residual. */ }
+                catch (DatabaseException) { return false; /* Evaluation failures belong to the original residual. */ }
             }
         }
 

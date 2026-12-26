@@ -313,6 +313,10 @@ internal sealed class SqlPlanCache
                 if (join.Bindings[i].Source.Table is not { } table || !shape.Table(table, catalog)) { return false; }
             }
             first = join.Bindings[0].Source.Table;
+            if (join is SqlRoutedJoinPlan routed)
+            {
+                for (int i = 0; i < routed.Routes.Count; i++) { shape.Size += 256L * (routed.Routes[i].Steps.Count + 1); }
+            }
         }
         if (shape.Size > bucketWeight) { return false; }
         weight = (int)shape.Size;

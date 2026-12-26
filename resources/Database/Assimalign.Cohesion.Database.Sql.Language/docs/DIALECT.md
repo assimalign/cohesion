@@ -3571,6 +3571,39 @@ Complete ON/WHERE residuals retain
 NULL, duplicate-key and mixed-numeric comparison semantics, including scan fallback
 when a planned index is detached or replaced.
 
+A comparison in the WHERE can also limit what a join reads from the table that it starts at:
+
+```sql
+SELECT l.*
+FROM lines l
+LEFT JOIN orders o ON o.id = l.order_id
+LEFT JOIN customers c ON c.id = o.customer
+WHERE c.name = 'Ada'
+```
+
+An index on `customers.name` finds the customer, one on `orders.customer` finds the orders, and one
+on `lines.order_id` finds the lines. The join then reads only these lines. In the same way
+`customers c LEFT JOIN orders o ON o.customer = c.id WHERE o.id = 7` reads only the customer of that
+order. This needs four things:
+
+- The WHERE compares a column of the joined table with a constant or a parameter, by `=`, `<`, `<=`,
+  `>`, `>=` or BETWEEN, and an index serves the comparison. It stands alone or below AND.
+  `c.name IS NULL` and a comparison below OR can keep an order without a customer, so they limit
+  nothing.
+- The joins are INNER or LEFT, and each one on the way compares columns by `=`. An index of the
+  table that comes next on the way serves this comparison.
+- The way ends at the first table, or at the second one when an INNER JOIN names the referenced
+  table first: `customers c JOIN orders o ON o.customer = c.id`. When neither of these two has a
+  unique key for the other, as two orders of one customer, a comparison with the second one leads
+  nowhere. The engine then chooses by cost which of the two is read first.
+- The way costs less than what the join reads without it.
+
+The rows of the result are the same. Without an ORDER BY their order can change, and a row that is
+not read cannot raise an error. With `10 / l.amount > 1` in the WHERE, a line of another customer no
+longer fails the statement when its amount is 0. EXPLAIN shows a `KeyListSeek` for each table on the
+way and below them the `IndexSeek` that finds the first rows. The engine follows the way while it
+compares costs, so a plain EXPLAIN reads the rows on it too.
+
 Only TRUE matches ON or the implicit USING equalities; FALSE and UNKNOWN do not.
 LEFT supplies NULL for every right column when no candidate matches; RIGHT supplies NULL for every column of its written left subtree. A predicate in
 ON preserves unmatched left rows; the same predicate in WHERE can remove them.
@@ -8227,7 +8260,9 @@ Invisible entries and the stopping key consume physical work. An unfinished coun
 bound, explicitly labelled in EXPLAIN. A selected index range of at most 16 candidates needs
 no base-table count. Join estimates are collected only for hash or competing index choices;
 complete unique probes need none. Counting uses the tree read latch and validates catalog
-identities without taking transaction object locks. Unindexed equijoins can use HashJoin
+identities without taking transaction object locks. A join whose WHERE leads to the rows of its
+first table also reads the rows on that way here (see [Joins](#joins-1019-1525)). It gives up as
+soon as they cost more than the way saves. Unindexed equijoins can use HashJoin
 regardless of actual size: an unknown input estimate is 4096, including an empty or tiny input
 without a countable index. Full ON/WHERE residuals, duplicate keys, NULL and LEFT semantics remain.
 An ON condition referencing any derived String/Json/Character column retains nested loops to

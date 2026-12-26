@@ -264,34 +264,73 @@ public sealed class DocumentLargeCollectionTests
         fixture.Session.LastQueryDocumentsRead.ShouldBe(400);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Large collection: the rest of the list of an index counts beside the rows")]
-    public async Task Execute_FirstRowIsLarge_ShouldCountTheListAsWellAsync()
+    [Theory(DisplayName = "Cohesion Test [Documents] - Large collection: the list of an index gives way to a row that needs its memory")]
+    [InlineData("ASC", 1_000_000, 400)]
+    [InlineData("ASC", 700_000, 1 + 699)]
+    [InlineData("DESC", 1_000_000, 400)]
+    [InlineData("DESC", 700_000, 1 + 699)]
+    public async Task Execute_FirstRowIsLarge_ShouldReadTheRestOfTheCollectionAsync(string order, long memory, long documentsRead)
     {
         // Arrange: the list takes 272,000 bytes, and its first document takes 600,000 together with its row.
-        const string statement = "SELECT RAW d.text FROM items d WHERE d.g = 1";
-        await using var small = await CreateAsync(700_000);
-        await using var large = await CreateAsync(1_000_000);
+        await using var fixture = await CreateLongIdsAsync(memory, order == "ASC" ? 300 : 699, 200_000);
+        string statement = $"SELECT d.n, d.text FROM items d WHERE d.g = 1 ORDER BY META(d).id {order}";
 
         // Act
-        var refused = await Should.ThrowAsync<DatabaseException>(async () => await small.RowsAsync(statement));
-        var rows = await large.RowsAsync(statement);
+        var rows = await fixture.RowsAsync(statement);
 
         // Assert
-        refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05018");
-        rows.Count.ShouldBe(400);
+        var expected = Enumerable.Range(300, 400).Select(n => n.ToString());
+        rows.Select(row => row.Split(' ')[0]).ShouldBe(order == "ASC" ? expected : expected.Reverse());
+        fixture.Session.LastQueryDocumentsRead.ShouldBe(documentsRead);
+        (await fixture.AccessAsync(statement)).ShouldBe("by_g: =1");
+    }
 
-        static async Task<DocumentAccessFixture> CreateAsync(long memory)
+    [Fact(DisplayName = "Cohesion Test [Documents] - Large collection: the list of an index gives way to the documents that a write keeps")]
+    public async Task Execute_UpdateOfLargeDocuments_ShouldReadTheRestOfTheCollectionAsync()
+    {
+        // Arrange: the list takes 272,000 bytes, and the new content of its first 25 documents that change 470,000.
+        await using var fixture = await CreateLongIdsAsync(660_000, 0, 1);
+        await fixture.ExecuteAsync($"UPDATE items AS d SET d.text = '{new string('x', 18_000)}' WHERE d.n >= 300 AND d.n < 400 AND d.n % 4 = 0");
+
+        // Act
+        long changed = await fixture.ExecuteAsync("UPDATE items AS d SET d.g = 2 WHERE d.g = 1 AND d.n % 4 = 0");
+
+        // Assert
+        changed.ShouldBe(100);
+        fixture.Session.LastQueryDocumentsRead.ShouldBe(1 + 699);
+        (await fixture.RowsAsync("SELECT COUNT(*), MIN(d.n), MAX(d.n) FROM items d WHERE d.g = 2")).ShouldBe(["100 300 696"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - Large collection: the list of an index gives its memory once when a subquery needs it")]
+    public async Task Execute_SubqueryNeedsTheMemoryOfTheList_ShouldReadTheRestOfTheCollectionAsync()
+    {
+        // Arrange: the list takes 272,000 bytes, and each run of the subquery 600,000 to sort the large document.
+        await using var fixture = await CreateLongIdsAsync(800_000, 0, 200_000);
+        string large = new string('i', 296) + "0000";
+
+        // Act
+        var rows = await fixture.RowsAsync($$"""
+            SELECT RAW (SELECT RAW b.n + d.n FROM items b WHERE META(b).id = '{{large}}' AND b.n < d.n ORDER BY b.text)[0]
+            FROM items d WHERE d.g = 1
+            """);
+
+        // Assert: the second run would be refused if the memory of the list were counted again after the first.
+        rows.ShouldBe(Enumerable.Range(300, 400).Select(n => n.ToString()));
+        fixture.Session.LastQueryDocumentsRead.ShouldBe(1 + 699 + 400);
+    }
+
+    // 1,000 documents with ids of 300 characters. Those from 300 to 699 have g = 1, and one document is large.
+    private static async Task<DocumentAccessFixture> CreateLongIdsAsync(long memory, int large, int length)
+    {
+        var fixture = await DocumentAccessFixture.CreateAsync(new() { StatementMemoryBudget = memory });
+        await fixture.ExecuteAsync("CREATE INDEX by_g ON items (g)");
+        string id = new('i', 296);
+        for (int i = 0; i < 1000; i++)
         {
-            var fixture = await DocumentAccessFixture.CreateAsync(new() { StatementMemoryBudget = memory });
-            await fixture.ExecuteAsync("CREATE INDEX by_g ON items (g)");
-            await fixture.FillAsync(600, _ => "{\"g\":0}");
-            string id = new('i', 296);
-            for (int i = 0; i < 400; i++)
-            {
-                await fixture.PutAsync($"{id}{i:D4}", $"{{\"g\":1,\"text\":\"{new string('x', i == 0 ? 200_000 : 1)}\"}}");
-            }
-            return fixture;
+            string text = new('x', i == large ? length : 1);
+            await fixture.PutAsync($"{id}{i:D4}", $"{{\"n\":{i},\"g\":{(i is >= 300 and < 700 ? 1 : 0)},\"text\":\"{text}\"}}");
         }
+        return fixture;
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Large collection: a search for a common word needs memory only for the ids of the range")]

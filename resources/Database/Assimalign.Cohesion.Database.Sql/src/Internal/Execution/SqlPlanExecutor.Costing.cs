@@ -70,6 +70,7 @@ internal sealed partial class SqlPlanExecutor
             SqlUpdatePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlDeletePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlMergePlan p => p with { Source = RewriteDmlSource(p.Source)! },
+            SqlRoutedJoinPlan p => CostRoutedJoin(p),
             SqlJoinPlan p => CostJoin(p),
             SqlRowScanPlan { Body: { } body } p => p with { Body = body with { Query = Rewrite(body.Query) } },
             SqlWindowAggregatePlan p => p with { Input = Rewrite(p.Input) },
@@ -248,7 +249,7 @@ internal sealed partial class SqlPlanExecutor
 
         SqlAccessPath Choose(SqlCatalogTable table, SqlAccessPath path)
         {
-            if (path is not SqlIndexSeekPath original) { return path; }
+            if (path is not SqlIndexSeekPath { Cost: not { Estimate: not null } } original) { return path; }
             var alternatives = original.Cost?.Alternatives;
             // A complete unique equality has at most one candidate, without I/O or new metadata.
             if (alternatives is null && original.Index.IsUnique && original.EqualityValues.Count == original.Index.ColumnNames.Count)
@@ -276,6 +277,18 @@ internal sealed partial class SqlPlanExecutor
             return best;
         }
 
+        SqlJoinPlan CostRoutedJoin(SqlRoutedJoinPlan join)
+        {
+            // An INNER JOIN of three tables and more can start at any table. When it starts at another one and finds the rows of
+            // the target by an index, it stays as it is.
+            var bound = join.Steps.Count > 1 && join.Steps[0].Kind == SqlJoinType.Inner ? CostJoin(join) : null;
+            if (bound is not null && bound.FirstBinding != join.Target && bound.Steps[0].Access is not null) { return bound; }
+            var own = bound?.Inputs[join.Target].Access ?? Choose(join.Bindings[join.Target].Source.Table!, join.Inputs[join.Target].Access);
+            var limited = FollowRoutes(join, own, Choose, (table, seek, most) =>
+                ProbeRange(table, seek, statement, cancellationToken, ref definitionChanged, most), statement, cancellationToken);
+            return bound is not null && limited.Inputs[limited.FirstBinding].Access is not SqlJoinKeysPath ? bound : CostJoin(limited);
+        }
+
         // Keep the search callback's capture out of the ordinary one/two-input path.
         SqlJoinPlan? TrySearchJoin(SqlJoinPlan join, bool pinFirst)
             => SearchJoinOrder(join, pinFirst, Choose, Probe,
@@ -293,8 +306,10 @@ internal sealed partial class SqlPlanExecutor
             }
             if (join.Steps.Count == 0) { return join; }
             if (HasLateralLoop(join)) { return join; }
+            // The join starts at the rows that a result can contain. It has the place where a route has put it.
+            bool startsAtKeys = join.Inputs.Count != 0 && join.Inputs[join.FirstBinding].Access is SqlJoinKeysPath;
             // Preserve the allocation/probe contract of one- and two-relation queries.
-            if (join.InputEstimates is null && join.Bindings.Count >= 3 &&
+            if (join.InputEstimates is null && join.Bindings.Count >= 3 && !startsAtKeys &&
                 TrySearchJoin(join, pinFirst) is { } searched)
             {
                 if (searched is SqlSearchedJoinPlan search) { JoinSearchCompleted?.Invoke(search); }
@@ -331,7 +346,7 @@ internal sealed partial class SqlPlanExecutor
             bool[]? estimated = null;
             var steps = join.Steps.CopyToArray();
             int first = join.FirstBinding;
-            if (!pinFirst && steps[0] is { Kind: SqlJoinType.Inner, Access.Alternatives: { Count: > 1 } alternatives } initial &&
+            if (!pinFirst && !startsAtKeys && steps[0] is { Kind: SqlJoinType.Inner, Access.Alternatives: { Count: > 1 } alternatives } initial &&
                 !UniqueProbe(initial.Access) && !UniqueInput(first) && GetEstimate(0) is not null && GetEstimate(1) is not null)
             {
                 var chosen = initial.Access!;
@@ -412,6 +427,7 @@ internal sealed partial class SqlPlanExecutor
                         {
                             SqlIndexSeekPath { Cost.Estimate: { } count } => count,
                             SqlScanPath { Cost.Estimate: { } count } => count,
+                            SqlJoinKeysPath keys => keys.Estimate,
                             _ => Probe(table, inputs[binding].Access as SqlIndexSeekPath),
                         } : null;
                 }

@@ -21,6 +21,7 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
     private readonly IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan> _plans;
     private readonly IReadOnlyDictionary<string, object?>? _parameters;
     private readonly Dictionary<OqlSubqueryExpression, JsonElement> _cache = new(ReferenceEqualityComparer.Instance);
+    private readonly DocumentAggregateMemory _memory;
     private readonly DocumentAggregateMemory.Reservation _retained;
     private Dictionary<DocumentDeferredPath, DocumentStatementPlan>? _choices;
     private long _work;
@@ -91,7 +92,8 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         if (bytes <= _lookupLimit)
         {
             TrimLookups(bytes);
-            _retained.Adopt(scratch.Detach());
+            memory.MarkSpare(scratch.Detach());
+            memory.EvictLookup ??= EvictOldestLookup;
             var node = _lookupOrder.AddLast(new CachedLookup((collection, id), result, bytes));
             _lookups.Add((collection, id), node);
             _lookupBytes += bytes;
@@ -108,14 +110,17 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         var memory = _operation.GetStatementMemory(cancellationToken);
         active.Charge(512L + (match is { } document ? 3L * memory.ValueBytes(document.Content) : 0));
         var array = DocumentJsonValue.Array(match is { } row ? [row.Content] : []);
-        if (node is not null)
+
+        // The charge for the row may have dropped the entry.
+        if (node is { List: not null })
         {
             long bytes = 64L + memory.ValueBytes(array);
-            if (bytes > _lookupLimit - node.Value.Bytes) { EvictLookup(node); }
+            if (bytes > Math.Min(memory.Remaining, _lookupLimit - node.Value.Bytes)) { EvictLookup(node); }
             else
             {
                 TrimLookups(bytes);
-                _retained.Charge(bytes);
+                memory.Charge(bytes);
+                memory.MarkSpare(bytes);
                 _lookupBytes += bytes;
                 node.Value.Bytes += bytes;
                 node.Value.Nest = array;
@@ -144,7 +149,14 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         _lookups!.Remove(node.Value.Key);
         _lookupOrder!.Remove(node);
         _lookupBytes -= node.Value.Bytes;
-        _retained.Rewind(_retained.Bytes - node.Value.Bytes);
+        _memory.ReleaseSpare(node.Value.Bytes);
+    }
+
+    private bool EvictOldestLookup()
+    {
+        if (_lookupOrder?.First is not { } oldest) { return false; }
+        EvictLookup(oldest);
+        return true;
     }
 
     internal DocumentNestedExecutionContext(DocumentDatabase database, DocumentOperation operation,
@@ -155,7 +167,8 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         _operation = operation;
         _plans = plans;
         _parameters = parameters;
-        _retained = operation.GetStatementMemory(cancellationToken).Reserve();
+        _memory = operation.GetStatementMemory(cancellationToken);
+        _retained = _memory.Reserve();
         // Keep seven eighths of the grant available to sources, active rows and
         // blocking operators. Oversized entries are used without being cached.
         _lookupLimit = database.Engine.EngineOptions.StatementMemoryBudget / 8;
@@ -233,8 +246,11 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
             known = await ChooseWithListsAsync(plan, deferred, cancellationToken).ConfigureAwait(false);
             (_choices ??= new(ReferenceEqualityComparer.Instance)).Add(deferred, known);
         }
+        // Reading a few documents costs less than another choice, but it takes more of the work budget. A statement
+        // must not fail because of a list that it did not write.
+        int few = deferred.IsLimitedByJoin ? 1 : DocumentPlanner.FewDocuments;
         if (!deferred.HasOuterValues || known is not DocumentPlan select ||
-            DocumentPlanner.Expected(DocumentPlanner.WithoutOrder(select.Access)) < DocumentPlanner.FewDocuments) { return (TPlan)known; }
+            DocumentPlanner.Expected(DocumentPlanner.WithoutOrder(select.Access)) < few) { return (TPlan)known; }
         var evaluator = new DocumentExpressionEvaluator(null, _parameters, cancellationToken, functions: _database.Engine.Functions,
             operation: _operation, nested: this);
         return (TPlan)(DocumentStatementPlan)(Planner(cancellationToken).ChooseRunAccess(select, deferred, evaluator) ?? select);
@@ -253,10 +269,19 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         foreach (var expression in deferred.Lists)
         {
             long work = _work;
+            long retained = _retained.Bytes;
+            var subquery = (OqlSubqueryExpression)expression.Array!;
             try
             {
-                await EvaluateAsync((OqlSubqueryExpression)expression.Array!, null, cancellationToken).ConfigureAwait(false);
+                await EvaluateAsync(subquery, null, cancellationToken).ConfigureAwait(false);
                 PrepareList(expression, evaluator);
+                if (_plans[subquery].Plan is DocumentPlan { Logical.IsLimitOfJoin: true })
+                {
+                    // The statement did not write this list, so it must not fail because of it: the work and the
+                    // memory stay with its rows. At most 512 ids are kept that nobody counts.
+                    _work = work;
+                    _retained.Rewind(retained);
+                }
             }
             catch (DocumentPlanningException)
             {
@@ -311,6 +336,8 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         _choices = null;
         _lookups?.Clear();
         _lookupOrder?.Clear();
+        _memory.ReleaseSpare(_lookupBytes);
+        _memory.EvictLookup = null;
         _lookupBytes = 0;
         _retained.Dispose();
     }

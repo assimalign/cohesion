@@ -455,6 +455,9 @@ left inputs and intermediate outputs. Optional join arenas yield to other statem
 Sorts and staged GROUP BY inputs outside the join statement keep their original grant arithmetic.
 Unique and small indexed probes retain
 nested loops. LEFT semantics, duplicate matches, SQL equality and full residual evaluation remain.
+A condition on a joined row, such as the name of an order's customer, limits what is read from the
+table that the join starts at, also over several tables and in a LEFT JOIN. This needs an index for
+the condition and one for each join on the way.
 The positive StatementMemoryBudget engine option defaults to 64 MiB and limits concurrent live
 hash builds, retained SELECT buffers and grouping-set aggregate states per statement.
 CTAS sources charge like any SELECT; CTAS itself admits only kept output after pagination.

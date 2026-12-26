@@ -32,7 +32,7 @@ internal static partial class DocumentPlanExecutor
         _ => throw new DocumentPlanningException("CD05001", ErrorMessages.PlanExecutorExecuteAsyncFailure),
     };
 
-    private static bool Streams(DocumentLogicalPlan logical)
+    internal static bool Streams(DocumentLogicalPlan logical)
         => !DocumentPlanner.HasWindows(logical.Query) && !logical.IsGrouped && !logical.Query.IsDistinct && logical.Query.OrderBy.Count == 0;
 
     // Tests a condition and gives back the memory of the values that it needed.
@@ -323,8 +323,7 @@ internal static partial class DocumentPlanExecutor
         if (select.Access is DocumentDeferredPath deferred) { select = await nested!.ChooseAccessAsync(select, deferred, cancellationToken).ConfigureAwait(false); }
         bool descending = select.Logical.OrdersByIdentity && select.Logical.Query.OrderBy[0].Descending;
         bool keepsBytes = ReturnsWholeDocument(select.Logical.Query) && select.Logical.Query.Bindings.Count == 0;
-        using var listed = evaluator.Memory.Reserve();
-        var entries = await ReadEntriesAsync(database, operation, select.Collection, select.Access, descending, listed, evaluator, nested, cancellationToken).ConfigureAwait(false);
+        var entries = await ReadEntriesAsync(database, operation, select.Collection, select.Access, descending, evaluator, nested, cancellationToken, select.Logical.MostRows).ConfigureAwait(false);
         foreach (var row in ReadDocuments(operation, entries, select.Logical.ReadsContent, keepsBytes, evaluator, cancellationToken)) { yield return row; }
     }
 
