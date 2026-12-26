@@ -209,16 +209,46 @@ context puts them together by their keys. The alternatives cost more:
 - A statement for each relationship needs a round trip for each, because the engine takes one statement in a request.
 
 `Any`, `Count` and the other functions of a related list are a grouped table, for the same reason. It is joined once for
-each entity that has the list.
+each entity that has the list, and all functions of the list share it.
+
+### The rows come first, and then what belongs to them
+
+A page of 20 customers with the number of their orders needs the orders of these 20. So the statement finds the
+customers first, and groups only their orders:
+
+```sql
+WITH r0 AS (SELECT t0.* FROM "Customer" AS t0 ORDER BY t0."Name" LIMIT @p0),
+     r1 AS (SELECT DISTINCT t0."Id" AS k0 FROM r0 AS t0)
+SELECT t0."Name", COALESCE(t1.c1, 0) FROM r0 AS t0
+LEFT JOIN (SELECT t0."CustomerId" AS c0, COUNT(*) AS c1 FROM r1 AS r
+           JOIN "Order" AS t0 ON t0."CustomerId" = r.k0 GROUP BY t0."CustomerId") AS t1 ON t1.c0 = t0."Id"
+ORDER BY t0."Name"
+```
+
+- **A condition does the same as a page.** The statement has it twice then, for the keys and for the rows themselves.
+  The engine keeps the result of each table expression in memory, and a condition can keep very many rows, so only their
+  keys are in one.
+- **It helps when the condition keeps few of the rows.** When it keeps all of them, the query takes [longer than without
+  this step](#what-it-costs), and nothing tells the context which one it is.
+- **A condition on a list comes last**, wherever the query has it. `c.Orders!.Any()` is evaluated for the customers that
+  the other conditions keep.
+- **Everything belongs to the same rows**, also when several of them have the same place in the order, because the
+  statement finds a page once.
+- **An order by a function of the list needs it for every row.** So does a condition on the list without another one.
 
 ### SQL evaluates an expression, or the query is refused
 
 Nothing in a `Where` or an `OrderBy` is evaluated in memory, which would load more rows than the query asks for. The
-exception says which part SQL cannot evaluate. In a `Select`, SQL provides every value, and C# creates the objects and
-chooses between them, because SQL has no objects.
+exception says which part SQL cannot evaluate. In a `Select`, SQL provides the values, and C# makes the result from them:
+it creates the objects, chooses between them, converts the values and writes them as texts. SQL has no objects, and only
+some of the conversions of C#. So `(int)o.Total` works in a `Select`, and is refused in a `Where`.
 
 What does not use the entity is evaluated before, and its result is sent as a parameter. No value ever becomes part of
 the text of a statement.
+
+A variable can also decide a choice, as in the optional filter `o.Status == (status ?? o.Status)`. Then only the part
+that C# takes is translated. With a status, the query compares with this status, and SQL does not have to be able to
+evaluate the other part.
 
 ### A condition finds what it would find in a list
 
@@ -239,7 +269,9 @@ The tests evaluate each condition in SQL and in C#, and compare the entities tha
   would be an empty one. So it is written as `RPAD(column, 1)`, which no index serves. Only `==` with a known value and
   `Contains` on a list of known values use the column itself.
 - **Fractions are calculated with decimals**, also those of a `double`. `7 * 0.1` is `0.7` in SQL, and
-  `0.7000000000000001` in C#.
+  `0.7000000000000001` in C#. The average of whole numbers becomes a `double` at the end, as in C#.
+- **Two `byte[]` are the same when their bytes are**, for `==` and for `SequenceEqual`. With `==`, C# asks whether both
+  are one array.
 
 ### A list of keys uses the index
 
@@ -316,30 +348,47 @@ row without a pause, about every fortieth save fails after five attempts. After 
 
 ## What it costs
 
-Measured on 2026-12-24 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
+Measured on 2026-12-26 with NativeAOT and the engine in the same process, so without a network. Each number is a median.
 
 | Work | With the client | With a context |
 | --- | --- | --- |
-| Find a row by its key | 0.12 ms | 0.24 ms |
-| Insert a row | 0.11 ms | 0.21 ms |
-| Find a row, change a column and save | | 0.6 ms |
-| A page of 20 out of 3,000, with three conditions, a join and an order | 9.5 ms | 9.7 ms |
-| Read 1,000 rows | 5.7 ms | 7.9 ms |
-| Read 10,000 rows of three tables | 38 ms in three queries | 134 ms in one |
+| Find a row by its key | 0.09 ms | 0.14 ms |
+| Insert a row | 0.08 ms | 0.15 ms |
+| Find a row, change a column and save | | 0.41 ms |
+| A page of 20 out of 3,000, with three conditions, a join and an order | 9.7 ms | 9.7 ms |
+| Read 1,000 rows | 4.7 ms | 6.3 ms |
+| Read 10,000 rows of three tables | 36 ms in three queries | 125 ms in one |
 
-A context adds about 0.15 ms to a small query, and that includes the translation. So translated queries are not kept.
+A context adds less than 0.1 ms to a small query, and that includes the translation. So translated queries are not kept.
 
-- **A save compares about 800 entities in a millisecond.** With 10,000 loaded entities a single change takes 12 ms, so a
-  long job should create a new context now and then.
-- **The schema should have an index on every foreign key**, and on the second column of a join table. With 20,000 orders,
-  a customer with its orders took 1.7 ms instead of 24 ms, and removing a customer 0.5 ms instead of 15 ms.
-- **`Any` and `Count` read the related table for all entities**, also when the query finds one of them. Counting the
-  orders of one customer took 40 ms there, with or without the index. A query for its orders took 0.4 ms.
+What a query with related entities costs depends on the indexes. These are for 5,000 customers with 15,000 orders:
+
+| Query | No index | An index on the foreign keys | And one on the order of the page |
+| --- | --- | --- | --- |
+| One customer, with the number of its orders | 7.6 ms | 0.6 ms | |
+| A page of 20 customers by name, with the number of their orders | 15 ms | 7.8 ms | 0.8 ms |
+| A page of 20 customers by name, with their orders and the lines of these | 21 ms | 13 ms | 3.2 ms |
+| A page of 20 orders by total and id, with the name of the customer | 9.2 ms | 8.7 ms | 0.5 ms |
+| All customers, with the number of their orders | 38 ms | 39 ms | |
+| All customers by a condition that each of them meets, with the number of their orders | 55 ms | 69 ms | |
+
+- **The schema should have an index on every foreign key**, and on the second column of a join table. The removal of a
+  row needs it as well, because the engine looks for rows that refer to it.
+- **A page should have an index for its order**, such as `("Total", "Id")`. Without one the engine reads and sorts all
+  rows to find the first 20.
+- **A condition that keeps every row is the expensive one**, as in the last line. The query finds the keys of the rows
+  first, and then they exclude nothing. It takes about twice as long as without this step, and up to four times when the
+  list has a condition of its own that few rows meet.
+- **A statement has 64 MiB of memory**, which is the option `StatementMemoryBudget` of the engine. An `Include` that
+  loads 20,000 customers with their 60,000 orders needs more, and the query fails. Pages of them do not.
+- **A save compares about 1,000 entities in a millisecond.** With 10,000 loaded entities a single change takes 11 ms, so
+  a long job should create a new context now and then.
 
 ## AOT posture
 
 Nothing looks a member up at run time, and no code is generated then. The expressions of a query are read, and the few
-that C# has to evaluate are interpreted.
+that C# has to evaluate are interpreted. The interpreter has no spans, and C# makes one of an array for `Contains`,
+`SequenceEqual`, `Max` and `Min`. So the context evaluates these four itself.
 
 [`Assimalign.Cohesion.Database.Sql.Orm.AotSample`](../samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Program.cs)
 saves, queries and changes a small shop on the engine. `.github/workflows/resource-database.yml` publishes it with

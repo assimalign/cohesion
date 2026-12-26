@@ -363,12 +363,12 @@ public sealed class DocumentSetOperationTests
         (await ValuesAsync(session, text)).ShouldBe(Enumerable.Range(0, 129).Select(index => index.ToString(CultureInfo.InvariantCulture)).ToArray());
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - UNION: new distinct keys use one comparison walk within the work counter ceiling")]
+    [Fact(DisplayName = "Cohesion Test [Documents] - UNION: new distinct keys need no comparison within the work counter ceiling")]
     public async Task ExecuteAsync_NewDistinctKeys_ShouldUseOneProbeAsync()
     {
         // Arrange: expression-source accounting is identical in the old and new executors.
         var builder = DocumentDatabaseEngine.CreateBuilder("set-probe-work");
-        builder.Options.StatementWorkBudget = 22_000;
+        builder.Options.StatementWorkBudget = 4_000;
         await using var engine = builder.Build();
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);

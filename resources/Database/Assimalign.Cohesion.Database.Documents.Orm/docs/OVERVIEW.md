@@ -60,11 +60,18 @@ A user and a notification are stored like this:
 The id of a document is the key of its entity. The key is a field as well, so that other programs and statements of
 your own can use it.
 
-**Every field with a reference needs an index.** Without one, loading the notifications of one user reads those of all
-users, and when these are very many [the query fails](./DESIGN.md#what-it-costs):
+**Every field with a reference needs an index.** Without one, loading the notifications of one user reads
+[those of all users](./DESIGN.md#what-it-costs):
 
 ```sql
 CREATE INDEX byUser ON userNotifications (userId)
+```
+
+A page of the users by their surnames needs one for the order. `INCLUDE MISSING` puts the users without a surname into
+it, and without them the database does not use it:
+
+```sql
+CREATE INDEX bySurname ON users (info.surname INCLUDE MISSING)
 ```
 
 ### How values are stored

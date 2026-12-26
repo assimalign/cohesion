@@ -223,7 +223,8 @@ public sealed class DocumentSetOperationWireTests
         await connection.QueryAsync("ROLLBACK", cancellationToken: harness.Token);
         var all = await connection.QueryAsync("SELECT v FROM items UNION ALL SELECT v FROM items OFFSET 1000", cancellationToken: harness.Token);
         all.ShouldBeEmpty();
-        string values = "[" + string.Join(",", Enumerable.Range(0, 500)) + "]";
+        // The values repeat, so that the work ends the statement before the memory of its distinct values does.
+        string values = "[" + string.Join(",", Enumerable.Range(0, 500).Select(value => value % 100)) + "]";
         var work = await Should.ThrowAsync<DocumentClientException>(async () => await connection.QueryAsync("SELECT RAW x FROM " + values + " AS x UNION ALL SELECT RAW 1 FROM [1] AS y OFFSET 1000", cancellationToken: harness.Token));
         work.Diagnostics.Single().Code.ShouldBe("CD05020");
         foreach (string operationName in new[] { "INTERSECT", "INTERSECT ALL", "EXCEPT", "EXCEPT ALL" })

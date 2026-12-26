@@ -144,8 +144,7 @@ internal sealed partial class EntitySource
     {
         QuerySelect groups = new(Select.Statement);
         (EntitySource items, EntitySource owner) = Create(groups, link);
-        groups.AddColumn(owner.Id);
-        groups.Groups.Add(owner.Id);
+        Select.Relate(groups, owner.Id, Id);
         return Select.AddGroups(groups, [Id], groups.AddColumn($"MAX({items.Id})"));
     }
 }
