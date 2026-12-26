@@ -18,7 +18,8 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 /// </summary>
 public sealed class DocumentLikeAccessTests
 {
-    private const string query = "SELECT RAW META(d).id FROM items d WHERE ";
+    // The number makes every statement read its documents. The ids alone need none of them.
+    private const string query = "SELECT META(d).id AS id, d.n FROM items d WHERE ";
 
     private static readonly Dictionary<string, object?> _parameters = new()
     {
