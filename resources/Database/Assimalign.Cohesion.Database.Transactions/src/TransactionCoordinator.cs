@@ -1355,6 +1355,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// as aborted and scrubs its versions, exactly as after a crash. The owner closes the
     /// storage as usual, whether or not this method throws.
     /// </para>
+    /// <para>
+    /// Last, it closes the storage's <see cref="TransactionCheckpointInterlock"/>: a background
+    /// writer inside is waited for, and every later one is refused with
+    /// <see cref="ObjectDisposedException"/>. So the storage never closes under a write.
+    /// </para>
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
@@ -1399,7 +1404,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
             finally
             {
                 _versionStore.ReleaseLedgers();
-                _applyGate.UnconfigureCheckpoint(this);
+                try { await _applyGate.CloseAsync(this).ConfigureAwait(false); }
+                finally { _applyGate.UnconfigureCheckpoint(this); }
             }
         }
     }

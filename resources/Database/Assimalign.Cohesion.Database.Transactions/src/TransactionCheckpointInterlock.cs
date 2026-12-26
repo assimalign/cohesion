@@ -58,6 +58,10 @@ public sealed class TransactionCheckpointInterlock
     private Action<StorageOfflineException>? _offlineHook;
     private CancellationTokenSource? _pauseCancellation;
     private CancellationTokenSource? _offlineCancellation;
+    // Zero while writers enter. Closing refuses them and still lets mandatory cleanup drain.
+    // Finished refuses that too: the owner is about to close the storage.
+    private const int closing = 1;
+    private const int finished = 2;
     private int _closed;
 
     // Tests compare the same workload with and without the T3-27 backstop. The
@@ -125,14 +129,35 @@ public sealed class TransactionCheckpointInterlock
         }
     }
 
-    // The offline fence wakes every parked writer; shutdown instead disables the limit
-    // so mandatory cleanup can drain before storage closes.
+    // The coordinator calls this once its last transaction has ended. A background pass can
+    // still be writing, and it knows nothing of the transactions. So every later writer is
+    // refused, and the storage closes only when the one inside has ended its bracket. That
+    // includes an undo a background pass retries: it stays for the recovery of the next open.
+    internal async ValueTask CloseAsync(object binding)
+    {
+        // A second disposal of an old coordinator must not close the gate of the next one, and
+        // the gate of an offline storage never opened for the next one.
+        lock (_state) { if (!ReferenceEquals(_binding, binding) || _closed == finished) { return; } }
+        CloseAdmission();
+        // A caller that holds the gate itself must not wait for its own release.
+        bool owns = OwnsOperation();
+        if (!owns) { await WaitAsync(bracketClass: "Close", drain: true).ConfigureAwait(false); }
+        lock (_state) { Volatile.Write(ref _closed, finished); }
+        if (!owns) { Release(allowCheckpoint: false); }
+    }
+
+    // The offline fence wakes every parked writer. A shutdown disables the limit first,
+    // so mandatory cleanup can drain, and closes the admission after it.
     private void CloseAdmission()
     {
-        Volatile.Write(ref _closed, 1);
         CancellationTokenSource? cancellation;
         CancellationTokenSource? offline;
-        lock (_state) { cancellation = _pauseCancellation; offline = _offlineCancellation; }
+        lock (_state)
+        {
+            if (_closed == 0) { Volatile.Write(ref _closed, closing); }
+            cancellation = _pauseCancellation;
+            offline = _offlineCancellation;
+        }
         cancellation?.Cancel();
         offline?.Cancel();
         EndPause("Closing");
@@ -401,6 +426,14 @@ public sealed class TransactionCheckpointInterlock
             _binding = binding;
             _checkpoint = checkpoint;
             _insideCoordinatedApply = insideCoordinatedApply;
+            // The coordinator before this one closed the admission. Offline is for good, and
+            // a fence that comes later closes it again under this lock.
+            if (_closed != 0 && !_storage.IsOffline)
+            {
+                _pauseCancellation = null;
+                _offlineCancellation = null;
+                Volatile.Write(ref _closed, 0);
+            }
         }
     }
 
@@ -468,11 +501,8 @@ public sealed class TransactionCheckpointInterlock
             }
             try
             {
-                if (!drain)
-                {
-                    ThrowIfClosed();
-                    if (ObservePause() is not null) { BackOut(); continue; }
-                }
+                ThrowIfClosed(drain);
+                if (!drain && ObservePause() is not null) { BackOut(); continue; }
                 SetHolder(bracketClass, owner);
                 return;
             }
@@ -513,9 +543,9 @@ public sealed class TransactionCheckpointInterlock
         await WaitPausedAsync(cancellationToken, bracketClass, owner).ConfigureAwait(false);
     }
 
-    private void ThrowIfClosed()
+    private void ThrowIfClosed(bool drain = false)
     {
-        if (Volatile.Read(ref _closed) == 0) { return; }
+        if (Volatile.Read(ref _closed) <= (drain ? closing : 0)) { return; }
         // Preserve the storage fence's identity at model translation boundaries;
         // a pause wake-up must not replace an offline refusal with disposal.
         if (_storage.OfflineError is { } offline) { throw offline; }
@@ -548,11 +578,8 @@ public sealed class TransactionCheckpointInterlock
     {
         try
         {
-            if (!drain)
-            {
-                ThrowIfClosed();
-                if (ObservePause() is not null) { return false; }
-            }
+            ThrowIfClosed(drain);
+            if (!drain && ObservePause() is not null) { return false; }
             SetHolder(bracketClass, owner);
             return true;
         }
