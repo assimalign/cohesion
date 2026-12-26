@@ -374,6 +374,8 @@ What a query with related entities costs depends on the indexes. These are for 5
 
 - **The schema should have an index on every foreign key**, and on the second column of a join table. The removal of a
   row needs it as well, because the engine looks for rows that refer to it.
+- **A filter on a related entity needs an index on the column that it compares**, beside the one on the foreign key.
+  `Where(o => o.Customer!.Name == name)` then reads that customer and its orders, and not every order.
 - **A page should have an index for its order**, such as `("Total", "Id")`. Without one the engine reads and sorts all
   rows to find the first 20.
 - **A condition that keeps every row is the expensive one**, as in the last line. The query finds the keys of the rows

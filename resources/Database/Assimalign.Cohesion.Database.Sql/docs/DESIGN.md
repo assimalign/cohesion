@@ -4125,7 +4125,9 @@ inserted value, in a MERGE action and beside a recursive query.
 Proven non-throwing single-binding WHERE conjuncts also filter inputs before pair allocation and
 choose equality/range access through the SELECT selector (#1521). WHERE restrictions on a
 LEFT step's nullable binding remain above the join; right-only ON restrictions may filter
-that input. Pushdown admits comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE over
+that input. The former can still lead to the rows that the first table has to give
+([The way from a restricted row](#the-way-from-a-restricted-row)).
+Pushdown admits comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE over
 columns, constants and supplied parameters only when every operand and operation is
 proven unable to raise an evaluation error. Comparisons require compatible types and a
 fixed collation; text comparisons require an index-backed collation. LIKE requires a
@@ -4906,6 +4908,7 @@ SQL's combined operators, not a shared or independently executable algebra:
 | `IndexOnlyScan` | Single-table access that supplies every required value from one resolved index. ANALYZE includes visible index entries read and base rows fetched. |
 | `IndexScanWithHeapFetch` | A covering candidate executed with base-row fetches. ANALYZE includes both read counters. |
 | `NestedLoopJoin`, `HashJoin`, `JoinStep` | N-way written-order join; each JoinStep describes its kind and has its own scan or correlated index seek child |
+| `KeyListSeek` | The rows that a join reads from its first table because a restricted table leads to them. There is one for each table on the way, and the `IndexSeek` of the restricted table is below the last. The first one shows the number of keys and how many rows have them. |
 | `Group` | Group keys, aggregates, HAVING and result modifiers above the actual input plan |
 | `With` | Reachable CTE materializations in declaration order, followed by the enclosing input |
 | `Materialize` | One named CTE's complete definition plan, evaluated once per statement |
@@ -13269,7 +13272,7 @@ The following decisions run for each use of the stored input binding.
 | Current LIMIT and OFFSET | `BindCount` supplies fresh expressions. Ordered costing reads known integer windows. `SqlRowCount.Initialize` validates counts at execution, including NULL and negative values. |
 | Comparand, column range, collation, direction and key order | `TryAddPredicate` and `TryBuildSeek` re-evaluate conversions, losslessness, NULL, signed zero, equality prefixes and the tightest inclusive or exclusive range bounds. The complete residual remains in force. |
 | Original local restrictions and partial predicates | Re-run `ProvePartialIndex` and `PlanPartialJoinAccess`. The current implication rules exclude parameters and parameter-derived constants as literal witnesses. A separate literal can prove membership while a parameter changes the usable range. |
-| ON, WHERE, nullable sides, coercibility and equality edges | `BindStoredSteps` binds each ON in its comma item's visibility prefix. `PushJoinPredicates` rebuilds local filters, transitive equalities, input seeks and unique first-driver choices. LEFT keeps the preserved side and its null-extension boundary. |
+| ON, WHERE, nullable sides, coercibility and equality edges | `BindStoredSteps` binds each ON in its comma item's visibility prefix. `PushJoinPredicates` rebuilds local filters, transitive equalities, input seeks, unique first-driver choices and the ways from restricted rows. LEFT keeps the preserved side and its null-extension boundary. |
 | Ordering keys, equality prefixes, NULL placement, alternatives and coverage | `SelectOrderedAccessPath` rebuilds ordered candidates. `Cost` resolves coverage and the session's heap override. `Choose` and `ChooseOrdered` probe current candidates and totals, recompute residual selectivity, top-N and sort work, and choose the index or scan again. |
 | Input probes, unique bounds, comparison safety, cardinalities and memory | `CostJoin` reconsiders driver, probe and hash paths. Exact or greedy search runs again when eligible, including retention checks. A different value can produce a different physical order on a hit. |
 
@@ -13525,6 +13528,66 @@ chosen because written sublists can conceal the selective relation; GEQO was not
 because it uses seeded pseudorandom genetic search. This run requires no randomness and
 a fixed bound on comparisons in binding-ordinal order.
 The collapse default of eight remains distinct from PostgreSQL's GEQO default of twelve.
+
+### The way from a restricted row
+
+A reference is joined by the key of the other table, as in
+`orders o LEFT JOIN customers c ON c.id = o.customer`. With `WHERE c.name = @name` the written order
+reads every order and looks its customer up, although one index finds the customer and another one
+the orders. The same is true over several tables, such as the lines of these orders, for an INNER
+JOIN whose first pair uses the unique key, and in the other direction: the customer of one order in
+`customers c LEFT JOIN orders o ON o.customer = c.id WHERE o.id = 7`.
+
+Planning adds the ways that are possible to such a join (`AddRoutes`, `SqlRoutedJoinPlan`), and
+costing follows them (`FollowRoutes`). It reads the rows that the index finds in the restricted
+table, collects the distinct values that join, goes on with them to the next table, and ends at the
+table that the join starts at. The join reads that table by these keys (`SqlJoinKeysPath`). Nothing
+else changes: each step, the complete ON and the complete WHERE run as before, only for fewer rows.
+
+**Why no row is lost or doubled**
+
+- A comparison with a value is not TRUE for the missing row of a LEFT JOIN. So each result has a row
+  of the restricted table. A term that can be TRUE for the missing row starts no way.
+- A way goes back over the equality that joins two tables. That is TRUE only for values that are not
+  NULL, so each result also has a row of the table before.
+- Several rows can have one key, as the orders of one customer do. The keys of a step are distinct
+  in the collation of the index, so their ranges do not overlap, and no row is read twice.
+- The keys come from the snapshot of the statement, and each execution finds its own. A cached plan
+  has the ways but no keys.
+- On the way only restrictions are evaluated that cannot fail (`JoinRestrictionColumns`). The error
+  of another term is never new. It disappears with a row that no result needs.
+
+**What a way may cost**
+
+- It competes with the path that the first table has without it, a scan or an index of another
+  restriction. A row that an index fetches weighs as much as four rows of a scan, as everywhere in
+  costing. The rows on the way weigh the same, because they are read in vain when the way is given
+  up. That happens as soon as it costs more than the other path.
+- The restricted table with the fewest rows is followed first, and the way with the lowest cost is
+  taken. What an earlier way has read is spent, so a later one has to cost less than the rows that
+  the earlier one leaves to read.
+- A first table with at most 16 rows to read follows no way.
+- The keys are outside the grant of the statement, as all of costing is. Each step may hold 1 MiB of
+  them.
+- The number of rows is exact, so costing chooses between lookups and hash tables with it.
+
+**Where the join starts**
+
+A join that uses a way keeps its written order and starts at its first table. When the first pair is
+an INNER JOIN and its second table refers to the first one, it starts at the second. An INNER JOIN
+of three tables or more is costed without its ways before. When it starts at another table then and
+finds the rows of this one by an index, it stays like that: a way competes with the rows that the
+join reads here, and it reads only a part of them.
+
+Both tables of the first pair can have many rows for one of the other, such as two orders of one
+customer. Costing chooses which of them starts an INNER JOIN. When the other one has a restriction,
+the join has no ways. They would find few rows of that table, and for each row at the start the join
+would then read all that go with it, also those that the restriction rejects.
+
+There are no ways in RIGHT, FULL, grouped and lateral joins, in the sources of UPDATE, DELETE and
+MERGE, in locking reads, in recursive queries and where restrictions stay at their written level.
+Partial indexes, IN and LIKE start none. `SqlJoinKeysTests` compares the results with those of the
+written join, also for random tables and conditions and in an old snapshot.
 
 ### Existing costing contract
 
