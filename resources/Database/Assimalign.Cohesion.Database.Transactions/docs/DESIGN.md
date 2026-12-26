@@ -500,8 +500,9 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
   for a lock (a Sql cascade's index deletes did, #1363 review, until #1370 matched them by
   their stamps instead). The view keys brackets and stamps by the shared sequence,
   and a manager refuses to commit or roll back a view. `PinCommittedSnapshot()` returns the same kind
-  of view over what is committed by now, for a Documents statement that begins again after a write
-  conflict: an autocommit transaction reads through its begin snapshot otherwise. The versions it can
+  of view over what is committed by now: for a Documents statement that begins again after a write
+  conflict, and for a Key-Value or Blob write that holds its locks. An autocommit transaction reads
+  through its begin snapshot otherwise. The versions it can
   see stay, because the begin snapshot, or the pin of a read-committed statement, is older. The end claim and the apply admission
   live on the transaction's own context only; a view forwards them, so an apply admitted
   through a view is one the transaction's end waits for.

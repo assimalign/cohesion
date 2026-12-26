@@ -23,7 +23,10 @@ public enum KeyValueClientErrorKind
     /// <summary>The command violated the key-value grammar; the connection stays usable.</summary>
     ParseFailure,
 
-    /// <summary>The command failed during execution — including the retryable first-updater-wins write conflict; the connection stays usable.</summary>
+    /// <summary>
+    /// The command failed during execution, also with the write conflict of a snapshot transaction
+    /// that the host opened; the connection stays usable.
+    /// </summary>
     ExecutionFailure,
 
     /// <summary>The transaction was aborted by conflict or deadlock resolution.</summary>

@@ -73,15 +73,15 @@ public sealed class BlobParallelWriterTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Blob] - Parallel writers: a second writer of one name waits for the first and sees how it ended")]
-    [InlineData("upload", true, "CB04002")]
-    [InlineData("upload", false, null)]
-    [InlineData("delete", true, "CB04002")]
-    [InlineData("delete", false, null)]
-    [InlineData("dropContainer", true, "CB04002")]
-    [InlineData("dropContainer", false, null)]
-    [InlineData("declare", true, null)]
-    [InlineData("declare", false, null)]
-    public async Task Write_OfWhatAnotherWriterChanges_ShouldWaitForItsEndAsync(string change, bool commits, string? expectedCode)
+    [InlineData("upload", true)]
+    [InlineData("upload", false)]
+    [InlineData("delete", true)]
+    [InlineData("delete", false)]
+    [InlineData("dropContainer", true)]
+    [InlineData("dropContainer", false)]
+    [InlineData("declare", true)]
+    [InlineData("declare", false)]
+    public async Task Write_OfWhatAnotherWriterChanges_ShouldWaitForItsEndAsync(string change, bool commits)
     {
         // Arrange
         var token = TestTimeout.Token(30);
@@ -110,18 +110,17 @@ public sealed class BlobParallelWriterTests
 
         // Assert
         waited.ShouldBeTrue();
-        if (expectedCode is null) { failure.ShouldBeNull(); }
-        else { failure.ShouldBeOfType<DatabaseTransactionAbortedException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(expectedCode); }
+        failure.ShouldBeNull();
         await using var observer = await database.CreateSessionAsync(token);
-        if (change == "dropContainer" && !commits)
+        if (change == "dropContainer")
         {
             (await Should.ThrowAsync<DatabaseException>(() => observer.GetContainerAsync("items", token).AsTask()))
                 .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB01001");
             return;
         }
         var stored = await observer.GetContainerAsync("items", token);
-        if (change == "delete" && !commits) { (await NamesAsync(stored, token)).ShouldBeEmpty(); }
-        else { (await ReadAsync(stored, "one", token)).ShouldBe(commits ? Content(2, large) : change == "upload" ? Content(3, large) : Content(1, 10)); }
+        if (change == "delete") { (await NamesAsync(stored, token)).ShouldBeEmpty(); }
+        else { (await ReadAsync(stored, "one", token)).ShouldBe(change == "upload" ? Content(3, large) : commits ? Content(2, large) : Content(1, 10)); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Blob] - Parallel writers: an upload waits for the drop of its container and is refused after it")]
@@ -149,7 +148,7 @@ public sealed class BlobParallelWriterTests
 
         // Assert
         waited.ShouldBeTrue();
-        if (commits) { failure.ShouldBeOfType<DatabaseTransactionAbortedException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04002"); }
+        if (commits) { failure.ShouldBeOfType<DatabaseException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB09001"); }
         else
         {
             failure.ShouldBeNull();
@@ -188,7 +187,7 @@ public sealed class BlobParallelWriterTests
         waited.ShouldBeTrue();
         if (commits)
         {
-            failure.ShouldBeOfType<DatabaseTransactionAbortedException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04002");
+            failure.ShouldBeOfType<DatabaseException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB09001");
             (await ListContainersAsync(first, token)).ShouldBeEmpty();
             return;
         }
@@ -230,9 +229,9 @@ public sealed class BlobParallelWriterTests
         // Assert
         uploadWaited.ShouldBeTrue();
         waited.ShouldBeTrue();
-        if (change == "declare") { failure.ShouldBeNull(); }
-        else { failure.ShouldBeOfType<DatabaseTransactionAbortedException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04002"); }
-        (await ReadAsync(items, "one", token)).ShouldBe(Content(2, large));
+        failure.ShouldBeNull();
+        if (change == "declare") { (await ReadAsync(items, "one", token)).ShouldBe(Content(2, large)); }
+        else { (await ListContainersAsync(first, token)).ShouldBeEmpty(); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Blob] - Parallel writers: a wait ends with the token of its caller, and the upload before it goes on")]
@@ -459,11 +458,10 @@ public sealed class BlobParallelWriterTests
                     }
                     if (transaction is not null) { await transaction.CommitAsync(token); }
                 }
-                catch (DatabaseTransactionAbortedException error)
+                catch (DatabaseTransactionAbortedException) when (transaction is not null)
                 {
                     // Another client changed a shared name first, or two transactions waited for each other.
-                    if (transaction is not null) { await transaction.RollbackAsync(token); }
-                    else { error.ShouldNotBeOfType<DatabaseTransactionDeadlockException>(); }
+                    await transaction.RollbackAsync(token);
                     continue;
                 }
                 foreach (var (name, content) in pending)

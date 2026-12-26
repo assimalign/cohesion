@@ -399,8 +399,8 @@ public sealed class TransactionContext
     public TransactionContext PinStatementSnapshot() => new(this, Snapshot, IsolationLevel, isStatementView: true);
 
     /// <summary>
-    /// Pins what is committed by now for a statement that begins again after a write conflict, whatever the
-    /// isolation level. Otherwise the view is the one of <see cref="PinStatementSnapshot"/>.
+    /// Pins what is committed by now, whatever the isolation level: for a statement that begins again after a write
+    /// conflict, or for a write once it holds its locks. Otherwise the view is the one of <see cref="PinStatementSnapshot"/>.
     /// </summary>
     /// <returns>The statement view.</returns>
     /// <remarks>

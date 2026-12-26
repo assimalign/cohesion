@@ -391,14 +391,28 @@ and explicit-transaction cases are regression guards, not proof of that session 
 - **Writes are two-phase, key-grain.** Phase one: acquire the key's Exclusive
   lock (`LockResource.Entry(keySpace, IndexKey.Hash())` — the same identity the
   B+Tree's unique enforcement locks internally, so its in-gate re-acquisition is
-  a same-owner re-grant), resolve the visible version by index seek, re-validate
-  its **current** stamps under the lock (a foreign committed deleter =
-  first-updater-wins conflict, retryable), and decide conditional writes. Phase
+  a same-owner re-grant), take the snapshot of the write, resolve the visible
+  version by index seek, and decide conditional writes. Phase
   two: the coordinator's gated apply bracket — tombstone the old version in
   place (same-length stamp write), insert the new version into the chain, mirror
-  both in the primary index, ledger every effect. A unique violation on the
-  insert is a concurrently committed invisible writer → translated to the same
-  retryable conflict.
+  both in the primary index, ledger every effect.
+  - **The snapshot comes after the locks.** Outside an explicit transaction and at
+    `ReadCommitted`, a write sees what is committed once it holds the locks of all
+    its keys (`KeyValueStatementContext.AfterLocks`, a
+    `TransactionContext.PinCommittedSnapshot` view). A writer leaves the active
+    transactions before it releases its locks, and nobody can change a locked key,
+    so the write sees the present version of each key and has no conflict to
+    report. Before that, the snapshot was the one of the command's start: of 8 clients that
+    wrote one key, 4 of 5 puts waited for the lock and were then refused. The version that a
+    write replaces can come from a transaction with a higher sequence, one that began
+    later and took the key first. Visibility compares with the set of
+    active transactions, so each older snapshot still reads its own version.
+  - **An explicit `Snapshot` transaction keeps its snapshot and is refused.** Its
+    earlier reads may have returned the version that somebody replaced since. So
+    each write re-validates the **current** stamps of its visible version under the lock (a foreign
+    committed deleter = first-updater-wins conflict, retryable). A unique violation
+    on the insert is a committed writer its snapshot does not have, and
+    is translated to the same conflict.
   - **Why no row/location locks (a deliberate divergence from SQL):** every
     key-value mutation is keyed by exactly one key, and every version of a key
     is only ever mutated by that key's writer — so the key lock subsumes
@@ -435,11 +449,14 @@ and explicit-transaction cases are regression guards, not proof of that session 
     first-class not-applied outcomes (`applied=false` + current etag, affected
     count 0) with **no mutation and no exception** — an etag mismatch means the
     caller's *own* view is stale, which is application flow, not contention.
-    Contention (a concurrently *committed* change racing the command) instead
-    aborts with the root's retryable `DatabaseTransactionAbortedException` —
-    same taxonomy as SQL. Rejected alternative: throwing on CAS misses (an
-    exception storm on a hot upsert path) or folding conflicts into
-    `applied=false` (hides real contention and breaks retry semantics).
+    The condition is decided under the lock, on what is committed then, so a
+    change that raced the command is a miss with the etag it left. Only a
+    `Snapshot` transaction, whose visible version somebody replaced or deleted
+    since, aborts with the root's retryable
+    `DatabaseTransactionAbortedException`, as in SQL. A key inserted since is still
+    absent for it: a deletion and an `IF @etag` miss, and a `PUT` meets the conflict.
+    Rejected alternative: throwing on CAS misses (an exception storm on a hot
+    upsert path).
 - **Transactions.** Identical binding to the SQL engine's (§3.8): per-database
   `Database.Transactions.TransactionCoordinator` (manager + lock manager + record-space
   version store + gated journal-bound log, one sequence namespace with storage),
@@ -483,8 +500,8 @@ a different contract from Graph, Documents and Blob, deliberately:
   SQL session's contract (a failed statement writes nothing and the transaction stays open),
   which the Graph design names as the one it would keep if its storage could undo one statement.
   It holds for every failure: a grammar violation, a first-updater-wins conflict, a unique-index
-  conflict found inside the bracket, a deadlock victim, a canceled lock wait. A conflict still
-  surfaces as the retryable `DatabaseTransactionAbortedException`; under Snapshot isolation a
+  conflict found inside the bracket, a deadlock victim, a canceled lock wait. A conflict
+  surfaces as the retryable `DatabaseTransactionAbortedException`, only under Snapshot isolation. A
   retry inside the same transaction meets the same conflict, so the caller rolls back and retries
   the transaction, as the MVCC tests do.
 - **The transaction's own end follows the #1188 contract**, with the code `CV04101`, and since
@@ -586,10 +603,10 @@ prune bound), so once that writer committed, nothing held the bound at the comma
 a purge pass reclaimed those versions while the command still had to read them:
 
 - a `SCAN` skipped the keys behind them;
-- a `PUT` or `DELETE` resolves its key through that snapshot after it waited for the key's lock,
-  so it found no version of a key that exists: a `DELETE` reported nothing to delete instead of
-  the older writer's change as a conflict (first-updater-wins), and a `PUT` conditional on an
-  etag reported a miss.
+- a `PUT` or `DELETE` resolved its key through that snapshot after it waited for the key's lock,
+  so it found no version of a key that exists: a `DELETE` reported nothing to delete, and a `PUT`
+  conditional on an etag reported a miss. Since a write takes a newer snapshot after the wait
+  ([Execution model](#execution-model)), only reads still depend on the pin for this.
 
 `KeyValueDatabaseSession` therefore begins a snapshot transaction on the coordinator before it
 builds the command context, and rolls it back when the command ends, on every path: completion,
@@ -597,10 +614,10 @@ a failed command, a conflict or deadlock, cancellation. Beginning the pin first 
 at or below the command's. The Documents, Graph and Blob operations and the Sql statements pin
 the same way; a snapshot transaction, and an auto-commit command (which runs at `Snapshot`),
 needs no pin, because the manager tracks its fixed snapshot. On an offline database the pin is
-left to the reopen's recovery. The pin only holds the bound: the command still runs under the
+left to the reopen's recovery. The pin only holds the bound: a read still runs under the
 transaction's own context, not a `TransactionContext.PinStatementSnapshot` view, as a Sql
 statement does (the Sql DESIGN.md's read-committed statement pins say why a view breaks a Sql
-cascade's index deletes).
+cascade's index deletes; a Key-Value write touches each key once, so its view has no such case).
 
 The probe that found it ran one command per read-committed transaction from four readers (a full
 scan of 400 keys, or eight point reads), two writers replacing and deleting keys in snapshot

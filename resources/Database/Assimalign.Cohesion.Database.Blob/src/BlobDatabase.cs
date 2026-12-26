@@ -325,9 +325,9 @@ public sealed class BlobDatabase : DatabaseInstance
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return RunAsync(session, async operation =>
         {
-            await LockContainerAsync(operation.Context, name, token).ConfigureAwait(false);
+            await operation.LockContainerAsync(name, token).ConfigureAwait(false);
             var previous = Catalog.FindContainer(name, operation.Context.Snapshot);
-            if (previous != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
+            if (operation.KeepsSnapshot && previous != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowContainerChanged(name);
             }
@@ -376,13 +376,9 @@ public sealed class BlobDatabase : DatabaseInstance
         await using var session = await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
         await RunAsync(session, async operation =>
         {
+            await operation.LockDatabaseAsync(cancellationToken).ConfigureAwait(false);
             var context = operation.Context;
-            await LockDatabaseAsync(context, cancellationToken).ConfigureAwait(false);
             var existing = Catalog.GetContainers(context.Snapshot);
-            if (!existing.SequenceEqual(Catalog.GetContainers(LatestSnapshot(context))))
-            {
-                DatabaseTransactionAbortedException.ThrowContainersChanged(Name);
-            }
 
             var remaining = new HashSet<string>(declared, StringComparer.Ordinal);
             string owningSchema = Name;
@@ -420,9 +416,9 @@ public sealed class BlobDatabase : DatabaseInstance
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         await RunAsync(session, async operation =>
         {
-            await LockContainerAsync(operation.Context, name, token).ConfigureAwait(false);
+            await operation.LockContainerAsync(name, token).ConfigureAwait(false);
             var container = RequireContainer(name, operation.Context.Snapshot);
-            if (container != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
+            if (operation.KeepsSnapshot && container != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowContainerChanged(name);
             }
@@ -432,7 +428,7 @@ public sealed class BlobDatabase : DatabaseInstance
                 throw new DatabaseObjectLockedException(container.Name, container.OwningSchema!, "DROP CONTAINER");
             }
 
-            if (!Catalog.SeesSameBlobs(container.Id, operation.Context.Snapshot, LatestSnapshot(operation.Context)))
+            if (operation.KeepsSnapshot && !Catalog.SeesSameBlobs(container.Id, operation.Context.Snapshot, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowBlobsChanged(name);
             }

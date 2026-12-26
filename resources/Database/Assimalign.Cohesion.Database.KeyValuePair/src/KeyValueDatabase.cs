@@ -595,7 +595,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     /// <exception cref="DatabaseException">The session does not belong to this database, the session is closed, or its transaction refuses commands (<c>CV04101</c>).</exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CV06102</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">Thrown when a concurrently committed transaction changed the key (first-updater-wins; retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">Thrown when the write runs in a transaction at <see cref="IsolationLevel.Snapshot"/> and another transaction changed the key after its snapshot (first-updater-wins; retryable).</exception>
     /// <exception cref="DatabaseTransactionDeadlockException">The command was chosen as a deadlock victim (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An auto-commit command's commit record could not be confirmed durable.</exception>
     public async ValueTask<KeyValuePutResult> PutAsync(KeyValueDatabaseSession session, ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, KeyValuePutOptions? options = null, CancellationToken cancellationToken = default)
@@ -628,7 +628,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     /// <exception cref="DatabaseException">The session does not belong to this database, the session is closed, or its transaction refuses commands (<c>CV04101</c>).</exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CV06102</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">Thrown when a concurrently committed transaction changed the key (first-updater-wins; retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">Thrown when the write runs in a transaction at <see cref="IsolationLevel.Snapshot"/> and another transaction changed the key after its snapshot (first-updater-wins; retryable).</exception>
     /// <exception cref="DatabaseTransactionDeadlockException">The command was chosen as a deadlock victim (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An auto-commit command's commit record could not be confirmed durable.</exception>
     public async ValueTask<bool> TryDeleteAsync(KeyValueDatabaseSession session, ReadOnlyMemory<byte> key, long? expectedETag = null, CancellationToken cancellationToken = default)

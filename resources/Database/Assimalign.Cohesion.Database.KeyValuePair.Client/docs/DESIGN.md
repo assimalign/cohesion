@@ -111,8 +111,9 @@ with entry writes, and the client never requests a scan.
 
 An etag mismatch is a first-class outcome: conditional put returns
 `KeyValueWriteResult` with `Applied` and the new-or-current etag; conditional
-delete returns a boolean. Staleness calls for rereading, while a concurrently
-committed write conflict reports `ExecutionFailure` for contention retry.
+delete returns a boolean. Staleness calls for rereading. A command that waited for
+another writer of its key works on what that one left, so it reports no conflict; only a command
+in a snapshot transaction that the host opened for the session does, as `ExecutionFailure`.
 Unconditional put returns its new etag directly.
 
 `WriteAsync` sends any number of puts and deletes as one

@@ -187,9 +187,10 @@ public sealed class SqlUpsertArbitrationConformanceTests
                 (await pendingTwo).AffectedCount.ShouldBe(2);
                 await two.CommitAsync(timeout.Token);
 
-                // Assert: B gave up its row and began again. A can be done before B asks for a row again. Each applied once.
-                firstStarts.ShouldBe(2);
-                firstStops.ShouldBe(2);
+                // Assert: B gave up its row and began again. A can be done before B asks for a row again. A can also wait a
+                // third time, because it locks the keys of its rows, which B's new try has until it waits. Each applied once.
+                firstStarts.ShouldBeInRange(2, 3);
+                firstStops.ShouldBe(firstStarts);
                 second.LastRepeats.ShouldBeGreaterThanOrEqualTo(1);
                 (await QueryAsync(first, "SELECT v FROM t ORDER BY id")).Select(row => row[0]).ShouldBe(new object?[] { 3, 3 });
             }
