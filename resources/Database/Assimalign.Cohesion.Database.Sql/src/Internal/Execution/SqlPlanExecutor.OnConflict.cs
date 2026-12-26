@@ -146,7 +146,11 @@ internal sealed partial class SqlPlanExecutor
                     }
                     var (pageId, slotIndex) = SqlRecordLocation.Unpack(reference);
                     if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record)) { throw DamagedRow(); }
-                    var oldValues = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out _);
+                    // DO NOTHING asks no more of the row than its stamps. Bytes that do not name a version
+                    // of the table reach the decoder, which reports the damage.
+                    object?[] oldValues = [];
+                    if (plan.DoUpdate || !SqlRowCodec.TryReadStamps(record.Span, table.ObjectId, out var writer, out _))
+                    { oldValues = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out writer, out _); }
                     if (statement.Transaction.IsolationLevel != IsolationLevel.ReadCommitted && !statement.Snapshot.IsVisible(writer))
                     { throw SnapshotConflict(); }
                     if (!plan.DoUpdate) { continue; }

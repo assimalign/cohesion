@@ -721,7 +721,7 @@ public sealed class TransactionCheckpointInterlock
     // storage work (log -> transaction/header locks -> page/pool latches), except
     // that a failed publication takes its storage offline under it.
     // _state never spans storage work. A SQL waiter may retain model grants,
-    // a snapshot pin, the DDL metadata lease and a script's apply lease. It holds
+    // a snapshot pin, the DDL definition lease and a script's apply lease. It holds
     // no admission semaphore, catalog writer or image monitor, TruncateSnapshotGate,
     // reclamation run lock, index directory lock, open bracket or page latch.
     // A pause interrupts guarded physical acquisition so the caller can release

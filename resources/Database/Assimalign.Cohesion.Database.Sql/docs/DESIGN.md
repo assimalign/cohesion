@@ -148,8 +148,8 @@ the live descriptor and builder snapshot. Ranges supplies inclusive
 ancestor and descendant intervals. EnumerateTerms and posting cursors use
 the same statement as the base fetch. A memory-charged set deduplicates and
 orders physical references. If it cannot fit, the executor releases the set
-and scans the table before returning any rows. The normal heap decoder rechecks writer and
-deleter visibility and the normal WHERE evaluator rechecks the whole
+and scans the table before returning any rows. The fetch tests writer and deleter
+visibility before it decodes a row, and the normal WHERE evaluator rechecks the whole
 predicate. EXPLAIN reports the method or fallback reason. ANALYZE counts
 visible overflow candidates even when the regular cells found them too.
 
@@ -1068,12 +1068,12 @@ Catalog attempts instead leave `_writer` on refusal, wait, then revalidate under
 the physical bracket, so waiting repeats neither a committed bracket nor source
 evaluation. A caller reporting a guarded refusal has already counted that wait.
 
-A waiter may keep object grants, a snapshot pin, a metadata lease or a script apply
+A waiter may keep object grants, a snapshot pin, the definition lease or a script apply
 lease. It holds no storage gate, catalog monitor, snapshot gate, reclamation run lock,
 index directory lock, open physical bracket or page latch. A table replacement rolls
 back its marker and releases `TruncateSnapshotGate` before waiting. It takes a new
 marker for the same prepared replacement on retry. Reclamation yields to another pass.
-A conflicting metadata request remains subject to its own lease rules.
+A statement that conflicts on the definition lease waits for the lease as usual.
 
 `LockTimeout` bounds an individual lock wait. Checkpoint waits use the statement
 deadline and caller cancellation. Staged function replacement waits before validation
@@ -1730,11 +1730,11 @@ reader disposal happen outside every coordinator apply bracket and data page lat
 existing object-lock -> apply-gate -> page-latch order is unchanged; temp calls require no
 page latch or apply bracket. EN-C2 admission parks a later bracket and resumes that batch
 once, without repeating source evaluation or already committed brackets. Both fitting and
-spilled CTAS retain the shared metadata lease while parked, and declared scripts retain
+spilled CTAS retain the shared definition lease while parked, and declared scripts retain
 the apply lease. Checkpoints need neither lease; admission release services pending
-checkpoint work after the physical bracket ends. Definition DDL refuses at metadata
-admission (CREATE VIEW does so before reaching journal admission); unrelated table DDL
-can acquire a compatible metadata lease but still observes the journal admission policy.
+checkpoint work after the physical bracket ends. Other DDL waits for journal admission first,
+then definition DDL waits for the exclusive lease; unrelated table DDL can take a compatible
+lease but still observes the journal admission policy.
 
 The CTAS [durability rules](#ddl-durability-in-one-journal) apply to spilled copies too.
 Fault-storage images at every write, flush and length change converge to
@@ -1898,8 +1898,9 @@ An internal delivery exception stores the original destination failure outside I
 during cleanup, preventing generic IOException storage classification; the public seam rethrows
 that exact failure after releasing the snapshot. The destination always remains open.
 
-Table COPY uses SELECT's owner-scoped physical iterator: it visits only the table's data pages and
-copies no unrelated rows or index pages. The iterator verifies ownership while copying each row;
+Table COPY uses SELECT's owner-scoped physical iterator and its visibility filter: it visits only
+the table's data pages and copies no hidden version, unrelated row or index page. The iterator
+verifies ownership while copying each row;
 no later page-header lookup can race reclamation of an unrelated retired owner. It retains an
 8-byte entry per table page, one decoded row, row text, one nonlocking iterator pin and 16 KiB
 encoded bytes. The byte buffer fills across rows before delivery; rows wider after a custom cast
@@ -3042,8 +3043,8 @@ The planner reuses its existing scopeless-cache slot for optional sequence metad
 planning and execution therefore preserve the existing Release allocation guards.
 Sequence-dependent ordering checks use static loops so sequence-free execution allocates no closure.
 ALTER/RESTART/DROP take Exclusive
-grants before waiting for a non-definition metadata lease, re-resolve by object identity and then publish.
-The lease wait honors cancellation and the session lock timeout (CS04044).
+grants before they wait for the shared definition lease, re-resolve by object identity and then
+publish. The lease wait honors cancellation and the session lock timeout (CS04044).
 Unrelated CREATE INDEX leases remain compatible. CREATE guards check occupied relations before
 option validation under `_writer`. DROP/ALTER IF EXISTS skip disappearance while
 waiting. DROP SCHEMA locks sequences before tables. Waits enter the existing deadlock graph, and transaction/timeout cleanup
@@ -3052,17 +3053,44 @@ grants, covering a host rollback between acquisitions for function S grants and 
 DDL X grants. An end observed after a sequence grant refuses before publication. Failed statements retain prior
 explicit-transaction sequence grants as other locks do.
 
-Sequence ALTER/DROP take ordered sequence X grants before the non-definition lease.
-DROP SCHEMA takes sequence X, table X, then its definition lease; ordinary conflicting admission
-refuses, while a provisioning step already owns its complete object reservation before waiting.
-CREATE/DROP VIEW, FUNCTION, DOMAIN and CREATE SCHEMA take a definition lease and never wait for
-object grants under it. Ordinary table DDL and CTAS may acquire object grants under non-definition
-leases; those leases are compatible with sequence DDL's lease. Thus a sequence metadata wait is
-blocked only by a definition holder that cannot wait back on its object grants. Deferred apply
-and rewrite steps reserve their table grants before metadata admission. Neither catalog
-monitor spans a sequence lock wait. Locks retained by earlier transaction statements can still
-form genuine cycles; the lock manager detects them. setval uses the same durable
-counter record and invalidates unused reservations; session updates occur only after that commit.
+The definition lease is a lock of the database's lock manager on one reserved resource, so its
+waits take part in fair queueing, the lock timeout, cancellation and deadlock detection. Ordinary
+DDL takes it shared and a statement that rewrites definitions (CREATE or DROP of a view,
+function, domain or type, ALTER TYPE, CREATE or DROP SCHEMA) takes it exclusive. Statements that
+conflict on it wait for each other; none refuses. Each statement takes it as its own
+transaction and keeps it until that transaction ends. Lock wait events show the lease as object
+18446744073709551615, an id the catalog never gives out.
+
+Most statements take the lease before they bind and before any object lock. Their transaction is
+read committed, and the statement snapshot is taken after the grant, so a statement that waited
+reads and binds the catalog and the rows committed before it was granted. Sequence ALTER/DROP
+take ordered sequence X grants first, then the shared lease. DROP SCHEMA takes sequence X, table X,
+then the exclusive lease, so its wait for a writer holds no lease. Such a caller asks for the
+lease while it holds object locks, and it goes ahead of a queued request that waits for it. A
+provisioning step already owns its complete object reservation before it waits. CREATE/DROP
+VIEW, FUNCTION, DOMAIN and CREATE SCHEMA never wait for
+object grants under the lease. Ordinary table DDL and CTAS may wait for object grants under the
+shared lease, which is compatible with sequence DDL's lease.
+
+CREATE OR REPLACE FUNCTION in an explicit transaction takes the exclusive lease when it stages
+the replacement and keeps it until the transaction ends, so its COMMIT holds it already. Other
+definition statements wait for a transaction that has replaced a function until it ends.
+Ordinary DDL waits for it too, because the lease is exclusive. The checks that report CS04064
+when the catalog changed under a staged replacement stay, for a change made without the lease.
+
+A deadlock on the lease needs a caller that waits for the lease while it holds object locks, and
+a lease holder that waits for one of those locks. DROP SCHEMA and sequence DDL are such callers,
+and so is a transaction that stages a replacement after it has locked a table: a DDL statement
+that holds the shared lease and waits for that table closes the cycle. The lock manager picks the
+requester that closes the cycle as the victim (CS04065), and the victim can be sent again. The
+deadlock message names the SQL definitions of the database. ROLLBACK TO a savepoint before the
+replacement gives the lease back, as it does for a table lock. Ordinary DDL in an explicit
+transaction is refused with CS04003 before it asks for the lease. Rewrite steps take the shared
+lease before their table grants. Deferred apply steps reserve their table grants first.
+Neither catalog monitor spans a sequence lock wait. Locks retained by earlier transaction
+statements can still form genuine cycles; the lock manager detects them. setval uses the same
+durable counter record and invalidates unused reservations; session updates occur only after
+that commit.
 SQL allocation resolves the stable ObjectId after locking and calls SQ-S1 with that current incarnation. No second
 allocator, public interface, shipped visibility grant, project reference or disk format bump is added.
 The statement Ready payload changes to two bytes, as specified in Protocol DESIGN.
@@ -3160,7 +3188,8 @@ final slot retains MERGE's independent source-presence marker.
 The pushed target filter runs before retaining target identities. Collection keeps the writer
 stamp from the original decode, avoiding a second whole-row read. Internal statement counters
 record association reads separately from total row reads, which also include stamp checks and
-tombstone pre-images, and record peak retained target identities. Joined target/association
+tombstone pre-images but no version that its stamps hide, and record peak retained target
+identities. Joined target/association
 collections share StatementMemoryBudget with inputs, selected writes and hash builds
 (#1751); the statement-budget section below defines ownership and conservative charges.
 Costing rewrites source-derived relations through the same identity map as WITH definitions, so
@@ -4152,10 +4181,10 @@ subquery vectors remain exclusive to the window ledger. Independent vectors crea
 transfer a byte-only reservation to the enclosing registration frame when their owning
 window ends; an inner stage transfers only its additions, preserving parent-ledger ownership; relation copies keep a statement reservation from creation. Every SELECT outside recursive evaluation
 uses this rule for registration frames and relation caches, so a later charged cache cannot suppress
-adoption of an earlier uncharged SELECT cache. Below the relational operators, `ScanVersions` keeps its
-owner-scoped storage iterator
-(page-id vector: a 24-byte array header plus 8 bytes per table page; one page pin and copied
-current record) until enumeration/disposal, and
+adoption of an earlier uncharged SELECT cache. Below the relational operators, `Scan` and
+`ScanVersions` keep their owner-scoped storage iterator
+(page-id vector: a 24-byte array header plus 8 bytes per table page; one page pin, the visibility
+filter and the copied current record) until enumeration/disposal, and
 `SeekRows` keeps its index cursor's copied entry batch and key bounds until cursor disposal.
 System-view enumeration reads the statement's retained catalog snapshot and can retain
 `SystemKeyConstraints` name sets or referenced-key ordering scratch until that enumeration
@@ -6081,7 +6110,7 @@ Namespaces created by declared scripts retain the database's ownership identity.
 CREATE SCHEMA creates Adhoc namespaces. Script receipts retain their quoted S: identities.
 They are independent catalog descriptions, never compiled-schema declarations. DROP SCHEMA takes
 Exclusive object locks with DdlLockOwner in ObjectId order on all contained tables and external
-children whose incoming foreign keys will be removed, before taking the definition metadata lease.
+children whose incoming foreign keys will be removed, before the exclusive definition lease.
 It then captures the catalog again and compares namespace, contained-table, external-child and
 index instances with the original enumeration. If the contents changed, normal statement cleanup
 releases every lock and DROP SCHEMA starts again. Namespace, table and index ownership is
@@ -6681,7 +6710,10 @@ Snapshot-refusal corpus over both transports without changing the wire's default
 
 Binding rejects duplicate whole-column SET targets before execution (PostgreSQL
 src/backend/rewrite/rewriteHandler.c:1168). Live unique entries pointing at missing or
-undecodable heap rows raise StorageCorruptionException, never a serialization retry.
+undecodable heap rows raise StorageCorruptionException, never a serialization retry. DO UPDATE
+decodes the row before anything else is asked of it. DO NOTHING needs only its stamps, so it
+raises for a row whose first bytes do not name a version of the table and does not read the
+values behind them.
 
 The shared VALUES/DEFAULT VALUES/SELECT path evaluates each proposal's defaults and its
 conflict projection in source order (PostgreSQL src/backend/executor/nodeModifyTable.c:4497,2980).
@@ -6897,7 +6929,8 @@ project reference or InternalsVisibleTo change is required.
   is the equivalence anchor under ReadCommitted's per-statement re-capture).
   A covered SELECT decodes the visible entry's key and payload. A heap-fetching seek
   unpacks the visible entry's row location, fetches the row and rechecks the row's stamps
-  against the same snapshot. An invisible entry never reaches either decoder. **A dangling entry is
+  against the same snapshot before it decodes a value. An invisible entry never reaches either
+  decoder. **A dangling entry is
   told from an unreadable row by a positive check (#1342):** the fetch is
   `Storage.TryReadRecord` with the table's object id as owner, which skips an
   entry whose row was reclaimed beneath it (its slot deleted or reverted, its
@@ -6939,7 +6972,20 @@ project reference or InternalsVisibleTo change is required.
   record and fails the statement (#1362).
 - **Scans are snapshot-visible.** Every scan filters through the statement's
   snapshot: a version is visible when `IsVisible(writer)` and its deleter — when
-  stamped — is *not* admitted (a visible tombstone reads as absence). Updates
+  stamped — is *not* admitted (a visible tombstone reads as absence).
+  **The stamps decide before a value is decoded (#1524).** The scan hands storage a filter over
+  a record's first 25 bytes: the stamps and the object id's component. A version the snapshot
+  hides is passed over there, and a scan that keeps the statement's counters counts it as
+  examined. Its record is not copied out of the page and its values are not decoded, so it
+  costs a comparison and its share of the page, and it allocates nothing.
+  PostgreSQL tests the tuple header the same way before it deforms a tuple
+  (`page_collect_tuples`, `src/backend/access/heap/heapam.c`). SELECT, COPY, the target scans of
+  UPDATE, DELETE and MERGE, constraint validation, the table rewrite and the build of a full-text
+  or spatial index all scan this way (`SqlPlanExecutor.OpenVisibleVersions`). The build of a
+  B-tree index does not: the index carries an entry for every version an older snapshot can
+  still read. The count of rows that a build reports to a provisioning progress callback reads
+  every version as well, whatever the index.
+  "Error model" below says what is still checked of a hidden version. Updates
   write version chains in the record space itself: tombstone the old version in
   place, insert the new one, both stamped with the writing transaction's
   sequence — so exactly one version of a logical row is visible per snapshot by
@@ -8634,7 +8680,7 @@ and notification until its interleaving and outcome counters move, with a time c
 BEGIN/START isolation options initialize the context at the requested effective level.
 READ UNCOMMITTED maps to ReadCommitted and REPEATABLE READ to Snapshot. Optionless BEGIN and
 auto-commit remain Snapshot. SET TRANSACTION configures the open block before its first admitted
-data statement. Admission and first-statement marking precede metadata interlocks, deferred
+data statement. Admission and first-statement marking precede the definition lease, deferred
 execution and system-view write checks; even failed data/DDL attempts and plain EXPLAIN close
 configuration. Parse failures, control failures and pre-cancellation leave configuration open.
 Repeated early supported modes use the last level. Inside a block, any SERIALIZABLE mode is
@@ -8843,7 +8889,8 @@ After a lock wait the executor checks the definitions behind its grants. A stale
 alone cannot distinguish a stale plan from a row conflict. A failed statement rolls back its
 writes even in an explicit transaction. The session releases statement resources, discards
 prepared wire rows and replans under the same deadline and cancellation token. Transaction
-grants remain held. DDL keeps its metadata lease and cannot repeat a committed catalog change.
+grants remain held. Each attempt of a DDL statement is a transaction of its own that takes the
+definition lease again. DDL cannot repeat a committed catalog change.
 
 Each publication can invalidate another plan, so the engine imposes no attempt count. The first
 failure gets a fresh plan. Two consecutive failures at the same logical and physical catalog
@@ -9857,6 +9904,16 @@ beside an insert could see the new slot count before the slot's entry and fail w
 N is malformed" on a healthy page, which no re-read of the record reaches. The slotted page now
 publishes the entry and the count in order (Storage DESIGN, "The slot directory is published in
 order").
+
+**What is checked of a version the statement does not see (#1524).** A scan reads a hidden
+version's first 25 bytes and nothing more. A record too short for them, or one whose object id is
+not the table's, goes to the decoder and fails the statement as above, visible or not. Damage in
+the values of a hidden version is found by what reads them: a statement whose snapshot sees the
+version, and the build of a B-tree index, which reads every version. The page checksum covers a
+hidden version's bytes like any others, so damage on the medium still fails every scan
+that loads the page. `INSERT … ON CONFLICT DO NOTHING` reads no more of the row it conflicts with
+than these bytes either, because the row's values do not enter its answer.
+
 The latest-version check under the row lock makes the same split for the stamps it reads: a live
 slot whose record is too short for them is damage, not the retryable write-write conflict it was
 reported as. A write statement scans its targets before it takes their row locks, so a version it
@@ -10531,7 +10588,8 @@ separates function catalogs so an older or private environment cannot seed a new
 An explicit transaction may stage one replacement of an existing function alongside reads.
 The transaction's memory undo entry restores the old bindings on rollback to a preceding
 savepoint. Full rollback discards the private environment. COMMIT checks the catalog
-generation again under definition admission. A competing publication fails with CS04064.
+generation again under definition admission. A competing publication fails with CS04064. The
+staging holds the exclusive lease, so only a change made without the lease can compete.
 If the base definitions retire, the next data statement also reports that conflict. Between
 statements no reader pin protects the tables in the retired image.
 Mixing the replacement with data writes, SET CONSTRAINTS or a second replacement reports
@@ -11453,7 +11511,7 @@ returns without locking, collecting or sorting. Join retirement lookups skip `_s
 this array is empty. Exact-owner lookup uses a plain loop and allocates nothing, including
 when retirements exist. Retained-index lookup takes `_sync` once.
 
-The executor takes metadata admission and ordered object grants before building under
+The definition lease and ordered object grants come before the build, which runs under
 the data apply gate. It releases the gate and tree/page latches before final
 [catalog publication](#catalog-publication). BEGIN holds `TruncateSnapshotGate` during
 MVCC creation and metadata capture and takes no table locks. The publisher releases
@@ -11508,13 +11566,13 @@ source binding/execution for an existing table. Completion reports the rows writ
 for WITH NO DATA, empty input and an IF NOT EXISTS skip, in process and over the wire. The executor
 prepares that actual completion before publication; other DDL retains its fixed zero completion.
 
-The session's DDL/metadata lease precedes reserved owner X, the coordinator apply gate and
+DDL admission and the definition lease precede reserved owner X, the coordinator apply gate and
 data page latches. Reservation and [catalog publication](#catalog-publication) take place
 outside data apply and page latches. Source reads use the fixed statement snapshot and
 ordinary retained read owners.
-The shared metadata lease spans the entire query and build, as it does for CREATE INDEX. Other
-sessions' CREATE/DROP of views, functions, domains and schemas therefore fail immediately while
-CTAS runs. Unrelated table DDL remains concurrent. The statement epoch spans reservation, source
+The shared definition lease spans the entire query and build, as it does for CREATE INDEX.
+Other sessions' CREATE/DROP of views, functions, domains and schemas therefore wait until the
+CTAS ends. Unrelated table DDL remains concurrent. The statement epoch spans reservation, source
 disposal, exceptions and cancellation cleanup; it also delays reclamation of other owners retired
 while this statement remains active.
 
@@ -11634,9 +11692,9 @@ modifiers on future calls. Application CHAR/TEXT defaults use the registered ass
 the former CK00001 refusal is unnecessary because no explicit truncating CAST is persisted.
 Immutable target-domain defaults validate even on empty tables.
 
-The inline path holds session schema/metadata admission, source table X, adjacent FK X in id
-order, reserved owner X, then the apply gate and tree/page latches. The lock manager detects
-cycles with other DDL; no apply gate/page latch spans catalog publication. LockTimeout and
+The inline path holds session schema admission, the definition lease, source table X, adjacent
+FK X in id order, reserved owner X, then the apply gate and tree/page latches. The lock manager
+detects cycles with other DDL; no apply gate/page latch spans catalog publication. LockTimeout and
 caller cancellation retain the session cleanup contract. Failures abandon the reserved owner
 and keep the old table/indexes current. The shared copier converts and validates each bounded
 64-row chunk before entering the database-wide apply gate; only physical row/index writes run
@@ -11690,10 +11748,13 @@ before reservation. The public operation repeats the name lookup and acquires th
 Maintenance takes fail-fast admission. Session DDL is excluded for the operation. Ordinary
 readers retain their snapshot layouts. Writers rebind after waiting. A transaction that still
 sees the retired owner gets CS04006 and needs a fresh snapshot for that statement. The lock
-and latch order in SqlPlanExecutor.RewriteTableAsync is fail-fast schema admission, source-table
-X before queueing, fail-fast EnterMetadata on the worker, then reserved-table X and data apply.
-EnterMetadata must not wait while source-table X is held: definition DDL can own metadata
-while waiting for that table. Reservation and [catalog publication](#catalog-publication)
+and latch order in SqlPlanExecutor.RewriteTableAsync is fail-fast schema admission, the
+shared definition lease, owned sequence X and source-table X, all before queueing, then
+reserved-table X and data apply. The worker takes nothing it has to wait for. A wait for the
+lease holds no table lock, honors cancellation and the engine lock timeout (CS04044), and a
+deadlock is reported as CS04065. While the rewrite waits for a transaction that has replaced a
+function, that transaction's COMMIT is refused under the schema apply rule and the transaction
+ends, which gives the lease back. Reservation and [catalog publication](#catalog-publication)
 run outside the data apply gate and tree/page latches.
 Database disposal cancels
 queued work, claims it if the pump stopped, and joins in-flight cleanup before storage closes.
@@ -11957,7 +12018,7 @@ advance and an optional receipt. Cache changes follow commit. SQL's
 SqlPlanExecutor.Schemas.ObjectsInNamespace snapshot enumeration defines RESTRICT, ordered locks,
 ownership and the CASCADE drop set; views (#1124) participate in that enumeration and its
 revalidation. The catalog's commit-time contents check remains an independent invariant guard.
-SQL owns metadata admission, ordered object locks and ownership checks; bare catalog table
+SQL owns the definition lease, ordered object locks and ownership checks; bare catalog table
 operations continue to accept namespace strings without requiring a namespace record.
 
 - **One owner for metadata.** The catalog, rows and trees share the database's

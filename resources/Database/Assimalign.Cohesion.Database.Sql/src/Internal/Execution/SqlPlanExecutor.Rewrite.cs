@@ -20,11 +20,11 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken, Func<SqlCatalogTable, ulong, SqlCatalogTable>? describe = null,
         Func<object?[], object?[]>? transform = null, Action<SqlCatalogTable, SqlCatalogIndex[]>? validate = null, bool definitionChange = false, IReadOnlyList<SqlCatalogIndex>? additionalIndexes = null)
     {
-        // Lock/latch order: fail-fast schema admission -> old table X (before queueing)
-        // -> fail-fast metadata admission (on the worker) -> reserved table X
-        // -> coordinator apply gate -> index directory/tree latch/page pins. EnterMetadata
-        // must not wait under old table X: definition DDL may own metadata while waiting
-        // for that table. No apply gate
+        // Lock/latch order: fail-fast schema admission -> shared definition lease -> old
+        // table X (both before queueing) -> reserved table X -> coordinator apply gate
+        // -> index directory/tree latch/page pins. DROP SCHEMA and sequence DDL take the lease
+        // after their object locks instead; the lock manager sees each of these waits and
+        // picks a victim when they close a cycle. No apply gate
         // or page/tree latch spans catalog publication. The snapshot gate precedes the
         // catalog writer, which takes admission for its bracket. The statement epoch
         // and logical transaction pin outlive all copying, directory cleanup and undo.
@@ -216,9 +216,7 @@ internal sealed partial class SqlPlanExecutor
         // brackets we limit the work left for that wait outside the apply gate.
         // The scan retains one source-page pin across chunks, with no page latch.
         // Target writes use a different owner; decoded-row retention is bounded to 64.
-        using var scan = ScanVersions(previous, cancellationToken, statement.Metrics)
-            .Where(version => snapshot.IsVisible(version.Writer) &&
-                (version.Deleter == TransactionSequence.None || !snapshot.IsVisible(version.Deleter))).GetEnumerator();
+        using var scan = ScanVersions(previous, cancellationToken, statement.Metrics, snapshot).GetEnumerator();
         while (scan.MoveNext())
         {
             using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);

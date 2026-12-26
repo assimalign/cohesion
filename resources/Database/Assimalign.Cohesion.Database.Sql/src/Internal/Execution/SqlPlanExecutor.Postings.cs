@@ -89,10 +89,8 @@ internal sealed partial class SqlPlanExecutor
             var grid = metadata.Spatial is { } spatial ? SqlSpatialIndex.Grid(spatial, table.Columns[ordinals[0]]) : null;
             var analyzer = metadata.Analyzer is { } descriptor ? SqlTextSearch.Analyzer(descriptor.Name) : null;
             var snapshot = builder.Snapshot;
-            foreach (var version in ScanVersions(table, token))
+            foreach (var version in ScanVersions(table, token, snapshot: snapshot))
             {
-                if (!snapshot.IsVisible(version.Writer) ||
-                    version.Deleter != TransactionSequence.None && snapshot.IsVisible(version.Deleter)) { continue; }
                 ulong reference = SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex);
                 if (grid is not null)
                 {

@@ -867,7 +867,7 @@ or call typed conversions. Client exchange behavior and wire framing remain unch
 ## Waiting for a journal checkpoint (#1283)
 
 SQL writes wait for a pending journal checkpoint. The server may keep model grants, a
-snapshot pin, the DDL metadata lease and a script's apply lease while it waits. LockTimeout
+snapshot pin, the DDL definition lease and a script's apply lease while it waits. LockTimeout
 applies only to lock waits. If the statement deadline expires during checkpoint admission,
 CK04014 crosses TCP as an execution failure with structured diagnostics. The explicit
 transaction stays active and the authenticated session remains usable. The client can read,
