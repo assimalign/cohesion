@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -87,8 +86,8 @@ internal sealed partial class SqlPlanExecutor
             plan is SqlGroupingSetsPlan || plan.IsDistinct || plan.Keys.Count == 0 ||
             !IsPlainRetentionInput(plan.Input) || !CanStreamRetentionTree(plan.Input) ||
             HasRetentionSubquery(plan.Input) || HasRetentionSubquery(plan.Having) ||
-            plan.Projections.Any(p => HasRetentionSubquery(p.Value)) ||
-            plan.OrderBy.Any(o => !o.Collation.IsFixed || HasRetentionSubquery(o.Key)) ||
+            plan.Projections.Exists(p => HasRetentionSubquery(p.Value)) ||
+            plan.OrderBy.Exists(o => !o.Collation.IsFixed || HasRetentionSubquery(o.Key)) ||
             HasSequenceProjection(plan.Projections) && plan.OrderBy.Count > 0) { return false; }
         foreach (var key in plan.Keys)
         { if (!key.Collation.IsFixed || HasRetentionSubquery(key.Value)) { return false; } }
@@ -105,7 +104,7 @@ internal sealed partial class SqlPlanExecutor
             if (!(aggregate.Function is SqlCountFunction or SqlSumFunction or SqlExtremumFunction || fixedBoolean) ||
                 aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct || aggregate.OrderBy.Count != 0 ||
                 !aggregate.Collation.IsFixed || HasRetentionSubquery(aggregate.Filter) ||
-                aggregate.Arguments.Any(HasRetentionSubquery)) { return false; }
+                aggregate.Arguments.Exists(HasRetentionSubquery)) { return false; }
             if (aggregate.Function is SqlSumFunction { IsFloating: false } &&
                 (!TryHashNumericBound(aggregate.Arguments[0], plan, out decimal bound) || bound > maximum)) { return false; }
             floating |= aggregate.Function is SqlSumFunction { IsFloating: true };
@@ -136,7 +135,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static bool HasStoredHashColumn(SqlGroupPlan plan, SqlBoundColumn column)
-        => plan.Input is SqlSelectPlan || plan.Bindings is not null && plan.Bindings.Any(binding =>
+        => plan.Input is SqlSelectPlan || plan.Bindings is not null && plan.Bindings.Exists(binding =>
             binding.Source.Table is not null && column.Ordinal >= binding.Offset &&
             column.Ordinal < binding.Offset + binding.Source.Columns.Count);
 
@@ -183,10 +182,17 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    private static int HashInputWidth(IReadOnlyList<SqlGroupAggregate> aggregates)
+    {
+        int width = 0;
+        for (int i = 0; i < aggregates.Count; i++) { width += 1 + aggregates[i].Arguments.Length; }
+        return width;
+    }
+
     private async ValueTask AppendHashGroupInputAsync(HashSpill spill, object?[] key, object?[] row,
         long ordinal, SqlGroupPlan plan, SqlExpressionEvaluator evaluator, SqlStatementContext statement, CancellationToken token)
     {
-        var values = new object?[plan.Aggregates.Sum(a => 1 + a.Arguments.Length)];
+        var values = new object?[HashInputWidth(plan.Aggregates)];
         int position = 0;
         foreach (var aggregate in plan.Aggregates)
         {
@@ -288,7 +294,7 @@ internal sealed partial class SqlPlanExecutor
             _metrics!.ReservePlainSelectMemory(scratch, _definitions.StatementMemoryBudget);
             try
             {
-                if (!SqlTempRowCodec.TryEncode(values, out var bytes)) { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
+                if (!SqlTempRowCodec.TryEncode(values, _metrics, out var bytes)) { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
                 output ??= spill.Statement.CreateRun(token);
                 output.Append(bytes, token); maximumDecoded = Math.Max(maximumDecoded, decoded);
             }
@@ -309,7 +315,7 @@ internal sealed partial class SqlPlanExecutor
         }
         var result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns,
             spill.Statement, output, offset, plan.Limit?.Count ?? -1, spill.Owner, _definitions.StatementMemoryBudget - _metrics!.HashMemoryBytes, maximumDecoded,
-            ownsStatement: !spill.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult);
+            _metrics.LargeValueSources, ownsStatement: !spill.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult);
         result.CaptureMetrics(_metrics); SqlHashSpillMetrics.Refresh(_metrics, spill.Statement); spill.Transfer();
         return result;
     }
@@ -376,9 +382,9 @@ internal sealed partial class SqlPlanExecutor
             _comparer = new GroupKeyComparer(collations);
             _partitionHash = HashSpillPartitionHash;
             _families = new byte[collations.Length];
-            _inputTypes = new DatabaseType[plan?.Aggregates.Sum(a => 1 + a.Arguments.Length) ?? 0];
+            _inputTypes = new DatabaseType[plan is null ? 0 : HashInputWidth(plan.Aggregates)];
             _outputTypes = new DatabaseType[plan?.Aggregates.Count ?? 0];
-            _aggregateCollations = plan?.Aggregates.Select(a => a.Collation.Resolve(executor._subqueryValues)).ToArray() ?? [];
+            _aggregateCollations = plan?.Aggregates.MapToArray(a => a.Collation.Resolve(executor._subqueryValues)) ?? [];
             bool windowInput = stage || executor._metrics!.IsStageResult || SqlWindowMemory.For(executor._metrics) is not null;
             if (!windowInput && !executor._metrics!.IsInternalResult) { SqlSpillLifetime.CheckCapacity(owner); }
             _statement = shared ?? (windowInput ? SqlHashSpillMetrics.JoinTemp(executor._metrics!, owner)
@@ -605,7 +611,7 @@ internal sealed partial class SqlPlanExecutor
 
         private byte[] Encode(object?[] row)
         {
-            if (!SqlTempRowCodec.TryGetSpillLength(row, _executor._metrics!, _budget, out int size) || size + 24L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes))
+            if (!SqlTempRowCodec.TryGetSpillLength(row, _executor._metrics!, _budget, out int size) || size + 24L > _bound || !SqlTempRowCodec.TryEncode(row, _executor._metrics!, out var bytes))
             { throw SqlExecutionException.StatementMemoryBudget(_budget); }
             return bytes;
         }
@@ -618,7 +624,7 @@ internal sealed partial class SqlPlanExecutor
             var buffer = new byte[run.MaximumRecordLength];
             while (reader.TryRead(buffer, out int size, token))
             {
-                if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), out var row) || !MatchesRecord(row, ordinal, input))
+                if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), _executor._metrics!.LargeValueSources, out var row) || !MatchesRecord(row, ordinal, input))
                 { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
                 yield return row;
             }
@@ -681,7 +687,7 @@ internal sealed partial class SqlPlanExecutor
             var output = Complete(token);
             var columns = ((DatabaseResultSet)MaterializeProjected(projections, [])).Columns;
             var result = new SqlSpilledResultSet(columns, _statement, output, offset?.Count ?? 0, limit?.Count ?? -1, Owner,
-                _budget - _executor._metrics!.HashMemoryBytes, MaximumDecodedBytes, ownsStatement: !_sharedStatement, stageResult: _executor._metrics.IsStageResult, internalResult: _executor._metrics.IsInternalResult);
+                _budget - _executor._metrics!.HashMemoryBytes, MaximumDecodedBytes, _executor._metrics.LargeValueSources, ownsStatement: !_sharedStatement, stageResult: _executor._metrics.IsStageResult, internalResult: _executor._metrics.IsInternalResult);
             result.CaptureMetrics(_executor._metrics);
             _disposed = true;
             return result;

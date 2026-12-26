@@ -76,8 +76,8 @@ immediately. The 30-second test timeout names the file and last error.
 | CK06104 | Full-text negation has no positive posting operand to supply candidates |
 | CK06105 | Rank normalization unavailable from a posting index (unique-word divisors; cover density with a document-length divisor) |
 | CK06107 | Full-text key is empty, not valid UTF-8, contains a null character or exceeds 1,024 bytes |
-| CK06108 | Sorted posting build input has an invalid length, key, payload, document reference or ordering |
-| CK06109 | Sorted posting build requires a newly created, empty index reserved for this build |
+| CK06108 | Sorted index build input has an invalid length, key, payload, document reference or ordering |
+| CK06109 | Sorted index build requires a newly created, empty index reserved for this build |
 | CK07001 | Diagnostic truncation notice |
 | CK07002 | Transaction status refusal |
 | CK07101 | TCP listener host/address refusal |
@@ -356,7 +356,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS04005 | Transactions/locking |
 | CS04006 | Transactions/locking — the transaction's snapshot predates a table replacement; use a new transaction |
 | CS04021 | Transactions/locking |
-| CS04044 | Transactions/locking — lock timeout, including sequence DDL waiting for a definition lease |
+| CS04044 | Transactions/locking — lock timeout, including DDL that waits for the definition lease |
 | CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
 | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
@@ -430,7 +430,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 51, checked before any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 53, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -751,7 +751,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04011 | A transaction has reached the supported limit of 65,535 open write streams (#1726) | — |
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
-| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
+| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL definition lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
 | CK06004 | Database path lookup failed, the directory is unsafe, automatic restart cannot prove exclusive access, or sidecar bytes or foreign entries remain without a data file. | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |

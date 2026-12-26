@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("SqlSelectPlan")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSelectPlan.DebugView))]
-internal sealed record SqlSelectPlan(
+internal record SqlSelectPlan(
     SqlCatalogTable Table,
     IReadOnlyList<SqlProjection> Projections,
     SqlBoundExpression? Where,

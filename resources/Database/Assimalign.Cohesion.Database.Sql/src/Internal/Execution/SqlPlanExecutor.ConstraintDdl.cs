@@ -215,7 +215,8 @@ internal sealed partial class SqlPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             for (int i = 0; i < columns.Length; i++)
             {
-                if (!columns[i].IsVirtual) { CoerceForColumn(row[i], columns[i]); }
+                // A value stored outside the row is not null and was converted to this type when it was written.
+                if (!columns[i].IsVirtual && row[i] is not SqlLargeValue) { CoerceForColumn(row[i], columns[i]); }
             }
             ValidateRows(replacement, [row], statement, cancellationToken, current: true);
             statement.ProvisioningProgress?.Invoke(++processed, total);

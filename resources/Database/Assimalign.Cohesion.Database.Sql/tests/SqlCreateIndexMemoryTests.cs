@@ -109,8 +109,8 @@ public sealed class SqlCreateIndexMemoryTests : IDisposable
         atCommit.ShouldBeGreaterThan(0, "the checkpoint-size hook never observed pre-images inside the build's commit");
         chunks.ShouldBe((rows + 63) / 64);
         buildPeak.ShouldBeGreaterThan(0);
-        buildPeak.ShouldBeLessThanOrEqualTo(64L * 2 * Page.Size,
-            "pre-images must be bounded by one chunk rather than the whole tree");
+        buildPeak.ShouldBeLessThanOrEqualTo(64L * Page.Size / 2,
+            "the entries of a sorted chunk share their leaves, although the keys come in random order");
         atCommit.ShouldBeLessThanOrEqualTo(buildPeak);
         SqlStorageMemoryProbe.SpilledPreImages(storage).ShouldBe(spilledBefore);
         SqlStorageMemoryProbe.PreImageBytes(storage).ShouldBe(0);

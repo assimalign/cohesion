@@ -125,7 +125,7 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 51 and compiled schema v13 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 53 and compiled schema v13 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
@@ -155,7 +155,7 @@ The binder selects string or array concatenation, or disjunction for two
 full-text queries. The renderer needs only the spelling and precedence.
 No search word becomes reserved.
 
-The current record-space format is 51. Sql persists index predicates independently
+The current record-space format is 53. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -290,7 +290,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 51's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 53's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -458,7 +458,7 @@ The engine reports copied-row completion counts, shares the statement grant betw
 source output and batches, and handles losing name races as duplicate/no-op. Ordinary snapshot
 isolation follows the builder's single commit: snapshots before it see no rows; snapshots after it,
 including those captured before catalog publication, see every row once the live catalog can bind
-the table. Admission proceeds normally. DIALECT.md also records the whole-build metadata lease
+the table. Admission proceeds normally. DIALECT.md also records the whole-build definition lease
 and statement epoch; syntax and format 26 remain unchanged.
 
 ## Repeated subquery grouping keys (#1718)
@@ -1002,8 +1002,11 @@ common-typed merged expressions and modifier clearing for USING. Qualified SELEC
   Before parsing, `ParseCore` scans the tokens for lexical errors the shared lexer
   passes through as ordinary tokens: an unterminated string, quoted identifier or
   block comment (each would swallow the rest of the statement), and a character
-  outside the dialect. A `--` comment cannot swallow the next line: it ends at the
-  first line terminator (LF, CR, NEL, LS or PS), not only at LF, because a clause
+  outside the dialect. It reports the first 256 errors one by one. One last diagnostic counts the
+  others and covers their text, so the scan of a pasted binary file does not make an object per
+  character (#2272). A syntax error that the grammar finds inside that text is dropped, as one at
+  the position of a reported lexical error is. A `--` comment cannot swallow the next line: it
+  ends at the first line terminator (LF, CR, NEL, LS or PS), not only at LF, because a clause
   hidden inside the comment token is invisible to the leftover check (#1150). A
   rejected `ALTER TABLE` action yields a bare `Alter` expression, not a
   placeholder action. `SqlStatementCompletenessTests` enforces
@@ -1153,7 +1156,7 @@ lands.
 SqlTransactionExpression carries an ordered SqlTransactionIsolationLevel list preserving all four
 SQL spellings independently of the kernel mapping. Optional commas and repeated modes parse; the
 renderer emits canonical BEGIN or SET TRANSACTION with comma-separated modes. Both profile clauses
-have live execution cases. CS00012 identifies malformed isolation syntax. Runtime admission precedes DDL interlocks; outside a block SET returns success with Warning CS04071 and no default change, as documented in DIALECT. READ ONLY/READ WRITE and
+have live execution cases. CS00012 identifies malformed isolation syntax. Runtime admission precedes the definition lease; outside a block SET returns success with Warning CS04071 and no default change, as documented in DIALECT. READ ONLY/READ WRITE and
 [NOT] DEFERRABLE retain CK00001 naming the complete form. SERIALIZABLE parses and execution inside a transaction block refuses
 it with CS04073. No reserved keywords or formats change. DIALECT records effective isolation,
 early SET timing and the begin-time snapshot difference from PostgreSQL. Active savepoint
@@ -1629,7 +1632,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 51 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 53 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries

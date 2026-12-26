@@ -687,10 +687,8 @@ public sealed class SqlUpsertArbitrationConformanceTests
             (await QueryAsync(writer, "SELECT id, pid FROM t")).ShouldHaveSingleItem().ShouldBe(new object?[] { 3, null });
         });
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Upsert size refusal: a completed wait releases the retained row and proposal keys (#1266)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task ExecuteAsync_OversizedReplacementAfterRowWait_ShouldReleaseNewGrantsAndKeepEarlierWork(bool oversizedKey)
+    [Fact(DisplayName = "Cohesion Test [Sql] - Upsert size refusal: a completed wait releases the retained row and proposal keys (#1266)")]
+    public Task ExecuteAsync_OversizedReplacementAfterRowWait_ShouldReleaseNewGrantsAndKeepEarlierWork()
         => RepeatAsync(async () =>
         {
             // Arrange
@@ -700,7 +698,7 @@ public sealed class SqlUpsertArbitrationConformanceTests
             await using var writer = await database.CreateSessionAsync(timeout.Token);
             await using var contender = await database.CreateSessionAsync(timeout.Token);
             await writer.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, v TEXT)", cancellationToken: timeout.Token);
-            if (oversizedKey) { await writer.ExecuteAsync("CREATE INDEX ix_v ON t(v)", cancellationToken: timeout.Token); }
+            await writer.ExecuteAsync("CREATE INDEX ix_v ON t(v)", cancellationToken: timeout.Token);
             await writer.ExecuteAsync("INSERT INTO t VALUES (1, 'old')", cancellationToken: timeout.Token);
             database.Catalog.TryGetTable("dbo", "t", out var table).ShouldBeTrue();
             await using var holder = await writer.BeginTransactionAsync(timeout.Token);
@@ -718,7 +716,7 @@ public sealed class SqlUpsertArbitrationConformanceTests
             var probe = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
             var locks = database.Coordinator.LockManager;
             var pending = contender.ExecuteAsync("INSERT INTO t VALUES (1, 'new') ON CONFLICT(id) DO UPDATE SET v = @v",
-                new Dictionary<string, object?> { ["v"] = new string('x', oversizedKey ? 2000 : 9000) }, timeout.Token).AsTask();
+                new Dictionary<string, object?> { ["v"] = new string('x', 2000) }, timeout.Token).AsTask();
             try
             {
                 // Act: the size check executes only after a real row wait and re-arbitration.
@@ -743,6 +741,53 @@ public sealed class SqlUpsertArbitrationConformanceTests
                 if (holder.State == TransactionState.Active) { await holder.RollbackAsync(CancellationToken.None); }
                 await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 await database.Coordinator.RollbackAsync(probe, CancellationToken.None);
+            }
+        });
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Upsert arbitration: a row encoded again after a wait stores its large value once")]
+    public Task ExecuteAsync_LargeReplacementAfterRowWait_ShouldStoreOneValue()
+        => RepeatAsync(async () =>
+        {
+            // Arrange
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            await using var store = await LargeValueDatabase.CreateAsync();
+            string value = LargeValueDatabase.Text(30_000), stored = LargeValueDatabase.Text(30_000, seed: 2);
+            await store.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, v TEXT)");
+            await store.ExecuteAsync("INSERT INTO t VALUES (1, @v)", ("v", stored));
+            int chunks = store.Chunks("t");
+            await using var contender = await store.Database.CreateSessionAsync(timeout.Token);
+            await using var holder = await store.Session.BeginTransactionAsync(timeout.Token);
+            await HoldFirstRowAsync(store.Database, store.Table("t").ObjectId, holder.Context.Sequence, timeout.Token);
+            await using var upsert = await contender.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
+            using var waits = new LockWaitListener(store.Database.Name);
+            var pending = contender.ExecuteAsync(
+                "INSERT INTO t VALUES (2, @v), (1, @v) ON CONFLICT(id) DO UPDATE SET v = excluded.v",
+                new Dictionary<string, object?> { ["v"] = value }, timeout.Token).AsTask();
+            try
+            {
+                // Act: both rows are encoded, the second waits, and the statement starts over.
+                await waits.WaitForWaitAsync(upsert.Context.Sequence, timeout.Token);
+                int waiting = store.Chunks("t");
+                await holder.RollbackAsync(timeout.Token);
+                await pending;
+                int during = store.Chunks("t");
+                await upsert.CommitAsync(timeout.Token);
+                store.Purge();
+
+                // Assert
+                waiting.ShouldBe(chunks);
+                during.ShouldBe(3 * chunks);
+                store.Chunks("t").ShouldBe(2 * chunks);
+                var rows = await store.RowsAsync("SELECT id, v FROM t ORDER BY id");
+                rows.Count.ShouldBe(2);
+                rows[0].ShouldBe(new object?[] { 1, value });
+                rows[1].ShouldBe(new object?[] { 2, value });
+            }
+            finally
+            {
+                timeout.Cancel();
+                if (holder.State == TransactionState.Active) { await holder.RollbackAsync(CancellationToken.None); }
+                await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         });
 

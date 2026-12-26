@@ -12,7 +12,6 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
-    internal static Action? SchemaDefinitionLeaseEntered { get; set; }
     private async Task<DatabaseResult> ExecuteCreateSchemaAsync(SqlCreateSchemaPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         if (SqlNamespaces.Find(_catalog, plan.Name) is not null)
@@ -59,12 +58,11 @@ internal sealed partial class SqlPlanExecutor
                 LockResource.Object(table.ObjectId), LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
         }
         SqlSequenceExecution.CheckGrant(statement, statement.DdlLockOwner);
-        using var metadata = statement.DdlInterlock is { } interlock
-            ? statement.ProvisioningSchema is not null
-                ? await interlock.EnterMetadataAsync(definition: true, cancellationToken).ConfigureAwait(false)
-                : interlock.EnterMetadata(statement.DatabaseName, definition: true)
-            : null;
-        SchemaDefinitionLeaseEntered?.Invoke();
+        SchemaDdlLocked?.Invoke();
+        // The exclusive definition lease follows the object locks, so a wait for a writer holds
+        // no lease. Two statements can meet in a deadlock here; the lock manager picks a victim.
+        await SqlDdlInterlock.EnterDefinitionsAsync(statement.Coordinator.LockManager, statement.Transaction.Sequence,
+            definition: true, statement.DatabaseName, cancellationToken).ConfigureAwait(false);
         var current = _catalog.CaptureSnapshot();
         var currentSchema = current.Namespaces.FirstOrDefault(value => value.Name.Equals(plan.Name, StringComparison.OrdinalIgnoreCase));
         var currentContents = ObjectsInNamespace(current, plan.Name);

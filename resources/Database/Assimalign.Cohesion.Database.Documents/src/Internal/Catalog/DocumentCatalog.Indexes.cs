@@ -184,125 +184,19 @@ internal sealed partial class DocumentCatalog
                 return created;
             }, cancellationToken).ConfigureAwait(false);
             AfterIndexRetirementMutation?.Invoke("build-root");
-            int applied = 0;
-            ExceptionDispatchInfo? invalidKey = null;
-            IEnumerable<(RecordVersion<DocumentContentVersion> Version, IndexKey Key)> Entries()
-            {
-                foreach (var (document, version) in EnumerateDocuments(collectionId, context.Snapshot, cancellationToken: cancellationToken))
-                {
-                    using var extraction = memory.Reserve();
-                    extraction.Charge(128L + document.Name.Length * 2L);
-                    HashSet<IndexKey> keys;
-                    try { keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge); }
-                    catch (Exception error) when (isUnique && error is
-                        DocumentConstraintViolationException { Path: not null } or DocumentCatalogException { Code: "CD02026" })
-                    {
-                        // Keep the first key refusal in scan order. The remaining valid
-                        // entries can still prove a duplicate before publication.
-                        invalidKey ??= ExceptionDispatchInfo.Capture(error);
-                        continue;
-                    }
-                    IndexBuildStateCaptured?.Invoke("keys", keys, extraction.Bytes);
-                    IndexBuildPostingsBuffered?.Invoke(keys.Count);
-                    foreach (var key in keys) { yield return (version, key); }
-                }
-            }
-            IndexBuildBudget.Reservation? chunkGrant = null;
-            // Keep only the largest possible cursor batch, including repeated keys.
-            // A single long key must not charge every slot as though it were long.
-            PriorityQueue<int, int>? cursorKeyLengths = null;
+            var (invalidKey, cursorBytes) = await InsertIndexEntriesAsync(metadata, index, memory, context, cancellationToken).ConfigureAwait(false);
             if (isUnique)
             {
-                memory.Charge(640L);
-                cursorKeyLengths = new PriorityQueue<int, int>(64);
+                await ValidateUniqueIndexAsync(metadata, index, cursorBytes, memory, context, cancellationToken).ConfigureAwait(false);
             }
-            long cursorKeyBytes = 0;
-            int maximumKeyLength = 0;
-            await IndexBuildLoop.RunAsync(Entries(), async (chunk, token) =>
+            invalidKey?.Throw();
+            await ApplyAsync(context, bracket =>
             {
-                AfterIndexRetirementMutation?.Invoke("build-chunk-start");
-                IndexBuildStateCaptured?.Invoke("chunk", chunk, chunkGrant!.Bytes);
-                await ApplyIndexBuildAsync(context, async bracket =>
-                {
-                    foreach (var entry in chunk)
-                    {
-                        await index.InsertVersionAsync(bracket, entry.Key, entry.Version.Location,
-                            entry.Version.Writer, TransactionSequence.None, token).ConfigureAwait(false);
-                        AfterIndexPostingApplied?.Invoke(++applied);
-                    }
-                    return true;
-                }, token).ConfigureAwait(false);
-                AfterIndexRetirementMutation?.Invoke("build-chunk");
-            }, async token =>
-            {
-                (ulong Previous, ulong Current)? conflict = null;
-                if (isUnique)
-                {
-                    // Cursor entries, owned batch keys, continuation, and the
-                    // previous key all coexist while the next batch is read.
-                    using var cursorGrant = memory.Reserve();
-                    cursorGrant.Charge(320L + 64L * 24L + cursorKeyBytes +
-                        32L * cursorKeyLengths!.Count + 2L * (32L + maximumKeyLength));
-                    // The completed tree supplies key order. Retain just the previous
-                    // key, rather than a collection-wide UNIQUE preflight hash set.
-                    await using var cursor = index.OpenCursor(context.Snapshot, IndexKeyRange.All, cancellationToken: token);
-                    IndexKey? previous = null;
-                    ulong previousReference = 0;
-                    while (await cursor.MoveNextAsync(token).ConfigureAwait(false))
-                    {
-                        var key = cursor.CurrentKey;
-                        bool unknown = false;
-                        for (int component = 0; component < metadata.Keys.Count; component++)
-                        {
-                            int offset = component == 0 ? 0 : DocumentIndexKeys.OrderPrefix(key, component).Length;
-                            if (key.Encoded.Span[offset] is 0 or 1) { unknown = true; break; }
-                        }
-                        if (!unknown && previous is { } last && last.Equals(key))
-                        {
-                            conflict = (previousReference, cursor.CurrentEntryReference);
-                            break;
-                        }
-                        previous = unknown ? null : key;
-                        previousReference = cursor.CurrentEntryReference;
-                    }
-                }
-                // Release the cursor and its grant before admitting the duplicate's content.
-                if (conflict is { } pair)
-                {
-                    var holder = IndexDocument(metadata, pair.Previous, context.Snapshot);
-                    var duplicate = IndexDocument(metadata, pair.Current, context.Snapshot);
-                    // Restore ordinal scan order for entries tied by physical reference.
-                    if (string.CompareOrdinal(holder.Id, duplicate.Id) > 0) { (holder, duplicate) = (duplicate, holder); }
-                    throw Duplicate(metadata, context.Snapshot, holder, duplicate, memory, token);
-                }
-                invalidKey?.Throw();
-                await ApplyAsync(context, bracket =>
-                {
-                    var inserted = _storage.InsertEntry(bracket, encoded);
-                    _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
-                    return new ValueTask<(PageId PageId, int SlotIndex)>(inserted);
-                }, token, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
-                AfterIndexRetirementMutation?.Invoke("build-published");
-            }, cancellationToken, beginChunk: () =>
-            {
-                chunkGrant = memory.Reserve();
-                // The loop allocates one full-capacity array. Reserve a shortened
-                // copy's slots per actual entry, before that copy can be allocated.
-                try { chunkGrant.Charge(80L + IndexBuildLoop.ChunkSize * 24L); return chunkGrant; }
-                catch { chunkGrant.Dispose(); throw; }
-            }, retain: entry =>
-            {
-                chunkGrant!.Charge(24L + 32L + entry.Key.Length);
-                if (cursorKeyLengths is not null)
-                {
-                    int length = entry.Key.Length;
-                    maximumKeyLength = Math.Max(maximumKeyLength, length);
-                    if (cursorKeyLengths.Count < 64)
-                    { cursorKeyLengths.Enqueue(length, length); cursorKeyBytes += length; }
-                    else if (length > cursorKeyLengths.Peek())
-                    { cursorKeyBytes += length - cursorKeyLengths.DequeueEnqueue(length, length); }
-                }
-            }).ConfigureAwait(false);
+                var inserted = _storage.InsertEntry(bracket, encoded);
+                _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
+                return new ValueTask<(PageId PageId, int SlotIndex)>(inserted);
+            }, cancellationToken, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
+            AfterIndexRetirementMutation?.Invoke("build-published");
             buildSucceeded = true;
         }
         finally { IndexBuildStopped?.Invoke(metadata.ObjectId, buildSucceeded); }
@@ -721,9 +615,9 @@ internal sealed partial class DocumentCatalog
     }
 
     private async ValueTask<T> ApplyIndexBuildAsync<T>(TransactionContext context,
-        Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken, Action<T>? committed = null)
+        Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken, Action<T>? committed = null, bool durable = true)
     {
-        return await _coordinator.ApplyStatementAsync(context, apply, durable: true, cancellationToken, committed, _forgetIndexes).ConfigureAwait(false);
+        return await _coordinator.ApplyStatementAsync(context, apply, durable, cancellationToken, committed, _forgetIndexes).ConfigureAwait(false);
     }
 
     private async ValueTask AdvanceIndexOwnerHorizonAsync(CancellationToken cancellationToken)

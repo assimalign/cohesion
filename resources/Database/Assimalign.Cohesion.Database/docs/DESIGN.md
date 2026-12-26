@@ -193,8 +193,7 @@ and excludes operation admission and every end state transition under its state 
 model supplies synchronous configuration that can refuse and never waits for engine locks. Only
 a successful context replacement publishes the level. There is no new public interface or virtual
 hook. SQL supplies its early-statement policy; other model behavior remains unchanged. Lock order
-is root state, manager registration, context end latch; coordinator tracking follows manager
-release. End cores run outside root state. Identity remains fixed throughout configuration. This intentionally deviates from database-area.md rule 6 (state fixed at construction): SQL SET TRANSACTION may change isolation before the first data statement (#1012), signed off by the owner on 2026-11-02 as rule 6's one exception (#1769). The protected seam stays non-virtual and field-backed; other construction state remains fixed.
+is root state, manager registration, context end latch. End cores run outside root state. Identity remains fixed throughout configuration. This intentionally deviates from database-area.md rule 6 (state fixed at construction): SQL SET TRANSACTION may change isolation before the first data statement (#1012), signed off by the owner on 2026-11-02 as rule 6's one exception (#1769). The protected seam stays non-virtual and field-backed; other construction state remains fixed.
 
 ## Returned language results (#1789)
 
@@ -1035,7 +1034,7 @@ ordinary storage transaction contention is retried as busy.
     `IsJournalAdmissionPaused` reads its live pause state without starting a pause.
     Reaching half the limit
     requests a checkpoint even with the size trigger off. SQL statements wait for it before
-    starting a write bracket. They may keep model grants, a snapshot pin, the DDL metadata lease
+    starting a write bracket. They may keep model grants, a snapshot pin, the DDL definition lease
     and a script's apply lease. They release catalog locks and any publication gate before
     waiting. Only the statement deadline reports CK04014 for this wait. LockTimeout bounds
     individual lock waits. Undo and nested scopes drain. Readers retain ordinary snapshot

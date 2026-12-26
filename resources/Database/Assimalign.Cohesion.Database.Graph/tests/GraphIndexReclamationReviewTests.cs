@@ -127,13 +127,12 @@ public sealed class GraphIndexReclamationReviewTests
         await using var engine = GraphDatabaseEngine.Create("build-refusal", options);
         var database = await engine.CreateDatabaseAsync("source", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        // A short exact key permits the same extraction/insertion boundary to be tested.
-        await GraphTextIndexReviewTests.PopulateAsync(session, text ? 1 : 10, text ? GraphTextIndexTests.UniqueAscii(1024) : "abc");
+        await GraphTextIndexReviewTests.PopulateAsync(session, 10, "abc");
         var before = IndexOwners(database);
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(GraphQueryRequest.FromGql(
-            $"CREATE {(text ? "TEXT " : "")}INDEX t FOR (n:N) ON (n.p)", null, new() { WorkUnits = text ? 1500 : 15 }), CancellationToken.None));
+            $"CREATE {(text ? "TEXT " : "")}INDEX t FOR (n:N) ON (n.p)", null, new() { WorkUnits = 15 }), CancellationToken.None));
         var after = IndexOwners(database);
         var abandoned = after.Keys.Except(before.Keys).ToArray();
         _output.WriteLine($"refused {(text ? "text" : "exact")} build: {string.Join(',', abandoned.Select(id => $"owner={id}:pages={after[id]}"))}");
@@ -180,20 +179,21 @@ public sealed class GraphIndexReclamationReviewTests
     [InlineData("disk", false)] [InlineData("disk", true)]
     public async Task CreateIndexAsync_InterruptedAllocation_ShouldCollectOrphanOnOpenAsync(string fault, bool text)
     {
-        // Arrange: the hook runs after an actual entry insertion inside the physical bracket.
+        // Arrange: the hook runs inside the second batch, when the owner has a root and detached pages.
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         var options = GraphTextIndexTests.Quiet(); options.StorageStrategy = strategy;
         await using var engine = GraphDatabaseEngine.Create("build-fault", options);
         var database = await engine.CreateDatabaseAsync("source", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await GraphTextIndexReviewTests.PopulateAsync(session, 10, "abcdefghij");
+        await GraphIndexBuildData.InsertAsync(session, text, CancellationToken.None);
         var before = IndexOwners(database).Keys.ToArray();
         ulong abandoned = 0;
+        int batches = 0;
         int injected = 0;
         using var cancellation = new CancellationTokenSource();
         database.Store.AfterTextIndexMutation = stage =>
         {
-            if (stage != "build-entry" || injected != 0) { return; }
+            if (stage != "build-chunk-admitted" || ++batches != 2) { return; }
             injected++;
             abandoned = IndexOwners(database).Keys.Except(before).Single();
             if (fault == "cancel") { cancellation.Cancel(); return; }
@@ -219,6 +219,7 @@ public sealed class GraphIndexReclamationReviewTests
         failure.ShouldNotBeNull();
         abandoned.ShouldBeGreaterThan(2UL);
         int pages = database.DataStorage.GetOwnerIndexPages(abandoned).Count;
+        pages.ShouldBeGreaterThan(8);
         _output.WriteLine($"{fault}/{text}: owner={abandoned}; pages after refusal={pages}; error={failure.GetType().Name}");
         if (fault != "disk")
         {
@@ -242,7 +243,7 @@ public sealed class GraphIndexReclamationReviewTests
                 recovered.DataStorage.GetOwnerIndexPages(abandoned).ShouldBeEmpty();
                 GraphTextIndexTests.Registrations(recovered).ShouldNotContain(entry => entry.Id == abandoned);
                 await using var reader = await recovered.CreateSessionAsync(CancellationToken.None);
-                (await GraphTextIndexTests.RowsAsync(reader, "MATCH (n:N) RETURN n.k")).Count.ShouldBe(10);
+                (await GraphTextIndexTests.RowsAsync(reader, "MATCH (n:N) RETURN n.k")).Count.ShouldBe(GraphIndexBuildData.NodeCount(text));
                 (await GraphStatements.RowsAsync(reader, "SHOW INDEXES", CancellationToken.None)).ShouldBeEmpty();
             }
             finally { await recovered.DisposeAsync(); }

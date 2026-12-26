@@ -91,27 +91,72 @@ Maintenance already holds its coordinator apply gate; it must not enter that gat
 
 ## Bounded builds (#1808)
 
-The Build shared-source module supplies one IndexBuildLoop to SQL, Documents and
-Graph without a new public implementation bridge or shipped friend grant. It retains at most
-64 source entries per chunk. The model commits each physical bracket, and the loop invokes
-one publication callback after the last chunk. Source enumeration, memory charging and cancellation occur outside
-the apply gate; writer reservations and the logical creator remain held across chunks.
-The shared IndexBuildBudget meters model-owned reservations without depending on an engine.
-Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
-SQL charges chunk rows/arrays against its statement memory budget. Graph session builds retain their existing
-budgeted extraction/work preflight before root allocation. Documents charges name references and bounded metadata,
-adjacent-key validation, per-document extraction and chunk workspace against StatementMemoryBudget
-(256 MiB for a raw catalog unless the engine supplies its configured value). Existing budget
-refusals apply; no diagnostic identity is added. KeyValuePair only bootstraps an empty primary
-tree, so it has no row backfill loop.
+The Build shared-source module supplies IndexBuildLoop, IndexEntryRun and PostingBuildInput without
+a new public implementation bridge or shipped friend grant. Documents and Graph use the loop for
+their vector indexes. The B-trees of SQL and Documents use IndexEntryRun, and those of Graph the
+[sorted B-tree build](#sorted-b-tree-build). The full-text indexes of SQL and Documents stage their
+[sorted posting build](#sorted-posting-build) in a PostingBuildInput. The loop
+retains at most 64 source entries per chunk. The model commits each physical bracket, and the loop
+invokes one publication callback after the last chunk. Source enumeration, memory charging and
+cancellation occur outside the apply gate; writer reservations and the logical creator remain held
+across chunks. The shared IndexBuildBudget meters model-owned reservations without depending on an
+engine. Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
+SQL charges the arrays of a run against its statement memory budget. Graph session builds retain
+their existing budgeted extraction/work preflight before root allocation. Documents charges name
+references and bounded metadata, adjacent-key validation, per-document extraction and the arrays of
+a run against StatementMemoryBudget (256 MiB for a raw catalog unless the engine supplies its
+configured value). Existing budget refusals apply; no diagnostic identity is added. KeyValuePair
+only bootstraps an empty primary tree, so it has no row backfill loop.
+
+`IndexEntryRun` collects entries of any order for ordinary inserts. It copies each key and payload
+into one byte array and keeps a 32-byte record with the reference, the stamps and the position. The
+two arrays grow to half of the model's memory budget, in the proportion of the entries so far. A
+full run refuses the next entry. The model then sorts the run by key, reference and writer, inserts
+it in its own brackets and empties it. An empty run takes every entry that the budget allows. This
+suits an input that may exceed the memory: the tree accepts the runs one after the other, and
+within a run consecutive entries meet in one leaf. `BulkBuild` needs the whole input in order.
+
+`PostingBuildInput` brings the input of a posting build into that order. It holds documents and
+postings in memory while the model's budget admits them. The first refusal hands all of them to one
+`StorageTempSorter`, whose keys sort as the two streams require: documents first, then postings by
+term and reference. The model's subclass supplies the budget, the temporary space and the error.
 
 SQL reserves the owner with its abandonment intent before allocating the root. Its catalog
-publication confirms the preceding root and chunk records. Documents and Graph wait for
-the root and its registration together, and their B-tree builds also wait for each chunk.
-For all three models the [sorted posting build](#sorted-posting-build) uses the publication
-commit to confirm the tail. Crash images on either side of publication converge to the
-corresponding owners and registrations. Root pages stay fixed through splits. The storage size
-trigger can overshoot by the admitted chunk. Online builds and leaf merges are outside this work.
+publication confirms the preceding root and chunk records. Documents and Graph wait for the root and
+its registration together. The commit of the transaction confirms the chunks of a Documents build.
+For all three models the [sorted posting build](#sorted-posting-build) uses the publication commit
+to confirm the tail. Crash images on either side of publication converge to the corresponding owners
+and registrations. Root pages stay fixed through splits. The storage size trigger can overshoot by
+the admitted chunk. Online builds and leaf merges are outside this work.
+
+## Sorted B-tree build
+
+`BTreeIndex.BulkBuild` loads a new, empty tree from entries in ascending order of key, entry
+reference and writer. Inserts in another order spread over the whole tree: 64 of them change about
+64 leaves of a large one, and the journal records each of those pages again for every 64 entries.
+A sorted build writes every page once.
+
+`BTreeBulkWriter` fills one leaf in memory. A leaf that has reached 90% of its usable bytes, slots
+included, waits with its lower separator for its page. It keeps one unfinished node per level above.
+Each advance of the enumerator fills eight leaves and then writes them in one storage transaction,
+so the latch and the caller's admission are held for about 64 KiB of pages. The last advance, which
+returns false, writes the rest and copies the root's contents into the fixed root page. Until then
+the tree reads as empty and no page of the build can be reached from it. The nodes at the right edge
+can be underfilled. The dictionary of a [sorted posting build](#sorted-posting-build) uses the same
+writer.
+
+The caller owns what a build needs around it: it sorts the entries, detects duplicates, keeps other
+writers away and commits the creation of the index first. An entry that does not come after the one
+before it, or a key over the size limit, raises CK06108. A tree that holds entries raises CK06109,
+at the first advance and again before the installation. The source can reuse the memory of a key,
+because the writer copies it before it takes the next entry.
+
+Batches and installation commit without waiting for the disk, as the posting build does.
+`Storage.ConfirmPendingCommits` waits after a batch only while 16 MiB of the journal is not on the
+disk. The commit that publishes the index waits and covers the rest. After a crash before that
+commit, or a build that failed or stopped early, the pages belong to an object that no definition
+names, and its retirement releases them. BTreeBulkBuildCrashTests cuts the power at every write and
+finds either an empty tree or the whole one.
 
 ## Full-text posting storage (#1626)
 
@@ -268,7 +313,8 @@ Nonempty nodes retain their split headroom. An emptied term keeps its dictionary
 entry and, if promoted, its root page until the structure is dropped. The
 dictionary therefore grows with the vocabulary ever indexed. EnumerateTerms
 pays one dictionary value read for each empty term and skips it when the
-physical count is zero.
+physical count is zero. With includeEmpty it returns the term, and a reader
+with a work limit counts it.
 Reclaiming emptied terms belongs to #1626.
 
 IndexException reports a duplicate physical owner, conflicting document version,
@@ -1836,7 +1882,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | SQL checks the kind-8 marker for the current format 51 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 53 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
@@ -2049,6 +2095,7 @@ Each reader keeps only the following state between latch holds.
 | Posting cursor and query term | A logical (reference, ordinal) position | Reads the dictionary value under the latch each batch |
 | Posting leaf continuation | The leaf id and its decoded byte prefix | The decoder state is a function of the prefix alone, so equal bytes resume correctly on any page |
 | Posting bulk build | The rightmost branch and the previous leaf, across chunk brackets | A failed chunk ends the build. It is never resumed |
+| Sorted B-tree build | The rightmost node of each level and the previous leaf's id, across batches | A failed batch ends the build. It is never resumed |
 
 A handle is a reader too. `BTreeIndex`, `PostingIndex` and `HnswIndex` keep the root
 their creating bracket allocated. When that bracket rolls back, the caller must discard

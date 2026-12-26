@@ -76,7 +76,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         bool keeps = text.Length <= DatabaseStatementCache<DocumentStatement>.TextLimit;
         if (keeps && Statements.Find(text) is { } known) { return known; }
         var statement = DocumentStatement.Parse(text, _engine.ParserOptions);
-        if (keeps && !statement.HasErrors()) { Statements.Add(statement); }
+        if (keeps && statement.Syntax.FirstError is null) { Statements.Add(statement); }
         return statement;
     }
 
@@ -144,6 +144,7 @@ public sealed class DocumentDatabase : DatabaseInstance
             }
         };
         Catalog.IndexBuildMemoryBudget = engine.EngineOptions.StatementMemoryBudget;
+        Catalog.TempSpace = engine.TempSpace;
         Catalog.ReclamationCheckpointDue = () => engine.CheckpointNeededSignal.IsSet || storage.IsCheckpointDue(engine.EngineOptions.CheckpointInterval);
     }
 

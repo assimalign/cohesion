@@ -126,7 +126,8 @@ public sealed partial class SqlPhysicalMaintenanceTests
                 "the due-checkpoint journal can grow by at most the currently admitted chunk");
             owner.ShouldNotBe(heap.ObjectId);
             treePages.Length.ShouldBeGreaterThanOrEqualTo(10000);
-            chunks.ShouldBe((rows + 63) / 64);
+            // The entries take several sorted runs, and the last chunk of a run may be short.
+            chunks.ShouldBeInRange((rows + 63) / 64 + 1, (rows + 63) / 64 + 8);
             largest.ShouldBe(64);
             await using var reader = await database.CreateSessionAsync(guard.Token);
             await using var snapshot = await reader.BeginTransactionAsync(IsolationLevel.Snapshot, guard.Token);

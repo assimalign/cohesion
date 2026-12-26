@@ -301,6 +301,26 @@ public sealed class SqlNaturalJoinTests
         rows[1][0].ShouldBe(2); rows[1][1].ShouldBeNull();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - NATURAL: Should find a merged column once when it looks for the query of an aggregate (#2272)")]
+    [InlineData("SELECT * FROM a NATURAL JOIN b")]
+    [InlineData("SELECT * FROM (a NATURAL JOIN b)")]
+    [InlineData("SELECT * FROM a NATURAL JOIN b NATURAL JOIN c")]
+    public async Task Execute_AggregateOfOuterQueryBesideMergedColumn_ShouldRefuse(string source)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("natural-aggregate", new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await ExecAsync(session, "CREATE TABLE a(k INT, x INT); CREATE TABLE b(k INT, y INT); CREATE TABLE c(k INT, z INT)");
+
+        // Act: k is local to the inner query, so o.x alone makes this an aggregate of the outer query.
+        var result = await session.ExecuteAsync($"SELECT (SELECT SUM(o.x + (SELECT k FROM ({source}) d)) FROM b) FROM a o");
+
+        // Assert
+        result.Status.ShouldBe(DatabaseResultStatus.Error);
+        result.Diagnostics.ShouldHaveSingleItem().Message.ShouldContain("all belong to outer query scopes");
+    }
+
     private static async Task ExecAsync(SqlDatabaseSession session, string sql)
     {
         foreach (string part in sql.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))

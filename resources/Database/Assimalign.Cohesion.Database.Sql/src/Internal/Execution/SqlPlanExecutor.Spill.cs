@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -88,7 +87,7 @@ internal sealed partial class SqlPlanExecutor
             && plan is SqlDistinctOnPlan or SqlSelectPlan or SqlJoinPlan or SqlGroupPlan or SqlSystemViewPlan or SqlConstantPlan or SqlWithPlan or SqlSubqueryPlan or SqlWindowAggregatePlan or SqlSetOperationPlan
             && StatementInput(plan) is SqlRelationPlan and not SqlLockRowsPlan
             && plan is not SqlGroupingSetsPlan && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken)
-            && (plan is not SqlSubqueryPlan subquery || !subquery.Queries.Any(query => query.IsCorrelated || query.IsDeferred))
+            && (plan is not SqlSubqueryPlan subquery || !subquery.Queries.Exists(query => query.IsCorrelated || query.IsDeferred))
             && (plan is not SqlWindowAggregatePlan window || !_definitions.ForceSelectRetentionBasePath && CanSpillWindow(window))
             && (plan is not SqlSetOperationPlan set || CanSpillSetOperation(set));
 
@@ -268,7 +267,7 @@ internal sealed partial class SqlPlanExecutor
                 SqlOutputSpool.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget, owner, token); return false;
             }
             if (hashInput is not null ? !CanSpillHashGroup(hashInput, owner)
-                : owner is null || orderBy.Count == 0 || orderBy.Any(order => !order.Collation.IsFixed)) { throw; }
+                : owner is null || orderBy.Count == 0 || orderBy.Exists(order => !order.Collation.IsFixed)) { throw; }
             SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, exception);
             SqlStagedSortSource.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget, owner!, token);
             return false;
@@ -287,8 +286,8 @@ internal sealed partial class SqlPlanExecutor
         long grant = System.Math.Min(int.MaxValue, budget - _metrics!.HashMemoryBytes - source.ReadReservation);
         int bound = SqlTempSort.Bound(grant);
         if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(budget); }
-        var columns = orderBy.Select(order => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst,
-            order.Collation.Resolve(evaluator.SubqueryValues))).ToArray();
+        var columns = orderBy.MapToArray(order => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst,
+            order.Collation.Resolve(evaluator.SubqueryValues)));
         var families = new byte[columns.Length];
         long maximumDecodedRowBytes = 0;
         StorageTempSortReader reader;
@@ -312,7 +311,7 @@ internal sealed partial class SqlPlanExecutor
                 if (orderBy is SqlDistinctOnOrdering distinctOn) { distinctOn.CaptureKeys(output, keys); }
                 if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
                     || !SqlTempRowCodec.TryGetSpillLength(output, _metrics, budget, out _)
-                    || !SqlTempRowCodec.TryEncode(output, out var value))
+                    || !SqlTempRowCodec.TryEncode(output, _metrics, out var value))
                 { throw SqlExecutionException.StatementMemoryBudget(budget); }
                 maximumDecodedRowBytes = System.Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
                 SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
@@ -342,12 +341,12 @@ internal sealed partial class SqlPlanExecutor
         try
         { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
             source.Statement, reader, offset?.Count ?? 0, limit?.Count ?? -1, source.Owner, grant, maximumDecodedRowBytes,
-            ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+            _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
         catch (System.Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
         try
         {
             if (deferProjection) { result.Transform(row => ProjectRow(row, projections, evaluator, token), _metrics, budget, token); }
-            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(evaluator.SubqueryValues)).ToArray()), _metrics, budget, token); }
+            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.MapToArray(p => p.Collation.Resolve(evaluator.SubqueryValues))), _metrics, budget, token); }
             result.CaptureMetrics(_metrics);
             return (DatabaseResult)result;
         }
@@ -364,11 +363,11 @@ internal sealed partial class SqlPlanExecutor
         try
         { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
             source.Statement, source.TransferOutput(), offset?.Count ?? 0, limit?.Count ?? -1, source.Owner, _definitions.StatementMemoryBudget - _metrics!.HashMemoryBytes, source.MaximumDecodedRowBytes,
-            ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+            _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
         catch (System.Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
         try
         {
-            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(evaluator.SubqueryValues)).ToArray()), _metrics!, _definitions.StatementMemoryBudget, token); }
+            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.MapToArray(p => p.Collation.Resolve(evaluator.SubqueryValues))), _metrics!, _definitions.StatementMemoryBudget, token); }
             result.CaptureMetrics(_metrics!);
             return (DatabaseResult)result;
         }

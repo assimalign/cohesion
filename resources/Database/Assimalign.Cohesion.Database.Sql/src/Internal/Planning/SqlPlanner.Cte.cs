@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 
@@ -18,7 +17,7 @@ internal sealed partial class SqlPlanner
         {
             if (column.Expression is SqlQualifiedStarExpression star) { QualifiedStarColumns(evaluator, star, out _); }
         }
-        if (select.Columns.Any(column => column.Expression is SqlStarExpression))
+        if (select.Columns.Exists(column => column.Expression is SqlStarExpression))
         {
             throw new SqlPlanningException("CS05013", ErrorMessages.ConstantQueryWildcard, select.Location);
         }
@@ -117,6 +116,7 @@ internal sealed partial class SqlPlanner
                 {
                     var query = PlanQuery(definition.Body);
                     relation = BindDerivedOutput(query, definition.Name, definition.Columns, definition.Body).Derived! with { IsCommonTable = true };
+                    KeepLargeValues(query);
                 }
                 relation.Query.WindowUsage = window.Usage;
                 dependencies.Add(relation, state.Dependencies);
@@ -140,7 +140,7 @@ internal sealed partial class SqlPlanner
                 }
                 else { previous.Dependencies?.Add(relation); }
             }
-            var relations = ordered.Where(reachable.Contains).ToArray();
+            var relations = ordered.FindAll(reachable.Contains);
             // Keep WITH outside the source when ON CONFLICT may also read its relations.
             return input is SqlInsertSelectPlan { OnConflict: null } insert
                 ? insert with { Source = new SqlWithPlan(insert.Source, relations) } : new SqlWithPlan(input, relations);

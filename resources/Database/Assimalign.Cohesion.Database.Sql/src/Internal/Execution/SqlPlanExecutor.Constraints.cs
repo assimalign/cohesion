@@ -269,8 +269,7 @@ internal sealed partial class SqlPlanExecutor
         if (assignments is null || table.HasGeneratedColumns) { return true; }
         for (int i = 0; i < assignments.Count; i++)
         {
-            if (constraint.ReferencedColumns!.Contains(table.Columns[assignments[i].Ordinal].Name,
-                StringComparer.OrdinalIgnoreCase)) { return true; }
+            if (constraint.ReferencedColumns!.ContainsName(table.Columns[assignments[i].Ordinal].Name)) { return true; }
         }
         return false;
     }
@@ -369,7 +368,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 object?[] row = rows[index];
                 object?[] keys = reference.ChildKey.Read(row);
-                if (keys.Any(value => value is null) || (changed is not null && !changed(reference, index)))
+                if (keys.HasNull() || (changed is not null && !changed(reference, index)))
                 {
                     continue; // MATCH SIMPLE, or a key this statement is not changing
                 }
@@ -427,9 +426,7 @@ internal sealed partial class SqlPlanExecutor
             statement.Metrics.ReferenceCatalogTableVisits++;
             foreach (var constraint in child.Constraints)
             {
-                if (constraint.Kind == SqlCatalogConstraintKind.Reference &&
-                    string.Equals(constraint.ReferencedSchema, parent.Schema, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(constraint.ReferencedTable, parent.Name, StringComparison.OrdinalIgnoreCase))
+                if (References(constraint, parent))
                 {
                     result.Add(BindReference(child, constraint, parent, statement, cancellationToken));
                 }
@@ -470,11 +467,20 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private IEnumerable<(SqlCatalogTable Child, SqlCatalogConstraint Constraint)> IncomingReferences(SqlCatalogTable parent)
-        => _catalog.Tables.SelectMany(child => child.Constraints
-            .Where(c => c.Kind == SqlCatalogConstraintKind.Reference &&
-                string.Equals(c.ReferencedSchema, parent.Schema, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(c.ReferencedTable, parent.Name, StringComparison.OrdinalIgnoreCase))
-            .Select(c => (child, c)));
+    {
+        foreach (var child in _catalog.Tables)
+        {
+            foreach (var constraint in child.Constraints)
+            {
+                if (References(constraint, parent)) { yield return (child, constraint); }
+            }
+        }
+    }
+
+    private static bool References(SqlCatalogConstraint constraint, SqlCatalogTable parent)
+        => constraint.Kind == SqlCatalogConstraintKind.Reference &&
+           string.Equals(constraint.ReferencedSchema, parent.Schema, StringComparison.OrdinalIgnoreCase) &&
+           string.Equals(constraint.ReferencedTable, parent.Name, StringComparison.OrdinalIgnoreCase);
 
     private SqlConstraintLookup ConstraintLookup(SqlBoundConstraintKey key, SqlStatementContext statement,
         IReadOnlyList<SqlCatalogIndex>? replacementIndexes = null)
@@ -489,7 +495,7 @@ internal sealed partial class SqlPlanExecutor
             if (metadata.Posting is not null) { continue; }
             if (metadata.Predicate is not null)
             {
-                var restrictions = key.Ordinals.Select(ordinal => (SqlBoundExpression)new SqlBoundIsNull(new SqlBoundColumn(ordinal), true)).ToArray();
+                var restrictions = Array.ConvertAll(key.Ordinals, static ordinal => (SqlBoundExpression)new SqlBoundIsNull(new SqlBoundColumn(ordinal), true));
                 if (SqlPredicateImplication.Prove(_definitions.GetIndexPredicate(key.Table, metadata), restrictions) is null) { continue; }
             }
             int[] ordinals = bound.GetKey(metadata.ColumnNames).Ordinals;
@@ -527,7 +533,7 @@ internal sealed partial class SqlPlanExecutor
         var lookup = ConstraintLookup(key, statement);
         statement.Metrics.AccessPath = lookup.AccessPath;
         IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> candidates;
-        if (lookup.Metadata is { } metadata && (metadata.Predicate is null || !keys.Contains(null)))
+        if (lookup.Metadata is { } metadata && (metadata.Predicate is null || !keys.HasNull()))
         {
             var equalityValues = new object?[lookup.PrefixKeyOrdinals.Length];
             for (int ordinal = 0; ordinal < equalityValues.Length; ordinal++) { equalityValues[ordinal] = keys[lookup.PrefixKeyOrdinals[ordinal]]; }
@@ -537,21 +543,56 @@ internal sealed partial class SqlPlanExecutor
         else { candidates = Scan(table, statement, cancellationToken, snapshot); }
         foreach (var row in candidates)
         {
-            bool match = true;
-            for (int ordinal = 0; ordinal < key.Ordinals.Length; ordinal++)
-            {
-                if (!ValuesEqual(row.Values[key.Ordinals[ordinal]], keys[ordinal], key.Collations[ordinal], statement.Metrics))
-                {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) { yield return row; }
+            if (MatchesConstraintKey(row.Location, row.Values, key, keys, statement)) { yield return row; }
         }
     }
 
+    private bool MatchesConstraintKey((PageId PageId, int SlotIndex) location, object?[] values, SqlBoundConstraintKey key,
+        object?[] keys, SqlStatementContext statement)
+    {
+        try
+        {
+            for (int ordinal = 0; ordinal < key.Ordinals.Length; ordinal++)
+            {
+                if (!ValuesEqual(values[key.Ordinals[ordinal]], keys[ordinal], key.Collations[ordinal], statement.Metrics)) { return false; }
+            }
+            return true;
+        }
+        catch (StorageCorruptionException) when (IsUndoneRow(key.Table, location, values, statement)) { return false; }
+    }
+
+    // A latest-state read returns the rows of undecided writers too. The undo of such a writer can
+    // remove a value that is stored outside the row between the row's decoding and the comparison.
+    // The row goes with its value, so it is no match. The locks above decide which rows a check may
+    // not miss, and none of those can still be undone.
+    private bool IsUndoneRow(SqlCatalogTable table, (PageId PageId, int SlotIndex) location, object?[] values, SqlStatementContext statement)
+    {
+        // A writer leaves the active set only after its undo, so what was active here is still in the row's stamp.
+        var committed = statement.Transaction.CaptureCommittedSnapshot();
+        if (!_storage.TryReadRecord(location.PageId, location.SlotIndex, table.ObjectId, out var record)) { return true; }
+        if (!committed.IsVisible(SqlRowCodec.ReadStamps(record.Span).Writer)) { return true; }
+
+        // The slot, and the value's own slots, can hold another writer's row by now.
+        var pointers = SqlRowCodec.ReadPointers(record.Span);
+        foreach (var value in values)
+        {
+            if (value is not SqlLargeValue large) { continue; }
+            int index = pointers?.FindIndex(pointer => pointer.Location == large.Pointer.Location) ?? -1;
+            if (index < 0) { return true; }
+            var stored = pointers![index];
+            if (_storage.ReadLargeValue(table.ObjectId, stored.Location, stored.Length, stored.Checksum) is null) { return false; }
+        }
+        return true;
+    }
+
+    private static bool HasRow(IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> rows)
+    {
+        using var row = rows.GetEnumerator();
+        return row.MoveNext();
+    }
+
     private static bool SameConstraintColumns(IReadOnlyList<string> left, IReadOnlyList<string> right)
-        => left.Count == right.Count && left.All(column => right.Contains(column, StringComparer.OrdinalIgnoreCase));
+        => left.Count == right.Count && left.TrueForAll(right.ContainsName);
 
     private static bool ValuesEqual(object? left, object? right, Collation? collation = null, SqlStatementMetrics? metrics = null)
     {
@@ -665,7 +706,7 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken, bool current = false, List<SqlParentReference>? references = null,
         Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>? deletions = null,
         SqlConstraintUpdates? updates = null, bool checksOnly = false, bool skipChecks = false,
-        TransactionSnapshot? foreignKeySnapshot = null)
+        TransactionSnapshot? foreignKeySnapshot = null, SqlInsertBatch? batch = null)
     {
         // The table version's CHECK predicates were parsed and bound once, when the catalog
         // loaded or the DDL that produced this version ran; a write only evaluates the bound
@@ -692,7 +733,7 @@ internal sealed partial class SqlPlanExecutor
                     }
                     if (result is false)
                     {
-                        throw Violation(table, constraint, check.ColumnOrdinals.Select(ordinal => table.Columns[ordinal].IsVirtual ? null : row[ordinal]).ToArray());
+                        throw Violation(table, constraint, check.ColumnOrdinals.MapToArray(ordinal => table.Columns[ordinal].IsVirtual ? null : row[ordinal]));
                     }
                 }
                 continue;
@@ -703,23 +744,27 @@ internal sealed partial class SqlPlanExecutor
             var reference = BindReference(table, constraint, parent, statement, cancellationToken);
 
             HashSet<object?[]>? selfKeys = null;
+            List<object?[]>? missing = null;
+            IReadOnlyList<object?[]> owed = [];
             if (parent.ObjectId == table.ObjectId)
             {
-                int[] ordinals = reference.ParentKey.Ordinals;
                 selfKeys = new(new GroupKeyComparer(reference.ParentKey.Collations, statement.Metrics));
                 foreach (var candidate in rows)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     statement.Metrics.SelfReferenceCandidateVisits++;
-                    selfKeys.Add(ordinals.Select(ordinal => candidate[ordinal]).ToArray());
+                    selfKeys.Add(reference.ParentKey.Read(candidate));
                 }
+                // A row may refer to one of a later batch. The last batch looks up what is still missing.
+                if (batch is { HasMore: true }) { missing = batch.TrackParents(constraint, selfKeys); }
+                else if (batch is not null) { owed = batch.MissingParents(constraint); }
             }
             bool snapshotChecked = false;
-            foreach (var row in rows)
+            for (int index = 0; index < owed.Count + rows.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                object?[] keys = reference.ChildKey.Read(row);
-                if (keys.Any(value => value is null))
+                object?[] keys = index < owed.Count ? owed[index] : reference.ChildKey.Read(rows[index - owed.Count]);
+                if (keys.HasNull())
                 {
                     continue; // MATCH SIMPLE
                 }
@@ -741,15 +786,20 @@ internal sealed partial class SqlPlanExecutor
                     snapshotChecked = true;
                 }
 
-                var matches = FinalConstraintRows(reference.ParentKey, keys, statement, cancellationToken,
-                    deletions, updates, current ? ConstraintCurrentSnapshot(statement) : foreignKeySnapshot).ToList();
+                var matches = new List<((PageId PageId, int SlotIndex) Location, object?[] Values)>(FinalConstraintRows(reference.ParentKey, keys,
+                    statement, cancellationToken, deletions, updates, current ? ConstraintCurrentSnapshot(statement) : foreignKeySnapshot));
                 if (matches.Count == 0)
                 {
-                    throw Violation(table, constraint, keys);
+                    if (missing is null) { throw Violation(table, constraint, keys); }
+                    missing.Add(keys);
+                    continue;
                 }
 
                 foreach (var match in matches)
                 {
+                    // No other transaction can delete a row of an earlier batch before we end.
+                    if (selfKeys is not null && batch?.Savepoint is not null &&
+                        ReadVersionStamps(parent, match.Location.PageId, match.Location.SlotIndex).Writer == statement.Transaction.Sequence) { continue; }
                     // Pending parents are already exclusively owned by this statement.
                     // Synthetic MERGE insert locations never name a storage row.
                     if (updates?.ContainsKey((parent.ObjectId, SqlRecordLocation.Pack(match.Location.PageId, match.Location.SlotIndex))) == true) { continue; }
@@ -789,16 +839,19 @@ internal sealed partial class SqlPlanExecutor
             // Keep ordinary parent validation's matching-key projection and comparison
             // policy. Only the stored-image predicate decides whether an action fires.
             var keys = reference.ParentKey.Read(oldValues);
-            if (keys.Any(value => value is null)) { continue; }
-            bool changed = reference.ParentKey.Ordinals.Select((ordinal, i) => !ValuesEqual(newValues[ordinal], keys[i],
-                reference.ParentKey.Collations[i], statement.Metrics)).Any(value => value);
+            if (keys.HasNull()) { continue; }
+            bool changed = false;
+            for (int i = 0; i < keys.Length && !changed; i++)
+            {
+                changed = !ValuesEqual(newValues[reference.ParentKey.Ordinals[i]], keys[i], reference.ParentKey.Collations[i], statement.Metrics);
+            }
             if (!ReferencedKeyChanged(reference.ParentKey, oldValues, newValues, statement.Metrics)) { continue; }
             if (constraint.OnUpdate == SqlCatalogReferentialAction.Restrict)
             {
                 // Immediate RESTRICT observes existing children and never substitutes
                 // another final parent (ri_triggers.c:897-904,945-955).
-                if (FindConstraintRows(reference.ChildKey, keys, statement,
-                    cancellationToken, IncomingSnapshot(reference, statement)).Any())
+                if (HasRow(FindConstraintRows(reference.ChildKey, keys, statement,
+                    cancellationToken, IncomingSnapshot(reference, statement))))
                 { throw Violation(child, constraint, keys); }
                 continue;
             }
@@ -806,8 +859,8 @@ internal sealed partial class SqlPlanExecutor
             // A different replacement may retain the old referenced key (a swap). Only
             // removing that key from the final parent state can orphan an incoming child.
             if (changed && updates is not null && HasPendingParent(reference.ParentKey, keys, updates, deletions, statement.Metrics, cancellationToken)) { continue; }
-            if (changed && FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                deletions, updates, IncomingSnapshot(reference, statement)).Any())
+            if (changed && HasRow(FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
+                deletions, updates, IncomingSnapshot(reference, statement))))
             {
                 throw Violation(child, constraint, keys);
             }
@@ -1051,7 +1104,7 @@ internal sealed partial class SqlPlanExecutor
         }
 
         var keys = reference.ParentKey.Read(values);
-        return keys.Any(value => value is null) ? null : keys;
+        return keys.HasNull() ? null : keys;
     }
 
     /// <summary>
@@ -1132,15 +1185,15 @@ internal sealed partial class SqlPlanExecutor
                     continue;
                 }
                 var keys = reference.ParentKey.Read(deletion.EffectiveValues ?? deletion.Values);
-                if (keys.Any(value => value is null))
+                if (keys.HasNull())
                 {
                     continue;
                 }
                 // NO ACTION permits a replacement parent key in this statement. RESTRICT
                 // retains its immediate referenced-row refusal (ri_triggers.c:944-959).
                 if (constraint.OnDelete != SqlCatalogReferentialAction.Restrict &&
-                    FinalConstraintRows(reference.ParentKey, keys, statement, cancellationToken,
-                        deletions, updates, IncomingSnapshot(reference, statement)).Any()) { continue; }
+                    HasRow(FinalConstraintRows(reference.ParentKey, keys, statement, cancellationToken,
+                        deletions, updates, IncomingSnapshot(reference, statement)))) { continue; }
                 foreach (var match in FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
                     deletions, updates, IncomingSnapshot(reference, statement)))
                 {
@@ -1161,17 +1214,23 @@ internal sealed partial class SqlPlanExecutor
     /// </summary>
     private async Task LockConstraintDeletesAsync(IEnumerable<SqlConstraintDelete> deletions, SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        foreach (var group in deletions.GroupBy(deletion => deletion.Table.ObjectId).OrderBy(group => group.Key))
+        var tables = new SortedDictionary<ulong, List<SqlConstraintDelete>>();
+        foreach (var deletion in deletions)
         {
-            await AcquireRowWriteLocksAsync(statement, group.Key, group.Select(row => row.Location).ToList(), cancellationToken, cascade: true).ConfigureAwait(false);
+            if (!tables.TryGetValue(deletion.Table.ObjectId, out var rows)) { tables.Add(deletion.Table.ObjectId, rows = []); }
+            rows.Add(deletion);
+        }
+        foreach (var (objectId, rows) in tables)
+        {
+            await AcquireRowWriteLocksAsync(statement, objectId, rows.ConvertAll(row => row.Location), cancellationToken, cascade: true).ConfigureAwait(false);
             var hashes = new List<ulong>();
-            var indexes = GetLiveIndexes(group.First().Table, statement);
-            foreach (var row in group)
+            var indexes = GetLiveIndexes(rows[0].Table, statement);
+            foreach (var row in rows)
             {
                 CollectUniqueKeyHashes(indexes, row.Table, row.Values, hashes, cancellationToken);
             }
 
-            await AcquireUniqueKeyLocksAsync(statement, group.Key, hashes, cancellationToken, cascade: true).ConfigureAwait(false);
+            await AcquireUniqueKeyLocksAsync(statement, objectId, hashes, cancellationToken, cascade: true).ConfigureAwait(false);
         }
     }
 

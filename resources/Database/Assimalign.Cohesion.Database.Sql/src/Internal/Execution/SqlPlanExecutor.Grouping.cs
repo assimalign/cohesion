@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,14 +15,34 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
+    // Stands for a value that COUNT finds without reading it.
+    private static readonly object _countedValue = true;
+
+    // The arguments of one input row, in boxes and buffers the aggregate may keep.
+    private static object?[] CopyArguments(SqlValue[] values)
+    {
+        var tuple = new object?[values.Length];
+        for (int i = 0; i < tuple.Length; i++) { tuple[i] = SqlBinaryValue.CopyShared(values[i].ToObject()); }
+        return tuple;
+    }
+
+    private static bool HasNull(SqlValue[] values)
+    {
+        foreach (var value in values)
+        {
+            if (value.IsNull) { return true; }
+        }
+        return false;
+    }
+
     private static SqlProjection[] GroupOutput(SqlGroupPlan plan, int start)
     {
         // Correlated ordering reads slots already evaluated in the group.
-        return plan.Projections.Select((projection, i) => projection with
+        return plan.Projections.MapToArray((projection, i) => projection with
         {
             Value = new SqlBoundSlot(start + i),
             ColumnOrdinal = null,
-        }).ToArray();
+        });
     }
 
     private Task<DatabaseResult> ExecuteGroupAsync(SqlGroupPlan plan, SqlStatementContext statement,
@@ -32,7 +51,7 @@ internal sealed partial class SqlPlanExecutor
     private Task<DatabaseResult> ExecuteGroupAsync(SqlGroupPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlGroupPlan retentionPlan, SqlDatabaseSession? spillOwner = null)
     {
-        if (spillOwner is not null && plan.Aggregates.Any(aggregate => aggregate.OrderBy.Count > 0))
+        if (spillOwner is not null && plan.Aggregates.Exists(aggregate => aggregate.OrderBy.Count > 0))
         { spillOwner = null; statement = statement.WithoutSession(); }
         if (plan is not SqlGroupingSetsPlan && CanCountFunction(plan))
         { return CountFunctionAsync(plan, statement, cancellationToken); }
@@ -642,7 +661,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var values = new SqlValue[aggregate.Arguments.Length];
         EvaluateArguments(aggregate, evaluator, source, values);
-        var tuple = values.Select(value => SqlBinaryValue.CopyShared(value.ToObject())).ToArray();
+        var tuple = CopyArguments(values);
         // Without ordering keys the tuple is its own representative. Only an
         // explicit ordering can replace the representative of an equal tuple.
         var row = tuple;
@@ -657,7 +676,7 @@ internal sealed partial class SqlPlanExecutor
             row[tuple.Length + i] = evaluator.Evaluate(aggregate.OrderBy[i].Key, source, copySharedBinary: true);
         }
         // Keys are input expressions even for rows the transition function skips.
-        if (aggregate.Function.NullBehavior == SqlNullBehavior.ReturnsNullOnNullInput && values.Any(value => value.IsNull) ||
+        if (aggregate.Function.NullBehavior == SqlNullBehavior.ReturnsNullOnNullInput && HasNull(values) ||
             aggregate.Function is SqlStringAggregateFunction && values[0].IsNull) { return 0; }
         if (state.Distinct is not null)
         {
@@ -850,7 +869,7 @@ internal sealed partial class SqlPlanExecutor
         {
             case 1:
                 // A strict aggregate's NULL row is skipped before anything is converted.
-                object? argument = evaluator.Evaluate(arguments[0], row);
+                object? argument = IsCountedLargeValue(aggregate, row) ? _countedValue : evaluator.Evaluate(arguments[0], row);
                 if (argument is not null || aggregate.Function.NullBehavior != SqlNullBehavior.ReturnsNullOnNullInput)
                 {
                     // Converted, added and coded in one frame of the accumulator's; not evaluated again.
@@ -870,6 +889,11 @@ internal sealed partial class SqlPlanExecutor
                 return;
         }
     }
+
+    // COUNT asks only whether its argument is null, so a value stored outside the row is not read for it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsCountedLargeValue(SqlGroupAggregate aggregate, object?[] row)
+        => aggregate.Function is SqlCountFunction && aggregate.Arguments is [SqlBoundColumn counted] && row[counted.Ordinal] is SqlLargeValue;
 
     /// <summary>Adds a row of a call of two to four arguments, converted into an inline buffer.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -902,10 +926,12 @@ internal sealed partial class SqlPlanExecutor
     {
         var arguments = aggregate.Arguments;
         var targets = aggregate.Targets;
+        // A DISTINCT aggregate compares the values that it counts.
+        bool counted = aggregate.Call.Quantifier != Language.SqlSetQuantifier.Distinct && IsCountedLargeValue(aggregate, row);
         for (int i = 0; i < values.Length; i++)
         {
             ref var value = ref values[i];
-            value = SqlValue.FromArgument(evaluator.Evaluate(arguments[i], row), aggregate.Function, i);
+            value = SqlValue.FromArgument(counted ? _countedValue : evaluator.Evaluate(arguments[i], row), aggregate.Function, i);
             if (targets is not null && targets[i] != DatabaseType.Null
                 && (targets[i] != value.Type || targets[i] == DatabaseType.Character))
             {

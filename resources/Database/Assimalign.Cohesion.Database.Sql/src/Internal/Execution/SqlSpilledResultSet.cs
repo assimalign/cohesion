@@ -30,6 +30,7 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
     private readonly HashSet<Cursor> _readers = [];
     private StorageTempSortReader? _sorted;
     private StorageTempRun? _distinct;
+    private SqlLargeValueSources? _largeValues;
     private readonly long _offset;
     private readonly long _limit;
     private bool _disposed;
@@ -87,7 +88,10 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
                 if (!rawValues)
                 {
                     for (int i = 0; i < row!.Length; i++)
-                    { row[i] = SqlBinaryValue.CopyShared(SqlCharacter.Input(SqlCharacter.Output(row[i]), _columns[i].Type)); }
+                    {
+                        // The consumer reads a large value where it uses it, as from a buffered relation.
+                        if (row[i] is not SqlLargeValue) { row[i] = SqlBinaryValue.CopyShared(SqlCharacter.Input(SqlCharacter.Output(row[i]), _columns[i].Type)); }
+                    }
                 }
                 yield return row!;
             }
@@ -127,20 +131,20 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
 
     internal SqlSpilledResultSet(IReadOnlyList<DatabaseColumn> columns, StorageTempStatement statement,
         StorageTempSortReader sorted, long offset, long limit, SqlDatabaseSession owner, long readerGrant, long maximumDecodedRowBytes,
-        bool ownsStatement = true, bool stageResult = false, bool internalResult = false)
+        SqlLargeValueSources? largeValues, bool ownsStatement = true, bool stageResult = false, bool internalResult = false)
     {
         _columns = columns; _statement = statement; _sorted = sorted; _offset = offset; _limit = limit; _owner = owner; _readerGrant = readerGrant;
-        _maximumDecodedRowBytes = maximumDecodedRowBytes;
+        _maximumDecodedRowBytes = maximumDecodedRowBytes; _largeValues = largeValues;
         _ownsStatement = ownsStatement; _resultFlags = (byte)((stageResult ? 1 : 0) | (internalResult ? 2 : 0));
         try { ValidateFirstReader(); SqlSpillLifetime.Attach(owner, this); }
         catch (Exception exception) { DisposeAfterFailure(exception); throw; }
     }
     internal SqlSpilledResultSet(IReadOnlyList<DatabaseColumn> columns, StorageTempStatement statement,
         StorageTempRun run, long offset, long limit, SqlDatabaseSession owner, long readerGrant, long maximumDecodedRowBytes,
-        bool ownsStatement = true, bool stageResult = false, bool internalResult = false)
+        SqlLargeValueSources? largeValues, bool ownsStatement = true, bool stageResult = false, bool internalResult = false)
     {
         _columns = columns; _statement = statement; _distinct = run; _offset = offset; _limit = limit; _owner = owner; _readerGrant = readerGrant;
-        _maximumDecodedRowBytes = maximumDecodedRowBytes;
+        _maximumDecodedRowBytes = maximumDecodedRowBytes; _largeValues = largeValues;
         _ownsStatement = ownsStatement; _resultFlags = (byte)((stageResult ? 1 : 0) | (internalResult ? 2 : 0));
         try { ValidateFirstReader(); SqlSpillLifetime.Attach(owner, this); }
         catch (Exception exception) { DisposeAfterFailure(exception); throw; }
@@ -262,9 +266,10 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
                 maximumDecodedRowBytes = Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
                 if (StorageTempSpace.PageSize + (long)length + 2 * maximumDecodedRowBytes > budget)
                 { throw SqlExecutionException.SpillRowBudget(length, budget); }
-                if (!SqlTempRowCodec.TryEncode(output, out var encoded)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
+                if (!SqlTempRowCodec.TryEncode(output, metrics, out var encoded)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 _distinct.Append(encoded, token);
             }
+            _largeValues = metrics.LargeValueSources;
             _distinct.Seal(token); _sorted.Dispose(); _sorted = null;
             _maximumDecodedRowBytes = maximumDecodedRowBytes; ValidateFirstReader();
         }
@@ -327,7 +332,7 @@ internal sealed partial class SqlSpilledResultSet : DatabaseResultSet
     }
     private object?[] Decode(ReadOnlySpan<byte> value)
     {
-        if (SqlTempRowCodec.TryDecode(value, out var row)) { return row; }
+        if (SqlTempRowCodec.TryDecode(value, _largeValues, out var row)) { return row; }
         throw RelationFailure(new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged, location: Location));
     }
     private SqlExecutionException RelationFailure(SqlExecutionException failure)

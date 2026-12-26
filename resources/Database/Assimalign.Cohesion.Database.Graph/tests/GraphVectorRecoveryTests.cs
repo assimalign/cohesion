@@ -79,10 +79,11 @@ public sealed class GraphVectorRecoveryTests
             FaultInjectingJournalStorageStrategy.BeforeCommitFlush = null;
         }
         owner.ShouldBeGreaterThan(2UL);
-        images.Count(image => image.Stage == "build-chunk").ShouldBeGreaterThanOrEqualTo(2);
-        images.Count(image => image.Stage == "build-entry").ShouldBe(65);
-        foreach (string stage in new[] { "owner", "catalog", "property", "root-allocation", "build-root", "build-entry",
-            "publish-definition", "build-published",
+        // A vector build inserts entry by entry. These points fit in one leaf, which the installation writes.
+        images.Count(image => image.Stage == "build-chunk").ShouldBe(point ? 0 : 2);
+        images.Count(image => image.Stage == "build-entry").ShouldBe(point ? 0 : 65);
+        foreach (string stage in new[] { "owner", "catalog", "property", "root-allocation", "build-root",
+            point ? "build-installed" : "build-entry", "publish-definition", "build-published",
             point ? "point-insert" : "vector-insert", point ? "point-delete" : "vector-delete", "drop-catalog", "drop-tree", "retire-registration", "reclaim-pages",
             "reclaim-batch", "reclaim-registration", "reclaimed" })
         { images.ShouldContain(item => item.Stage == stage, stage); }
@@ -205,7 +206,7 @@ public sealed class GraphVectorRecoveryTests
         db.Store.IndexBuildStarted += id => owner = id;
         db.Store.AfterTextIndexMutation = stage =>
         {
-            if (cancel && stage == "build-chunk" && ++chunks == 2) { interruption.Cancel(); }
+            if (cancel && (point ? stage == "build-installed" : stage == "build-chunk" && ++chunks == 2)) { interruption.Cancel(); }
             if (!cancel && stage == "build-published") { throw new InvalidOperationException("Publication interrupted"); }
         };
         string statement = point ? "CREATE POINT INDEX ix FOR (n:N) ON n.p" : "CREATE VECTOR INDEX ix FOR (n:N) ON n.p OPTIONS {dimension:2}";

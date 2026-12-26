@@ -145,23 +145,24 @@ public sealed partial class PostingIndex
     /// Enumerates physically populated dictionary terms in byte order. Each move seeks by a copied key.
     /// </summary>
     /// <param name="range">Inclusive or exclusive bounds in unsigned byte order.</param>
+    /// <param name="includeEmpty">Whether to return terms that have no posting any more, so that a caller can count the work.</param>
     /// <param name="cancellationToken">Cancels between dictionary entries or during latch acquisition.</param>
     /// <returns>Owned dictionary keys. An iterator observes concurrent physical changes ahead of its position.</returns>
-    public IEnumerable<IndexKey> EnumerateTerms(IndexKeyRange range, CancellationToken cancellationToken = default)
+    public IEnumerable<IndexKey> EnumerateTerms(IndexKeyRange range, bool includeEmpty = false, CancellationToken cancellationToken = default)
     {
         var start = new IndexKey(range.Start.GetValueOrDefault().Encoded.ToArray());
         IndexKey? end = range.End is { } upper ? new IndexKey(upper.Encoded.ToArray()) : null;
-        return WalkTerms(start, range.Start.HasValue && range.IsStartInclusive, end, range.IsEndInclusive, cancellationToken);
+        return WalkTerms(start, range.Start.HasValue && range.IsStartInclusive, end, range.IsEndInclusive, includeEmpty, cancellationToken);
     }
 
-    private IEnumerable<IndexKey> WalkTerms(IndexKey start, bool inclusive, IndexKey? end, bool includeEnd, CancellationToken token)
+    private IEnumerable<IndexKey> WalkTerms(IndexKey start, bool inclusive, IndexKey? end, bool includeEnd, bool includeEmpty, CancellationToken token)
     {
         while (true)
         {
             if (!TryGetNextDictionaryTerm(start, inclusive, end, includeEnd, out start, out long count, token)) { yield break; }
             inclusive = false;
             // The caller can access the underlying memory of an IndexKey. Keep the continuation private.
-            if (count > 0) { yield return new IndexKey(start.Encoded.ToArray()); }
+            if (count > 0 || includeEmpty && start.Length != 0) { yield return new IndexKey(start.Encoded.ToArray()); }
         }
     }
 

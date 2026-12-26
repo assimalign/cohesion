@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Language;
@@ -266,7 +265,7 @@ internal static class SqlPersistedExpression
         // definition a DDL stored under one engine's limit opens under every other, and canonical
         // text never nests deeper than the declaration the DDL accepted.
         var statement = new SqlQueryParser(SqlQueryRequest.CeilingParserOptions).Parse($"SELECT * FROM {carrierTable} WHERE {text}");
-        var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         outOfStack = error?.Code == parserOutOfStackCode;
         if (error is not null)
         {

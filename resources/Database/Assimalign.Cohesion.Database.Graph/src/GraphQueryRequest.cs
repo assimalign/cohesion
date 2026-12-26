@@ -72,7 +72,7 @@ public sealed class GraphQueryRequest : GraphRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gql);
         var statement = (GqlQueryStatement)new GqlQueryParser(allowCustomFunctions: true, options).Parse(gql);
-        var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         if (error is not null)
         {
             // The text is within the language; the thread is too small for it. That is the

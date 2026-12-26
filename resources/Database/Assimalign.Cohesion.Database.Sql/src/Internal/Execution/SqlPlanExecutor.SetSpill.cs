@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -16,7 +15,7 @@ internal sealed partial class SqlPlanExecutor
 {
     private bool CanSpillSetOperation(SqlSetOperationPlan plan)
         => CanPipelineSelectRetention() && CanSpillValues
-            && plan.Projections.All(projection => projection.Collation.IsFixed) && !HasOperatorSpillCorrelation(plan);
+            && plan.Projections.TrueForAll(projection => projection.Collation.IsFixed) && !HasOperatorSpillCorrelation(plan);
 
     // Set output had no spill permission at the base. Keep its original memory
     // refusal if this newly permitted final sort/output handoff cannot use temp;

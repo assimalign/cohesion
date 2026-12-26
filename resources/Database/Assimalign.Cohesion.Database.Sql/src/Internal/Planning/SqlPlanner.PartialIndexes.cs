@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -92,7 +91,7 @@ internal sealed partial class SqlPlanner
                 }
             }
         }
-        var inputs = plan.Inputs.ToArray();
+        var inputs = plan.Inputs.CopyToArray();
         for (int i = 0; i < inputs.Length; i++)
         {
             var binding = plan.Bindings[i];
@@ -125,7 +124,7 @@ internal sealed partial class SqlPlanner
         // The lateral loop can scan stored leaves through a proven partial index.
         // Its join steps buffer independent inputs and perform no per-row index probe.
         if (lateralLoop) { return plan with { Inputs = inputs }; }
-        var steps = plan.Steps.ToArray();
+        var steps = plan.Steps.CopyToArray();
         var replacements = new Dictionary<SqlJoinStep, SqlJoinStep>(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < steps.Length; i++)
         {
@@ -133,9 +132,7 @@ internal sealed partial class SqlPlanner
             var replacement = step;
             if (step.Kind == SqlJoinType.Inner && (probeSteps is null || probeSteps.Contains(step)) && step.Condition is { } condition)
             {
-                var equalities = SqlPredicateImplication.Conjuncts(condition).OfType<SqlBoundBinary>()
-                    .Where(term => term.Operator == SqlBinaryOperator.Equal && term.Left is SqlBoundColumn && term.Right is SqlBoundColumn && term.Collation.IsFixed)
-                    .Select(term => (((SqlBoundColumn)term.Left).Ordinal, ((SqlBoundColumn)term.Right).Ordinal, term.Collation.Resolve(null))).ToList();
+                var equalities = ColumnEqualities(condition, fixedCollation: true);
                 int? driver = plan.Tree is null && i == 0 ? plan.FirstBinding : null;
                 var access = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, step.Binding, false, driver, restrictions);
                 if (access is SqlPartialJoinIndexPath) { replacement = step with { Access = access }; }
