@@ -225,11 +225,13 @@ public sealed class SqlOuterSeekTests
 
         // Act
         async Task Compare() => await session.ExecuteAsync($"SELECT (SELECT COUNT(*) FROM item i WHERE i.name = o.s) {source}", parameters);
-        var none = (DatabaseResultSet)await session.ExecuteAsync($"SELECT (SELECT COUNT(*) FROM item i WHERE i.free < 0 AND i.name = o.s) {source}", parameters);
+        var none = (DatabaseResultSet)await session.ExecuteAsync($"SELECT (SELECT COUNT(*) FROM item i WHERE i.id <= 40 AND i.free < 0 AND i.name = o.s) {source}", parameters);
+        long reads = session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined;
 
         // Assert
         await Should.ThrowAsync<DatabaseException>(Compare);
         (await ReadAsync(none, ',')).ShouldBe("0");
+        reads.ShouldBeInRange(1, 41);
     }
 
     /// <summary>
@@ -261,11 +263,14 @@ public sealed class SqlOuterSeekTests
     [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should read few rows wherever the table of the key stands")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.ord = o.k) FROM (SELECT id, NULLIF(id, 2) AS k FROM ord WHERE id < 4) o", 24, "1,10;2,0;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.id = 0 AND i.ord = CAST(o.name AS INT)) FROM ord o WHERE o.id < 4", 3, "1,0;2,0;3,0")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.id <= 40 AND i.free < 0 AND i.ord = CAST(o.name AS INT)) FROM ord o WHERE o.id < 4", 123, "1,0;2,0;3,0")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.id = o.id) FROM ord o WHERE o.id < 4", 9, "1,1;2,1;3,1")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE p.id = o.id) FROM ord o WHERE o.id < 4", 906, "1,10;2,10;3,10")]
     [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i WHERE i.ord = r.n) FROM r", 40, "1,10;2,10;3,10")]
     [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = r.n) FROM r", 70, "1,10;2,10;3,10")]
+    [InlineData(recursion + "SELECT o.id, (SELECT COUNT(*) FROM r JOIN item i ON i.n = r.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 70, "1,10;2,10;3,10")]
     [InlineData(recursion + "SELECT r.n, l.c FROM r, LATERAL (SELECT COUNT(*) AS c FROM item i WHERE i.ord = r.n) l", 40, "1,10;2,10;3,10")]
     [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT (SELECT i.id + 1 FROM item i WHERE i.id = r.n) FROM r WHERE r.n < 3) SELECT n FROM r", 8, "1;2;3")]
     public async Task Execute_SubqueryWithKey_ShouldReadFewRows(string sql, int reads, string expected)
@@ -326,6 +331,8 @@ public sealed class SqlOuterSeekTests
     [InlineData("m.half = 0 AND m.few = o.k", 63, "1,20;2,0;3,20")]
     [InlineData("m.half = 0 AND m.rare = o.k + 4", 23, "1,0;2,10;3,0")]
     [InlineData("m.half = 1 AND m.id = o.k", 5, "1,0;2,1;3,0")]
+    [InlineData("m.id > 100 AND m.few BETWEEN 3 AND 4 AND m.half = o.k", 123, "1,19;2,19;3,0")]
+    [InlineData("m.few BETWEEN 3 AND 80 AND m.id > 1970 AND m.half = o.k", 93, "1,5;2,5;3,0")]
     public async Task Execute_ConstantsAndOuterKey_ShouldReadTheSmallerRange(string filter, int reads, string expected)
     {
         // Arrange
@@ -368,6 +375,31 @@ public sealed class SqlOuterSeekTests
 
         // Assert
         rows.ShouldBe(expected);
+    }
+
+    /// <summary>
+    /// Hashes the small input of a join, whose size is known, and not the rows of the key.
+    /// </summary>
+    /// <param name="from">The two inputs in either order.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should keep the small input of a join and not the rows of the key")]
+    [InlineData("many m JOIN small s ON s.x = m.free")]
+    [InlineData("small s JOIN many m ON s.x = m.free")]
+    public async Task Execute_JoinWithSmallInput_ShouldHashTheSmallInput(string from)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("outer-seek", new());
+        await using var session = await SeedManyAsync(engine);
+        await session.ExecuteAsync("CREATE TABLE small (id INT PRIMARY KEY, x INT)");
+        await session.ExecuteAsync("INSERT INTO small SELECT g, g FROM generate_series(1, 60) AS g");
+
+        // Act
+        string rows = await RowsAsync(session,
+            $"SELECT o.id, (SELECT COUNT(*) FROM {from} WHERE m.half = o.k AND s.id < 41) FROM o ORDER BY o.id");
+
+        // Assert: 40 rows against the 1,000 rows of the key.
+        rows.ShouldBe("1,20;2,20;3,0");
+        session.LastStatementMetrics.ShouldNotBeNull().PeakHashMemoryBytes.ShouldBeInRange(1, 40_000);
     }
 
     /// <summary>
