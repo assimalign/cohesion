@@ -534,7 +534,9 @@ subpath assignments and nested quantifiers remain named CK00001. Inline WHERE fo
 Subpath parsing uses CG00009 on stack exhaustion, with no separate text nesting cap; direct AST
 nesting beyond 128, cycles and repeated path instances in one walk are CG05001.
 
-A NULL binding in a later pattern matches nothing. Property access, labeled predicates and
+A NULL binding in a later pattern matches nothing. A property map in MATCH compares as `=` does:
+`(n {p: NULL})`, or a parameter or row value that is NULL, matches nothing, not even an element that
+stores an explicit NULL. Use `WHERE n.p IS NULL` for those. Property access, labeled predicates and
 ordinary comparisons over NULL yield NULL/UNKNOWN; IS NULL is TRUE. RETURN expressions and
 DISTINCT reuse the existing exact numeric and NULL rules. DELETE ignores NULL and counts only
 entities actually deleted. INSERT with a NULL endpoint fails with CG03003 and rolls back.

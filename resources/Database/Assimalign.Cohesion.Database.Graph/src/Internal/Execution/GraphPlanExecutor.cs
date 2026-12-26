@@ -265,7 +265,7 @@ internal static partial class GraphPlanExecutor
     {
         for (var property = candidate.Deferred; property is not null; property = property.Previous)
         {
-            if (!property.Exists || !GraphExpressionEvaluator.Equal(
+            if (!property.Exists || !PropertyMatches(
                 GraphExpressionEvaluator.PropertyScalar(property.Expression, candidate.Bindings, context, parameters), property.Value)) { return false; }
         }
         return true;
@@ -305,7 +305,12 @@ internal static partial class GraphPlanExecutor
     }
     private static bool PropertiesMatch(IReadOnlyDictionary<string, GqlExpression> expected, IReadOnlyDictionary<string, object?> actual, IReadOnlyDictionary<string, object?> bindings, GraphEvaluationContext context, IReadOnlyDictionary<string, object?>? parameters, bool deferUnbound = false)
         => expected.All(item => deferUnbound && GraphValueExpressions.ReferencesUnbound(item.Value, bindings, context.Operation?.FunctionBindings as GraphCorrelatedBindings) ||
-            actual.TryGetValue(item.Key, out var value) && GraphExpressionEvaluator.Equal(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value));
+            actual.TryGetValue(item.Key, out var value) && PropertyMatches(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value));
+
+    // A property map is a conjunction of `=`: NULL matches nothing, not even a stored NULL. Equal is the
+    // equality of DISTINCT and grouping, which takes two NULLs as equal.
+    private static bool PropertyMatches(object? expected, object? actual)
+        => expected is not null && GraphExpressionEvaluator.Equal(expected, actual);
 
     private static async ValueTask<long> CreateAsync(GraphDatabase database, GraphOperation operation, GqlPathPattern path,
         Dictionary<string, object?> bindings, IReadOnlyDictionary<string, object?>? parameters, Location? location, CancellationToken token)
