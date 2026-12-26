@@ -44,9 +44,10 @@ internal sealed partial class DocumentPlanner
     }
 
     // With more matching documents than this, a page in the order of the ids is full sooner when the
-    // collection is read. Null when every match has to be read.
+    // collection is read. Null when every match has to be read, and for EXISTS, which takes the first one of
+    // the index: in the order of the ids it can be the last document.
     private static double? PageMatches(DocumentLogicalPlan logical, long documents)
-        => logical.Limit is not { } limit || logical.IsGrouped || HasWindows(logical.Query) || logical.Query.OrderBy.Count > 0 && !logical.OrdersByIdentity
+        => logical.Limit is not { } limit || logical.AsksForAnyRow || logical.IsGrouped || HasWindows(logical.Query) || logical.Query.OrderBy.Count > 0 && !logical.OrdersByIdentity
             ? null : Math.Sqrt(((double)logical.Offset + limit) * documents);
 
     // The first text behind all texts that start with the scalars. Null when there is none. Ordinal order
