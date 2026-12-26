@@ -540,6 +540,7 @@
   <data name="SpillRowBudgetExceeded" xml:space="preserve">
     <value>The temporary row of {0} encoded bytes and its workspace exceed the statement memory budget of {1} bytes.</value>
   </data>
+  <data name="RequestMemoryExceeded" xml:space="preserve"><value>The values of the request need more memory than the limit of {0} bytes.</value></data>
   <data name="StatementMemoryBudgetExceeded" xml:space="preserve">
     <value>The statement memory budget of {0} bytes was exceeded.</value>
   </data>

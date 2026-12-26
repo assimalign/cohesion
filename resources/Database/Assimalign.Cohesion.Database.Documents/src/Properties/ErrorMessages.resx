@@ -9,6 +9,7 @@
   <data name="ParameterNameDuplicate" xml:space="preserve"><value>Duplicate document parameter name.</value></data>
   <data name="StatementInvalid" xml:space="preserve"><value>The OQL statement has error diagnostics.</value></data>
   <data name="StatementFailed" xml:space="preserve"><value>The document statement did not complete successfully.</value></data>
+  <data name="RequestMemoryExceeded" xml:space="preserve"><value>The values of the request need more memory than the limit of {0} bytes.</value></data>
   <data name="ResultTooLarge" xml:space="preserve"><value>A document result exceeds the maximum frame size.</value></data>
   <data name="NestedWorkExceeded" xml:space="preserve"><value>The statement exceeded its shared expression evaluation work budget.</value></data>
   <data name="ServerShuttingDown" xml:space="preserve"><value>The server is shutting down.</value></data>

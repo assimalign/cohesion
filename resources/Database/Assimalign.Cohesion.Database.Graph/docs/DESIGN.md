@@ -2682,6 +2682,10 @@ and the stricter identity-minimal witness contract, without copying reference co
 
 ### Retained execution memory and explicit query limits (#1533, D4)
 
+The parameters of one wire request have an allowance of `QueryMemoryBudget`, checked before they
+are decoded and separate from the statement's own
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
+
 `GraphDatabaseEngineOptions.QueryMemoryBudget` defaults to 268,435,456 bytes and
 `QueryWorkBudget` to 1,000,000 units. The engine snapshots both positive ceilings at construction.
 Except for text-index maintenance described above, the default preserves the former 100,000-row envelope for one-property SET targets, FOR/INSERT,
@@ -3378,7 +3382,7 @@ The [catalog](#catalog-definition-ownership) enforces declaration ownership.
 | `CG06017` | Unsupported graph record or tree-registration format, including formats 1–7: opening is refused before logical recovery scrub with the remedy to recreate the database. `GraphStorage` retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
 | `CG06018` | Unfinished creation, a missing sidecar or unrecoverable data. |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
-| `CG05020` | Accounted retained execution memory exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
+| `CG05020` | Accounted retained execution memory, or the memory for the decoded parameters of one request, exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
 | `CG05022` | A selected shortest-path node or relationship is absent from the statement snapshot while the operation remains active; reconstruction fails without a partial path |
 | `CG05023` | Internal MERGE seam: invalid bound pattern identity, topology or property equality |
 | `CG05024` | Aggregate in a list comprehension predicate or projection |
