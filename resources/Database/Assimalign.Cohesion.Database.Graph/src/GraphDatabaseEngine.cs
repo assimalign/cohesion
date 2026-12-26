@@ -118,6 +118,8 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
         {
             DatabaseRootDirectory.Prepare(_rootPath, GraphDatabaseEventSource.Log.RootPermissionsTightened);
         }
+        TempSpace = DatabaseTempSpace.Create(_rootPath, DataFileSet, options.BufferPoolCapacity + JournalSizeLimit,
+            () => GetInstanceSnapshot().Length);
 
         // Attach the built-in workers last, after every field they observe is initialized: the
         // base starts each one's pump on a dedicated background thread, named for the worker, as
@@ -152,6 +154,11 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     public GraphFunctionCatalog Functions { get; }
 
     internal GraphDatabaseEngineOptions EngineOptions => _options;
+
+    /// <summary>
+    /// Gets the engine's temporary files, for the undo of large transactions. Null keeps it in memory.
+    /// </summary>
+    internal StorageTempSpace? TempSpace { get; }
 
     // The engine budget is fixed at construction. Sessions share the options, never the parser.
     internal QueryParserOptions ParserOptions { get; }
@@ -572,6 +579,12 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
         _checkpointNeeded.Dispose();
         _undoDeferred.Dispose();
         _indexMaintenance.Dispose();
+
+        try { TempSpace?.Dispose(); }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            (failures ??= []).Add(failure);
+        }
 
         // An in-memory engine's files go with it: nothing opens them again (#1272).
         _memory?.Clear();

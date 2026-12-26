@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
@@ -32,10 +33,10 @@ internal sealed class SqlRowVersionLinks
 
     internal void Forget(ulong predecessor, TransactionSequence writer = default)
     {
+        RecordUndo(predecessor, writer);
         lock (_sync)
         {
             ForgetLockCount++;
-            if (_scopes?.TryGetValue(writer.Value, out var scope) == true && scope.Active) { RecordUndo(predecessor, writer, scope); }
             _links.Remove(predecessor);
             UntrackUndoLink(predecessor);
         }
@@ -43,10 +44,11 @@ internal sealed class SqlRowVersionLinks
 
     internal void Add(ulong predecessor, ulong successor, TransactionSequence writer)
     {
+        RecordUndo(predecessor, writer);
         lock (_sync)
         {
             UndoScope? scope = null;
-            if (_scopes?.TryGetValue(writer.Value, out scope) == true && scope.Active) { RecordUndo(predecessor, writer, scope); }
+            _scopes?.TryGetValue(writer.Value, out scope);
             var link = new Link(successor, writer);
             _links[predecessor] = link;
             if (scope is not null) { TrackUndoLink(predecessor, writer, scope); }
@@ -65,7 +67,7 @@ internal sealed class SqlRowVersionLinks
                 // a scope whose presence directory was never initialized.
                 var scopes = _scopes ?? new Dictionary<ulong, UndoScope>();
                 var undoLinks = _undoLinks ?? new ConcurrentDictionary<ulong, ulong>();
-                if (!scopes.TryGetValue(writer.Value, out var scope)) { scopes.Add(writer.Value, scope = new UndoScope(ledger)); }
+                if (!scopes.TryGetValue(writer.Value, out var scope)) { scopes.Add(writer.Value, scope = new UndoScope(this, ledger)); }
                 _scopes = scopes;
                 _undoLinks = undoLinks;
                 scope.Active = true;
@@ -87,24 +89,32 @@ internal sealed class SqlRowVersionLinks
         }
     }
 
-    private void RecordUndo(ulong predecessor, TransactionSequence writer, UndoScope scope)
+    // Records what the predecessor has now as the key of one effect. The caller changes it next.
+    private void RecordUndo(ulong predecessor, TransactionSequence writer)
     {
-        bool existed = _links.TryGetValue(predecessor, out var before);
-        int retired = scope.Retired.Count;
-        var undo = new LinkUndo(() =>
+        if (Volatile.Read(ref _scopes) is null) { return; }
+        UndoScope? scope;
+        lock (_sync)
         {
-            lock (_sync)
+            if (_scopes?.TryGetValue(writer.Value, out scope) != true || !scope!.Active) { return; }
+            scope.Capture(_links.TryGetValue(predecessor, out var before) ? before : null);
+        }
+        // The ledger can write a temporary file here. Readers of the links do not wait for it.
+        scope.Record(predecessor, writer);
+    }
+
+    private void Restore(ulong predecessor, Link? before, int retired, TransactionSequence writer, UndoScope scope)
+    {
+        lock (_sync)
+        {
+            if (before is { } link)
             {
-                if (existed)
-                {
-                    _links[predecessor] = before;
-                    TrackUndoLink(predecessor, writer, scope);
-                }
-                else { _links.Remove(predecessor); UntrackUndoLink(predecessor); }
-                if (scope.Retired.Count > retired) { scope.Retired.RemoveRange(retired, scope.Retired.Count - retired); }
+                _links[predecessor] = link;
+                TrackUndoLink(predecessor, writer, scope);
             }
-        });
-        scope.Ledger.RecordIndexEntryCreated(writer, undo, ReadOnlyMemory<byte>.Empty, 0);
+            else { _links.Remove(predecessor); UntrackUndoLink(predecessor); }
+            if (scope.Retired.Count > retired) { scope.Retired.RemoveRange(retired, scope.Retired.Count - retired); }
+        }
     }
 
     private void TrackUndoLink(ulong predecessor, TransactionSequence writer, UndoScope scope)
@@ -126,29 +136,59 @@ internal sealed class SqlRowVersionLinks
         get { lock (_sync) { int count = _retired.Count; if (_scopes is not null) { foreach (var scope in _scopes.Values) { count += scope.Retired.Count; } } return count; } }
     }
 
+    // The links that one writer changed under its undo markers, and the adapter of their before-images.
     [System.Diagnostics.DebuggerDisplay("UndoScope")]
     [System.Diagnostics.DebuggerTypeProxy(typeof(UndoScope.DebugView))]
-    private sealed class UndoScope
+    private sealed class UndoScope : RecordVersionIndex
     {
-        internal UndoScope(RecordSpaceVersionStore ledger) { Ledger = ledger; }
-        internal RecordSpaceVersionStore Ledger { get; }
+        private readonly SqlRowVersionLinks _links;
+        private readonly RecordSpaceVersionStore _ledger;
+        // The retired count, then the successor and the writer of the link, if there was one. The
+        // ledger copies it, and a writer changes one link at a time.
+        private readonly byte[] _before = new byte[sizeof(int) + 2 * sizeof(ulong)];
+        private int _size;
+
+        internal UndoScope(SqlRowVersionLinks links, RecordSpaceVersionStore ledger)
+            : base(restoresEntries: true)
+        {
+            _links = links;
+            _ledger = ledger;
+        }
+
         internal bool Active { get; set; }
         internal List<(ulong Predecessor, Link Link)> Retired { get; } = new();
         internal HashSet<ulong> Touched { get; } = new();
-        private sealed class DebugView { public DebugView(UndoScope value) { _ = value; } }
-    }
 
-    [System.Diagnostics.DebuggerDisplay("LinkUndo")]
-    [System.Diagnostics.DebuggerTypeProxy(typeof(LinkUndo.DebugView))]
-    private sealed class LinkUndo : RecordVersionIndex
-    {
-        private readonly Action _restore;
-        internal LinkUndo(Action restore) { _restore = restore; }
+        internal void Capture(Link? before)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(_before, Retired.Count);
+            _size = sizeof(int);
+            if (before is not { } link) { return; }
+            BinaryPrimitives.WriteUInt64LittleEndian(_before.AsSpan(sizeof(int)), link.Successor);
+            BinaryPrimitives.WriteUInt64LittleEndian(_before.AsSpan(sizeof(int) + sizeof(ulong)), link.Writer.Value);
+            _size = _before.Length;
+        }
+
+        internal void Record(ulong predecessor, TransactionSequence writer)
+            => _ledger.RecordIndexEntryCreated(writer, this, _before.AsMemory(0, _size), predecessor);
+
+        protected override void OnEntryRolledBackCore(ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer)
+        {
+            Link? before = key.Length == sizeof(int) ? null
+                : new Link(BinaryPrimitives.ReadUInt64LittleEndian(key.Span[sizeof(int)..]),
+                    new TransactionSequence(BinaryPrimitives.ReadUInt64LittleEndian(key.Span[(sizeof(int) + sizeof(ulong))..])));
+            _links.Restore(entryReference, before, BinaryPrimitives.ReadInt32LittleEndian(key.Span), writer, this);
+        }
+
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken)
-        { _restore(); return default; }
+        {
+            OnEntryRolledBackCore(key, entryReference, writer);
+            return default;
+        }
+
         protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken) => default;
-        protected override void OnStatementRolledBackCore() => _restore();
-        private sealed class DebugView { public DebugView(LinkUndo value) { _ = value; } }
+
+        private sealed class DebugView { public DebugView(UndoScope value) { _ = value; } }
     }
 
     internal bool TryGet(ulong predecessor, TransactionSequence deleter, out ulong successor)

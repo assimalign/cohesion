@@ -51,6 +51,8 @@ public sealed class GraphEntityListWireTests
             // A column with an entity in one row and a list in another
             "MATCH (n:N) RETURN CASE WHEN n.k=1 THEN n ELSE [n] END AS x ORDER BY n.k",
             "MATCH p=(a:N {k:1})-[r:T]->(b) RETURN [a,[a]][0], {r:r,rs:[r]}.r, [p,[p]][0]",
+            // A long list that every row carries
+            "MATCH (a:N), (b:N), (c:N) WITH collect(a) AS xs MATCH (m:N) RETURN m.k, xs, [xs, m] ORDER BY m.k",
             // Stages and set operators
             "MATCH (a:N) RETURN DISTINCT [labels(a)[0]] AS x, [a] AS xs ORDER BY xs[0].k",
             "MATCH (a:N {k:1}) RETURN [a] AS x UNION ALL MATCH (a:N {k:2}) RETURN [a] AS x UNION ALL RETURN [] AS x",

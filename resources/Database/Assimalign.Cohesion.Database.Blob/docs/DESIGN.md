@@ -666,9 +666,11 @@ removed yet (#1226, `Database.Transactions` DESIGN.md, "Ending a transaction").
 
 ### Failed operations in explicit transactions (#1225)
 
-The 64 MiB transaction undo limit counts the packed locations of content chunks
-and catalog records. Blob content stays in storage. Replacing a blob records
-both the old and the new chunk chains. CB05001 gives the bytes already charged
+The [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger)
+holds the packed locations of content chunks and catalog records, 17 bytes each. Blob content
+stays in storage. Replacing a blob records both the old and the new chunk chains. A file engine
+moves undo past 64 MiB to `RootPath/.cohesion-temp/blob`. CB05001 means that the temporary
+space is full or unavailable. It gives the reason and the bytes already charged
 and advises committing in smaller transactions. This refusal follows the same
 abort rule as any other failed operation.
 

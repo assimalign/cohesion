@@ -85,6 +85,8 @@ internal static class GraphCompositeValues
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         if (left is null || right is null) { return grouping ? left is null && right is null : null; }
+        // Rows that carry one list hold the same object. An equality test with = still reads it, because a NULL inside makes it unknown.
+        if (grouping && ReferenceEquals(left, right)) { return true; }
         IEnumerable<(object? Left, object? Right)>? pairs = null;
         if (left is object?[] a && right is object?[] b)
         {

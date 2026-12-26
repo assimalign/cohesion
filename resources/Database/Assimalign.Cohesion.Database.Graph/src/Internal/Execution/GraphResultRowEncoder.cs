@@ -65,7 +65,7 @@ internal sealed class GraphResultRowEncoder : IDisposable
 
     // Refuses a row above the format's bounds before the first row is returned or sent. Only a
     // result that goes over the wire measures the content of its nodes, relationships and paths.
-    internal static void Validate(object?[] row, IReadOnlyList<bool> compositeColumns, bool wire)
+    internal static void Validate(object?[] row, IReadOnlyList<bool> compositeColumns, bool wire, GraphQueryMemory memory)
     {
         long size = 0;
         try
@@ -74,7 +74,7 @@ internal sealed class GraphResultRowEncoder : IDisposable
             {
                 var value = row[i];
                 size += compositeColumns[i] && NeedsTag(value)
-                    ? 5L + GraphCompositeEncoding.Measure(value, wire) : GraphCompositeEncoding.ScalarLength(value) + (compositeColumns[i] ? 1L : 0);
+                    ? 5L + GraphCompositeEncoding.Measure(value, wire, memory) : GraphCompositeEncoding.ScalarLength(value) + (compositeColumns[i] ? 1L : 0);
             }
             if (size > GraphValueCodec.MaxPayloadLength) { throw new DatabaseTypeException(ErrorMessages.CompositeLimit); }
         }

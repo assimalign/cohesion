@@ -68,40 +68,63 @@ internal static class GraphValueEncoding
     }
 
     // Only a result that is written measures the content of an entity. In process an entity is one value of fixed size.
-    internal static int Measure<TMessages>(object? value, bool entities = false)
+    internal static int Measure<TMessages>(object? value, bool entities = false, IGraphMeasuredValues? measured = null)
         where TMessages : struct, IGraphEncodingMessages
     {
-        int count = 0;
-        try { return Measure<TMessages>(value, 0, ref count, entities); }
+        var state = new MeasureState { Entities = entities, Measured = measured };
+        try { return Measure<TMessages>(value, 0, ref state); }
         catch (EncoderFallbackException error) { throw new DatabaseTypeException(TMessages.CompositeMalformed, error); }
     }
 
-    private static int Measure<TMessages>(object? value, int depth, ref int count, bool entities)
+    private static int Measure<TMessages>(object? value, int depth, ref MeasureState state)
         where TMessages : struct, IGraphEncodingMessages
     {
-        if (depth > MaxDepth || ++count > MaxValueCount) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
+        if (depth > MaxDepth || ++state.Count > MaxValueCount) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
+        state.Deepest = Math.Max(state.Deepest, depth);
         long size;
-        if (value is IReadOnlyDictionary<string, object?> map)
-        {
-            if (map.Count > MaxValueCount - count) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
-            size = 5;
-            foreach (var entry in map)
-            { size += 4L + _utf8.GetByteCount(entry.Key) + Measure<TMessages>(entry.Value, depth + 1, ref count, entities); }
-        }
-        else if (value is IList list && value is not byte[])
-        {
-            if (list.Count > MaxValueCount - count) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
-            size = 5;
-            foreach (var child in list) { size += Measure<TMessages>(child, depth + 1, ref count, entities); }
-        }
+        if (value is IReadOnlyDictionary<string, object?> || value is IList && value is not byte[])
+        { size = MeasureContainer<TMessages>(value, depth, ref state); }
         else if (value is DatabaseVector vector) { size = 1 + GraphTypedEncoding.Size(vector); }
         else if (value is GraphPoint point) { size = 1 + GraphTypedEncoding.Size(point); }
-        else if (entities && value is GraphNode node) { size = 1 + NodeLength<TMessages>(node); }
-        else if (entities && value is GraphRelationship relationship) { size = 1 + RelationshipLength<TMessages>(relationship); }
-        else if (entities && value is GraphPath path) { size = 1 + PathLength<TMessages>(path); }
+        else if (state.Entities && value is GraphNode node) { size = 1 + NodeLength<TMessages>(node); }
+        else if (state.Entities && value is GraphRelationship relationship) { size = 1 + RelationshipLength<TMessages>(relationship); }
+        else if (state.Entities && value is GraphPath path) { size = 1 + PathLength<TMessages>(path); }
         else { size = value is decimal ? 17 : ScalarLength<TMessages>(value) + (value is byte or ushort or uint or ulong ? 0 : 5L); }
         if (size > MaxPayloadLength) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
         return (int)size;
+    }
+
+    private static long MeasureContainer<TMessages>(object value, int depth, ref MeasureState state)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        if (state.Measured is { } measured && measured.TryGetSize(value, state.Entities, out var known))
+        {
+            if (known.Depth > MaxDepth - depth || known.Values - 1 > MaxValueCount - state.Count)
+            { throw new DatabaseTypeException(TMessages.CompositeLimit); }
+            state.Count += known.Values - 1;
+            state.Deepest = Math.Max(state.Deepest, depth + known.Depth);
+            return known.Bytes;
+        }
+        // A kept size covers the container itself and everything below it.
+        int before = state.Count - 1, deepest = state.Deepest;
+        state.Deepest = depth;
+        long size = 5;
+        if (value is IReadOnlyDictionary<string, object?> map)
+        {
+            if (map.Count > MaxValueCount - state.Count) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
+            foreach (var entry in map)
+            { size += 4L + _utf8.GetByteCount(entry.Key) + Measure<TMessages>(entry.Value, depth + 1, ref state); }
+        }
+        else
+        {
+            var list = (IList)value;
+            if (list.Count > MaxValueCount - state.Count) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
+            foreach (var child in list) { size += Measure<TMessages>(child, depth + 1, ref state); }
+        }
+        if (size <= MaxPayloadLength)
+        { state.Measured?.KeepSize(value, state.Entities, new((int)size, state.Count - before, state.Deepest - depth)); }
+        state.Deepest = Math.Max(deepest, state.Deepest);
+        return size;
     }
 
     private static long NodeLength<TMessages>(GraphNode node)
@@ -134,8 +157,8 @@ internal static class GraphValueEncoding
         {
             if (property.Value is IList and not byte[] or IReadOnlyDictionary<string, object?> or GraphNode or GraphRelationship or GraphPath)
             { throw new DatabaseTypeException(TMessages.CompositeRequired); }
-            int count = 0;
-            size += 4L + _utf8.GetByteCount(property.Key) + Measure<TMessages>(property.Value, 0, ref count, entities: false);
+            var state = new MeasureState();
+            size += 4L + _utf8.GetByteCount(property.Key) + Measure<TMessages>(property.Value, 0, ref state);
         }
         return size;
     }
@@ -305,6 +328,14 @@ internal static class GraphValueEncoding
         if (value is byte[] bytes) { writer.AppendBinary(bytes); }
         else if (value is Array) { throw new DatabaseTypeException(TMessages.CompositeRequired); }
         else { DatabaseValueCodec.Append(writer, value); }
+    }
+
+    private struct MeasureState
+    {
+        internal bool Entities;
+        internal IGraphMeasuredValues? Measured;
+        internal int Count;
+        internal int Deepest;
     }
 
     private struct ReadState
