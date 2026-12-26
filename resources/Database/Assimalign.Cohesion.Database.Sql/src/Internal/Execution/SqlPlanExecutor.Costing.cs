@@ -219,7 +219,7 @@ internal sealed partial class SqlPlanExecutor
             bool Covered(SqlBoundExpression term, SqlIndexSeekPath path)
             {
                 int? ordinal = term is SqlBoundBinary binary && !SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ? ComparisonColumn(binary)
-                    : term is SqlBoundBetween { IsNegated: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
+                    : term is SqlBoundBetween { IsNegated: false, IsSymmetric: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
                 if (ordinal is null) { return false; }
                 string name = select.Table.Columns[ordinal.Value].Name;
                 for (int key = 0; key < path.EqualityValues.Count; key++)

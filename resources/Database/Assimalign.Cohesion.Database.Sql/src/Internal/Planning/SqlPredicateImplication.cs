@@ -211,7 +211,7 @@ internal static class SqlPredicateImplication
             (SqlBoundCoalesce q, SqlBoundCoalesce p) => q.ResultType == p.ResultType && SameList(q.Arguments, p.Arguments, offset),
             (SqlBoundDistinct q, SqlBoundDistinct p) => q.IsNegated == p.IsNegated && SameCollation(q.Collation, p.Collation) &&
                 Same(q.Left, p.Left, offset) && Same(q.Right, p.Right, offset),
-            (SqlBoundBetween q, SqlBoundBetween p) => q.IsNegated == p.IsNegated && SameCollation(q.LowCollation, p.LowCollation) &&
+            (SqlBoundBetween q, SqlBoundBetween p) => q.IsNegated == p.IsNegated && q.IsSymmetric == p.IsSymmetric && SameCollation(q.LowCollation, p.LowCollation) &&
                 SameCollation(q.HighCollation, p.HighCollation) && Same(q.LowOperand, p.LowOperand, offset) && Same(q.HighOperand, p.HighOperand, offset) &&
                 Same(q.Low, p.Low, offset) && Same(q.High, p.High, offset),
             (SqlBoundRegex q, SqlBoundRegex p) => q.Negated == p.Negated && q.IgnoreCase == p.IgnoreCase &&
@@ -382,7 +382,8 @@ internal static class SqlPredicateImplication
             SqlBoundBooleanTest test => Render(test.Operand) + " IS " + (test.IsNegated ? "NOT " : "") + test.TruthValue,
             SqlBoundCoalesce coalesce => "COALESCE(" + string.Join(", ", coalesce.Arguments.Select(Render)) + ")",
             SqlBoundDistinct distinct => Render(distinct.Left) + (distinct.IsNegated ? " IS NOT DISTINCT FROM " : " IS DISTINCT FROM ") + Render(distinct.Right),
-            SqlBoundBetween between => Render(between.LowOperand) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") + Render(between.Low) + " AND " + Render(between.High),
+            SqlBoundBetween between => Render(between.LowOperand) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") +
+                (between.IsSymmetric ? "SYMMETRIC " : "") + Render(between.Low) + " AND " + Render(between.High),
             SqlBoundRegex regex => Render(regex.Operand) + " " + regex.Operator + " " + Render(regex.Pattern) +
                 (regex.Escape is null ? "" : " ESCAPE " + Render(regex.Escape)),
             SqlBoundLike like => Render(like.Operand) + (like.IsNegated ? " NOT" : "") + (like.IsCaseInsensitive ? " ILIKE " : " LIKE ") + Render(like.Pattern) + " ESCAPE " + Render(like.Escape),

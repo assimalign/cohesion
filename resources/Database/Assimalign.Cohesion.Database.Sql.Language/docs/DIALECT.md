@@ -3694,7 +3694,9 @@ comparison decides the result even when the other bound is NULL. For example,
 `3 BETWEEN NULL AND 2` is false and its negation is true. A CHECK accepts an
 unknown result. A WHERE clause or partial index includes only true results.
 `BETWEEN SYMMETRIC` accepts either ordering of the bounds. With a NULL bound,
-both `BETWEEN SYMMETRIC` and `NOT BETWEEN SYMMETRIC` return NULL.
+both `BETWEEN SYMMETRIC` and `NOT BETWEEN SYMMETRIC` return NULL. Each of its
+three operands is evaluated once. An index gives it no range: it filters the
+rows that the other predicates leave.
 
 - **Binary:** unsigned byte-by-byte lexicographic order. The first differing
   byte decides; a proper prefix sorts before its extension. Equality requires

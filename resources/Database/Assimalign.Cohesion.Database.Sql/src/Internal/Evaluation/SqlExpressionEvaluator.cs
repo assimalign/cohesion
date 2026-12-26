@@ -1121,6 +1121,14 @@ internal sealed partial class SqlExpressionEvaluator
             ? lowValue : EvaluateCore(expression.HighOperand, row);
         object? lower = EvaluateCore(expression.Low, row);
         object? upper = EvaluateCore(expression.High, row);
+        if (expression.IsSymmetric)
+        {
+            // Each bound can be the lower one, so neither comparison decides alone and an unknown one leaves the result unknown.
+            int? first = lowValue is null || lower is null ? null : Compare(lowValue, lower, expression.LowCollation.Resolve(_subqueryValues));
+            int? second = highValue is null || upper is null ? null : Compare(highValue, upper, expression.HighCollation.Resolve(_subqueryValues));
+            if (first is null || second is null) { return null; }
+            return Box((first >= 0 && second <= 0 || first <= 0 && second >= 0) != expression.IsNegated);
+        }
 
         // A false comparison decides the conjunction even if its peer is unknown.
         bool? aboveLow = lowValue is null || lower is null ? null

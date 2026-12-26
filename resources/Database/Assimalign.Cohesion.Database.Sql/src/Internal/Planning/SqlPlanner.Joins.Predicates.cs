@@ -122,7 +122,7 @@ internal sealed partial class SqlPlanner
 
         void CollectBounds(SqlBoundExpression term, int binding)
         {
-            if (term is SqlBoundBetween { IsNegated: false } between)
+            if (term is SqlBoundBetween { IsNegated: false, IsSymmetric: false } between)
             {
                 AddBound(between.LowOperand, between.Low, SqlBinaryOperator.GreaterOrEqual, between.LowCollation);
                 AddBound(between.HighOperand, between.High, SqlBinaryOperator.LessOrEqual, between.HighCollation);

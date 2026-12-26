@@ -726,7 +726,7 @@ internal sealed partial class SqlPlanner
             return;
         }
 
-        if (expression is SqlBetweenExpression { IsNegated: false } between &&
+        if (expression is SqlBetweenExpression { IsNegated: false, IsSymmetric: false } between &&
             UnwrapCollation(between.Operand) is SqlColumnReferenceExpression)
         {
             TryAddPredicate(table, between.Operand, SqlBinaryOperator.GreaterOrEqual, between.Low, predicates, scope: scope);

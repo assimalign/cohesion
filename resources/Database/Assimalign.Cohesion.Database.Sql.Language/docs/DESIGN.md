@@ -1758,6 +1758,14 @@ grammar before choosing the compact leaf. DIALECT.md specifies behavior.
 The engine refreshes adjacent FK definitions before row reads and replans a changed target.
 DIALECT describes CS04006 when a snapshot still requires a retired owner.
 
+## BETWEEN SYMMETRIC is one node
+
+`SqlBetweenExpression.IsSymmetric` says that the bounds may stand in either order. The predicate is
+not a pair of range tests over the same operands, because each node of a statement has one place in
+its tree. The engine finds the plan of a subquery by its node, and a form that repeated its operands
+would double the work with each level it is nested in. The renderer writes the predicate as it was
+read, so a stored CHECK, view or index predicate keeps its form.
+
 ## Temporal text conformance (#1422)
 
 The shared TIME reader accepts single-digit hours, AM/PM, a trailing fractional dot and a
