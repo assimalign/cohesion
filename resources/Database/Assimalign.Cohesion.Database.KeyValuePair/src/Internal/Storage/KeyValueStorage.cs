@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Threading;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -41,20 +42,22 @@ internal sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Sto
     // Recovery needs the policy before its first flush. The engine defers checkpointing
     // until it has read the transaction records that truncation would discard.
     // A read-only data stream gives a recovered probe that refuses mutations (#1744).
-    public static KeyValueStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability)
+    // The check reads the recovered pages before recovery writes them, so a file it refuses stays as it was.
+    public static KeyValueStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen,
+        StorageCommitDurability? durability, CancellationToken cancellationToken = default, Action<KeyValueStorage>? validate = null)
     {
         var storage = new KeyValueStorage(data, journal, backup);
         try
         {
             storage.ConfigureCommitDurability(durability, nameof(KeyValueStorage));
+            storage.OpenExisting(checkpointOnOpen, cancellationToken, validate is null ? null : () => validate(storage));
+            return storage;
         }
         catch
         {
             storage.Dispose();
             throw;
         }
-        storage.OpenExisting(checkpointOnOpen);
-        return storage;
     }
 
     // The coordinator uses this same journal for transaction records and recovery.
