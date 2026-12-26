@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -128,14 +127,6 @@ internal sealed partial class QueryPart
             if (read(row) is not (var map, var values) || EntityKey.Create(values, map.Key) is not { } key)
             {
                 return null;
-            }
-
-            for (int i = 0; i < values.Length; i++)
-            {
-                if (values[i] is null && map.Slots[i] is { IsRequired: true } slot)
-                {
-                    throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RequiredValueNotStored, slot, slot.Place));
-                }
             }
 
             EntityEntry entry = work.Load(map, key, values);

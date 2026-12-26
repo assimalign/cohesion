@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
 /// Remembers the entities of a context, so that a stored entity is always the same object and a save finds what changed.
-/// Each database adds how it sends queries and changes.
+/// Each database adds how it reads and how it sends changes.
 /// </summary>
 internal sealed partial class UnitOfWork
 {
@@ -21,7 +21,7 @@ internal sealed partial class UnitOfWork
     public required IOrmContext Context { get; init; }
 
     /// <summary>
-    /// Gets the lock for everything here. Queries of one context can run at the same time.
+    /// Gets the lock for everything here. Reads of one context can run at the same time.
     /// </summary>
     public Lock Lock { get; } = new();
 
@@ -38,39 +38,37 @@ internal sealed partial class UnitOfWork
     public Dictionary<(EntityMap Root, EntityKey Key), EntityEntry> Added { get; } = [];
 
     /// <summary>
-    /// Gets the number of queries that are running.
+    /// Gets the number of reads that are running.
     /// </summary>
-    public int Queries { get; private set; }
+    public int Reads { get; private set; }
 
     public bool IsSaving { get; private set; }
 
     public bool IsDisposed { get; set; }
 
     /// <summary>
-    /// Sends a query. Others can run at the same time, but a save has to wait for the end of all of them.
+    /// Reads from the database. Other reads can run at the same time, but a save has to wait for the end of all of them.
     /// </summary>
-    /// <typeparam name="T">The type of a result.</typeparam>
-    /// <param name="map">The entity class.</param>
-    /// <param name="steps">The calls on the query.</param>
-    /// <param name="cancellationToken">The token to stop with.</param>
-    /// <returns>The results in their order.</returns>
-    public async ValueTask<List<T>> QueryAsync<T>(EntityMap map, IReadOnlyList<QueryStep> steps, CancellationToken cancellationToken)
+    /// <typeparam name="TResult">The type of the result.</typeparam>
+    /// <param name="read">Sends the request and takes over its result.</param>
+    /// <returns>The result.</returns>
+    public async ValueTask<TResult> RunAsync<TResult>(Func<ValueTask<TResult>> read)
     {
         lock (Lock)
         {
             EnsureUsable();
-            Queries++;
+            Reads++;
         }
 
         try
         {
-            return await ReadAsync<T>(map, steps, cancellationToken).ConfigureAwait(false);
+            return await read().ConfigureAwait(false);
         }
         finally
         {
             lock (Lock)
             {
-                Queries--;
+                Reads--;
             }
         }
     }
@@ -87,7 +85,7 @@ internal sealed partial class UnitOfWork
         {
             EnsureUsable();
             cancellationToken.ThrowIfCancellationRequested();
-            plan = Queries > 0 ? throw new InvalidOperationException(ErrorMessages.QueryRunning) : new SavePlan(this);
+            plan = Reads > 0 ? throw new InvalidOperationException(ErrorMessages.QueryRunning) : new SavePlan(this);
             IsSaving = true;
         }
 
@@ -217,9 +215,17 @@ internal sealed partial class UnitOfWork
     /// <param name="key">The stored key.</param>
     /// <param name="row">All stored values.</param>
     /// <returns>The known or new entity.</returns>
-    /// <exception cref="InvalidOperationException">The entity is known with another class.</exception>
+    /// <exception cref="InvalidOperationException">A required value is missing, or the entity is known with another class.</exception>
     public EntityEntry Load(EntityMap map, EntityKey key, object?[] row)
     {
+        for (int i = 0; i < row.Length; i++)
+        {
+            if (row[i] is null && map.Slots[i] is { IsRequired: true } slot)
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RequiredValueNotStored, slot, slot.Place));
+            }
+        }
+
         if (!Keys.TryGetValue((map.Root, key), out EntityEntry? entry))
         {
             entry = new EntityEntry(map, map.Accessor.Create(row.AsSpan(0, map.Accessor.Values.Count)), EntityState.Loaded);
@@ -232,12 +238,51 @@ internal sealed partial class UnitOfWork
     }
 
     /// <summary>
-    /// Fills a relationship with the entities that the database has for it, and keeps what the application changed there.
+    /// Fills both sides of a relationship with the entities that the database has for it, and keeps what the application changed
+    /// there.
     /// </summary>
-    /// <param name="entry">The entity that has the relationship.</param>
-    /// <param name="navigation">The relationship.</param>
+    /// <param name="parent">The entity that has the relationship.</param>
+    /// <param name="link">The relationship.</param>
     /// <param name="related">The related entities in their order.</param>
-    public void Relate(EntityEntry entry, IOrmEntityNavigation navigation, IReadOnlyList<object> related)
+    /// <exception cref="InvalidOperationException">The relationship leads to one entity, and the database has several.</exception>
+    public void Relate(EntityEntry parent, EntityLink link, IReadOnlyList<object> related)
+    {
+        if (!link.IsCollection && related.Count > 1)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.RelatedRowRepeated,
+                link, related.Count, link.Target.Place));
+        }
+
+        SetRelated(parent, link.Navigation, related);
+        if (!link.Navigation.Inverse.IsCollection)
+        {
+            object[] parentOnly = [parent.Entity];
+            foreach (object item in related)
+            {
+                SetRelated(Entries[item], link.Navigation.Inverse, parentOnly);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Forgets the entities that a save removed. None of the others is new after it.
+    /// </summary>
+    /// <param name="entries">The removed entities, also those that were never stored.</param>
+    public void Forget(IEnumerable<EntityEntry> entries)
+    {
+        foreach (EntityEntry entry in entries)
+        {
+            Entries.Remove(entry.Entity);
+            if (entry.Key is { } key)
+            {
+                Keys.Remove((entry.Map.Root, key));
+            }
+        }
+
+        Added.Clear();
+    }
+
+    private static void SetRelated(EntityEntry entry, IOrmEntityNavigation navigation, IReadOnlyList<object> related)
     {
         EntityLink link = entry.Map.GetLink(navigation);
         if (link.Index >= 0)
@@ -257,24 +302,6 @@ internal sealed partial class UnitOfWork
         }
 
         entry.Related[link] = related;
-    }
-
-    /// <summary>
-    /// Forgets the entities that a save removed. None of the others is new after it.
-    /// </summary>
-    /// <param name="entries">The removed entities, also those that were never stored.</param>
-    public void Forget(IEnumerable<EntityEntry> entries)
-    {
-        foreach (EntityEntry entry in entries)
-        {
-            Entries.Remove(entry.Entity);
-            if (entry.Key is { } key)
-            {
-                Keys.Remove((entry.Map.Root, key));
-            }
-        }
-
-        Added.Clear();
     }
 
     private static InvalidOperationException KnownTwice(EntityMap map)
@@ -305,16 +332,6 @@ internal sealed partial class UnitOfWork
             return false;
         }
     }
-
-    /// <summary>
-    /// Sends a query and creates its results.
-    /// </summary>
-    /// <typeparam name="T">The type of a result.</typeparam>
-    /// <param name="map">The entity class.</param>
-    /// <param name="steps">The calls on the query.</param>
-    /// <param name="cancellationToken">The token to stop with.</param>
-    /// <returns>The results in their order.</returns>
-    private partial ValueTask<List<T>> ReadAsync<T>(EntityMap map, IReadOnlyList<QueryStep> steps, CancellationToken cancellationToken);
 
     /// <summary>
     /// Sends the changes, of which the database stores all or none.

@@ -95,6 +95,64 @@ public class KeyValueClientTests
         (await connection.ExistsAsync(Bytes("k"), KeyValueClientTestHarness.Timeout())).ShouldBeFalse();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - Write: puts and deletes apply together, or none of them does")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Write_SeveralKeys_ShouldApplyAllOrNothing(bool tcp)
+    {
+        // Arrange
+        var observer = new RecordingObserver();
+        await using var harness = await KeyValueClientTestHarness.StartAsync(observer: observer, tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(KeyValueClientTestHarness.Timeout());
+        long changed = await connection.PutAsync(Bytes("changed"), Bytes("1"), KeyValueClientTestHarness.Timeout());
+        long deleted = await connection.PutAsync(Bytes("deleted"), Bytes("1"), KeyValueClientTestHarness.Timeout());
+        observer.Executing.Clear();
+        observer.Executed.Clear();
+        KeyValueWrite[] writes =
+        [
+            KeyValueWrite.Put(Bytes("new"), Bytes("2"), KeyValueWriteCondition.IfAbsent),
+            KeyValueWrite.Put(Bytes("changed"), Bytes("2"), KeyValueWriteCondition.IfETagMatches(changed)),
+            KeyValueWrite.Put(Bytes("free"), ReadOnlyMemory<byte>.Empty),
+            KeyValueWrite.Delete(Bytes("deleted"), deleted),
+            KeyValueWrite.Delete(Bytes("missing")),
+        ];
+
+        // Act
+        var applied = await connection.WriteAsync(writes, KeyValueClientTestHarness.Timeout());
+        var missed = await connection.WriteAsync(writes, KeyValueClientTestHarness.Timeout());
+
+        // Assert: a miss has the current etag of each key.
+        long etag = applied[0].ETag!.Value;
+        applied.ShouldBe([new(true, etag), new(true, etag), new(true, etag), new(true, null), new(true, null)]);
+        missed.ShouldBe([new(false, etag), new(false, etag), new(false, etag), new(false, null), new(false, null)]);
+        (await connection.ScanAsync(cancellationToken: KeyValueClientTestHarness.Timeout()))
+            .Select(entry => (Text(entry.Key), Text(entry.Value), entry.ETag)).ShouldBe([("changed", "2", etag), ("free", "", etag), ("new", "2", etag)]);
+        const string command = "WRITE PUT @k0 @v0 IF ABSENT PUT @k1 @v1 IF @e1 PUT @k2 @v2 DELETE @k3 IF @e3 DELETE @k4";
+        observer.Executing.ShouldBe([command, command, "SCAN"]);
+        observer.Executed.ShouldBe([(command, 5, 4), (command, 5, 0), ("SCAN", 3, -1)]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - Write: a refused request leaves the connection usable")]
+    public async Task Write_InvalidWrites_ShouldThrowAndKeepConnection()
+    {
+        // Arrange
+        await using var harness = await KeyValueClientTestHarness.StartAsync();
+        await using var connection = await harness.Client.ConnectAsync(KeyValueClientTestHarness.Timeout());
+        KeyValueWrite put = KeyValueWrite.Put(Bytes("k"), Bytes("v"));
+
+        // Act
+        var none = await Should.ThrowAsync<ArgumentException>(async () => await connection.WriteAsync([], KeyValueClientTestHarness.Timeout()));
+        await Should.ThrowAsync<ArgumentNullException>(async () => await connection.WriteAsync(null!, KeyValueClientTestHarness.Timeout()));
+        var repeated = await Should.ThrowAsync<KeyValueClientException>(async () =>
+            await connection.WriteAsync([put, KeyValueWrite.Delete(Bytes("k"))], KeyValueClientTestHarness.Timeout()));
+
+        // Assert
+        none.Message.ShouldStartWith("At least one put or delete is required.");
+        repeated.Kind.ShouldBe(KeyValueClientErrorKind.ParseFailure);
+        repeated.ConnectionUsable.ShouldBeTrue();
+        (await connection.WriteAsync([put], KeyValueClientTestHarness.Timeout())).ShouldHaveSingleItem().Applied.ShouldBeTrue();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - Scan: ordered, prefixed, and bounded scans materialize in key order")]
     public async Task Scan_WithRanges_ShouldReturnOrderedEntries()
     {

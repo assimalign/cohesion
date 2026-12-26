@@ -40,6 +40,12 @@ public sealed class KeyValueCatalogClientTests
         ("approximate_bytes", (byte)DatabaseType.Int64),
     ];
 
+    private static readonly (string Name, byte Type)[] _writeColumns =
+    [
+        ("applied", (byte)DatabaseType.Boolean),
+        ("etag", (byte)DatabaseType.Int64),
+    ];
+
     private static readonly (string Name, byte Type)[] _functionColumns =
     [
         ("name", (byte)DatabaseType.String),
@@ -258,6 +264,40 @@ public sealed class KeyValueCatalogClientTests
 
         var result = await connection.GetStatisticsAsync(token);
         (result.EntryCount, result.ApproximateBytes).ShouldBe((3_000_000_000L, 10_000_000_000L));
+        await peer.WaitAsync(token);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [KeyValuePair.Client] - Malformed WRITE shapes leave the connection usable")]
+    public async Task WriteAsync_MalformedShapes_ShouldRefuseAndKeepConnection()
+    {
+        // Arrange: one row too few, one too many, and rows without an outcome.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = timeout.Token;
+        await using var listener = CreateListener(tcp: false);
+        await listener.BindAsync(token);
+        await using var client = CreateClient(listener);
+        KeyValueWrite[] writes = [KeyValueWrite.Put(new byte[] { 1 }, new byte[] { 2 }), KeyValueWrite.Delete(new byte[] { 3 })];
+        (object?[] Row, int Count)[] malformed = [([true, 1L], 1), ([true, 1L], 3), ([true], 2), ([1L, true], 2), ([true, 1], 2)];
+        Task peer = ServeAsync(listener, KeyValueProtocol.Family, async channel =>
+        {
+            foreach (var (row, count) in malformed.Append(([true, 1L], 2)))
+            {
+                (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+                await WriteResultAsync(channel, _writeColumns, row, token, affected: 2, rowCount: count);
+            }
+        }, token);
+        await using var connection = await client.ConnectAsync(token);
+
+        // Act / Assert
+        for (int index = 0; index < malformed.Length; index++)
+        {
+            var failure = await Should.ThrowAsync<KeyValueClientException>(async () => await connection.WriteAsync(writes, token));
+            failure.Kind.ShouldBe(KeyValueClientErrorKind.MalformedResult);
+            failure.Message.ShouldBe("The server's result for 'WRITE' does not match the key-value result contract (expected one [applied, etag] row for each write).");
+            connection.IsOpen.ShouldBeTrue();
+        }
+
+        (await connection.WriteAsync(writes, token)).ShouldBe([new(true, 1), new(true, 1)]);
         await peer.WaitAsync(token);
     }
 

@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Orm.Tests.Shop;
 /// Gives each test a database of its own. The class with the tests of a database derives from one that derives from this.
 /// </summary>
 /// <typeparam name="TData">The database.</typeparam>
-public abstract class SaveTestBase<TData> : IAsyncLifetime where TData : SaveData, new()
+public abstract class SaveTestBase<TData> : IAsyncLifetime where TData : PersonData, new()
 {
     private protected TData Data { get; } = new();
 

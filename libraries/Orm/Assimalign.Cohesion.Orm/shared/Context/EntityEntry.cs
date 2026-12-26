@@ -7,9 +7,9 @@ using System.Linq;
 namespace Assimalign.Cohesion.Orm.Internal;
 
 /// <summary>
-/// Remembers an entity and what the database has for it.
+/// Remembers an entity and what the database has for it. Each database can add what else a save needs.
 /// </summary>
-internal sealed class EntityEntry
+internal sealed partial class EntityEntry
 {
     public EntityEntry(EntityMap map, object entity, EntityState state)
     {

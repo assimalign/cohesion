@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Orm.Tests.Shop;
 /// Stores lists and reads them. The class with the tests of a database derives from it.
 /// </summary>
 /// <typeparam name="TData">The database.</typeparam>
-public abstract class SaveListTests<TData> : SaveTestBase<TData> where TData : SaveData, new()
+public abstract class SaveListTests<TData> : SaveTestBase<TData> where TData : PersonData, new()
 {
     [Fact(DisplayName = "Cohesion Test [Orm] - List: Should store items of every type and read the same ones")]
     public async Task SaveChangesAsync_ItemsOfEveryType_ReadsTheSameItems()
@@ -24,7 +24,7 @@ public abstract class SaveListTests<TData> : SaveTestBase<TData> where TData : S
             (await context.SaveChangesAsync()).ShouldBe(3);
         }
 
-        (await ReadAsync()).ShouldBeEquivalentTo(samples);
+        (await Data.ReadSamplesAsync()).ShouldBeEquivalentTo(samples);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - List: Should see a change inside a list and an array")]
@@ -42,21 +42,29 @@ public abstract class SaveListTests<TData> : SaveTestBase<TData> where TData : S
         sample.Letters.Remove('a');
         (await context.SaveChangesAsync()).ShouldBe(1);
 
-        (await ReadAsync()).ShouldBeEquivalentTo(new[] { sample });
+        (await Data.ReadSamplesAsync()).ShouldBeEquivalentTo(new[] { sample });
         (await context.SaveChangesAsync()).ShouldBe(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - List: Should see a change inside a list that was read")]
     public async Task SaveChangesAsync_ChangedItemOfAReadEntity_StoresTheList()
     {
-        await using IOrmContext shop = Data.CreateShop();
-        ProductEntity book = (await shop.Products.FindAsync(["BOOK"]))!;
-        book.Labels[1] = "new";
-        book.Labels.Add("thick");
+        await using (IOrmContext context = Data.CreateSamples())
+        {
+            context.Samples.Add(CreateSample(1));
+            await context.SaveChangesAsync();
+        }
 
-        (await shop.SaveChangesAsync()).ShouldBe(1);
+        await using IOrmContext other = Data.CreateSamples();
+        SampleEntity sample = (await other.Samples.FindAsync([1]))!;
+        sample.Texts[0] = "new";
+        sample.Numbers.Add(4);
 
-        (await SaveData.ReadAsync(Data.CreateShop(), s => s.Products.Where(p => p.Sku == "BOOK"), p => string.Join("|", p.Labels))).ShouldBe(["paper|new|thick"]);
+        (await other.SaveChangesAsync()).ShouldBe(1);
+
+        SampleEntity stored = (await Data.ReadSamplesAsync()).ShouldHaveSingleItem();
+        stored.Texts.ShouldBe(["new", null, ""]);
+        stored.Numbers.ShouldBe([3, -1, 3, 4]);
     }
 
     private static SampleEntity CreateSample(int id) => new()
@@ -71,6 +79,4 @@ public abstract class SaveListTests<TData> : SaveTestBase<TData> where TData : S
         Counts = [1, null, ulong.MaxValue],
         MaybeDates = [new DateOnly(2000, 2, 29)]
     };
-
-    private Task<SampleEntity[]> ReadAsync() => SaveData.ReadAsync(Data.CreateSamples(), context => context.Samples.OrderBy(s => s.Id), sample => sample);
 }

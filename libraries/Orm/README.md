@@ -63,10 +63,9 @@ full reference graph of the repository is in [docs/DEPENDENCIES.md](../../docs/D
 
 ## Status
 
-The model builders and the source generator are done for all four databases. SQL, Graph and Documents also have a
-context that reads and saves. Key-Value follows, and until then its package only has the model. An application that uses
-the family can be compiled ahead of time. What is missing is in the "Not here yet" list of each `DESIGN.md`. No package
-of the family is released yet.
+All four databases have a model builder and a context that reads and saves. Key-Value has no queries, so its context
+finds entities by their keys. An application that uses the family can be compiled ahead of time. What is missing is in
+the "Not here yet" list of each `DESIGN.md`. No package of the family is released yet.
 
 | Project | Documents |
 | --- | --- |

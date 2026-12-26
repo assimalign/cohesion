@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 
 using Assimalign.Cohesion.Orm;
+using Assimalign.Cohesion.Orm.Internal;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Orm;
 

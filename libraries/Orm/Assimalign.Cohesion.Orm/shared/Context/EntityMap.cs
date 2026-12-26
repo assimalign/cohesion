@@ -58,29 +58,6 @@ internal sealed partial class EntityMap
     public EntityLink GetLink(IOrmEntityNavigation navigation) => Links.First(link => link.Navigation == navigation);
 
     /// <summary>
-    /// Finds a relationship by the name of its property.
-    /// </summary>
-    /// <param name="name">The name.</param>
-    /// <returns>The relationship, or <see langword="null"/> when no property of this name leads to another entity.</returns>
-    public EntityLink? FindLink(string name) => Links.FirstOrDefault(link => link.Index >= 0 && link.Navigation.Name == name);
-
-    /// <summary>
-    /// Finds a stored value by the path of its property.
-    /// </summary>
-    /// <param name="path">The path, such as <c>Info.Surname</c>.</param>
-    /// <returns>Its index, or <see langword="null"/> when the path leads to something else.</returns>
-    public int? FindValue(string path)
-        => Enumerable.Range(0, Accessor.Values.Count).Where(slot => Slots[slot].Path == path).Select(slot => (int?)slot).FirstOrDefault();
-
-    /// <summary>
-    /// Gets the stored values of a value object.
-    /// </summary>
-    /// <param name="path">The path of the value object.</param>
-    /// <returns>Their indexes, or none when the path leads to something else.</returns>
-    public IEnumerable<int> GetValues(string path)
-        => Enumerable.Range(0, Accessor.Values.Count).Where(slot => Slots[slot].Path.StartsWith(path + ".", StringComparison.Ordinal));
-
-    /// <summary>
     /// Reads the stored values of an entity.
     /// </summary>
     /// <param name="entity">The entity.</param>
@@ -122,11 +99,44 @@ internal sealed partial class EntityMap
         string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyMissing, Accessor.Type.Name));
 
     /// <summary>
-    /// Converts a key to what the database compares.
+    /// Creates a key from the values that an application has for it.
     /// </summary>
-    /// <param name="key">The stored key.</param>
-    /// <returns>The values that the client sends for it.</returns>
-    public partial IReadOnlyList<object?> GetSentKey(EntityKey key);
+    /// <param name="keys">
+    /// The values in the order of the key. A related entity has its own key here, as an array when it has several parts.
+    /// </param>
+    /// <returns>The stored key.</returns>
+    /// <exception cref="ArgumentException">The key has other parts.</exception>
+    public EntityKey CreateKey(object?[] keys)
+    {
+        if (keys.Length != Key.Count)
+        {
+            throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyCountDiffers,
+                Accessor.Type.Name, Key.Count, keys.Length), nameof(keys));
+        }
+
+        return EntityKey.Create([.. keys.Select(GetStored)], [.. Enumerable.Range(0, keys.Length)])
+            ?? throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyMissing, Accessor.Type.Name), nameof(keys));
+
+        object? GetStored(object? value, int part)
+        {
+            // A relationship takes the key of the related entity. The property for it can have another type.
+            (EntityMap owner, int index) = (this, part);
+            while (owner.Entity.Key[index] is IOrmEntityNavigation reference)
+            {
+                (owner, index) = (owner.GetLink(reference).Target, 0);
+                if (owner.Key.Count > 1)
+                {
+                    return value is object[] parts ? owner.CreateKey(parts) : throw TypeDiffers(typeof(object[]));
+                }
+            }
+
+            ValueMapping mapping = owner.Slots[owner.Key[index]].Mapping;
+            return !mapping.Type.IsInstanceOfType(value) ? throw TypeDiffers(mapping.Type) : mapping.ToStored is null ? value : mapping.ToStored(value!);
+
+            ArgumentException TypeDiffers(Type expected) => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyTypeDiffers,
+                part + 1, Accessor.Type.Name, expected.Name, value?.GetType().Name ?? "null"), nameof(keys));
+        }
+    }
 
     /// <summary>
     /// Takes a key of this class from the value of a foreign key.

@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Orm;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Orm.Internal;
 
-internal sealed record KeyValueEntry(IOrmEntityType Entity, string Prefix, string Key, IReadOnlyList<KeyValueProperty> Properties)
+internal sealed record KeyValueEntry(IOrmEntityType Entity, string Segment, string Prefix, string Key, IReadOnlyList<KeyValueProperty> Properties)
 {
     // Placeholder names do not distinguish keys, even when they share a segment with literal text.
     public string GetPlace()

@@ -2,10 +2,13 @@
 
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.KeyValuePair.Orm</RootNamespace>
-		<Description>The Cohesion ORM for Key-Value databases: maps entities to entries and relationships to nested keys.</Description>
-		<!-- Not released until it can read and write a database. The release inventory guard reads
-		     this from the project file, so it cannot move to Directory.Build.props. -->
+		<Description>The Cohesion ORM for Key-Value databases: a context that finds the entities of an application by key and saves their changes together, and the model that maps them to entries under nested keys.</Description>
+		<!-- The ORM family is not released yet. The release inventory guard reads this from the
+		     project file, so it cannot move to Directory.Build.props. -->
 		<IsPackable>false</IsPackable>
+		<!-- Deviates from the repo rule for generated error messages per design decision: the shared Context module
+		     reports errors with the texts of the database that compiles it, so they share its namespace. -->
+		<CohesionErrorMessagesNamespace>Assimalign.Cohesion.Orm.Internal</CohesionErrorMessagesNamespace>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -14,8 +17,11 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Context" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Json" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Naming" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="References" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Texts" />
 	</ItemGroup>
 
 </Project>

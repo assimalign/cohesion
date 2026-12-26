@@ -326,6 +326,105 @@ public abstract class SaveRelationshipTests<TData> : SaveTestBase<TData> where T
         (await SaveData.ReadAsync(Data.CreateShop(), s => s.Customers.Where(c => c.Name == "Narcissus"), c => c.Name)).ShouldBeEmpty();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should send nothing when nothing changed")]
+    public async Task SaveChangesAsync_NothingChanged_SendsNothing()
+    {
+        await using IOrmContext shop = Data.CreateShop();
+        await shop.Customers.Include(c => c.Profile).Include(c => c.Referrer).Include(c => c.Orders).ThenInclude(o => o.Lines).ThenInclude(l => l.Product).ToListAsync();
+        await shop.Products.Include(p => p.Topics).ToListAsync();
+        Data.Statements.Clear();
+
+        (await shop.SaveChangesAsync()).ShouldBe(0);
+
+        Data.Statements.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should write all values of an entity that was only noted for an update")]
+    public async Task Update_NewObject_StoresAllValues()
+    {
+        await using IOrmContext crews = Data.CreateCrews();
+        CrewEntity blue = (await crews.Crews.FindAsync([2]))!;
+        crews.Members.Update(new MemberEntity { Id = 1, Name = "Anna", Crew = blue });
+        crews.Members.Update(new MemberEntity { Id = 2, Name = "Benny", Crew = blue, Motto = "New" });
+
+        (await crews.SaveChangesAsync()).ShouldBe(2);
+
+        (await Data.ReadMembersAsync()).ShouldBe(["Anna 2 ", "Benny 2 Anna", "Cleo 2 Anna"], "the mentor has no property for its key, and it was not loaded");
+        (await SaveData.ReadAsync(Data.CreateCrews(), c => c.Members.OrderBy(m => m.Id), m => m.Motto ?? "none")).ShouldBe(["none", "New", "none"]);
+        (await crews.SaveChangesAsync()).ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should relate an updated entity to a loaded one")]
+    public async Task Update_WithLoadedReference_StoresTheReference()
+    {
+        await using IOrmContext shop = Data.CreateShop();
+        CustomerEntity linus = (await shop.Customers.FindAsync([new CustomerId(3)]))!;
+        shop.Orders.Update(new OrderEntity { Id = 10, Total = 1.25m, PlacedAt = new DateTime(2026, 1, 1), Customer = linus });
+        shop.Orders.Update(new OrderEntity { Id = 11, Total = 2.25m, PlacedAt = new DateTime(2026, 1, 1) });
+
+        (await shop.SaveChangesAsync()).ShouldBe(2);
+
+        (await Data.ReadOrdersAsync()).ShouldBe(["10 Linus", "11 Ada", "12 Grace", "13 "], "a relationship without a value says nothing about the stored one");
+        (await SaveData.ReadAsync(Data.CreateShop(), s => s.Orders.Where(o => o.Id < 12).OrderBy(o => o.Id), o => o.Total)).ShouldBe([1.25m, 2.25m]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should refuse an unknown entity behind one that was not loaded, because it can be stored or new")]
+    public async Task Update_UnknownRelatedEntity_Throws()
+    {
+        await using IOrmContext shop = Data.CreateShop();
+        CustomerEntity linus = new() { Id = new CustomerId(3), Name = "Linus", Orders = [new OrderEntity { Id = 50 }] };
+        shop.Customers.Update(linus);
+
+        (await Should.ThrowAsync<InvalidOperationException>(async () => await shop.SaveChangesAsync())).Message.ShouldBe(
+            "CustomerEntity.Orders leads to a OrderEntity that this context has neither loaded nor noted, so it cannot tell whether that one is new. Add it if it is new, or load it first.");
+        shop.Orders.Add(linus.Orders[0]);
+        (await shop.SaveChangesAsync()).ShouldBe(2);
+        (await Data.ReadOrdersAsync())[^1].ShouldBe("50 Linus");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Note: Should refuse a many-to-many list of an entity that was not loaded")]
+    public async Task Update_ManyToManyList_Throws()
+    {
+        await using IOrmContext shop = Data.CreateShop();
+        TopicEntity writing = (await shop.Topics.FindAsync([2]))!;
+        shop.Products.Update(new ProductEntity { Sku = "MUG", Name = "Mug", Topics = [writing] });
+
+        (await Should.ThrowAsync<InvalidOperationException>(async () => await shop.SaveChangesAsync())).Message.ShouldBe(
+            "ProductEntity.Topics has changes, but this context has not loaded the list and cannot tell what to store. Load it with Include before changing it.");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Failed save: Should store nothing, and save everything at the next attempt")]
+    public async Task SaveChangesAsync_AfterAFailure_SavesEverything()
+    {
+        await using IOrmContext crews = Data.CreateCrews();
+        (await crews.Members.FindAsync([1]))!.Name = "Anna";
+        CrewEntity twin = new() { Id = 2, Name = "Green", Members = [new MemberEntity { Id = 4, Name = "Dan" }] };
+        crews.Crews.Add(twin);
+        crews.Badges.Remove((await crews.Badges.FindAsync(["X0"]))!);
+
+        (await FailAsync(crews, OrmErrorCode.AlreadyExists)).InnerException.ShouldNotBeNull();
+
+        (await Data.ReadMembersAsync()).ShouldBe(["Ann 1 ", "Ben 1 Ann", "Cleo 2 Ann"]);
+        (await Data.ReadBadgesAsync()).ShouldBe(["A1 Ann", "B2 Ben", "X0 "]);
+        twin.Members![0].Crew.ShouldBeNull("a failed save changes no entity");
+        twin.Members[0].CrewId.ShouldBe(0);
+        twin.Id = 3;
+        (await crews.SaveChangesAsync()).ShouldBe(4);
+        (await Data.ReadMembersAsync()).ShouldBe(["Anna 1 ", "Ben 1 Anna", "Cleo 2 Anna", "Dan 3 "]);
+        (await Data.ReadBadgesAsync()).ShouldBe(["A1 Anna", "B2 Ben"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm] - Failed save: Should name the property without a value")]
+    public async Task SaveChangesAsync_MissingValue_NamesTheProperty()
+    {
+        await using IOrmContext crews = Data.CreateCrews();
+        crews.Crews.Add(new CrewEntity { Id = 3, Name = null! });
+        (await FailAsync(crews, OrmErrorCode.ValueMissing)).Message.ShouldBe("CrewEntity.Name needs a value and has none.");
+        await using IOrmContext others = Data.CreateCrews();
+        others.Badges.Add(new BadgeEntity { Code = null! });
+        (await FailAsync(others, OrmErrorCode.ValueMissing)).Message.ShouldBe("The key of BadgeEntity has no value.");
+    }
+
     private static async Task<CustomerEntity> GetCustomerAsync(IOrmContext shop, int id)
         => (await shop.Customers.Where(c => c.Id == new CustomerId(id)).Include(c => c.Orders).FirstOrDefaultAsync())!;
 

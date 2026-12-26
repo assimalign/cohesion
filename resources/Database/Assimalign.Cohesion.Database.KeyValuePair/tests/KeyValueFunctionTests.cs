@@ -230,6 +230,7 @@ public sealed class KeyValueFunctionTests
     [InlineData("GET")]
     [InlineData("put")]
     [InlineData("Delete")]
+    [InlineData("WRITE")]
     [InlineData("EXISTS")]
     [InlineData("SCAN")]
     [InlineData("KEYSPACES")]

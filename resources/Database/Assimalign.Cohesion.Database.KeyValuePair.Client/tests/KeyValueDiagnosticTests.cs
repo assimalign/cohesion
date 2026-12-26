@@ -33,6 +33,7 @@ public sealed class KeyValueDiagnosticTests
     [InlineData("GET literal", "CV00016")]
     [InlineData("GET @missing", "CV01017")]
     [InlineData("GET", "CV00018")]
+    [InlineData("WRITE", "CV00020")]
     public async Task ExecuteAsync_ParserRefusal_ShouldReceiveCodeAndReuseSession(string statement, string code)
     {
         // Arrange

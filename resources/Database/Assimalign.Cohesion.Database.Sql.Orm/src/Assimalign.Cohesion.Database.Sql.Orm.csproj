@@ -18,6 +18,7 @@
 
 	<ItemGroup>
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Context" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Queries" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="References" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Select" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Orm" Module="Selectors" />

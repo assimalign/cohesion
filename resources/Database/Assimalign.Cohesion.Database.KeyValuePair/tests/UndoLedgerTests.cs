@@ -125,13 +125,13 @@ public sealed class UndoLedgerTests
     private static async Task FailAsync(KeyValueDatabaseSession session)
     {
         var database = session.Database;
-        KeyValueOperationExecutor.AfterPutApplied = () => throw new InvalidOperationException();
+        KeyValueOperationExecutor.AfterWritesApplied = () => throw new InvalidOperationException();
         try
         {
             await Should.ThrowAsync<InvalidOperationException>(async () =>
                 await database.PutAsync(session, new byte[] { 100 }, "blue"u8.ToArray(), cancellationToken: CancellationToken.None));
         }
-        finally { KeyValueOperationExecutor.AfterPutApplied = null; }
+        finally { KeyValueOperationExecutor.AfterWritesApplied = null; }
     }
 
     private static async Task<string> ScanAsync(KeyValueDatabaseSession session)

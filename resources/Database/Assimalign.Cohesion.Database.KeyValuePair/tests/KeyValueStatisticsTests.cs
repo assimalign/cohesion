@@ -85,13 +85,13 @@ public sealed class KeyValueStatisticsTests
         (await ReadAsync(observer, token)).ShouldBe((1L, 4L));
 
         await database.Coordinator.RollbackToSavepointAsync(transaction.Context, point, token);
-        KeyValueOperationExecutor.AfterPutApplied = () => throw new InvalidOperationException();
+        KeyValueOperationExecutor.AfterWritesApplied = () => throw new InvalidOperationException();
         try
         {
             await Should.ThrowAsync<InvalidOperationException>(async () =>
                 await database.PutAsync(session, key, key, cancellationToken: token));
         }
-        finally { KeyValueOperationExecutor.AfterPutApplied = null; }
+        finally { KeyValueOperationExecutor.AfterWritesApplied = null; }
 
         (await ReadAsync(session, token)).ShouldBe((2L, 10L));
         (await ReadAsync(observer, token)).ShouldBe((1L, 4L));

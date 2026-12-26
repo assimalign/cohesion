@@ -54,10 +54,12 @@ keys order by unsigned lexicographic byte comparison.
   the receiving session's database. Database/server administration stays on the
   host-owned engine and is absent from the command grammar.
 - The typed request family (`KeyValueGetRequest`, `KeyValuePutRequest`,
-  `KeyValueDeleteRequest`, `KeyValueExistsRequest`, `KeyValueScanRequest`,
-  `KeyValueKeySpacesRequest`, `KeyValueFunctionRequest`) —
+  `KeyValueDeleteRequest`, `KeyValueWriteRequest`, `KeyValueExistsRequest`,
+  `KeyValueScanRequest`, `KeyValueKeySpacesRequest`, `KeyValueFunctionRequest`) —
   the model's members of the shared `Database.Execution` request family.
-- The text command grammar (`GET`/`PUT`/`DELETE`/`EXISTS`/`SCAN`/`KEYSPACES`/`CALL`) — the contract
+  `KeyValueWriteRequest` holds puts and deletes of different keys, each with its own
+  condition, that apply together or not at all.
+- The text command grammar (`GET`/`PUT`/`DELETE`/`WRITE`/`EXISTS`/`SCAN`/`KEYSPACES`/`CALL`) — the contract
   in [COMMANDS.md](COMMANDS.md), parsed by the internal `ExecuteCommandTextAsync` wire entry so the
   wire protocol's Execute message serves the model with zero protocol changes.
 - `KeyValueDatabaseServer` (+ `KeyValueDatabaseServerOptions`) — the model's

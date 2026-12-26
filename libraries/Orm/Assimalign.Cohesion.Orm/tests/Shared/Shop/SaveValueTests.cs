@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Orm.Tests.Shop;
 /// Stores values of every type and reads them. The class with the tests of a database derives from it.
 /// </summary>
 /// <typeparam name="TData">The database.</typeparam>
-public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : SaveData, new()
+public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : PersonData, new()
 {
     [Fact(DisplayName = "Cohesion Test [Orm] - Values: Should store every type and read the same value")]
     public async Task SaveChangesAsync_EveryType_ReadsTheSameValues()
@@ -23,7 +23,7 @@ public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : 
             (await context.SaveChangesAsync()).ShouldBe(3);
         }
 
-        (await ReadAsync()).ShouldBeEquivalentTo(samples);
+        (await Data.ReadSamplesAsync()).ShouldBeEquivalentTo(samples);
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm] - Values: Should change every type")]
@@ -38,7 +38,7 @@ public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : 
         {
             SampleData.Copy(values, sample);
             (await context.SaveChangesAsync()).ShouldBe(1);
-            (await ReadAsync()).ShouldBeEquivalentTo(new[] { values });
+            (await Data.ReadSamplesAsync()).ShouldBeEquivalentTo(new[] { values });
         }
     }
 
@@ -49,7 +49,11 @@ public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : 
         new[] { SampleData.Create(1), SampleData.CreateSmallest(2), SampleData.CreateLargest(3) }.ToList().ForEach(context.Samples.Add);
         await context.SaveChangesAsync();
         await using IOrmContext other = Data.CreateSamples();
-        (await other.Samples.ToListAsync()).Count.ShouldBe(3);
+        foreach (int id in new[] { 1, 2, 3 })
+        {
+            (await other.Samples.FindAsync([id])).ShouldNotBeNull();
+        }
+
         Data.Statements.Clear();
 
         (await context.SaveChangesAsync()).ShouldBe(0);
@@ -69,9 +73,7 @@ public abstract class SaveValueTests<TData> : SaveTestBase<TData> where TData : 
         sample.Bytes[0] = 9;
         (await context.SaveChangesAsync()).ShouldBe(1);
 
-        (await ReadAsync()).ShouldBeEquivalentTo(new[] { sample });
+        (await Data.ReadSamplesAsync()).ShouldBeEquivalentTo(new[] { sample });
         (await context.SaveChangesAsync()).ShouldBe(0);
     }
-
-    private protected Task<SampleEntity[]> ReadAsync() => SaveData.ReadAsync(Data.CreateSamples(), context => context.Samples.OrderBy(s => s.Id), sample => sample);
 }

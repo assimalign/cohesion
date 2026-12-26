@@ -25,4 +25,7 @@ public enum KeyValueOperation : byte
 
     /// <summary>Invokes a registered scalar function or lists the registered signatures.</summary>
     Function,
+
+    /// <summary>Put and delete the entries of several keys together, each optionally conditional.</summary>
+    Write,
 }

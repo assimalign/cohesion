@@ -7,11 +7,12 @@
   <data name="VectorUnsupported" xml:space="preserve"><value>Key-value commands and scalar functions do not support vector, spatial or SQL array values.</value></data>
   <data name="CommandEmpty" xml:space="preserve"><value>The command is empty.</value></data>
   <data name="CatalogReadOnly" xml:space="preserve"><value>The KEYSPACES catalog surface is read-only.</value></data>
-  <data name="CommandUnknown" xml:space="preserve"><value>Unknown command '{0}'. The key-value grammar is GET, PUT, DELETE, EXISTS, SCAN, and KEYSPACES (docs/COMMANDS.md).</value></data>
+  <data name="CommandUnknown" xml:space="preserve"><value>Unknown command '{0}'. The key-value grammar is GET, PUT, DELETE, WRITE, EXISTS, SCAN, KEYSPACES, and CALL (docs/COMMANDS.md).</value></data>
   <data name="PutFormInvalid" xml:space="preserve"><value>PUT takes the form: PUT @key @value [IF ABSENT | IF @etag].</value></data>
   <data name="PutIfExpected" xml:space="preserve"><value>Expected IF but found '{0}'. PUT takes the form: PUT @key @value [IF ABSENT | IF @etag].</value></data>
   <data name="DeleteFormInvalid" xml:space="preserve"><value>DELETE takes the form: DELETE @key [IF @etag].</value></data>
   <data name="DeleteIfExpected" xml:space="preserve"><value>Expected IF but found '{0}'. DELETE takes the form: DELETE @key [IF @etag].</value></data>
+  <data name="WriteFormInvalid" xml:space="preserve"><value>WRITE takes one or more of the forms: PUT @key @value [IF ABSENT | IF @etag], DELETE @key [IF @etag].</value></data>
   <data name="ScanOperandMissing" xml:space="preserve"><value>The {0} clause is missing its operand. SCAN takes the form: SCAN [FROM @start] [TO @end] [PREFIX @prefix] [LIMIT n].</value></data>
   <data name="ScanClauseRepeated" xml:space="preserve"><value>The {0} clause appears more than once.</value></data>
   <data name="ScanClauseUnknown" xml:space="preserve"><value>Unknown SCAN clause '{0}'. SCAN takes the form: SCAN [FROM @start] [TO @end] [PREFIX @prefix] [LIMIT n].</value></data>
@@ -62,6 +63,9 @@
   <data name="BeginTransactionCoreAsyncDatabase" xml:space="preserve"><value>IsolationLevel.Serializable is not supported by the key-value engine yet: serialization-conflict detection is a post-MVP feature, and the session contract forbids running weaker than requested. Use IsolationLevel.Snapshot or IsolationLevel.ReadCommitted.</value></data>
   <data name="KeyValueDeleteRequestArgument" xml:space="preserve"><value>The key cannot be empty.</value></data>
   <data name="KeyValuePutRequestArgument" xml:space="preserve"><value>OnlyIfAbsent and ExpectedETag are contradictory conditions: one expects no entry, the other expects a specific one.</value></data>
+  <data name="WritesRequired" xml:space="preserve"><value>At least one put or delete is required.</value></data>
+  <data name="WriteKindInvalid" xml:space="preserve"><value>A write must be a put or a delete, not {0}.</value></data>
+  <data name="WriteKeyRepeated" xml:space="preserve"><value>Two writes have the key '{0}'. A key can have only one.</value></data>
   <data name="KeyValueScanRequestArgument" xml:space="preserve"><value>A prefix scan cannot combine with explicit start/end bounds.</value></data>
   <data name="KeyValueScanRequestArgument2" xml:space="preserve"><value>The scan limit cannot be negative.</value></data>
   <data name="CatalogRecordDuplicate" xml:space="preserve"><value>Duplicate catalog record of kind {0}.</value></data>

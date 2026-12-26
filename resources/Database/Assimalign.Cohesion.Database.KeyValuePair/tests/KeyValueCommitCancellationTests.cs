@@ -34,12 +34,12 @@ public sealed class KeyValueCommitCancellationTests
         var database = await engine.CreateDatabaseAsync("test", timeout.Token);
         await using var session = await database.CreateSessionAsync(cancellationToken: timeout.Token);
         int applies = 0;
-        KeyValueOperationExecutor.AfterPutApplied = () => { applies++; canceled.Cancel(); };
+        KeyValueOperationExecutor.AfterWritesApplied = () => { applies++; canceled.Cancel(); };
 
         // Act
         DatabaseResult result;
         try { result = await session.ExecuteAsync(new KeyValuePutRequest(new byte[] { 1 }, new byte[] { 42 }), canceled.Token); }
-        finally { KeyValueOperationExecutor.AfterPutApplied = null; }
+        finally { KeyValueOperationExecutor.AfterWritesApplied = null; }
 
         // Assert
         applies.ShouldBe(1);

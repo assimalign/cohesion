@@ -356,6 +356,9 @@
 		<File Path="Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/DESIGN.md" />
 		<File Path="Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/samples/">
+		<Project Path="Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/samples/Assimalign.Cohesion.Database.KeyValuePair.Orm.AotSample/Assimalign.Cohesion.Database.KeyValuePair.Orm.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/src/">
 		<Project Path="Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/src/Assimalign.Cohesion.Database.KeyValuePair.Orm.csproj" />
 	</Folder>

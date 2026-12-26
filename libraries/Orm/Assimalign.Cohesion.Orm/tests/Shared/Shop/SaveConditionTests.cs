@@ -11,7 +11,7 @@ using Xunit;
 namespace Assimalign.Cohesion.Orm.Tests.Shop;
 
 /// <summary>
-/// Finds entities by what was saved. The class with the tests of a database derives from it.
+/// Finds entities by what was saved. The class with the tests of a database derives from it when that can be queried.
 /// </summary>
 /// <typeparam name="TData">The database.</typeparam>
 public abstract class SaveConditionTests<TData> : SaveTestBase<TData> where TData : SaveData, new()

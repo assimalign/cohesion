@@ -695,6 +695,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CV00011 | Language/syntax |
 | CV00016 | Language/syntax |
 | CV00018 | Language/syntax |
+| CV00020 | Language/syntax — a WRITE has no put or delete |
 | CV01017 | Binding/names |
 | CV02012 | Values/types |
 | CV02013 | Values/types |

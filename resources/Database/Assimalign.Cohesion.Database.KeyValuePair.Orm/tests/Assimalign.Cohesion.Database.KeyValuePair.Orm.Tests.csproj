@@ -14,6 +14,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<!-- A context is tested against a real Key-Value engine, served in memory. -->
+		<CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.KeyValuePair.Orm" />
 	</ItemGroup>
 
@@ -21,9 +24,11 @@
 		<CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration.Orm" />
 	</ItemGroup>
 
-	<!-- The same entity classes in every database's tests: only the model differs. -->
+	<!-- The same entity classes in every database's tests: only the model differs. Tests that need no query are shared, too. -->
 	<ItemGroup>
 		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\Shop\*.cs" Link="Shared\Shop\%(Filename)%(Extension)" />
+		<Compile Include="$(CohesionRepositoryDirectory)libraries\Orm\Assimalign.Cohesion.Orm\tests\Shared\Shop\Lists\*.cs" Link="Shared\Shop\Lists\%(Filename)%(Extension)" />
 	</ItemGroup>
 
 </Project>
