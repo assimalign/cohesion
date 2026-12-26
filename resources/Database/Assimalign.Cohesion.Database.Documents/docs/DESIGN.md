@@ -5089,8 +5089,8 @@ Open discovers orphan owners through bounded Storage.GetIndexOwners batches rath
 A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
 Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and
-extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,208/7,368
-bytes without an index and 22,192/13,312 bytes with one. Guards allow 128 bytes of runtime headroom
+extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,016/6,992
+bytes without an index and 22,000/12,936 bytes with one. Guards allow 128 bytes of runtime headroom
 and reject an injected 129-byte allocation.
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.871 s at d33f62363 and 2.732 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
