@@ -6881,11 +6881,12 @@ project reference or InternalsVisibleTo change is required.
   #1342 the fetch skipped on any `StorageException`, so a corrupt page dropped
   its rows from the result instead of failing the statement. A row the fetch
   returns is the table's, so one that does not decode fails the statement too
-  (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** At most
-  one version of the key is visible, so the seek asks the tree for that entry
-  (`BTreeIndex.TryFindVisible`): one descent, whatever the number of versions the key has. Only
-  when the row does not agree with its entry does the seek read the other entries of the key
-  through a cursor. Prefix ranges ride the
+  (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** The seek asks
+  the tree for the entry of the key (`BTreeIndex.TryFindVisible`): one descent, whatever the number
+  of versions the key has. The tree also tells whether the snapshot sees another entry of the key. A
+  snapshot older than the index can see two rows of a key, and so can a transaction that inserted a
+  key it still sees as a deleted row. The seek then reads all entries of the key through a cursor,
+  as it does when the row does not agree with its entry. Prefix ranges ride the
   codec's order preservation: every composite key starting with prefix `P`
   sorts in `[P, successor(P))`; bound inclusivity maps to prefix-successor
   arithmetic on the encoded component. Per-statement observability
@@ -9193,6 +9194,8 @@ The general lookup, a seek or a scan that reads and compares the rows, answers i
 
 - No unique index holds exactly the columns of the key. A parent key that the same statement
   introduces has no published index yet.
+- The snapshot sees more than one row of the key, because it is older than the index or because its
+  transaction inserted a key it still sees as a deleted row.
 - The statement itself replaces rows of the parent table, so its pending rows can take a key away or
   bring one. The search for a row that takes over a removed parent key is of this kind.
 - ALTER COLUMN TYPE rebuilds a table and checks the references of its rows again.

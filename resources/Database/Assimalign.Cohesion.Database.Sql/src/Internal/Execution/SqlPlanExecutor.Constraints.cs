@@ -550,8 +550,9 @@ internal sealed partial class SqlPlanExecutor
     /// <param name="snapshot">The snapshot the row has to be visible to.</param>
     /// <param name="entry">The packed location of the row, or zero when no row has the key.</param>
     /// <returns>
-    /// False when this lookup cannot answer: no unique index holds exactly the columns of the key, or
-    /// a row does not agree with its entry. <see cref="FindConstraintRows"/> then does.
+    /// False when this lookup cannot answer: no unique index holds exactly the columns of the key, the
+    /// snapshot sees several rows of the key, or a row does not agree with its entry.
+    /// <see cref="FindConstraintRows"/> then does.
     /// </returns>
     private bool TryFindKeyRow(SqlBoundConstraintKey key, object?[] keys, SqlStatementContext statement,
         TransactionSnapshot snapshot, out ulong entry)
@@ -562,7 +563,8 @@ internal sealed partial class SqlPlanExecutor
         statement.Metrics.AccessPath = lookup.AccessPath;
         byte[] encoded = SqlIndexKeyEncoding.EncodeKey(statement.References.KeyWriter, key.Table, lookup.Metadata!.KeyOrders,
             lookup.IndexOrdinals, keys, lookup.PrefixKeyOrdinals, _catalog.DefaultCollation);
-        if (!lookup.Index!.TryFindVisible(snapshot, encoded, out ulong found)) { return true; }
+        if (!lookup.Index!.TryFindVisible(snapshot, encoded, out ulong found, out bool hasOthers)) { return true; }
+        if (hasOthers) { return false; }
 
         statement.Metrics.RecordsExamined++;
         statement.Metrics.RecordRowRead();
