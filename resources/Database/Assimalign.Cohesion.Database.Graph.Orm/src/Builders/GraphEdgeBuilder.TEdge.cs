@@ -70,6 +70,18 @@ public sealed class GraphEdgeBuilder<TEdge>
     public void HasKey(params Expression<Func<TEdge, object?>>[] key) => _edge.HasKey(key);
 
     /// <summary>
+    /// Selects the value on the edge that counts its changes, as <c>HasVersion</c> of a node does. A save then fails with
+    /// <see cref="OrmErrorCode.Outdated"/> instead of overwriting a change that another save made in the meantime.
+    /// </summary>
+    /// <param name="version">
+    /// A property with a setter that is stored as <see cref="int"/> or <see cref="long"/> and cannot be null.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="version"/> is null.</exception>
+    /// <exception cref="ArgumentException">The selector does not select such a value.</exception>
+    /// <exception cref="InvalidOperationException">The model is already built.</exception>
+    public void HasVersion(Expression<Func<TEdge, object?>> version) => _edge.HasVersion(version);
+
+    /// <summary>
     /// Selects one value on the edge, to name it.
     /// </summary>
     /// <param name="member">The property holding a stored value.</param>

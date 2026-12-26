@@ -48,6 +48,16 @@ internal sealed record SqlSaveStatement(SqlRowChange Row, string Text, QueryStat
 
     public SqlCommand CreateCommand() => Parameters.CreateCommand(Text);
 
+    /// <summary>
+    /// Creates a query that finds the row also when it has another version.
+    /// </summary>
+    /// <returns>The query.</returns>
+    public SqlCommand CreateFindCommand()
+    {
+        QueryStatement parameters = new();
+        return parameters.CreateCommand($"SELECT 1 AS n FROM {QueryStatement.Quote(Row.Table.Name)} WHERE {GetCondition(Row.Key, parameters)}");
+    }
+
     private static SqlSaveStatement Create(SqlRowChange[] rows)
     {
         QueryStatement parameters = new();
@@ -55,15 +65,13 @@ internal sealed record SqlSaveStatement(SqlRowChange Row, string Text, QueryStat
         string table = QueryStatement.Quote(row.Table.Name);
         string text = row.Action switch
         {
-            SqlRowAction.Delete => $"DELETE FROM {table} WHERE {GetCondition()}",
-            SqlRowAction.Update => $"UPDATE {table} SET {string.Join(", ", row.Values.Select(Compare))} WHERE {GetCondition()}",
+            SqlRowAction.Delete => $"DELETE FROM {table} WHERE {GetCondition(row.Key.Concat(row.Versions), parameters)}",
+            SqlRowAction.Update => $"UPDATE {table} SET {GetSets()} WHERE {GetCondition(row.Key.Concat(row.Versions), parameters)}",
             _ => $"INSERT INTO {table} {GetValues()}{(row.Action == SqlRowAction.Merge ? GetMerge() : "")}"
         };
         return new SqlSaveStatement(row, text, parameters, row.IsExpected ? rows.Length : 0);
 
-        string GetCondition() => string.Join(" AND ", row.Key.Select(part => Compare(new(part.Column, part.Value))));
-
-        string Compare(KeyValuePair<string, object?> column) => $"{QueryStatement.Quote(column.Key)} = {parameters.AddParameter(column.Value)}";
+        string GetSets() => string.Join(", ", row.Values.Select(column => Compare(column.Key, column.Value, parameters)));
 
         string GetValues()
         {
@@ -79,4 +87,10 @@ internal sealed record SqlSaveStatement(SqlRowChange Row, string Text, QueryStat
         string GetMerge() => $" ON CONFLICT ({string.Join(", ", row.Key.Select(part => QueryStatement.Quote(part.Column)))}) DO UPDATE SET "
             + string.Join(", ", row.Values.Keys.Select(QueryStatement.Quote).Select(column => $"{column} = EXCLUDED.{column}"));
     }
+
+    private static string GetCondition(IEnumerable<(string Column, object? Value)> columns, QueryStatement parameters)
+        => string.Join(" AND ", columns.Select(column => Compare(column.Column, column.Value, parameters)));
+
+    private static string Compare(string column, object? value, QueryStatement parameters)
+        => $"{QueryStatement.Quote(column)} = {parameters.AddParameter(value)}";
 }

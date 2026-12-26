@@ -76,6 +76,8 @@ internal class Customer
 [OrmEntity]
 internal sealed partial class CustomerEntity : Customer
 {
+    public int Version { get; set; }
+
     public ProfileEntity? Profile { get; set; }
 
     public List<CartEntity>? Carts { get; set; }

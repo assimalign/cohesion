@@ -28,6 +28,11 @@ internal sealed class SqlRowChange
     public IReadOnlyList<(string Column, object? Value)> Key { get; }
 
     /// <summary>
+    /// Gets the columns that have to have these values before the change, because an entity was read with them.
+    /// </summary>
+    public List<(string Column, object? Value)> Versions { get; } = [];
+
+    /// <summary>
     /// Gets the other columns to write with their values as they are sent.
     /// </summary>
     public Dictionary<string, object?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);

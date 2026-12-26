@@ -89,7 +89,7 @@ public sealed class KeyValueSaveFailureTests : SaveFailureTests<PersonFixture>
         (await context.SaveChangesAsync()).ShouldBe(2);
 
         Data.Database.Commands.Select(command => command.Split(' ')[0]).ShouldBe(["WRITE", "GET", "WRITE"], "only the changed entry is read again");
-        (await Data.Database.ReadAsync()).ShouldBe(
+        (await Data.Database.ReadAsync("people/")).ShouldBe(
         [
             """people/1 {"id":1,"name":"Ada Lovelace","city":"Paris","passwordHash":"abc","age":36}""",
             """people/2 {"id":2,"name":"Grace","passwordHash":"def","city":"Rome"}"""

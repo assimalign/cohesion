@@ -107,8 +107,8 @@ internal static class Program
             """{"id":12,"total":99.99,"placedAt":"0001-01-01T00:00:00.0000000Z","customerId":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02"}""",
             """{"number":1,"quantity":1,"orderId":"10","productId":"BOOK"}""",
             """{"number":2,"quantity":3,"orderId":"10","productId":"PEN"}""",
-            """{"sku":"BOOK","weight":1.5,"sizes":["S","L"],"ratings":[5,null],"levels":[1],"categories":["1","2"]}""",
-            """{"sku":"PEN","weight":0.1,"sizes":[],"ratings":[],"levels":[],"categories":["2"]}""",
+            """{"sku":"BOOK","weight":1.5,"sizes":["S","L"],"ratings":[5,null],"levels":[1],"version":1,"categories":["1","2"]}""",
+            """{"sku":"PEN","weight":0.1,"sizes":[],"ratings":[],"levels":[],"version":1,"categories":["2"]}""",
             """{"id":1,"subject":"Hello","customerId":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","kind":"mail"}""",
             """{"id":2,"duration":1800000000,"customerId":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","kind":"call"}"""
         ]);
@@ -269,8 +269,8 @@ internal static class Program
             """{"id":11,"total":5,"placedAt":"2026-02-01T12:00:00.0000000Z","customerId":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02"}""",
             """{"number":1,"quantity":1,"orderId":"10","productId":"BOOK"}""",
             """{"number":3,"quantity":7,"orderId":"10","productId":"BOOK"}""",
-            """{"sku":"BOOK","weight":1.5,"sizes":["S","L"],"ratings":[5,null],"levels":[1],"categories":["2"]}""",
-            """{"sku":"PEN","weight":0.1,"sizes":[],"ratings":[],"levels":[],"categories":["2"]}""",
+            """{"sku":"BOOK","weight":1.5,"sizes":["S","L"],"ratings":[5,null],"levels":[1],"version":1,"categories":["2"]}""",
+            """{"sku":"PEN","weight":0.1,"sizes":[],"ratings":[],"levels":[],"version":1,"categories":["2"]}""",
             """{"id":1,"subject":"Hello","customerId":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","kind":"mail"}""",
             """{"id":2,"duration":2400000000,"customerId":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","kind":"call"}"""
         ]);
@@ -283,6 +283,14 @@ internal static class Program
         shop.Categories.Add(new Category(1, "Again"));
         Check("refused: a key that is taken", [await RefuseAsync(async () => await shop.SaveChangesAsync())],
             ["AlreadyExists: CategoryEntity cannot be saved, because its key, or another value that only one document can have, is taken."]);
+        await using ShopContext first = new(client);
+        await using ShopContext second = new(client);
+        ProductEntity pen = new() { Sku = "PEN", Weight = 0.2, Version = 1 };
+        first.Products.Update(pen);
+        await first.SaveChangesAsync();
+        second.Products.Update(new ProductEntity { Sku = "PEN", Weight = 0.3, Version = 1 });
+        Check("refused: a change of a product that another save changed first", [$"{pen.Version}", await RefuseAsync(async () => await second.SaveChangesAsync())],
+            ["2", "Outdated: ProductEntity cannot be saved, because its document changed after this version of it was read. Read it again before saving."]);
         await using ShopContext other = new(client);
         other.Products.Add(new ProductEntity { Sku = "DUST", Weight = 1e-30 });
         Check("refused: a number that a document cannot have", [await RefuseAsync(async () => await other.SaveChangesAsync())],

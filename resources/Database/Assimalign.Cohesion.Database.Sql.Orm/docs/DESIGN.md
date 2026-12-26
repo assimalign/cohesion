@@ -335,7 +335,23 @@ notification waits for a running change of its user, and fails afterwards. So th
 What it writes does not depend on what it reads, so a repeated save stores the same. When eight contexts change the same
 row without a pause, about every fortieth save fails after five attempts. After ten, all 400 succeed.
 
-**The last save wins.** Nothing detects that somebody else changed an entity after it was loaded.
+Without a version, the last save wins.
+
+### A version is a part of the condition
+
+```sql
+UPDATE "User" SET "InfoSurname" = @p0, "Version" = @p1 WHERE "Id" = @p2 AND "Version" = @p3
+```
+
+[What a version is](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#a-version-is-a-number-that-the-save-writes)
+does not depend on the database. In SQL there is this to know:
+
+- **When no row changed, the save looks for the row**, to tell `Outdated` from `NotFound`. Otherwise a version costs no
+  statement.
+- **The version is in the table of the key.** An entity has a row in a second table only when it has a value there. A
+  change in the second table raises the number in the first.
+- **Two entities in one row have a version each.** A save that changes both compares both. When the entity that owns the
+  row is removed, only its own version is compared.
 
 ### Which error says what
 
@@ -399,7 +415,6 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
 ## Not here yet
 
 - **Keys and defaults that the database generates.** A save does not read anything back, so the application sets them.
-- **A check whether somebody else changed a row** since it was loaded.
 - **A transaction around several saves and queries.** Each save is a transaction of its own.
 - **Functions of a whole query** other than `CountAsync` and `AnyAsync`, such as `Max`, and `join` and `group`. The
   compiler refuses them.

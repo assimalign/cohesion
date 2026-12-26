@@ -139,10 +139,15 @@ internal sealed partial class UnitOfWork
             {
                 foreach (EntryWrite write in plan.Writes)
                 {
-                    if (write.Current is { Stored: null } current)
+                    // The entry that this context saw last can be an old one.
+                    if (write.Current is { } current && (current.Stored is null || write.IsOutdated))
                     {
                         current.Stored = await connection.GetAsync(KeyText.Encode(write.Key), cancellationToken).ConfigureAwait(false)
                             ?? throw SaveException.Create(OrmErrorCode.NotFound, ErrorMessages.EntityNotFound, write.Map);
+                        if (write.IsOutdated)
+                        {
+                            throw SaveException.Create(OrmErrorCode.Outdated, ErrorMessages.EntityOutdated, write.Map);
+                        }
                     }
                 }
 

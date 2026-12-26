@@ -17,7 +17,7 @@ public sealed class SaveFixture : SaveData
 
     public override async Task InitializeAsync()
     {
-        Database = await DocumentTestDatabase.CreateAsync(ShopContext.Documents, CrewContext.Documents, PersonContext.Documents, """{ "samples": {} }""");
+        Database = await DocumentTestDatabase.CreateAsync(ShopContext.Documents, CrewContext.Documents, PersonContext.Documents, DraftContext.Documents, """{ "samples": {} }""");
         await Database.ExecuteAsync("CREATE UNIQUE INDEX crewName ON crews (name)");
         await Database.ExecuteAsync("CREATE UNIQUE INDEX badgeMember ON badges (memberId)");
     }
@@ -31,6 +31,8 @@ public sealed class SaveFixture : SaveData
     internal override PersonContext CreatePeople() => new(Database.Client);
 
     internal override SampleContext CreateSamples() => new(Database.Client);
+
+    internal override DraftContext CreateDrafts() => new(Database.Client);
 
     internal override async Task<Func<Task>> CompeteAsync()
     {

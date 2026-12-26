@@ -146,6 +146,9 @@ stored.
 - **When somebody else changed it, the save reads it again**, puts in only what this save changes, and sends everything
   once more, up to ten times. So two programs can change different properties of a cart at the same time, and both
   changes stay.
+- **With a version, the save stops there.** When the entry that it read again has [another
+  number](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#a-version-is-a-number-that-the-save-writes),
+  the error is `Outdated`. The `ETag` still makes sure that nobody changes the entry after this comparison.
 - **An entity that takes the place of a removed one is one write.** Nothing of the old entry stays, and what is stored
   under the key belongs to the new entity.
 
@@ -168,6 +171,7 @@ without a cart, and only its own key leads to it.
 | --- | --- |
 | The key of a new entity has an entry | `AlreadyExists` |
 | A changed or removed entity has none any more | `NotFound` |
+| The entity has a version, and its entry has another one by now | `Outdated` |
 | Something is stored under a removed entity, and the save does not remove it | `StillReferenced` |
 | The parent of a new entity is neither stored nor in the save | `ReferenceNotFound` |
 | Somebody else changed an entry at every attempt, or another transaction did (`CV04101`, `CK04015`) | `Conflict` |
@@ -214,8 +218,6 @@ publishes it with NativeAOT, where every trim or AOT warning is an error, and ru
 - **A list of all entities of a class**, such as all carts. A scan of `carts/` would return their items as well.
 - **A reference that is stored in the value.** This is what an entity with a second relationship needs, and
   until then it cannot be mapped.
-- **A check whether somebody else changed an entity** since it was loaded. The context has the `ETag` of the entry, so a
-  save could compare it.
 - **A condition on an entry that the save does not write**, so that a parent cannot disappear in between.
 - What a context for SQL [cannot do either](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#not-here-yet) and
   is not about queries: keys that the database generates, and a transaction around several saves.

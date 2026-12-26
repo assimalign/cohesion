@@ -23,6 +23,9 @@
   <data name="InvalidDependent" xml:space="preserve"><value>{0} cannot be named for the reference between {1} and {2}. Leave the class out. Only a one-to-one relationship needs it, and then it is one of these two.</value></data>
   <data name="BaseDeclaredLate" xml:space="preserve"><value>{0} has to be declared before {1}, which derives from it.</value></data>
   <data name="KeyInherited" xml:space="preserve"><value>{0} has the key of {1}. Declare the key on {1}, or give {0} a name of its own.</value></data>
+  <data name="VersionInherited" xml:space="preserve"><value>{0} has the version of {1}. Declare the version on {1}, or give {0} a name of its own.</value></data>
+  <data name="VersionInvalid" xml:space="preserve"><value>{0}.{1} cannot be the version. Select a property of {0} itself that has a setter, is stored as int or long and cannot be null.</value></data>
+  <data name="VersionInKey" xml:space="preserve"><value>{0}.{1} cannot be the version and a part of the key, because every change gives it another value.</value></data>
   <data name="MemberInherited" xml:space="preserve"><value>{0}.{1} belongs to {2}, and both classes are stored in one place. Declare it on {2}, or give {0} a name of its own.</value></data>
   <data name="InheritedMemberDiffers" xml:space="preserve"><value>{0} cannot store {1}.{2} in the same place. Give the property the same type and a visible setter in both classes, or give {0} a name of its own.</value></data>
   <data name="InheritedRelationshipNotMapped" xml:space="preserve"><value>{0}.{1} is not part of any relationship, because {0} is not stored with {2}. Declare the relationship for {0} as well.</value></data>

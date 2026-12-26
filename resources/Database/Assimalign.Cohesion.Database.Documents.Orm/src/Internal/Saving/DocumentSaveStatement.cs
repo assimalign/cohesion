@@ -16,6 +16,12 @@ namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
 internal sealed record DocumentSaveStatement(EntityMap Map, string Text, QueryStatement Parameters, int ExpectedCount, bool IsWhole)
 {
     /// <summary>
+    /// Gets a query for the ids of the documents that are there with any version, or <see langword="null"/> when the statement
+    /// does not compare a version.
+    /// </summary>
+    public string? FindText { get; private init; }
+
+    /// <summary>
     /// Writes the statements for a save.
     /// </summary>
     /// <param name="plan">What changed.</param>
@@ -29,10 +35,11 @@ internal sealed record DocumentSaveStatement(EntityMap Map, string Text, QuerySt
             .Concat(changes.Select(change => DocumentRow.Create(change, pairs[change])).OfType<DocumentRow>())
             .DistinctBy(row => (row.Map, row.Action, Id: row.Values[0]))
             .OrderBy(row => row.Action switch { "DELETE" => 0, null => 3, _ => row.Values.Length == 1 ? 1 : 2 })
-            .GroupBy(row => (row.Map, row.Action), row => row.Values).SelectMany(rows => Create(rows.Key.Map, rows.Key.Action, rows))];
+            .GroupBy(row => (row.Map, row.Action, row.Version), row => row.Values)
+            .SelectMany(rows => Create(rows.Key.Map, rows.Key.Action, rows.Key.Version, rows))];
     }
 
-    private static IEnumerable<DocumentSaveStatement> Create(EntityMap map, string? action, IEnumerable<object?[]> rows)
+    private static IEnumerable<DocumentSaveStatement> Create(EntityMap map, string? action, int? version, IEnumerable<object?[]> rows)
     {
         string collection = QueryStatement.Quote(map.Collection.Name);
         foreach (var (part, count) in DocumentWriter.ToElements(rows))
@@ -48,9 +55,16 @@ internal sealed record DocumentSaveStatement(EntityMap Map, string Text, QuerySt
 
             // Another class of the collection can have a document with the same key.
             string condition = map.Kind is { } kind ? $" WHERE t{kind.Slot.Access} = {parameters.AddParameter(kind.Slot.Mapping.ToSent(kind.Value))}" : "";
+            string? find = null;
+            if (version is { } index)
+            {
+                find = $"SELECT RAW META(t).id FROM {collection} AS t{condition}{(condition.Length > 0 ? " AND" : " WHERE")} META(t).id IN (SELECT RAW s[0] FROM {source} AS s)";
+                condition += $"{(condition.Length > 0 ? " AND" : " WHERE")} t{map.Slots[map.Version!.Value].Access} = s[{index}]";
+            }
+
             // The database changes the documents that it finds, also when others are missing.
             yield return new DocumentSaveStatement(map, $"MERGE INTO {collection} AS t USING {source} AS s ON META(t).id = s[0] WHEN MATCHED THEN {action}{condition}",
-                parameters, count, IsWhole: count == 1);
+                parameters, count, IsWhole: count == 1) { FindText = find };
         }
     }
 }

@@ -281,6 +281,44 @@ UserNotificationEntity? notification = await db.Notifications
 - **After a `Select` there is no `Include`**, also when it selects entities. The same goes for a method of your own that
   returns an `IOrmQuery<T>`. Let it take and return an `IOrmNavigationQuery<T>` instead.
 
+### Changes by others
+
+The last save wins, unless the entity counts its changes. This takes a property, which the model does not need to have,
+and one line:
+
+```csharp
+[OrmEntity]
+public sealed partial class UserEntity : User
+{
+    public List<UserNotificationEntity>? Notifications { get; set; }
+
+    public int Version { get; set; }
+}
+
+model.Table<UserEntity>(user => user.HasVersion(u => u.Version));
+```
+
+The save writes the number: 1 for a new entity, and one more with every change. Before it changes or removes an entity,
+it compares the number of the entity with the stored one. When they differ, nothing is stored, and the `Code` of the
+`OrmException` is `Outdated`. The number can go to a client, such as in the `ETag` of a response, and come back with its
+changes:
+
+```csharp
+UserEntity user = (await db.Users.FindAsync([id]))!;
+user.Info = changed.Info;
+user.Version = version;    // the one that the client has seen
+
+await db.SaveChangesAsync();
+```
+
+- **Only the number of the entity counts**, so nothing has to be loaded.
+  `db.Users.Update(new UserEntity { Id = id, Info = changed.Info, Version = version })` does the same, and `Remove`
+  compares the number as well.
+- **After `Outdated`, read the entity again with a new context.** This one keeps the object that it has.
+- **An entity counts its own values and references.** A new notification does not change the version of its user.
+- **A program that changes the entity in another way has to raise the number too.** Otherwise nobody notices its change.
+- **What is stored already needs a number first**, as for every new property that cannot be `null`. It can be 0.
+
 ## Public surface
 
 | Type | Purpose |
@@ -290,7 +328,7 @@ UserNotificationEntity? notification = await db.Notifications
 | `OrmEntityMember` | One of these values: its path, its type, whether it is required, what it is stored as and the conversions |
 | `IOrmImplicitModelOperators<T, TEntity>` | The casts between a model and the entity that is written from it, for generic code |
 | `OrmModelBuilder` | The base of every database's builder: the shared checks, the neutral model and `Build` |
-| `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `Member`, `HasOne`, `HasMany` |
+| `OrmEntityBuilder<TEntity, TRelationship>` | What every database can declare about an entity: `HasKey`, `HasVersion`, `Member`, `HasOne`, `HasMany` |
 | `OrmRelationshipBuilder<TEntity, TRelated, TRelationship>` | The other end of a relationship: `WithOne`, `WithMany` |
 | `OrmMemberBuilder` | The name that a value is stored under: `HasName` |
 | `IOrmModel` | The classes an application stores and how they relate: `Types`, `Entities`, `Relationships` |

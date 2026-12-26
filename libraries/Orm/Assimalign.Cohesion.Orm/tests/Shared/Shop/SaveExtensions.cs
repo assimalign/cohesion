@@ -15,5 +15,7 @@ internal static class SaveExtensions
         public IOrmEntitySet<PersonEntity> People => context.Set<PersonEntity>();
 
         public IOrmEntitySet<SampleEntity> Samples => context.Set<SampleEntity>();
+
+        public IOrmEntitySet<DraftEntity> Drafts => context.Set<DraftEntity>();
     }
 }

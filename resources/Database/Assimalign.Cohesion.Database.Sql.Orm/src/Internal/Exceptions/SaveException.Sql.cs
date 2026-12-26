@@ -9,8 +9,15 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 internal sealed partial class SaveException
 {
-    public static SaveException CreateNotFound(SqlSaveStatement statement)
-        => new(OrmErrorCode.NotFound, string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityNotFound, statement.Row.Subject));
+    /// <summary>
+    /// Reports that a statement did not find its row.
+    /// </summary>
+    /// <param name="statement">The statement.</param>
+    /// <param name="isOutdated">Whether the row is there with another version.</param>
+    /// <returns>The exception for the application.</returns>
+    public static SaveException CreateMissing(SqlSaveStatement statement, bool isOutdated)
+        => new(isOutdated ? OrmErrorCode.Outdated : OrmErrorCode.NotFound,
+            string.Format(CultureInfo.CurrentCulture, isOutdated ? ErrorMessages.EntityOutdated : ErrorMessages.EntityNotFound, statement.Row.Subject));
 
     /// <summary>
     /// Translates what the database or the connection to it reported.

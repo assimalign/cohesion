@@ -265,6 +265,14 @@ internal static class Program
         shop.Categories.Add(new Category(1, "Again"));
         Check("refused: a key that is taken", [await RefuseAsync(async () => await shop.SaveChangesAsync())],
             ["AlreadyExists: CategoryEntity cannot be saved, because its key, or another value that only one row can have, is taken."]);
+        await using ShopContext first = new(client);
+        await using ShopContext second = new(client);
+        ProductEntity pen = new() { Sku = "PEN", Weight = 0.2, Version = 1 };
+        first.Products.Update(pen);
+        await first.SaveChangesAsync();
+        second.Products.Update(new ProductEntity { Sku = "PEN", Weight = 0.3, Version = 1 });
+        Check("refused: a change of a product that another save changed first", [$"{pen.Version}", await RefuseAsync(async () => await second.SaveChangesAsync())],
+            ["2", "Outdated: ProductEntity cannot be saved, because its row changed after this version of it was read. Read it again before saving."]);
         Check("refused: a function that SQL does not have", [await RefuseAsync(async () => await shop.Customers.Where(c => c.Name.Normalize() == "Ada").ToListAsync())],
             ["SQL cannot evaluate entity.Name.Normalize(). Load the entities first, and evaluate it on the results."]);
         Check("refused: a missing value for a type without null", [await RefuseAsync(async () => await shop.Orders.Select(o => o.Delivery!.Value).ToListAsync())],

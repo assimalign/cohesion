@@ -13,6 +13,7 @@
   <data name="SplitKeyMissing" xml:space="preserve"><value>Name at least one key column for {0}.</value></data>
   <data name="SplitTableRepeated" xml:space="preserve"><value>{0} is already stored in the table {1}. Name another table, or select everything for one table in a single call of SplitToTable.</value></data>
   <data name="SplitKeySelected" xml:space="preserve"><value>{0}.{1} is part of the key, and the key is in every table of {0}. Name its column in {2} with HasKey.</value></data>
+  <data name="SplitVersionSelected" xml:space="preserve"><value>{0}.{1} is the version, so it has to stay in the table of the key. Leave it out of {2}.</value></data>
   <data name="SplitKeyRelationship" xml:space="preserve"><value>{0} cannot be split, because {0}.{1} is part of its key and is a relationship. Declare the key with stored properties.</value></data>
   <data name="SplitKeyCount" xml:space="preserve"><value>The key of {0} has {1} column(s), but HasKey names {2} for {3}.</value></data>
   <data name="ForeignKeyColumnRepeated" xml:space="preserve"><value>{0} and {1} both use the column {2} of {3}. Give each relationship its own column with HasForeignKey.</value></data>
@@ -53,12 +54,14 @@
   <data name="RelationshipContradicts" xml:space="preserve"><value>This {0} got two different objects of {1} for one relationship. Set the relationship on one side only, or the same on both.</value></data>
   <data name="RelationshipRequired" xml:space="preserve"><value>{0}.{2} needs a value, and this {0} was taken away from its {1} without getting another one. Remove it, or give it another one.</value></data>
   <data name="KeyChanged" xml:space="preserve"><value>The key of a stored {0} changed, and a key cannot change. Add a new {0} with the other key, and remove this one.</value></data>
+  <data name="VersionUnknown" xml:space="preserve"><value>The version of this {0} is not known, so nothing can tell whether another save changed it. Set {1} to the one that was read, or load the {0} first.</value></data>
   <data name="RelatedEntityUnknown" xml:space="preserve"><value>{0} leads to a {1} that this context has neither loaded nor noted, so it cannot tell whether that one is new. Add it if it is new, or load it first.</value></data>
   <data name="RelatedListUnknown" xml:space="preserve"><value>{0} has changes, but this context has not loaded the list and cannot tell what to store. Load it with Include before changing it.</value></data>
   <data name="SaveCircular" xml:space="preserve"><value>These new or changed rows wait for each other, so none of them can go first: {0}. Set one of the relationships in a second save.</value></data>
   <data name="RequiredValueMissing" xml:space="preserve"><value>{0}.{1} needs a value and has none.</value></data>
   <data name="EntityAlreadyExists" xml:space="preserve"><value>{0} cannot be saved, because its key, or another value that only one row can have, is taken.</value></data>
   <data name="EntityNotFound" xml:space="preserve"><value>{0} cannot be saved, because its row is not in the database any more.</value></data>
+  <data name="EntityOutdated" xml:space="preserve"><value>{0} cannot be saved, because its row changed after this version of it was read. Read it again before saving.</value></data>
   <data name="EntityStillReferenced" xml:space="preserve"><value>{0} cannot be removed, because other rows refer to it. Remove them as well, or let the database decide what happens to them.</value></data>
   <data name="ReferenceNotFound" xml:space="preserve"><value>{0} cannot be saved, because it refers to a row that is not in the database.</value></data>
   <data name="ColumnValueMissing" xml:space="preserve"><value>{0} cannot be saved, because a column has no value and needs one.</value></data>

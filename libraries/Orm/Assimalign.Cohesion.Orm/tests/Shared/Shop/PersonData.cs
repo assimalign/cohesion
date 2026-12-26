@@ -9,7 +9,7 @@ using Xunit;
 namespace Assimalign.Cohesion.Orm.Tests.Shop;
 
 /// <summary>
-/// Has a database that one test can change, with two people and room for samples. Every database can find them by their keys.
+/// Has a database that one test can change, with two people, two drafts and room for samples. Every database can find them by their keys.
 /// </summary>
 public abstract class PersonData : IAsyncLifetime
 {
@@ -31,6 +31,8 @@ public abstract class PersonData : IAsyncLifetime
 
     internal abstract IOrmContext CreateSamples();
 
+    internal abstract IOrmContext CreateDrafts();
+
     /// <summary>
     /// Breaks the open connections as a network failure does. New ones are possible.
     /// </summary>
@@ -48,6 +50,13 @@ public abstract class PersonData : IAsyncLifetime
     /// <returns>A text for each person, in the order of their ids.</returns>
     internal async Task<string[]> ReadPeopleAsync()
         => [.. (await ReadAsync<PersonEntity>(CreatePeople())).Select(p => $"{p.Id} {p.Name}, {p.City ?? "nowhere"}, {p.PasswordHash}")];
+
+    /// <summary>
+    /// Reads the drafts with a context of its own.
+    /// </summary>
+    /// <returns>A text for each draft, in the order of their ids.</returns>
+    internal async Task<string[]> ReadDraftsAsync()
+        => [.. (await ReadAsync<DraftEntity>(CreateDrafts())).Select(d => $"{d.Id} {d.Title}: {d.Text ?? "nothing"} (version {d.Version})")];
 
     /// <summary>
     /// Reads the samples with a context of its own.

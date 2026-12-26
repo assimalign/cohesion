@@ -51,21 +51,25 @@ internal sealed record GraphSaveRow(GraphSaveStep Step, EntityMap Map, string Te
         EntityMap map = change.Map;
         object?[] key = [.. map.GetSentKey(change.Key)];
         string find = GraphSaveText.Find("n", map);
+        int[] slots = [.. change.Written.Where(slot => map.Slots[slot].Reference is null && !map.Key.Contains(slot))];
+        object?[] version = GetVersion(change);
+        string? isCurrent = version.Length == 0 ? null : $"n.{GraphSaveText.GetName(map, map.Version!.Value)} = s[{key.Length + slots.Length}]";
         if (change.State == EntityState.Removed)
         {
+            string check = isCurrent is null ? "" : GraphSaveText.Ensure(isCurrent, OrmErrorCode.Outdated) + " ";
             yield return new GraphSaveRow(GraphSaveStep.RemoveNodes, map,
-                $"{find}{GraphSaveText.Ensure("NOT EXISTS { (n)-[]-() }", OrmErrorCode.StillReferenced)} DELETE n", key);
+                $"{find}{check}{GraphSaveText.Ensure("NOT EXISTS { (n)-[]-() }", OrmErrorCode.StillReferenced)} DELETE n", [.. key, .. version]);
         }
         else
         {
-            int[] slots = [.. change.Written.Where(slot => map.Slots[slot].Reference is null && !map.Key.Contains(slot))];
-            string sets = string.Join(", ", slots.Select((slot, i) => $"n.{GraphSaveText.GetName(map, slot)} = s[{key.Length + i}]"));
+            string sets = string.Join(", ", slots.Select((slot, i)
+                => GraphSaveText.Set($"n.{GraphSaveText.GetName(map, slot)}", $"s[{key.Length + i}]", slot == map.Version ? isCurrent : null)));
             string? text = change.State == EntityState.Added ? GraphSaveText.Merge("n", map) + (slots.Length > 0 ? $"ON CREATE SET {sets} " : "")
                     + $"ON MATCH SET n.{GraphSaveText.GetName(map, map.Key[0])} = {GraphSaveText.Fail(OrmErrorCode.AlreadyExists)}"
                 : slots.Length > 0 ? $"{find}ON MATCH SET {sets}" : null;
             if (text is not null)
             {
-                yield return new GraphSaveRow(GraphSaveStep.WriteNodes, map, text, [.. key, .. slots.Select(change.GetSent)]);
+                yield return new GraphSaveRow(GraphSaveStep.WriteNodes, map, text, [.. key, .. slots.Select(change.GetSent), .. version]);
             }
         }
 
@@ -161,15 +165,23 @@ internal sealed record GraphSaveRow(GraphSaveStep Step, EntityMap Map, string Te
                 ? target.Key.Zip(target.GetSentReference(part.Second), (slot, value) => (Name: $"{other.Name}.{GraphSaveText.GetName(target, slot)}", Value: value))
                 : [(Name: $"e.{GraphSaveText.GetName(map, part.First)}", Value: map.Slots[part.First].Mapping.Stored.ToSent(part.Second))]).ToArray();
         string edge = GraphSaveText.GetEdge(key.Length, parts.Select(part => part.Name));
-        string action = step == GraphSaveStep.RemoveEdges ? "DELETE e"
-            : $"SET {string.Join(", ", written.Select((slot, i) => $"e.{GraphSaveText.GetName(map, slot)} = {edge}[{i}]"))}";
+        object?[] version = GetVersion(change);
+        // An edge that is not there is null, and the count below notices it.
+        string? isCurrent = version.Length == 0 ? null : $"e IS NULL OR e.{GraphSaveText.GetName(map, map.Version!.Value)} = {edge}[{written.Count}]";
+        string action = step == GraphSaveStep.RemoveEdges
+            ? (isCurrent is null ? "" : GraphSaveText.Ensure(isCurrent, OrmErrorCode.Outdated) + " ") + "DELETE e"
+            : $"SET {string.Join(", ", written.Select((slot, i) => GraphSaveText.Set($"e.{GraphSaveText.GetName(map, slot)}", $"{edge}[{i}]", slot == map.Version ? isCurrent : null)))}";
         return new GraphSaveRow(step, map, (start.Link is null ? "" : GraphSaveText.Find(start.Name, start.Link.Target))
             + $"OPTIONAL MATCH {Connect(ends, start.Name)} WHERE {edge} IS NOT NULL {action} WITH s, COUNT({ends.First(end => end != start).Name}) AS c "
             + GraphSaveText.Ensure($"c = s[{key.Length + 1}]", OrmErrorCode.NotFound), key)
         {
-            Edge = ([.. parts.Select(part => GraphSaveText.GetText(part.Value))], [.. written.Select(change.GetSent)])
+            Edge = ([.. parts.Select(part => GraphSaveText.GetText(part.Value))], [.. written.Select(change.GetSent), .. version])
         };
     }
+
+    // The version that is stored when no other save came in between.
+    private static object?[] GetVersion(EntityChange change)
+        => change.Map.Version is { } version && change.State != EntityState.Added ? [change.Map.Slots[version].Mapping.Stored.ToSent(change.ExpectedVersion)] : [];
 
     private static GraphSaveRow CreateNewEdge(EntityChange change)
     {

@@ -39,6 +39,7 @@ internal sealed class ShopContext : DocumentContext
         model.Collection<ProductEntity>(product =>
         {
             product.HasKey(p => p.Sku);
+            product.HasVersion(p => p.Version);
             product.HasMany(p => p.Categories).WithMany();
         });
         model.Collection<CategoryEntity>();

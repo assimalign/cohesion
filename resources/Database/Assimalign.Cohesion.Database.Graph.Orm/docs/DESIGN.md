@@ -230,11 +230,29 @@ neither, the save reads every edge of the type.
 - **An edge cannot get another end.** A new one takes its place, with every value of the class. When the context does
   not know them all, because the entity came from a model without some of them, the save is refused.
 
+### A version is compared where it is written
+
+```gql
+CALL () {
+    FOR s IN @p0 MERGE (n:"User" {"id": s[0]})
+    ON CREATE SET n."id" = 2/0
+    ON MATCH SET n."infoSurname" = s[1],
+        n."version" = CASE WHEN n."version" = s[3] THEN s[2] ELSE 9/0 END
+}
+```
+
+[What a version is](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#a-version-is-a-number-that-the-save-writes)
+does not depend on the database. Another number divides by zero, like everything else that must not happen. So the
+answer already tells `Outdated` from `NotFound`, and the save has nothing to ask afterwards.
+
+An edge with data can have a version as well. A save that gives it another end puts a new edge in its place, so a later
+save does not find the old one. It fails with `NotFound`, and not with `Outdated`.
+
 ### Which error says what
 
 | The answer of the engine | `Code` |
 | --- | --- |
-| A division by zero at one of the marks (`CG02013`) | The code of the mark: `AlreadyExists`, `NotFound`, `StillReferenced`, `ReferenceNotFound` |
+| A division by zero at one of the marks (`CG02013`) | The code of the mark: `AlreadyExists`, `NotFound`, `StillReferenced`, `ReferenceNotFound`, `Outdated` |
 | Another transaction changed the same node or edge, at every attempt (`CG04007`, `CG04024`, `CK04015`) | `Conflict` |
 | It refuses the connection, or cannot be reached | `Unavailable` |
 | The connection broke during the last statement, or the commit was not confirmed (`CG06012`) | `OutcomeUnknown` |
@@ -283,7 +301,6 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
   relationships as far as it names them. For more, send a statement of your own through the `GraphClient`.
 - **A list of values in a node** ([#2149](https://github.com/assimalign/cohesion/issues/2149)). It waits for the engine.
 - More than one label on a node.
-- **A check whether somebody else changed a node** since it was loaded.
 - **An enum that is stored by its name.** It is a number, and the builder has no verb for anything else.
 - What a context for SQL [cannot do either](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#not-here-yet):
   keys that the database generates, a transaction around several saves, functions of a whole query such as `Max`, and a

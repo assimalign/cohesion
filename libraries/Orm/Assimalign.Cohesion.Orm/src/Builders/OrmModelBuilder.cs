@@ -295,6 +295,11 @@ public abstract class OrmModelBuilder
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityKeyMissing, entity.Type.Name));
             }
+
+            if (entity.Version is { } version && entity.Key.Contains(version))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.VersionInKey, entity.Type.Name, version.Name));
+            }
         }
 
         HashSet<IOrmEntityType> checkedKeys = [];

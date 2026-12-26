@@ -125,7 +125,9 @@ at all. The order of the calls does not matter: the save sorts the rows so that 
   When the reference is required, the save is refused, and `Remove` says that it is meant.
 - **Removing an entity does not remove what refers to it.** The `ON DELETE` of the foreign key does that, and without one
   the save fails with `StillReferenced`. The context does not hear about what the database removed.
-- **The last save wins.** Nothing checks yet whether somebody else changed a row after it was loaded.
+- **The last save wins, unless the entity has a version.** With
+  [`HasVersion`](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md#changes-by-others) a save notices
+  that somebody else changed the row in the meantime.
 
 ### When a save fails
 
@@ -136,6 +138,7 @@ exception has the answer of the database:
 | --- | --- |
 | `AlreadyExists` | A new entity has a key, or another unique value, that is taken |
 | `NotFound` | The row of a changed or removed entity is gone |
+| `Outdated` | The entity has a version, and its row has another one by now |
 | `StillReferenced` | Another row refers to a removed entity |
 | `ReferenceNotFound` | An entity refers to a row that does not exist |
 | `ValueMissing` | A value is required and `null` |
@@ -159,7 +162,7 @@ the entity and save again. A query that fails throws the `SqlClientException` of
 | Relationships are found by convention | Each is declared once |
 | One query at a time in a context | Queries of one context can run together, but not with a save |
 | Keys and default values that the database generates | The application sets them |
-| `RowVersion` and other concurrency tokens | Not here yet |
+| `IsRowVersion`, `IsConcurrencyToken` | `HasVersion`: a number that the save counts. It compares what the property has, so there is no `OriginalValue` to set |
 | A removed entity takes along the loaded ones that need it | The database decides, with `ON DELETE` |
 | `AsNoTracking` | `Select` into a record. An entity is always tracked |
 | `FromSql`, `ExecuteUpdate`, `ExecuteDelete` | A statement of your own through the `SqlClient` |

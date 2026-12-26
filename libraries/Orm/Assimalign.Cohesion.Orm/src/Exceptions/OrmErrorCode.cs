@@ -48,5 +48,11 @@ public enum OrmErrorCode
     /// <summary>
     /// The connection was lost before the database confirmed the changes, so they may or may not be stored.
     /// </summary>
-    OutcomeUnknown
+    OutcomeUnknown,
+
+    /// <summary>
+    /// Another save changed the entity after this version of it was read. Saving again fails too, because what was read is
+    /// outdated: read the entity again, and decide what to do with both changes.
+    /// </summary>
+    Outdated
 }
