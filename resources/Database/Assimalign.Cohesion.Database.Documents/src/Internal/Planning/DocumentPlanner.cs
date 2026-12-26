@@ -772,7 +772,7 @@ internal sealed partial class DocumentPlanner
             case OqlComprehensionExpression comprehension:
                 if (comprehension.Variable.Length == 0)
                 { throw new DocumentPlanningException("CD01027", ErrorMessages.ComprehensionBindingInvalid, comprehension.Location); }
-                foreach (var child in PredicateChildren(comprehension)) { Validate(child, false, functions: functions); }
+                foreach (var child in PredicateChildren(comprehension)) { Validate(child, allowAggregate, functions: functions); }
                 return;
             case OqlQuantifiedExpression quantified:
                 Validate(quantified.Collection, allowAggregate, functions: functions);
@@ -899,7 +899,7 @@ internal sealed partial class DocumentPlanner
         }
         if (expression is OqlCallExpression call)
         {
-            if (functions.IsAggregate(call.Name)) { AddAggregate(call, query, variables, scopes, functions); return; }
+            if (functions.IsAggregate(call.Name)) { AddAggregate(call, query, variables, scopes, functions, bound); return; }
             // The score of a search belongs to a document.
             if (call.Name == "SEARCH_SCORE") { scopes.Grouping!.ReadsRow = true; }
             foreach (var argument in call.Arguments) { ValidateGrouped(argument, query, variables, scopes, functions, bound, outerNames); }

@@ -108,7 +108,12 @@ internal sealed partial class DocumentExpressionEvaluator
         internal bool TryRead(DocumentGroup group, OqlExpression expression, out object? value)
         {
             if (!_grouping.TryFind(expression, out int slot)) { value = null; return false; }
-            value = slot < _grouping.KeyCount ? group.Keys[slot] : Read(ref group.States[slot - _grouping.KeyCount], _aggregates[slot - _grouping.KeyCount]);
+            if (slot >= _grouping.KeyCount) { value = Read(ref group.States[slot - _grouping.KeyCount], _aggregates[slot - _grouping.KeyCount]); }
+            else
+            {
+                value = group.Keys[slot];
+                if (_grouping.TryFindPart(expression, out int start)) { value = ReadSteps(value, (OqlPathExpression)expression, start); }
+            }
             return true;
         }
 

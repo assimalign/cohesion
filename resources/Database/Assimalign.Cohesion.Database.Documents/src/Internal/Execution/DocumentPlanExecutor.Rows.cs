@@ -326,7 +326,9 @@ internal static partial class DocumentPlanExecutor
             for (int index = 0; index < keys.Length; index++)
             {
                 _retained.Retain(keys[index]);
-                if (keys[index] is JsonElement json) { keys[index] = json.Clone(); }
+
+                // A part of a key would hold the whole key after the group has given its memory back.
+                if (keys[index] is JsonElement json) { keys[index] = group?.OwnsKey(json) == false ? DocumentJsonValue.Own(json) : json.Clone(); }
             }
             var source = _projectsLast ? new StagedRow(shared is null ? row : _kept, group) : default;
             _ordered.Add(new OrderedRow(projected, source, shared, bytes + _retained.Bytes - before), keys);
