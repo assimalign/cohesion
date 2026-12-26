@@ -73,12 +73,40 @@ public sealed class GqlWhereExpressionParserTests
         Parse("MATCH (a) WHERE a.active--1\n RETURN a").Diagnostics.ShouldBeEmpty();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - WHERE: a group minus an element of a list is a subtraction")]
+    [InlineData("(a.x + 1) - [5][0]", "-")]
+    [InlineData("(a.x)-[1, [2]][1][0]", "-")]
+    [InlineData("((a.x))-[(a.y)-[3][0]][0]", "-")]
+    [InlineData("(a.x) - [1, 2][0..1][0]", "-")]
+    [InlineData("(a.x) <-[5][0]", "<")]
+    public void Parse_GroupMinusListElement_ShouldSubtract(string text, string op)
+    {
+        // Act
+        var expression = Predicate(text).ShouldBeOfType<GqlBinaryExpression>();
+
+        // Assert
+        expression.Operator.ShouldBe(op);
+        var element = op == "<" ? expression.Right.ShouldBeOfType<GqlUnaryExpression>().Operand : expression.Right;
+        element.ShouldBeOfType<GqlSubscriptExpression>();
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - WHERE: unsupported constructs keep targeted diagnostics")]
     [InlineData("a.b.c = 1", "CK00001", "NESTED PROPERTY ACCESS")]
     [InlineData("a.name LIKE 'A%'", "CK00001", "LIKE")]
     [InlineData("a.x BETWEEN 1 AND 2", "CK00001", "BETWEEN")]
     [InlineData("a.name =~ 'A.*'", "CK00001", "=~")]
     [InlineData("EXISTS ((a)->(b))", "CK00001", "EXISTS")]
+    [InlineData("(a)-[:KNOWS]->(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)<-[:KNOWS]-(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)-[r]-(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)-[r]--(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)-[r {k: [1, 2][0]}]->(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)-[:KNOWS", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)->(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)->(b {k: [1, 2][0]})", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)-->(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)--(b)", "CK00001", "BARE PATTERN PREDICATE")]
+    [InlineData("(a)<--(b)", "CK00001", "BARE PATTERN PREDICATE")]
     [InlineData("a.x IN (1, 2)", "CG00002", "[...]")]
     [InlineData("a.x = 2 = 3", "CG00002", "chained")]
     public void Parse_ExcludedConstruct_ShouldNameIt(string predicate, string code, string construct)

@@ -1941,6 +1941,10 @@ Signed numeric literals fold, including -9223372036854775808. In expression cont
 shared lexer's left arrow in `a.age<-1` means `a.age < -1`. ISO's `--` always starts
 a line comment: `a.x--1` leaves a bare property predicate; write `a.x - -1` to subtract
 a negative literal. The pattern-only CG00008 rule is unchanged.
+A relationship after a group, as in `(a)-[:KNOWS]->(b)`, is a bare pattern predicate and is
+refused with CK00001. A list element after the same characters is a number: `(a.x + 1) - [5, 6][0]`
+subtracts 5. The token after the closing bracket decides. A second bracket reads an element or a
+slice of a list, and only the rest of an arrow can follow the brackets of a relationship.
 
 AND, OR, XOR and NOT accept Boolean or NULL. AND stops on FALSE, OR stops on TRUE;
 otherwise any NULL makes the result UNKNOWN. UNKNOWN is also accepted as a Boolean literal,

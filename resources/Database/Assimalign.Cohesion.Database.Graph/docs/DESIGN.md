@@ -5533,7 +5533,11 @@ including Boolean and list aliases referenced beneath shadowing collection itera
 
 Reduce result kinds form a conservative seed/body union closed over accumulator feedback.
 NULL adds no non-NULL kind; unknown absorbs the union. Predicates and list sources with a
-provably incompatible union fail planning even on empty inputs and under EXPLAIN. Shape
+provably incompatible union fail planning even on empty inputs and under EXPLAIN. Every check of a
+kind goes through `GraphPlanner.CanBe`: a union is incompatible only when none of its kinds is
+accepted, and a kind that is NULL alone is never incompatible. CAST once refused a union with one
+list in it, and a column that was NULL in every operand of a composite was refused by functions
+although the literal NULL was accepted. Shape
 closures memoize invariant seeds and sources and share depth results using a dependency work
 queue. Binary body result shapes have no accumulator feedback, so scalar folds avoid
 closure allocation. Nested body closures are recomputed when their incoming accumulator facts change.
