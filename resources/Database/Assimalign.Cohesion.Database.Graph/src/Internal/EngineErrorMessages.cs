@@ -43,6 +43,13 @@ internal static class EngineErrorMessages
     internal static string PrincipalOriginAlreadyDeclared => ModelErrorMessages.PrincipalOriginAlreadyDeclared;
     internal static string PrincipalWithoutOrigin => ModelErrorMessages.PrincipalWithoutOrigin;
     internal static string PrincipalRecordInvalid => ModelErrorMessages.PrincipalRecordInvalid;
+    internal static string LoginMethodMissing => ModelErrorMessages.LoginMethodMissing;
+    internal static string LoginMethodRefused => ModelErrorMessages.LoginMethodRefused;
+    internal static string LoginMessageMalformed => ModelErrorMessages.LoginMessageMalformed;
+    internal static string PasswordsUnavailable => ModelErrorMessages.PasswordsUnavailable;
+    internal static string PrincipalUnknown => ModelErrorMessages.PrincipalUnknown;
+    internal static string PrincipalWithoutPassword => ModelErrorMessages.PrincipalWithoutPassword;
+    internal static string PasswordUnproven => ModelErrorMessages.PasswordUnproven;
     internal static string CallerWithoutPrincipal => ModelErrorMessages.CallerWithoutPrincipal;
     internal static string CallerWithoutPrincipalDetail => ModelErrorMessages.CallerWithoutPrincipalDetail;
     internal static string StartupExpected => ModelErrorMessages.StartupExpected;

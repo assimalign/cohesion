@@ -61,8 +61,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseModelServerSess
         IDuplexConnection connection,
         SqlDatabaseServerOptions options,
         SqlDatabaseEngine engine,
-        DatabaseAuthenticator authenticator)
-        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
+        DatabaseLoginPolicy loginPolicy)
+        : base(engine, server.Opens, loginPolicy, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;

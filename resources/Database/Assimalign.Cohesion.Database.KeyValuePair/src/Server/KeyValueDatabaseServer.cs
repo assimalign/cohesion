@@ -56,7 +56,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     private readonly KeyValueDatabaseEngine _engine;
     private readonly KeyValueDatabaseServerOptions _options;
     private readonly IDuplexConnectionListener _listener;
-    private readonly DatabaseAuthenticator _authenticator;
+    private readonly DatabaseLoginPolicy _loginPolicy;
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource> _rejections = new();
     private readonly ConcurrentDictionary<Guid, KeyValueDatabaseServerSession> _sessions = new();
 
@@ -79,7 +79,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
         _engine = engine;
         _options = options;
         _listener = options.Listener!;
-        _authenticator = options.Authenticator ?? DatabaseAuthenticator.AllowAll;
+        _loginPolicy = new DatabaseLoginPolicy(options);
         Opens = new DatabaseServerOpens<KeyValueDatabase>(engine);
     }
 
@@ -118,7 +118,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="engine"/> or <paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The drain timeout or peer-close linger is not positive and finite within the runtime timer range.</exception>
     /// <exception cref="ArgumentException">Thrown when the options carry no listener or a non-positive session limit.</exception>
-    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator (CK07103).</exception>
+    /// <exception cref="DatabaseException">A non-loopback TCP listener has no authenticator and no passwords (CK07103), or passwords without TLS (CK07109). Or passwords stand beside <see cref="DatabaseAuthenticator.AllowAll"/> (CK07108).</exception>
     public static KeyValueDatabaseServer Create(KeyValueDatabaseEngine engine, KeyValueDatabaseServerOptions options)
     {
         ArgumentNullException.ThrowIfNull(engine);
@@ -264,7 +264,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
                 continue;
             }
 
-            var session = new KeyValueDatabaseServerSession(this, connection, _options, _engine, _authenticator);
+            var session = new KeyValueDatabaseServerSession(this, connection, _options, _engine, _loginPolicy);
             await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
         }
     }

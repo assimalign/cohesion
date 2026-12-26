@@ -258,27 +258,28 @@ public sealed partial class DatabaseContractTests
     public async Task ApplyPrincipals_Changes_ShouldBeWrittenTogether()
     {
         // Arrange
+        DeclaredPrincipal[] principals = [.. _principals, _deploy];
         var builder = CreateBuilder();
         builder.Options.CheckpointInterval = TimeSpan.FromHours(1);
         builder.Options.MaintenanceInterval = TimeSpan.FromHours(1);
         builder.Options.PageWriteBackInterval = TimeSpan.FromHours(1);
-        await using var engine = await builder.AddDatabase("Sales", database => AddPrincipals(database, _principals)).BuildAsync(CancellationToken.None);
+        await using var engine = await builder.AddDatabase("Sales", database => AddPrincipals(database, principals)).BuildAsync(CancellationToken.None);
         var database = await engine.OpenDatabaseAsync("Sales", CancellationToken.None);
         var journal = WriteAheadLog(database.DataStorage);
-        DeclaredPrincipal[] readers = [.. _principals.Select(principal => principal with { Role = DatabaseRole.Reader })];
+        DeclaredPrincipal[] readers = [.. principals.Select(principal => principal with { Role = DatabaseRole.Reader })];
         long before = journal.LastLsn;
 
         // Act: the same principals in another order, and a change that is canceled.
-        database.ApplyPrincipals([.. _principals.Select(principal => principal.ToStored()).Reverse()], CancellationToken.None);
+        database.ApplyPrincipals([.. principals.Select(principal => principal.Declare()).Reverse()], CancellationToken.None);
         Should.Throw<OperationCanceledException>(() => database.ApplyPrincipals(
-            [.. readers.Select(principal => principal.ToStored())], new CancellationToken(canceled: true)));
+            [.. readers.Select(principal => principal.Declare())], new CancellationToken(canceled: true)));
 
         // Assert
         journal.LastLsn.ShouldBe(before);
-        AssertStored(database.Principals, database.DataStorage, _principals);
+        AssertStored(database.Principals, database.DataStorage, principals);
 
         // Act
-        database.ApplyPrincipals([.. readers.Select(principal => principal.ToStored())], CancellationToken.None);
+        database.ApplyPrincipals([.. readers.Select(principal => principal.Declare())], CancellationToken.None);
 
         // Assert
         journal.ReadAll().Count(record => record.Lsn > before && record.Type == JournalRecordType.CommitTransaction).ShouldBe(1);
@@ -296,7 +297,7 @@ public sealed partial class DatabaseContractTests
 
         // Act
         var failure = Should.Throw<DatabaseOfflineException>(() => database.ApplyPrincipals(
-            [(app with { Role = DatabaseRole.Owner }).ToStored()], CancellationToken.None));
+            [(app with { Role = DatabaseRole.Owner }).Declare()], CancellationToken.None));
 
         // Assert
         failure.Diagnostics[0].Code.ShouldBe(offlineCode);
@@ -307,10 +308,11 @@ public sealed partial class DatabaseContractTests
     public async Task OpenDatabaseAsync_AfterACrash_ShouldHaveThePrincipals()
     {
         // Arrange
+        DeclaredPrincipal[] principals = [.. _principals, _deploy];
         string root = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            await CaptureUnfinishedAsync(root, _principals, CancellationToken.None);
+            await CaptureUnfinishedAsync(root, principals, CancellationToken.None);
             var builder = CreateBuilder();
             builder.Options.RootPath = root;
             await using var engine = await builder.BuildAsync(CancellationToken.None);
@@ -319,7 +321,7 @@ public sealed partial class DatabaseContractTests
             var database = await engine.OpenDatabaseAsync("sales", CancellationToken.None);
 
             // Assert
-            AssertStored(database.Principals, database.DataStorage, _principals);
+            AssertStored(database.Principals, database.DataStorage, principals);
             (await ReadDataAsync(database)).ShouldBe(7);
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -397,7 +399,7 @@ public sealed partial class DatabaseContractTests
             Should.Throw<InvalidOperationException>(() => database.AddPrincipal("service", DatabaseRole.Reader, principal => principal.FromExternal(issuer, "svc-app")))
                 .Message.ShouldBe("Principals 'app' and 'service' of database 'Sales' are declared with the same origin.");
             Should.Throw<InvalidOperationException>(() => database.AddPrincipal("service", DatabaseRole.Reader, _ => { }))
-                .Message.ShouldBe("Principal 'service' of database 'Sales' is declared without an origin. Choose one with FromExternal or FromExternalGroup.");
+                .Message.ShouldBe("Principal 'service' of database 'Sales' is declared without an origin. Choose one with FromExternal, FromExternalGroup or FromPassword.");
             Should.Throw<InvalidDataException>(() => database.AddPrincipal("service", DatabaseRole.Reader, principal =>
             {
                 principal.FromExternal(issuer, "service");
@@ -551,12 +553,18 @@ public sealed partial class DatabaseContractTests
         return principals.FindRole(new AcceptingAuthenticator(caller), caller);
     }
 
-    // The records are exactly these, and each origin that the tests declare has the role of its
-    // principal, or none.
+    // The records are exactly these, each name leads to its principal, and each origin that the
+    // tests declare has the role of its principal, or none.
     private static void AssertStored(DatabasePrincipalStore principals, Storage.Storage storage, DeclaredPrincipal[] expected)
     {
         ReadPrincipals(storage).ShouldBe(expected, ignoreOrder: true);
-        foreach (var principal in _principals.Concat(expected))
+        foreach (var principal in expected)
+        {
+            var found = principals.BeginPasswordLogin(principal.Name.ToUpperInvariant()).Principal.ShouldNotBeNull();
+            (found.Name.Value, found.Role, found.Password is not null).ShouldBe((principal.Name, principal.Role, principal.Password is not null));
+        }
+
+        foreach (var principal in _principals.Concat(expected).Where(principal => principal.Password is null))
         {
             var role = expected.Where(other => other.Subject == principal.Subject && other.Group == principal.Group)
                 .Select(other => other.Role).SingleOrDefault();
@@ -577,11 +585,19 @@ public sealed partial class DatabaseContractTests
             string name = reader.ReadString(out _);
             var role = (DatabaseRole)reader.ReadInt8();
             sbyte origin = reader.ReadInt8();
-            reader.ReadString(out _).ShouldBe(issuer);
-            string value = reader.ReadString(out _);
+            if (origin == 3)
+            {
+                stored.Add(new(name, role, Password: FindPassword(reader.ReadBinary(), reader.ReadInt32(), reader.ReadBinary(), reader.ReadBinary())));
+            }
+            else
+            {
+                origin.ShouldBeOneOf<sbyte>(1, 2);
+                reader.ReadString(out _).ShouldBe(issuer);
+                string value = reader.ReadString(out _);
+                stored.Add(origin == 1 ? new(name, role, Subject: value) : new(name, role, Group: value));
+            }
+
             reader.IsAtEnd.ShouldBeTrue();
-            origin.ShouldBeOneOf<sbyte>(1, 2);
-            stored.Add(origin == 1 ? new(name, role, Subject: value) : new(name, role, Group: value));
         }
 
         return stored;
@@ -594,8 +610,27 @@ public sealed partial class DatabaseContractTests
             .AppendString(source, Collation.Binary).AppendString(value, Collation.Binary).WrittenSpan,
     ];
 
-    // Puts a damaged record in the place of the only principal, or beside it.
-    private static void DamagePrincipal(Storage.Storage storage, string damage)
+    private static void DamagePrincipal(Storage.Storage storage, string damage) => ReplaceRecord(storage, valid =>
+    {
+        valid.ShouldBe(EncodePrincipal("app", 2, 1, issuer, "svc-app"));
+        return damage switch
+        {
+            "version stamp" => [1, .. valid[1..]],
+            "no fields" => valid[..16],
+            "missing byte" => valid[..^1],
+            "extra byte" => [.. valid, 0],
+            "no role" => EncodePrincipal("app", 0, 1, issuer, "svc-app"),
+            "unknown role" => EncodePrincipal("app", 4, 1, issuer, "svc-app"),
+            "unknown origin" => EncodePrincipal("app", 2, 4, issuer, "svc-app"),
+            "empty issuer" => EncodePrincipal("app", 2, 1, "", "svc-app"),
+            "name twice" => EncodePrincipal("APP", 2, 1, issuer, "other"),
+            "origin twice" => EncodePrincipal("other", 2, 1, issuer, "svc-app"),
+            _ => throw new ArgumentOutOfRangeException(nameof(damage)),
+        };
+    }, keep: damage is "name twice" or "origin twice");
+
+    // Puts another record in the place of the only principal, or beside it.
+    private static void ReplaceRecord(Storage.Storage storage, Func<byte[], byte[]> change, bool keep = false)
     {
         PageId page;
         int slot;
@@ -607,28 +642,14 @@ public sealed partial class DatabaseContractTests
             records.MoveNext().ShouldBeFalse();
         }
 
-        valid.ShouldBe(EncodePrincipal("app", 2, 1, issuer, "svc-app"));
-        byte[] damaged = damage switch
-        {
-            "version stamp" => [1, .. valid[1..]],
-            "no fields" => valid[..16],
-            "missing byte" => valid[..^1],
-            "extra byte" => [.. valid, 0],
-            "no role" => EncodePrincipal("app", 0, 1, issuer, "svc-app"),
-            "unknown role" => EncodePrincipal("app", 4, 1, issuer, "svc-app"),
-            "unknown origin" => EncodePrincipal("app", 2, 3, issuer, "svc-app"),
-            "empty issuer" => EncodePrincipal("app", 2, 1, "", "svc-app"),
-            "name twice" => EncodePrincipal("APP", 2, 1, issuer, "other"),
-            "origin twice" => EncodePrincipal("other", 2, 1, issuer, "svc-app"),
-            _ => throw new ArgumentOutOfRangeException(nameof(damage)),
-        };
+        byte[] record = change(valid);
         using var transaction = storage.BeginTransaction();
-        if (damage is not ("name twice" or "origin twice"))
+        if (!keep)
         {
             DeleteRecord(storage, transaction, page, slot);
         }
 
-        InsertRecord(storage, transaction, DatabasePrincipalStore.Owner, damaged);
+        InsertRecord(storage, transaction, DatabasePrincipalStore.Owner, record);
         transaction.Commit();
     }
 
@@ -639,11 +660,15 @@ public sealed partial class DatabaseContractTests
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DeleteRecord")]
     private static extern void DeleteRecord(Storage.Storage storage, StorageTransaction transaction, PageId page, int slot);
 
-    private sealed record DeclaredPrincipal(string Name, DatabaseRole Role, string? Subject = null, string? Group = null)
+    private sealed record DeclaredPrincipal(string Name, DatabaseRole Role, string? Subject = null, string? Group = null, string? Password = null)
     {
         internal void Choose(DatabasePrincipalBuilder principal)
         {
-            if (Subject is not null)
+            if (Password is not null)
+            {
+                principal.FromPassword(Password);
+            }
+            else if (Subject is not null)
             {
                 principal.FromExternal(issuer, Subject);
             }
@@ -653,8 +678,11 @@ public sealed partial class DatabaseContractTests
             }
         }
 
-        internal DatabasePrincipal ToStored() => new(Name, Role, Subject is not null
-            ? new(DatabasePrincipalOriginKind.ExternalSubject, issuer, Subject)
-            : new(DatabasePrincipalOriginKind.ExternalGroup, issuer, Group!));
+        internal DatabasePrincipalBuilder Declare()
+        {
+            var principal = new DatabasePrincipalBuilder(Name, Role);
+            Choose(principal);
+            return principal;
+        }
     }
 }

@@ -14,6 +14,10 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Protocol" />
 	</ItemGroup>
 	<ItemGroup>
+		<!-- The client and the five engines compile this source. No assembly has it as its own. -->
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Protocol" Module="Login" />
+	</ItemGroup>
+	<ItemGroup>
 		<Compile Include="$(CohesionRepositoryDirectory)build\TestSupport\EventSourceRecorder.cs" Link="Shared\EventSourceRecorder.cs" />
 	</ItemGroup>
 </Project>
