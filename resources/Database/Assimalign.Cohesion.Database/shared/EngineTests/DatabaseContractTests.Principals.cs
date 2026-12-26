@@ -304,6 +304,20 @@ public sealed partial class DatabaseContractTests
         FindRole(database.Principals, app).ShouldBe(DatabaseRole.Writer);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database] - A canceled start stops at the first principal, also when it would write nothing")]
+    public async Task ApplyPrincipals_CanceledWithoutChanges_ShouldStop()
+    {
+        // Arrange
+        await using var engine = await CreateBuilder().AddDatabase("Sales", database => AddPrincipals(database, _principals)).BuildAsync(CancellationToken.None);
+        var database = await engine.OpenDatabaseAsync("Sales", CancellationToken.None);
+        DatabasePrincipalBuilder[] declared = [.. _principals.Select(principal => principal.Declare())];
+        var canceled = new CancellationToken(canceled: true);
+
+        // Act / Assert
+        Should.Throw<OperationCanceledException>(() => database.ApplyPrincipals(declared, canceled));
+        Should.Throw<OperationCanceledException>(() => database.Principals.FindMissing(declared, canceled));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - The principals survive a crash that also leaves an unfinished transaction")]
     public async Task OpenDatabaseAsync_AfterACrash_ShouldHaveThePrincipals()
     {

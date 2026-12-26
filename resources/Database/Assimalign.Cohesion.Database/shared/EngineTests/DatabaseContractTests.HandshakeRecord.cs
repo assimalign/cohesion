@@ -86,6 +86,7 @@ public sealed partial class DatabaseContractTests
         await RecordAsync("chooses a method that nobody knows", new() { Frames = [login[0], Choose("scram-sha-1", "n,,n=,r=abc")], AcceptPasswords = true });
         await RecordAsync("sends a malformed choice", new() { Frames = [login[0], (ProtocolMessageType.AuthenticateResponse, [0, 0, 0, 2, (byte)'a'])], AcceptPasswords = true });
         await RecordAsync("sends a malformed login message", new() { Frames = [login[0], Choose("scram-sha-256", "n,,n=,r=")], AcceptPasswords = true });
+        await RecordAsync("has a password for a database that does not open", new() { Frames = [login[0], Choose("scram-sha-256", "n,,n=,r=abc")], AcceptPasswords = true, OpenFailure = new IOException("The disk is gone.") });
         await RecordAsync("waits when the server stops", new() { End = (server, _) => server.StopAsync() });
         await RecordAsync("waits when its session ends", new() { End = (_, session) => session.DisposeAsync().AsTask() });
         await RecordAsync("waits at the challenge when the server stops", new() { Frames = [login[0]], End = (server, _) => server.StopAsync() });
@@ -191,6 +192,11 @@ public sealed partial class DatabaseContractTests
               < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
               < \00\00\00%\0a\00\08\00\00\00\1fThe login message is malformed.
               ! HandshakeRefused Sales | tester | ProtocolViolation | The login message is malformed. | 0
+              ! SessionClosed HandshakeRefused
+            has a password for a database that does not open
+              < \00\00\00\13\02\00\01\00\00\00\0dscram-sha-256
+              < \00\00\00[\0a\00\09\00\00\00UDatabase 'Sales' is not open, so the server cannot check a password. Try again later.
+              ! HandshakeRefused Sales | tester | Unavailable | {{closed}} The disk is gone. | 0
               ! SessionClosed HandshakeRefused
             waits when the server stops
               ! SessionClosed Cancelled
