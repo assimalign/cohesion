@@ -468,12 +468,14 @@ Temporary files share engine and statement quotas; in-memory
 engines need an explicit temp directory. Delivery owns bounded readers and no database locks.
 Membership equality probes use a partitioned temp hash index. Ordered quantified comparisons reduce
 to extrema and NULL/empty flags. Recursive CTEs spool the working range and shared result, and
-UNION indexes previously accepted rows. Ordered DISTINCT's seen set, joined DML, SQL/JSON,
+UNION indexes previously accepted rows. Ordered DISTINCT's seen set, joined DML,
 deferred collations and cells the temp codec cannot encode retain their refusals. The planner
 refuses non-equi FULL joins with `CS05070`. The SQL project DESIGN holds the eligibility and
 lifetime details.
 Spilling only adds capability: a statement that completes at the prior statement grant and temp
-quota still completes there, with the same rows, CLR types and metadata (#1789). Charging DML
+quota still completes there, with the same rows, CLR types and metadata (#1789). One exception:
+a statement with arrays, SQL/JSON or regular expressions keeps 1/8 of its budget for them where
+temporary files are available, so state that cannot spill refuses at 7/8. Charging DML
 sources to the shared grant can refuse statements that completed before #1828. EXPLAIN output differs only in the hash_budget value and the added hash_status field. Index builds also charge
 their build workspace (#1808), so a build whose chunk does not fit the grant refuses CS05067.
 Full-text and spatial index builds sort their entries in temporary files when the grant is used up.

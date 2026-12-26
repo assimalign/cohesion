@@ -235,7 +235,7 @@ ANALYZE adds spill bytes and runs only when a stage actually spills.
 | INTERSECT/EXCEPT counts and representatives | Both sides partition by comparison hash; bounded local counts/seen sets; survivors return to left ordinal order |
 | Nested-loop reader | One live allowance of 8,192 + L + 256 + 2D bytes per staged buffer, for largest record L and decoded row cost D; each pass opens a fresh independent page and record destination |
 | Stage handoff | Fixed workspace; at most 65,536 bytes beyond the statement grant |
-| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or insufficient workspace, reference-observing catalogs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
+| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or insufficient workspace, reference-observing catalogs, excluded window ledgers and joined DML keep their existing refusals |
 
 The value-identity exclusion covers catalogs with reference-bearing or pseudo-type
 application/SQL parameters, application casts or checked domains, including unused
@@ -310,7 +310,7 @@ and non-FULL builds in multi-join plans,
 can vary by process. Rows, order, JoinCandidatePairs, RecordsExamined, calls and the first
 evaluation error retain fitting semantics.
 Residual ON terms, WHERE and projections remain in the caller. Correlated/lateral inputs,
-deferred collations, SQL/JSON, application binary build cells and joined DML retain their existing
+deferred collations, application binary build cells and joined DML retain their existing
 join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool. Probing does not encode payloads.
 Retained left inputs and intermediate outputs of a normalized join tree use the same
 chained row format when they spill. An application-produced binary probe cell
@@ -397,9 +397,15 @@ results; a further spill refuses CS05067 until one is disposed. Active reader wo
 result, including one row of decoding overlap, cannot exceed its sort grant. A new reader that would exceed it refuses CS05067 at
 its first MoveNextAsync, reporting live and requested bytes without affecting other readers.
 
+A statement with an array operation, SQL/JSON or a regular expression sets 1/8 of
+StatementMemoryBudget aside for these expressions if it may use temporary files. The other
+operators then move to files at 7/8 of the budget. State that cannot move, such as the values
+of STRING_AGG and ARRAY_AGG, gives CS05067 at 7/8. An expression that needs more than this
+share for one row can give CS05067 or CS05094. Nothing is set aside without a temporary
+directory or with a StatementTempSpaceQuota of zero.
+
 CS05067 remains for excluded correlated frames,
-recursion, grouping sets, SQL/JSON statements, inferred SQL/JSON domain checks
-during CTAS assignment (a conservative exclusion using a private expression scope), deferred subqueries,
+recursion, grouping sets, deferred subqueries,
 ordered aggregates, ordered sequence deferral, and
 buffers belonging to operators preceding the root sort that have no handoff.
 Window and SQL/JSON owners keep their specific grant codes when they fill first.
@@ -1108,7 +1114,7 @@ existing refusal. CTAS and INSERT SELECT use the same source path.
 | Stage input and sort handoff | At most 131,072 fixed bytes beyond the grant |
 | Indexed partition evaluation | Row and index readers, aggregate caches and ordered frames share the grant. The live-heap guard allows 65,536 bytes beyond it |
 | Deferred collation, unsupported key family or unencodable cell | Refusals follow the rule below; no approximate encoding or spilled-stage restart |
-| Non-membership correlated/deferred frames and SQL/JSON | Existing ownership and refusal |
+| Non-membership correlated/deferred frames | Existing ownership and refusal |
 | DML source | In-memory window state and SELECT buffers share the statement grant |
 | Statement reaching application or SQL-defined reference/pseudo-type parameters, application casts or checked application/SQL domains | Keeps the existing window owner because callbacks can observe reference identity. Binding includes nested calls, views, writes and unevaluated branches. Uncertain calls and conversions count as reachable. Unused registrations have no effect |
 | Statement reaching a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows retain their original path and partitions needing indexed rows retain their refusal |

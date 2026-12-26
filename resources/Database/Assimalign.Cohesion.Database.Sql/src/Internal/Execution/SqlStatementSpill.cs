@@ -21,6 +21,10 @@ internal sealed class SqlStatementSpill
     internal SqlExecutionException? LastRefusal;
     internal bool Chained;
     internal SqlLargeValueSources? LargeValues;
+    // What the statement keeps free of sort and hash workspace for its expressions,
+    // and the part of it that no expression uses now.
+    internal long ExpressionReserve;
+    internal long ExpressionRoom;
 
     private sealed class DebugView { public DebugView(SqlStatementSpill value) { } }
 }

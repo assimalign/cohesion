@@ -109,14 +109,14 @@ internal sealed partial class SqlPlanExecutor
                 ? ExecuteJsonStatementAsync(scan, statement, cancellationToken)
                 : ExecuteRowScanAsync(scan, _subqueryValues, statement, cancellationToken);
         }
+        if (!SqlJsonPathExecution.IsStatement(statement.Metrics) && PlanUsesJson(plan, cancellationToken))
+        { return ExecuteJsonStatementAsync(plan, statement, cancellationToken); }
         if (statement.Session is { } owner)
         {
-            if (CanExecuteSpillSelect(plan, owner, cancellationToken))
+            if (CanExecuteSpillSelect(plan, owner))
             { return ExecuteSpillRootAsync(plan, statement, cancellationToken, owner, null); }
             statement = statement.WithoutSession();
         }
-        if (!SqlJsonPathExecution.IsStatement(statement.Metrics) && PlanUsesJson(plan, cancellationToken))
-        { return ExecuteJsonStatementAsync(plan, statement, cancellationToken); }
         if (plan.ContainsRecursion && RecursiveState is null)
         { return ExecuteRecursiveStatementAsync(plan, statement, cancellationToken); }
         // Set before WITH and subquery materialization, and retain it in every child read.

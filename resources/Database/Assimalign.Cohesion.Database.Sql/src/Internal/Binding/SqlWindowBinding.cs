@@ -16,7 +16,6 @@ internal enum SqlWindowUsage : byte
     KeepBase = 4,
     View = 8,
     UnknownRead = 16,
-    Json = 32,
 }
 
 /// <summary>
@@ -87,7 +86,7 @@ internal readonly struct SqlWindowBinding : IDisposable
     }
 
     internal static SqlValueSpillMode Mode(SqlWindowUsage usage)
-        => (usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.Json)) != 0 ? SqlValueSpillMode.None
+        => (usage & SqlWindowUsage.KeepBase) != 0 ? SqlValueSpillMode.None
             : (usage & SqlWindowUsage.SqlFunction) != 0 ? SqlValueSpillMode.ValueRuns
             : SqlValueSpillMode.ValueRunsAndIndexedPartitions;
 
