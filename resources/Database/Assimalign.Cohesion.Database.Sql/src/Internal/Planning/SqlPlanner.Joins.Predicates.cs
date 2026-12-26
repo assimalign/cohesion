@@ -80,7 +80,11 @@ internal sealed partial class SqlPlanner
             ? DerivedInput(filters[i], plan.Columns)
             : new SqlJoinInput(binding.Source.Table is { } table ? SelectAccessPath(table, predicates[i]) : SqlScanPath.Instance,
                 Conjunction(filters[i])));
-        if (HasOuterAccessScope) { SelectOuterAccess(plan, inputs, nullable); }
+        if (HasOuterAccessScope)
+        {
+            SelectOuterAccess(plan, inputs, nullable);
+            if (!pinFirst) { SelectKeyedRows(plan, inputs, nullable); }
+        }
         var steps = plan.Steps.CopyToArray();
         int first = steps.Length > 0 && steps[0].Access?.InnerBinding == 0 ? 1 : 0;
         // A recursive query that drives the join keeps its place: as the repeated input its rows have
@@ -101,7 +105,7 @@ internal sealed partial class SqlPlanner
         plan = plan with { Inputs = inputs, Steps = steps, FirstBinding = first };
         // A join that starts at one row needs no way to it. A way finds its rows once for the statement, so it would give up the
         // key that an outer row supplies to each run.
-        if (!pinFirst && steps.Length > 0 && inputs[first].Access is not (SqlIndexSeekPath { IsUniqueEquality: true } or SqlOuterSeekPath))
+        if (!pinFirst && steps.Length > 0 && inputs[first].Access is not (SqlIndexSeekPath { IsUniqueEquality: true } or SqlOuterSeekPath or SqlKeyedRowsPath))
         {
             if (demanded is not null)
             {

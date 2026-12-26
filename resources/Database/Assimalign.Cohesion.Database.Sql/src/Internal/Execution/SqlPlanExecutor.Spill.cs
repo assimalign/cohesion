@@ -166,6 +166,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (frame is not null) { metrics.EndAnalysisFrame(frame); }
             if (statementRoot && _materializedRelations is { } relations) { ReleaseRelations(relations); }
+            if (statementRoot && _subqueryValues is null) { metrics.Spill?.Kept?.Dispose(); }
         }
     }
 

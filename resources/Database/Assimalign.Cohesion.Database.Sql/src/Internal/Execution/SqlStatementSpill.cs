@@ -17,6 +17,7 @@ internal sealed class SqlStatementSpill
     internal Dictionary<object, (long Bytes, long Partitions, int Passes)>? Indexed;
     internal HashSet<SqlMembershipVector>? Membership;
     internal Dictionary<SqlSetOperationPlan, SqlPlanExecutor.SetStages>? Sets;
+    internal SqlKeptRows? Kept;
     internal SqlExecutionException? FirstRefusal;
     internal SqlExecutionException? LastRefusal;
     internal bool Chained;

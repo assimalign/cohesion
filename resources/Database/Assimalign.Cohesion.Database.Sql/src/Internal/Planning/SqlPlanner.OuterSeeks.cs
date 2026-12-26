@@ -15,7 +15,7 @@ internal sealed partial class SqlPlanner
             : SelectAccessPath(table, written);
 
     private SqlAccessPath SelectOuterAccess(SqlCatalogTable table, SqlAccessPath path, SqlBoundExpression? where)
-        => where is null ? path : SelectOuterAccess(table, path, SqlPredicateImplication.Conjuncts(where), 0);
+        => where is null ? path : SelectKeyedRows(table, SelectOuterAccess(table, path, SqlPredicateImplication.Conjuncts(where), 0), where);
 
     /// <summary>
     /// Prefers an index whose leading key columns equal values of an enclosing row. The path for the constants

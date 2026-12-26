@@ -317,6 +317,7 @@ internal sealed partial class SqlPlanExecutor
                 // NO ACTION can therefore accept a different final parent in an upsert swap.
                 foreach (var write in writes)
                 {
+                    statement.Metrics.Spill?.Kept?.Forget();
                     cancellationToken.ThrowIfCancellationRequested();
                     var location = _storage.InsertVersion(bracket, table.ObjectId, write.Record, statement.Coordinator.VersionStore);
                     if (write.OldLocation is { } predecessor)

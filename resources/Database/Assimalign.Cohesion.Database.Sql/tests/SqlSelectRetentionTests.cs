@@ -98,9 +98,10 @@ public sealed partial class SqlSelectRetentionTests
                 }
                 else if (row.Sql.StartsWith("SELECT id,(SELECT COUNT(*) FROM u a JOIN u b", StringComparison.Ordinal))
                 {
-                    // Pipelined global state overlaps the live input hash build.
-                    Check(() => basePeak.ShouldBe(new long[] { 1496, 1712, 1712 }[seed]));
-                    Check(() => capturedPeak.ShouldBe(1752));
+                    // Pipelined global state overlaps the live input hash build. The rows without a key
+                    // come last at seed 0. Their runs find nothing among the kept rows and build no table.
+                    Check(() => basePeak.ShouldBe(new long[] { 1440, 1712, 1712 }[seed]));
+                    Check(() => capturedPeak.ShouldBe(new long[] { 1440, 1752, 1752 }[seed]));
                     _output.WriteLine($"PEAK_FINDING|seed={seed}|{row.Sql}|base={basePeak}|pipeline={capturedPeak}");
                 }
                 else if (row.Sql == "SELECT DISTINCT k FROM t ORDER BY id DESC LIMIT 1")

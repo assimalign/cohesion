@@ -2470,7 +2470,8 @@ SET and VALUES show each scalar child under Subqueries or CorrelatedSubqueries, 
 the mutation and its normal inputs. MERGE keeps action subqueries under MergeAction. Each
 count child carries its LIMIT, OFFSET, FETCH or TOP clause in its plan detail. Plain EXPLAIN
 does not execute volatile functions in these children.
-An index bound that comes from an enclosing row prints as `outer.column`.
+An index bound that comes from an enclosing row prints as `outer.column`, and so does the key of a
+table whose rows the statement keeps for its subqueries (`KeyedTableScan`).
 Rows travel unchanged in existing SQL header/row/complete frames.
 
 ## Referential actions
@@ -4608,8 +4609,10 @@ ANY and SOME remain contextual identifier spellings and keep their canonical quo
 
 Subqueries are separate planned queries. An uncorrelated assignment or projection child materializes once
 per occurrence under the statement snapshot; a child referencing an enclosing scope executes for
-each outer row. Supported forms are correlated and uncorrelated
-`IN (SELECT ...)`, `NOT IN (SELECT ...)`, `EXISTS (SELECT ...)`,
+each outer row. When its condition compares a column with a value of the outer row, the child finds
+its rows by an index, or the statement keeps the rows by that column if its memory budget allows
+it. Neither changes the rows, their order or an error. Supported forms are correlated and
+uncorrelated `IN (SELECT ...)`, `NOT IN (SELECT ...)`, `EXISTS (SELECT ...)`,
 `NOT EXISTS (SELECT ...)`, and scalar `(SELECT ...)` expressions. They compose
 with the supported SELECT projection, WHERE, INNER JOIN/ON, GROUP BY/HAVING,
 ORDER BY, LIMIT, and OFFSET surface, including nested queries and wire execution.

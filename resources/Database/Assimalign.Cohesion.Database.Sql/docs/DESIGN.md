@@ -4848,8 +4848,9 @@ read source rows, including its ungrouped columns (`parse_agg.c:1385-1405`).
 Grouped outer columns compare bound grouping values and types, including USING
 merges and coercions (`parse_clause.c:1722`), rather than physical lookup ordinals.
 An equality with a value of an enclosing row can select an index of the child ("Keys from an
-enclosing row" below). A child runs once per outer row: there is no memoization of its
-results, no execution metric of its own and no semi-join or anti-join rewrite.
+enclosing row" below). Without an index the statement keeps the child's rows by that key ("Rows
+kept by a key of an enclosing row"). A child runs once per outer row: there is no memoization of
+its results, no execution metric of its own and no semi-join or anti-join rewrite.
 EXPLAIN lists independent SET and VALUES children under Subqueries. When a binding is
 correlated, CorrelatedSubqueries displays the child plans in binding order, followed by the
 ordinary Update or Insert plan. Joined UPDATE also displays the association input. MERGE
@@ -4909,6 +4910,50 @@ where a wrong one would cost memory:
 - A hash is built on the other input when its size is known and small, not on the rows of the key.
 - A join that starts at such a key takes no way from a restricted table (`KeyListSeek`). A way finds
   its rows once for the statement, and the key names those of one enclosing row.
+
+### Rows kept by a key of an enclosing row
+
+`EXISTS (SELECT 1 FROM item i WHERE i.ord = o.id)` without an index on `ord` would read all of
+`item` for each row of `o`. The planner replaces that scan by a `SqlKeyedRowsPath`: the equalities
+of the condition as keys, and the terms that read only `item` as filters. The first run scans. From
+the second run on the statement keeps the rows of `item` in a hash table (`SqlKeyedRows`), and each
+run looks up its key. Only the access path differs. A run gets its rows in the order of the scan,
+the whole condition is checked for each of them, and aggregates, ORDER BY, LIMIT and the early end
+of EXISTS work as before. So the path serves every subquery that runs once per outer row, in every
+place where one is allowed, and the bodies of views and SQL functions.
+
+| Question | Rule |
+| --- | --- |
+| Which keys | `inner = outer` and `inner IS NOT DISTINCT FROM outer`, either way round. The inner side reads one table and cannot fail. The outer side is a column, constant or parameter, with a sign, `+`, `-`, `*` and standard casts, of a type that compares with the inner one. An enumeration is no key. |
+| Which terms | The AND terms before the first one that can fail or has an effect, such as a division, a function call or a comparison with text of a derived table, which can be half of a surrogate pair. The check of a row ends at its first false term, so a row that these terms refuse never reaches the failing one. The terms after it are only checked, as every term is. |
+| A NULL key | No row is equal to NULL. If every term of the condition is known to be harmless, a row with a NULL key is not kept and a run with a NULL key reads nothing. Otherwise the check goes on after an unknown term and can fail: then every run gets the rows with a NULL key too, and a run with a NULL key scans. |
+| An outer value that fails, or text with half of a surrogate pair | The run scans. The condition reports the failure when a row reaches it, or nothing when the table is empty. |
+| How much is read | All runs share one scan (`SqlKeptScan`). It stops at the first row that the current run can use and goes on when a later run needs more. An EXISTS that finds a row on the first page does not read the rest. |
+| How much memory | All kept rows of a statement take at most half of its memory budget. They are not needed for a result, so they never fail a statement: when they do not fit, or another operator needs the space, they are dropped and the path scans for the rest of the statement. |
+| Which rows | The rows of the statement's snapshot and those it wrote itself: a function in RETURNING sees them. Each written row therefore drops the kept ones, and the next run is a first one again. |
+
+An index comes first: the path replaces a scan only. It has no cost of its own, so the order of a
+join and the choice of its indexes stay as they are.
+
+**Joins in the subquery.** The input with the key gets the path. The other inputs would still be
+read once per outer row, so the executor keeps two of them by the equality of the join
+(`SqlKeptJoin`), if an input has a key of an enclosing row, whether by an index or by kept rows:
+
+- The table that a hash step reads into its hash table. Each run looks its rows up instead.
+- The first input of an inner join when the second one has the key. The run then reads only the rows
+  of the first input that have a partner, in the order of its scan. When the rows of the second
+  input do not fit, those of the first one are dropped as well.
+
+They follow the same rules: the first run works as any join does, and rows that do not fit leave the
+join as it is. A join with a tree (RIGHT, FULL, LATERAL and parenthesized joins), a join with a lock
+clause, the target of an UPDATE or DELETE and an equality between expressions keep no rows.
+
+EXPLAIN prints `KeyedTableScan` with the keys and `keeps_rows=from_second_run`. EXPLAIN ANALYZE adds
+`kept_rows=`, and `kept_status=did_not_fit` when the rows were dropped. A join step prints
+`kept_first_rows=` and `kept_inner_rows=` with `kept_first_status=` and `kept_inner_status=`.
+
+A rewrite to a semi-join or an anti-join would need its own rules for each kind of subquery and for
+NULL, and it would check conditions in another order than the statement gives them.
 
 ### Output of EXISTS
 
@@ -4995,6 +5040,7 @@ SQL's combined operators, not a shared or independently executable algebra:
 | `LockRows` | Strength, targeted FROM names and wait policy above the identity-bearing SELECT or join. |
 | `Select` | Bound projection, filter, ordering and result modifiers above the chosen access. |
 | `TableScan`, `IndexSeek`, `OrderedIndexScan` | Heap scan or heap-fetching index access. Indexed accesses name the catalog index and applicable bounds. A bound that comes from an enclosing row prints as `outer.` and the column's name, or as `(expression)`. |
+| `KeyedTableScan` | Heap scan whose rows the statement keeps by a key of an enclosing row, from the second run of the subquery on. ANALYZE includes the number of kept rows. |
 | `IndexOnlyScan` | Single-table access that supplies every required value from one resolved index. ANALYZE includes visible index entries read and base rows fetched. |
 | `IndexScanWithHeapFetch` | A covering candidate executed with base-row fetches. ANALYZE includes both read counters. |
 | `NestedLoopJoin`, `HashJoin`, `JoinStep` | N-way written-order join; each JoinStep describes its kind and has its own scan or correlated index seek child |

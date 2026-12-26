@@ -275,7 +275,11 @@ internal sealed partial class SqlPlanExecutor
                     throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PlanNotExecutable, plan.GetType().Name));
             }
         }
-        finally { if (statementRoot && _materializedRelations is { } relations) { ReleaseRelations(relations); } }
+        finally
+        {
+            if (statementRoot && _materializedRelations is { } relations) { ReleaseRelations(relations); }
+            if (statementRoot && _subqueryValues is null) { statement.Metrics.Spill?.Kept?.Dispose(); }
+        }
     }
 
     // ── SELECT ─────────────────────────────────────────────────────────
@@ -1124,6 +1128,7 @@ internal sealed partial class SqlPlanExecutor
                 applied = 0;
                 foreach (var ((pageId, slotIndex), _, newValues, newVersion) in replacements)
                 {
+                    statement.Metrics.Spill?.Kept?.Forget();
                     if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                     var location = _storage.InsertVersion(bracket, plan.Table.ObjectId, newVersion, statement.Coordinator.VersionStore);
                     ulong place = SqlRecordLocation.Pack(location.PageId, location.SlotIndex);
@@ -1258,6 +1263,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         foreach (var update in updates.Values)
                         {
+                            statement.Metrics.Spill?.Kept?.Forget();
                             cancellationToken.ThrowIfCancellationRequested();
                             var location = _storage.InsertVersion(bracket, update.Table.ObjectId, update.NewVersion, statement.Coordinator.VersionStore);
                             _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex),
@@ -1880,6 +1886,7 @@ internal sealed partial class SqlPlanExecutor
         statement.Coordinator.VersionStore.RecordTombstoned(statement.Transaction.Sequence, pageId, slotIndex);
         _storage.TombstoneLargeValues(bracket, table.ObjectId, current.Span, replacement, statement.Transaction.Sequence,
             statement.Coordinator.VersionStore);
+        statement.Metrics.Spill?.Kept?.Forget();
     }
 
     // ── DDL ────────────────────────────────────────────────────────────
@@ -2381,6 +2388,7 @@ internal sealed partial class SqlPlanExecutor
             return SeekRows(table, seek, index, statement, cancellationToken);
         }
 
+        if (access is SqlKeyedRowsPath keyed) { return ReadKeyedRows(table, keyed, frame, statement, cancellationToken); }
         statement.Metrics.AccessPath = "scan";
         return Scan(table, statement, cancellationToken);
     }

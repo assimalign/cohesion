@@ -350,7 +350,7 @@ internal sealed partial class SqlPlanner
                                 : outerCount.Count * innerCount.Count;
                         }
                         Add("JoinStep", id, Target(join.Bindings[step.Binding].Source),
-                            detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}",
+                            detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}{KeptJoinDetail(metrics?.Spill?.Kept, step)}",
                             estimated: estimated, actual: metrics?.ActualCandidates(step));
                         if (step.Access is { } seek)
                         {
@@ -537,6 +537,12 @@ internal sealed partial class SqlPlanner
                 for (int i = 0; i < outer.Keys.Count; i++) { keys.Add($"{outer.Index.ColumnNames[i]} = {OuterKey(outer.Keys[i])}"); }
                 string alternative = !outer.IsUniqueKey && outer.Fallback is SqlIndexSeekPath constant ? "; alternative=" + constant.Index.Name : "";
                 Add("IndexSeek", parent, Target(table), outer.Index.Name, string.Join(" AND ", keys) + alternative, estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
+                return;
+            }
+            if (access is SqlKeyedRowsPath keyed)
+            {
+                Add("KeyedTableScan", parent, Target(table), detail: KeyedRowsDetail(keyed, table, metrics?.Spill?.Kept?.Find(keyed), metrics is not null) +
+                    (probe is null ? "" : "; " + probe), actual: actual);
                 return;
             }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }
