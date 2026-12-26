@@ -47,6 +47,8 @@ public sealed class GraphNodePatternTests
     [InlineData("MATCH p = (a:P)<> RETURN a.k, length(p), size(nodes(p)), size(relationships(p))")]
     [InlineData("MATCH p = (a:P)<> WHERE length(p) = 0 AND a.k > 3 RETURN a.k")]
     [InlineData("MATCH p = (:P {g: 1})<> RETURN length(p), size(nodes(p))")]
+    [InlineData("MATCH p = (a:P WHERE length(p) = 1)<> RETURN a.k")]
+    [InlineData("MATCH p = (a:P {k: length(p)})<> RETURN a.k")]
     [InlineData("MATCH p = (a:P)<> RETURN size(COLLECT(p)), size(COLLECT(a)), SUM(a.k)")]
     [InlineData("MATCH (a:P)<> WITH COLLECT(a) AS found RETURN found[0].k, found[3].k, found[-1].k, size(found)")]
     [InlineData("MATCH (a:P)<> RETURN a.k ORDER BY a.g DESC, a.k LIMIT 3")]
@@ -104,6 +106,28 @@ public sealed class GraphNodePatternTests
         // Assert
         nodes.ShouldBe("0|0; 1|1; 2|2; 3|3; 4|4; 5|5; 6|6; 7|7");
         lists.ShouldBe("0|0; 1|1; 2|2; 3|3; 4|4; 5|5; 6|6; 7|7");
+    }
+
+    /// <summary>
+    /// The memory limit of the statement counts the path of the current node.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Graph] - Node pattern: a path counts as memory of the statement")]
+    public async Task Execute_PathOfANode_ShouldBeChargedAsync()
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("node-pattern", new());
+        var database = await engine.CreateDatabaseAsync("node-pattern");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("INSERT (:P {k: 1})");
+
+        // Act
+        await RowsAsync(session, "MATCH (a:P) RETURN COUNT(*)");
+        long node = session.LastStatementMetrics!.Memory.PeakRetainedBytes;
+        await RowsAsync(session, "MATCH p = (a:P) RETURN COUNT(*)");
+        long path = session.LastStatementMetrics!.Memory.PeakRetainedBytes;
+
+        // Assert
+        path.ShouldBeGreaterThanOrEqualTo(node + 256);
     }
 
     private static async Task<string> RunAsync(string statement)

@@ -172,10 +172,7 @@ internal static partial class GraphPlanExecutor
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         using var iteratorMemory = budget.Memory.Reserve(256);
-        // With a CALL that writes, a property is read as the statement has left it so far, so an early test could read
-        // another value than the test at the end of the match.
-        var filter = clause.Conditions is { } conditions && budget.CallEffects is null
-            ? new GraphMatchFilter(conditions, operation, parameters) : null;
+        var filter = clause.Conditions is { } conditions ? new GraphMatchFilter(conditions, operation, parameters) : null;
         await foreach (var binding in input.ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();

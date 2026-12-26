@@ -122,6 +122,7 @@ public sealed class GraphEarlyFilterTests
     [InlineData("MATCH (a:P), (b:P) WHERE {a.k = 1 AND b.k = 2} RETURN COLLECT(a.k), COLLECT(b.k)")]
     [InlineData("MATCH (a:P), (b:P) WHERE {a.k < 2 AND b.k = 2} SET a.m = b.k RETURN a.k, a.m, b.m")]
     [InlineData("MATCH (a:P) CALL (a) { SET a.m = a.k + 1 RETURN 1 AS one } MATCH (b:P) WHERE {b.m = 3 AND a.k > 1} RETURN a.k, b.k, b.m")]
+    [InlineData("MATCH (a:P), (b:Q) WHERE {a.k = 1 AND b.k > 0} CALL (a) { SET a.k = 50 } RETURN b.k")]
     public async Task Execute_Statement_ShouldGiveTheRowsOfTheUndividedWhereAsync(string statement)
     {
         // Arrange: a truth test hides the AND, so its operands stay together.
@@ -189,6 +190,7 @@ public sealed class GraphEarlyFilterTests
     /// </summary>
     [Theory(DisplayName = "Cohesion Test [Graph] - Early filter: only a row that the other conditions accept reports an error")]
     [InlineData("MATCH (a:P) WHERE 6 / a.k > 2 AND a.k > 0 RETURN a.k", "1; 2")]
+    [InlineData("MATCH (a:P) WHERE 6 / a.k >= a.n AND a.k > 0 RETURN a.k", "1; 2")]
     [InlineData("MATCH (a:P) WHERE 6 / a.k > 2 AND a.k < 3 RETURN a.k", "CG02013")]
     [InlineData("MATCH (a:P) WHERE a.k < 3 AND 6 / a.k > 2 RETURN a.k", "CG02013")]
     [InlineData("MATCH (a:P) WHERE a.k > 5 AND a.k RETURN a.k", "CG02013")]

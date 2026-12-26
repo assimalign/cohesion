@@ -2399,8 +2399,8 @@ an operand therefore never decide between rows and an error. A subquery that rea
 or the limit of the statement's memory is postponed in the same way.
 
 A clause with a path selector keeps its WHERE whole, because it filters the paths that the selector
-chose. So does a statement with a CALL that writes: it reads a property as the statement has left
-it so far, and an early test could read another value than the test at the end.
+chose. A write needs no such exception: the rows of a MATCH are complete before the next stage
+writes, a CALL that writes included, so an early test and a test at the end read the same values.
 
 **A pattern of one node.** `(a:A)` has no hop to come back to, so `SearchNodeStreamAsync` keeps no
 frontier and builds no state for a candidate. One set of bindings serves all of them. The bindings
