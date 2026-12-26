@@ -63,8 +63,8 @@ public sealed partial class SqlSelectRetentionTests
             ("distinct", "SELECT DISTINCT k,EXISTS(SELECT 1 FROM u WHERE u.k=t.k) FROM t"),
             // IN supplies a deferred collation even though its independent set is already cached.
             ("distinct", "SELECT DISTINCT k IN (SELECT k FROM u) FROM t"),
-            ("subquery-body", "SELECT EXISTS(SELECT DISTINCT k FROM t)"),
-            ("subquery-body", "SELECT EXISTS(SELECT k FROM t ORDER BY k)"),
+            ("subquery-body", "SELECT EXISTS(SELECT DISTINCT k FROM t OFFSET 1)"),
+            ("subquery-body", "SELECT EXISTS(SELECT k FROM t ORDER BY k OFFSET 1)"),
         })
         {
             // Act

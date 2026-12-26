@@ -12,13 +12,8 @@ internal sealed partial class SqlPlanner
     /// <summary>Attaches proven non-throwing singleton restrictions without changing ON/WHERE residuals.</summary>
     private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan, bool pinFirst = false)
     {
-        if (plan.Tree is not null || _queryScopes?.DeferQueryEvaluation == true)
+        if (plan.Tree is not null)
         {
-            if (plan.Tree is null && plan.Steps.Count > 0 && plan.Steps[0].Access?.InnerBinding == 0)
-            {
-                // The first step seeks into the first input with a key of the second, so the second is read first.
-                plan = plan with { FirstBinding = 1 };
-            }
             // Restrictions retain their written level across grouped and swapped boundaries.
             return PlanPartialJoinAccess(plan with { Inputs = plan.Bindings.MapToArray(_ => new SqlJoinInput(SqlScanPath.Instance, null)) });
         }
@@ -85,6 +80,7 @@ internal sealed partial class SqlPlanner
             ? DerivedInput(filters[i], plan.Columns)
             : new SqlJoinInput(binding.Source.Table is { } table ? SelectAccessPath(table, predicates[i]) : SqlScanPath.Instance,
                 Conjunction(filters[i])));
+        if (HasOuterAccessScope) { SelectOuterAccess(plan, inputs, nullable); }
         var steps = plan.Steps.CopyToArray();
         int first = steps.Length > 0 && steps[0].Access?.InnerBinding == 0 ? 1 : 0;
         if (steps.Length > 0 && steps[0].Kind == SqlJoinType.Inner)
@@ -98,10 +94,12 @@ internal sealed partial class SqlPlanner
                 var equalities = ColumnEqualities(steps[0].Condition);
                 steps[0] = steps[0] with { Access = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, 1, false, driver) };
             }
+            else if (HasOuterAccessScope) { first = SelectOuterDriver(plan, inputs, steps, first); }
         }
         plan = plan with { Inputs = inputs, Steps = steps, FirstBinding = first };
-        // A join that starts at one row needs no way to it.
-        if (!pinFirst && steps.Length > 0 && inputs[first].Access is not SqlIndexSeekPath { IsUniqueEquality: true })
+        // A join that starts at one row needs no way to it. A way finds its rows once for the statement, so it would give up the
+        // key that an outer row supplies to each run.
+        if (!pinFirst && steps.Length > 0 && inputs[first].Access is not (SqlIndexSeekPath { IsUniqueEquality: true } or SqlOuterSeekPath))
         {
             if (demanded is not null)
             {

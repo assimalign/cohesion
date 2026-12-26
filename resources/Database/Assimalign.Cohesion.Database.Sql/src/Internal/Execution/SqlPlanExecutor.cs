@@ -2343,7 +2343,25 @@ internal sealed partial class SqlPlanExecutor
         SqlAccessPath access,
         SqlStatementContext statement,
         CancellationToken cancellationToken)
+        => EnumerateRows(table, access, _subqueryValues, statement, cancellationToken);
+
+    // A recursive input passes the frame it reads for, which is not the current one there.
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> EnumerateRows(
+        SqlCatalogTable table,
+        SqlAccessPath access,
+        SqlSubqueryValues? frame,
+        SqlStatementContext statement,
+        CancellationToken cancellationToken)
     {
+        if (access is SqlOuterSeekPath outer)
+        {
+            if (ResolveOuterSeek(table, outer, frame, cancellationToken) is not { } resolved)
+            {
+                statement.Metrics.AccessPath = $"seek:{outer.Index.Name}";
+                return [];
+            }
+            access = resolved;
+        }
         if (access is SqlSpatialPath spatial)
         { return SpatialRows(table, spatial, statement, cancellationToken); }
         if (access is SqlFullTextPath text)

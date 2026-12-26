@@ -2470,6 +2470,7 @@ SET and VALUES show each scalar child under Subqueries or CorrelatedSubqueries, 
 the mutation and its normal inputs. MERGE keeps action subqueries under MergeAction. Each
 count child carries its LIMIT, OFFSET, FETCH or TOP clause in its plan detail. Plain EXPLAIN
 does not execute volatile functions in these children.
+An index bound that comes from an enclosing row prints as `outer.column`.
 Rows travel unchanged in existing SQL header/row/complete frames.
 
 ## Referential actions
@@ -4616,7 +4617,10 @@ A SELECT without FROM reads one implicit row (#1373), so SELECT 1 and SELECT f(1
 return one row. WHERE FALSE or NULL and LIMIT 0/OFFSET 1 can remove it; aggregates,
 ordering, DISTINCT, set operands, derived tables and views use ordinary query semantics.
 A wildcard without FROM fails with CS05013. Scalar and IN queries must return
-exactly one column; EXISTS accepts any valid select list.
+exactly one column; EXISTS accepts any valid select list. Its columns and functions must exist, but
+its expressions do not run, and the query ends at its first row. So EXISTS (SELECT 1/0 FROM t) is
+TRUE for a table with rows, as in PostgreSQL. With OFFSET, grouping, windows or a set operation, the
+expressions run.
 
 | Form | Result semantics |
 |---|---|

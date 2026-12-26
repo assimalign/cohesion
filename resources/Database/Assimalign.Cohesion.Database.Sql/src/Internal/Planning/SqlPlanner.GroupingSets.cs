@@ -122,7 +122,7 @@ internal sealed partial class SqlPlanner
                 ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
                 : table is null
                     ? new SqlConstantPlan(source, where, [], null, null, false, null)
-                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null));
+                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, where, evaluator));
 
         var keys = new SqlBoundKey[groupKeys.Count];
         for (int i = 0; i < keys.Length; i++)

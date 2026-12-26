@@ -178,7 +178,7 @@ public sealed class SqlDmlSourceMemoryTests
     [Theory(DisplayName = "Cohesion Test [Sql] - DML source: over-grant input preserves indexes, references and prior transaction work (#1828)")]
     [InlineData(262144, "INSERT INTO target SELECT k,k+100 FROM s WHERE NOT EXISTS (SELECT 1 FROM target WHERE id=0) RETURNING id")]
     [InlineData(1048576, "DELETE FROM target WHERE id IN (SELECT -k FROM s) RETURNING id")]
-    [InlineData(262144, "UPDATE target SET v=v+100 WHERE EXISTS (SELECT k FROM s WHERE k>-target.id) RETURNING id")]
+    [InlineData(262144, "UPDATE target SET v=v+100 WHERE -1 NOT IN (SELECT k FROM s WHERE k>-target.id) RETURNING id")]
     public async Task ExecuteAsync_OverGrantSource_ShouldPreserveTransaction(long grant, string sql)
     {
         // Arrange
@@ -271,7 +271,7 @@ public sealed class SqlDmlSourceMemoryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - DML source: individual buffers admit before retention and reject a skipped reservation (#1828)")]
-    [InlineData("collector", "DELETE FROM dst WHERE EXISTS (SELECT k FROM src ORDER BY k)")]
+    [InlineData("collector", "DELETE FROM dst WHERE id IN (SELECT k FROM src ORDER BY k)")]
     [InlineData("ProjectAndSortRows.outputBytes", "DELETE FROM dst WHERE EXISTS (SELECT k FROM src)")]
     [InlineData("Deduplicate.seenBytes", "UPDATE dst SET id=0 WHERE id IN (SELECT DISTINCT k FROM src)")]
     [InlineData("ExecuteMaterializedPlainGroupAsync.input", "DELETE FROM dst WHERE EXISTS (SELECT COUNT(*) FROM src GROUP BY k)")]
@@ -280,10 +280,10 @@ public sealed class SqlDmlSourceMemoryTests
     [InlineData("RetainNestedLoopInner.memory", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a CROSS JOIN src b WHERE a.k<b.k)")]
     [InlineData("ExecuteJoinAsync.matchBytes", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a JOIN src b ON a.k=b.k)")]
     [InlineData("EnumerateNormalizedJoinRowsAsync.buffer.Memory", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a FULL JOIN dst b ON a.k=b.id)")]
-    [InlineData("ProjectAndSortRows.sourceBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
-    [InlineData("SortRows.keyBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
-    [InlineData("SortRows.sortedBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
-    [InlineData("ProjectAndSortRows.sortedBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("ProjectAndSortRows.sourceBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("SortRows.keyBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("SortRows.sortedBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("ProjectAndSortRows.sortedBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
     [InlineData("ProjectAndSortRows.selected", "INSERT INTO dst SELECT nextval('n') FROM src ORDER BY k")]
     [InlineData("ExecuteMaterializedPlainGroupAsync.ordered", "DELETE FROM dst WHERE EXISTS (SELECT STRING_AGG(CAST(k AS TEXT),',' ORDER BY k) FROM src)")]
     [InlineData("aggregate-distinct", "DELETE FROM dst WHERE EXISTS (SELECT COUNT(DISTINCT k) FROM src)")]

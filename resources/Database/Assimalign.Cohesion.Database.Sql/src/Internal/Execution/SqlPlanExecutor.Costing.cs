@@ -90,7 +90,8 @@ internal sealed partial class SqlPlanExecutor
 
         SqlPlan Rewrite(SqlPlan child)
         {
-            var rewritten = child is SqlSelectPlan { Access: SqlScanPath } scan && !MayUseSpatial(scan.Where) ||
+            var rewritten = child is SqlSelectPlan { Access: SqlScanPath and not SqlOuterSeekPath { Fallback: SqlIndexSeekPath } } scan &&
+                    !MayUseSpatial(scan.Where) ||
                 child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
                     seek.EqualityValues.Count == seek.Index.ColumnNames.Count
                     ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
@@ -249,6 +250,13 @@ internal sealed partial class SqlPlanExecutor
 
         SqlAccessPath Choose(SqlCatalogTable table, SqlAccessPath path)
         {
+            if (path is SqlOuterSeekPath { IsUniqueKey: false, Fallback: SqlIndexSeekPath constant } outer)
+            {
+                // Each run counts the entries of its own key and compares. A few rows need no comparison.
+                var other = Choose(table, constant);
+                return other is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: <= SqlOuterSeekPath.AssumedRows } } ? other
+                    : outer with { Fallback = other };
+            }
             if (path is not SqlIndexSeekPath { Cost: not { Estimate: not null } } original) { return path; }
             var alternatives = original.Cost?.Alternatives;
             // A complete unique equality has at most one candidate, without I/O or new metadata.
@@ -268,7 +276,7 @@ internal sealed partial class SqlPlanExecutor
             best = best with { Cost = new([]) { Estimate = bestCount } };
             // Random row fetches cost more than a sequential read. Only an exact base count may
             // justify abandoning a seek; an incomplete probe is explicitly just a lower bound.
-            if (bestCount.Value.Count > 16)
+            if (bestCount.Value.Count > SqlOuterSeekPath.AssumedRows)
             {
                 var total = Probe(table, null);
                 if (total is { IsComplete: true } exact && bestCount.Value.Count * 4 >= exact.Count)
@@ -346,6 +354,13 @@ internal sealed partial class SqlPlanExecutor
             bool[]? estimated = null;
             var steps = join.Steps.CopyToArray();
             int first = join.FirstBinding;
+            // How many rows a key of an enclosing row has is not known. A few rows that each lead to one row of that table are.
+            if (!pinFirst && steps[0].Access?.Reverse is { } reverse && UniqueProbe(reverse) &&
+                inputs[1 - first].Access is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: <= SqlOuterSeekPath.AssumedRows } })
+            {
+                first = 1 - first;
+                steps[0] = steps[0] with { Access = reverse };
+            }
             if (!pinFirst && !startsAtKeys && steps[0] is { Kind: SqlJoinType.Inner, Access.Alternatives: { Count: > 1 } alternatives } initial &&
                 !UniqueProbe(initial.Access) && !UniqueInput(first) && GetEstimate(0) is not null && GetEstimate(1) is not null)
             {
@@ -398,7 +413,9 @@ internal sealed partial class SqlPlanExecutor
                     : outerRows * (1 + Math.Log2(innerRows + 1));
                 if (step.Access is not null && innerCount is { IsComplete: true, Count: <= 16 } ||
                     nestedWork <= 4 * (outerRows + innerRows)) { continue; }
-                if (!pinFirst && i == 0 && step.Kind == SqlJoinType.Inner && outerRows < innerRows)
+                // A key of an enclosing row can have more rows than assumed. An input of known, small size is kept instead.
+                if (!pinFirst && i == 0 && step.Kind == SqlJoinType.Inner && outerRows < innerRows &&
+                    !(innerCount is { IsComplete: true } && inputs[first].Access is SqlOuterSeekPath { IsUniqueKey: false }))
                 {
                     first = inner;
                     inner = inner == 0 ? 1 : 0;

@@ -403,6 +403,8 @@ internal sealed partial class SqlPlanExecutor
                 ? RowValues(SeekRows(source.Table!, seek, tree, statement, cancellationToken))
                 : plan.Inputs[binding].Access is SqlSpatialPath spatial
                     ? RowValues(SpatialRows(source.Table!, spatial, statement, cancellationToken))
+                    : plan.Inputs[binding].Access is SqlOuterSeekPath outer
+                    ? RowValues(ReadOuterSeek(source.Table!, outer, _subqueryValues, statement, cancellationToken))
                     : plan.Inputs[binding].Access is SqlJoinKeysPath keys
                     ? RowValues(JoinKeyRows(source.Table!, keys, statement, cancellationToken))
                     : ReadRelation(source, statement, cancellationToken, derivedRows);
@@ -459,29 +461,38 @@ internal sealed partial class SqlPlanExecutor
                 return null;
             }
 
-            var column = access.InnerColumns[i];
-            // The planner only joins character keys to character keys with the index's
-            // collation. A comparison is not an assignment: a longer string can compare equal
-            // under that collation (for example an ignored combining accent), so probe it whole.
-            if (original is string or SqlCharacter)
-            {
-                values[i] = original;
-                continue;
-            }
-            try
-            {
-                values[i] = CoerceForColumn(original, column);
-            }
-            catch (DatabaseException)
+            if (ProbeValue(original, access.InnerColumns[i]) is not { } value)
             {
                 return null;
             }
-
-            if (SqlExpressionEvaluator.Compare(original, values[i]!) != 0)
-            {
-                return null;
-            }
+            values[i] = value;
         }
         return values;
+    }
+
+    /// <summary>
+    /// Converts one probe value to the indexed storage type. Null means that no key equals it.
+    /// </summary>
+    private static object? ProbeValue(object original, SqlCatalogColumn column)
+    {
+        // The planner only compares character keys with character values under the index's
+        // collation. A comparison is not an assignment: a longer string can compare equal
+        // under that collation (for example an ignored combining accent), so probe it whole.
+        if (original is string or SqlCharacter)
+        {
+            return original;
+        }
+
+        object? value;
+        try
+        {
+            value = CoerceForColumn(original, column);
+        }
+        catch (DatabaseException)
+        {
+            return null;
+        }
+
+        return SqlExpressionEvaluator.Compare(original, value!) == 0 ? value : null;
     }
 }

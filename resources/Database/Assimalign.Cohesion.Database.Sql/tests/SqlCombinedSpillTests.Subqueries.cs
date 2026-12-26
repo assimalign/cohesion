@@ -20,7 +20,8 @@ public sealed partial class SqlCombinedSpillTests
     [InlineData(true, 0)] [InlineData(true, 8)]
     public async Task ExecuteAsync_ConsumedSubqueryWithRetainedResults_ShouldLeaveClientSlotsFree(bool scalar, int liveResults)
     {
-        // Arrange: the ordered child must spool even though its consumer returns one value.
+        // Arrange: the ordered child must spool even though its consumer returns one value. Without
+        // OFFSET, EXISTS would stop at the first row and order nothing.
         var builder = SqlDatabaseEngine.CreateBuilder("batch06-subquery-slots");
         builder.Options.TempDirectory = Path.Combine(_root, "subqueries");
         builder.Options.StatementMemoryBudget = 262144;
@@ -43,7 +44,7 @@ public sealed partial class SqlCombinedSpillTests
             const string child = "SELECT RPAD(CAST(id AS TEXT),128,'x') FROM t ORDER BY id,RPAD(CAST(id AS TEXT),128,'x')";
 
             // Act
-            string sql = scalar ? "SELECT (" + child + " LIMIT 1 OFFSET 1023) AS answer" : "SELECT EXISTS (" + child + ") AS answer";
+            string sql = scalar ? "SELECT (" + child + " LIMIT 1 OFFSET 1023) AS answer" : "SELECT EXISTS (" + child + " OFFSET 1023) AS answer";
             var values = new List<object?>();
             await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None))
             { await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { values.Add(row.GetValue(0)); } }

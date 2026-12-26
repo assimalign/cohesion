@@ -531,6 +531,14 @@ internal sealed partial class SqlPlanner
                     $"FULLTEXT ({text.Index.ColumnNames[text.Column]}) config={text.Index.Analyzer!.Name}" + (probe is null ? "" : "; " + probe), actual: actual);
                 return;
             }
+            if (access is SqlOuterSeekPath outer)
+            {
+                var keys = new List<string>();
+                for (int i = 0; i < outer.Keys.Count; i++) { keys.Add($"{outer.Index.ColumnNames[i]} = {OuterKey(outer.Keys[i])}"); }
+                string alternative = !outer.IsUniqueKey && outer.Fallback is SqlIndexSeekPath constant ? "; alternative=" + constant.Index.Name : "";
+                Add("IndexSeek", parent, Target(table), outer.Index.Name, string.Join(" AND ", keys) + alternative, estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
+                return;
+            }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }
             if (access is not SqlIndexSeekPath seek) { throw new UnreachableException(); }
             var bounds = new List<string>();
@@ -583,6 +591,15 @@ internal sealed partial class SqlPlanner
         byte[] bytes => "X'" + Convert.ToHexString(bytes) + "'",
         ReadOnlyMemory<byte> bytes => "X'" + Convert.ToHexString(bytes.Span) + "'",
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "NULL",
+    };
+
+    // A bound outer column no longer holds the alias of its relation.
+    private static string OuterKey(SqlBoundExpression key) => key switch
+    {
+        SqlBoundOuterColumn outer => "outer." + outer.Reference.Column.Name,
+        SqlBoundConstant constant => Value(constant.Value),
+        SqlBoundParameter parameter => Value(parameter.Value),
+        _ => "(expression)",
     };
 
     private static string GroupingSetsDetail(SqlGroupingSetsPlan plan)

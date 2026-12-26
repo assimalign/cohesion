@@ -554,7 +554,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 // Existing joins drain all predicates. A function cursor closes immediately
-                // at the requested row count or on a consumer failure.
+                // at the requested row count or on a consumer failure, and EXISTS at its first row.
                 if (plan.Tree is null && !evaluator.Matches(plan.Where, source)) { continue; }
                 if (projectionFailure is not null) { continue; }
                 try
@@ -602,7 +602,8 @@ internal sealed partial class SqlPlanExecutor
                             { rows.Add(output); }
                         }
                         remaining--;
-                        if ((remaining == 0 || rows.Count == retainRows) && HasStreamingFunction(plan)) { break; }
+                        if ((remaining == 0 || rows.Count == retainRows) &&
+                            (ReferenceEquals(plan.Limit, SqlRowCount.FirstRow) || HasStreamingFunction(plan))) { break; }
                     }
                     else
                     {
