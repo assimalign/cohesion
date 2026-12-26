@@ -10,7 +10,8 @@ opens, reopens or waits for a database. OfflineDatabases still names offline ope
 GetDatabasesAsync has one rule in every model (#1091): it opens every stored database through
 recovery, skips only a name whose open throws DatabaseNotFoundException, and returns each database
 once in ordinal name order ignoring case. Any other open failure propagates and is recorded in
-FailedOpens. Health reads OpenDatabases,
+FailedOpens. The Key-Value model also skips the unfinished creation of a database that no
+declaration names, and records it in FailedOpens (#2277). Health reads OpenDatabases,
 pending reopens and FailedOpens in every model. A stored database never attempted by this process
 is absent; a failed open of stored data remains Unhealthy until successful open/create/drop,
 DatabaseNotFoundException or engine disposal clears its record (#1790).
@@ -176,7 +177,10 @@ column names, types, order, nullability and SQL's measured SELECT/TableScan coun
 
 Each `CohesionSharedSource` declaration names its owner and required `Module`. Database's engine
 helpers live in `shared/Engine/`, with the model projects selecting `Module="Engine"`. Other
-Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's `JournalFormat` modules. `JournalFormat` owns the journal frame codec and analysis as well as the header slot layout and verifier. Its conservative pre-scan stops at the first in-file full image before delegating to a recovered probe.
+Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's
+`JournalFormat` modules. `JournalFormat` owns the journal frame codec and analysis as well as the
+header slot layout and verifier. SQL's conservative pre-scan stops at the first in-file full image
+before delegating to a recovered probe.
 The move preserves helper contents and their internal, assembly-local type identities. Test-only
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
@@ -493,12 +497,11 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   an open copies the closed streams' bytes into new streams outside its lock, each allocated once
   at its final size (a `MemoryStream` keeps its buffer after it closes), and runs the same
   recovery a file reopen runs; it refuses a file set whose storage still has a stream open.
-  SQL and KeyValuePair run format preflight on a read-only view of those same streams
-  when required (#1744). The other models borrow the closed buffers for preflight and
-  open writable copies only on acceptance. The
-  root suite pins the base's part with a test leaf (`TestEngine`) whose close a gate holds: an
-  open, a canceled open, a drop and the engine's disposal during a holder's close, the refusal
-  of a leaf that never forgets, and a second disposal that waits.
+  SQL runs format preflight on a read-only view of those same streams when required (#1744), and
+  every other model checks the recovered pages in the open itself (#2277). The root suite pins the
+  base's part with a test leaf (`TestEngine`) whose close a gate holds: an open, a canceled open,
+  a drop and the engine's disposal during a holder's close, the refusal of a leaf that never
+  forgets, and a second disposal that waits.
 - **A database's name maps to its files through one shared function** (#1392):
   `shared/Engine/DatabaseFileNames`, compiled into each model assembly beside `DatabaseMemoryFiles`.
   `DatabaseName` compares ordinally ignoring case, so the mapping has to give every spelling the

@@ -58,7 +58,7 @@ public sealed class GraphNumericComparisonTests
                 .ShouldBe(nullOperand ? null : (object)same);
             comparer.Equals(left, right).ShouldBe(same);
             comparer.Equals(right, left).ShouldBe(same);
-            new HashSet<object?[]>(GraphRowComparer.Instance) { new[] { left }, new[] { right } }.Count.ShouldBe(same ? 1 : 2);
+            new HashSet<object?[]>(new GraphRowComparer(memory: null)) { new[] { left }, new[] { right } }.Count.ShouldBe(same ? 1 : 2);
             if (same) { comparer.GetHashCode(left).ShouldBe(comparer.GetHashCode(right)); }
         }
     }

@@ -213,7 +213,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private readonly Stream _stream;
     private readonly IFileSystemFileHandle _handle;
     private readonly bool _leaveOpen;
-    private readonly bool _readOnly;
+    // While set, every append and truncation is refused, so a flush has nothing to write.
+    internal bool IsReadOnly { get; set; }
 
     // Where the next frames go: the end of the last frame that verifies, once a read scan has
     // run to the end of the verified frames or a write has landed; -1 until then. Bytes past
@@ -233,7 +234,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         _stream = stream;
         _handle = handle;
         _leaveOpen = leaveOpen;
-        _readOnly = readOnly;
+        IsReadOnly = readOnly;
     }
 
     /// <summary>
@@ -1113,10 +1114,11 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         }
     }
 
-    internal IEnumerable<JournalRecord> ReadRecoveryRecords(object replayToken)
-        => ReadSequentialCore(borrowPayloads: true, replayToken);
+    // A pass that reads to the end can leave its token valid for the pass after it.
+    internal IEnumerable<JournalRecord> ReadRecoveryRecords(object replayToken, bool keepToken = false)
+        => ReadSequentialCore(borrowPayloads: true, replayToken, keepToken);
 
-    private IEnumerable<JournalRecord> ReadSequentialCore(bool borrowPayloads, object? replayToken = null)
+    private IEnumerable<JournalRecord> ReadSequentialCore(bool borrowPayloads, object? replayToken = null, bool keepToken = false)
     {
         ThrowIfDisposed();
         EnsureInitialized();
@@ -1141,6 +1143,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                         yield return borrowPayloads ? record : record with { Payload = record.Payload.ToArray() };
                     }
                     _scannedLength = verifiedLength;
+                    if (keepToken && reuseVerifiedPrefix) { _recoveryReplayToken = replayToken; }
                 }
                 finally
                 {
@@ -1233,7 +1236,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload,
         out long offset, out int frameLength, StorageTransaction? commit = null)
     {
-        if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         ThrowIfDisposed();
         EnsureInitialized();
         if (payload.Length > MaximumPayloadLength)
@@ -1491,7 +1494,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         long transactionSequence, JournalRecordType type, PageId pageId,
         ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength)
     {
-        if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         long lsn = _lastLsn + 1;
         offset = _length;
         frameLength = framePrefixSize + bodyHeaderSize + payload.Length + words.Length * sizeof(long) + sizeof(uint);
@@ -1519,7 +1522,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         long transactionSequence, JournalRecordType type, PageId pageId,
         ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength, StorageTransaction? commit = null)
     {
-        if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         long lsn = _lastLsn + 1;
         frameLength = framePrefixSize + bodyHeaderSize + payload.Length + words.Length * sizeof(long) + sizeof(uint);
         offset = _length;
@@ -1716,7 +1719,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                         _recoverySummary = null;
                         analysis = ScanRecoveryAnalysis(cancellationToken);
                     }
-                    // Only the immediately following recovery replay may reuse this scan's CRCs.
+                    // Only the recovery replays that directly follow may reuse this scan's CRCs.
                     // The token retains no planning state and is consumed before enumeration.
                     _recoveryReplayToken = replayToken = new object();
                     return analysis;
@@ -1883,7 +1886,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// </summary>
     private void TruncateCore()
     {
-        if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         _scannedLength = 0;
         InvalidateRecovery();
         try

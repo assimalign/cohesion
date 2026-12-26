@@ -71,7 +71,8 @@ public sealed partial class DatabaseContractTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    private static async Task<string> CaptureUnfinishedAsync(string root, DeclaredPrincipal[] principals, CancellationToken cancellationToken)
+    private static async Task<string> CaptureUnfinishedAsync(string root, DeclaredPrincipal[] principals,
+        CancellationToken cancellationToken, int writes = 65)
     {
         string source = Path.Combine(root, "source");
         var builder = CreateBuilder();
@@ -86,7 +87,7 @@ public sealed partial class DatabaseContractTests
         await using var session = await database.CreateSessionAsync(cancellationToken);
         await using var transaction = await session.BeginTransactionAsync(cancellationToken);
         // Scrub commits after 64 records. The next write pin sees that commit in the journal.
-        for (int i = 0; i < 65; ++i) { await WriteUnfinishedAsync(database, session, 10 + i); }
+        for (int i = 0; i < writes; ++i) { await WriteUnfinishedAsync(database, session, 10 + i); }
         WriteAheadLog(database.DataStorage).Flush();
 
         string directory = Directory.CreateDirectory(Path.Combine(root, "sales")).FullName;

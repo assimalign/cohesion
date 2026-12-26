@@ -78,8 +78,8 @@ public sealed partial class DatabaseContractTests
     private sealed partial class HeaderReadStrategy : KeyValueStorageStrategy
     {
         public override KeyValueStorage CreateStorage(string databaseName) => throw new NotSupportedException();
-        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
-            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume));
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
+            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume, cancellationToken));
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => true;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];
@@ -88,7 +88,7 @@ public sealed partial class DatabaseContractTests
     private sealed partial class FailingStrategy : KeyValueStorageStrategy
     {
         public override KeyValueStorage CreateStorage(string databaseName) => throw _failure;
-        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw _failure;
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default) => throw _failure;
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => _exists;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["Sales"] : [];
@@ -109,7 +109,7 @@ public sealed partial class DatabaseContractTests
             return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, _pause.Durability);
         }
 
-        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw new NotSupportedException();
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => false;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => [];

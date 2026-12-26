@@ -381,8 +381,8 @@ public sealed class GraphTextIndexTests
         (await RowsAsync(session, "MATCH (n:N) RETURN n.k ORDER BY n.k")).Select(row => row[0]).ShouldBe([1L, 2L]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - Text index 1 KiB cost is bounded and a 1 MiB value fails before postings (#1644)")]
-    public async Task Execute_LongValues_ShouldMeasurePagesAndRefuseOversizedRecordAsync()
+    [Fact(DisplayName = "Cohesion Test [Graph] - Text index 1 KiB cost is bounded and a 1 MiB value has one posting per distinct trigram (#1644)")]
+    public async Task Execute_LongValues_ShouldMeasurePagesAndIndexTheWholeValueAsync()
     {
         // Arrange
         await using var engine = GraphDatabaseEngine.Create("text-size", Quiet());
@@ -409,13 +409,14 @@ public sealed class GraphTextIndexTests
         (await CountEntriesAsync(database, id)).ShouldBe(entries);
         _output.WriteLine($"1 KiB: entries={entries}; tree pages={pages}; new pages={pages - before}; pages written (all owners)={pagesWritten}; work={session.LastStatementMetrics!.Physical}; peak retained={session.LastStatementMetrics.Memory.PeakRetainedBytes}");
         (await RowsAsync(session, Query("CONTAINS"), value)).ShouldHaveSingleItem();
-        var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("INSERT (:N {k:2,p:$pattern})", Bind(new string('x', 1024 * 1024)), CancellationToken.None));
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");
-        int rejectedPagesWritten = database.DataStorage.WriteBackDirtyPages(int.MaxValue);
-        _output.WriteLine($"1 MiB: refused CG02009 before text postings; entries=0; new tree pages=0; pages written (all owners)={rejectedPagesWritten}; work={session.LastStatementMetrics!.Physical}; peak retained={session.LastStatementMetrics.Memory.PeakRetainedBytes}");
+        await session.ExecuteAsync("INSERT (:N {k:2,p:$pattern})", Bind(new string('x', 512 * 1024) + "the end"), CancellationToken.None);
+        int longPagesWritten = database.DataStorage.WriteBackDirtyPages(int.MaxValue);
+        _output.WriteLine($"512 KiB: pages written (all owners)={longPagesWritten}; work={session.LastStatementMetrics!.Physical}; peak retained={session.LastStatementMetrics.Memory.PeakRetainedBytes}");
+        // xxx, xxt, xth, the, "he ", "e e", " en" and end.
+        (await CountEntriesAsync(database, id)).ShouldBe(entries + 8);
         database.DataStorage.GetOwnerIndexPages(id).Count.ShouldBe(pages);
-        (await RowsAsync(session, "MATCH (n:N) RETURN n.k")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        (await RowsAsync(session, Query("CONTAINS"), "xthe")).ShouldHaveSingleItem()[0].ShouldBe(2L);
+        (await RowsAsync(session, Query("ENDS WITH"), "x the end")).ShouldBeEmpty();
     }
 
     internal static long ReadIndexRoot(GraphDatabase database, ulong id)

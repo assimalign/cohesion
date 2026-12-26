@@ -53,7 +53,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         _engine = engine;
         DataStorage = storage;
         Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records,
-            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
+            PruneIndexesAsync, engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
@@ -70,16 +70,8 @@ public sealed partial class GraphDatabase : DatabaseInstance
         Coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         Coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
-        // Indexing owns the B-tree page format (#1194) and checks each tree's root
-        // page as it attaches the tree. That happens inside the store's open, after
-        // the recovery scrub has written to the database, so the check runs here
-        // first: a database whose indexes or catalog this engine cannot read is refused before
-        // any write. When replay is needed, the engine first gates Storage's recovered read-only view (#1744).
-        try
-        {
-            EnsureFormats(name, storage);
-            Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry);
-        }
+        // The scrub below writes. A damaged principal record refuses the open before that.
+        try { Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry); }
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         var recovery = recover ? Coordinator.AnalyzeAndScrub() : null;
@@ -143,6 +135,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         }
     }
 
+    // Runs inside the open of the storage, before recovery writes a page.
     internal static void EnsureFormats(DatabaseName name, GraphStorage storage)
     {
         try

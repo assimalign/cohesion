@@ -136,8 +136,8 @@ Persists exactly what re-attaches a key-value database on open:
 
 - **Index registrations** — the physical identity (object id, definition, root
   page id) of the database's primary key index, exported by the index manager and
-  saved during bootstrap. Close saves any changed registration. The B-tree
-  keeps its root page fixed through splits.
+  saved during bootstrap. The B-tree keeps its root page fixed, so nothing
+  saves the registration again.
 - **Entry-space format version** — format 5 covers entry records, the primary
   index tree and the fixed statistics record. The engine checks it before
   attaching the primary tree. Bootstrap commits the marker before registering the tree.

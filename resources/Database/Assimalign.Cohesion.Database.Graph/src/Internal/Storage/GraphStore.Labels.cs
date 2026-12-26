@@ -21,12 +21,7 @@ internal sealed partial class GraphStore
     internal Action? OnLabelEntryRead { get; set; }
     internal Action? OnLabelIndexChanged { get; set; }
 
-    // The live postings of a label. The number affects plan cost only: snapshot visibility and
-    // the full predicate remain authoritative.
-    internal long EstimateLabelCount(string label)
-    {
-        lock (_sync) { return _labelTokens.TryGetValue(label, out var tokens) ? _labelPostings.Sum(tokens) : 0; }
-    }
+    internal long EstimateLabelCount(string label) => EstimatePostings(_labelTokens, label, _labelPostings);
 
     private static Guid[] ResolveLabelIds(IReadOnlyList<string> labels, IReadOnlyDictionary<string, Guid> ids)
     {
@@ -52,26 +47,21 @@ internal sealed partial class GraphStore
         }
     }
 
-    private GraphRecord DecodeRead(ReadOnlyMemory<byte> bytes, PageId page, int slot)
+    private GraphRecord DecodeRead(ReadOnlyMemory<byte> bytes, PageId page, int slot, string? property)
     {
-        var record = GraphRecordCodec.Decode(Expand(bytes, page, slot), page, slot);
+        var record = GraphRecordCodec.Decode(Expand(bytes, page, slot, property), page, slot);
         if (record.Kind == 1) { Interlocked.Increment(ref _nodeRecordsDecoded); }
         return record;
-    }
-
-    private async ValueTask EnsureLabelsAsync(TransactionContext context, CancellationToken token)
-    {
-        if (!_indexes.TryGetIndex(labelsId, treeName, out _))
-        { await _indexes.CreateIndexAsync(context, labelsId, new IndexDefinition(treeName), token).ConfigureAwait(false); }
     }
 
     private async ValueTask InsertLabelsAsync(GraphRecord record, ulong location, TransactionContext context, CancellationToken token)
     {
         foreach (Guid label in record.LabelIds!)
         {
+            bool counted = _labelPostings.IsCounted(label);
             await InsertIndexAsync(labelsId, PostingKey(label, record.Id), location, context, token).ConfigureAwait(false);
-            _labelPostings.Add(label, 1);
             OnLabelIndexChanged?.Invoke();
+            _labelPostings.Add(label, 1, counted);
             token.ThrowIfCancellationRequested();
         }
     }
@@ -80,9 +70,10 @@ internal sealed partial class GraphStore
     {
         foreach (Guid label in record.LabelIds!)
         {
+            bool counted = _labelPostings.IsCounted(label);
             await DeleteIndexEntryAsync(labelsId, PostingKey(label, record.Id), location, context, token).ConfigureAwait(false);
-            _labelPostings.Add(label, -1);
             OnLabelIndexChanged?.Invoke();
+            _labelPostings.Add(label, -1, counted);
             token.ThrowIfCancellationRequested();
         }
     }
@@ -118,6 +109,31 @@ internal sealed partial class GraphStore
                 !node.Labels.Any(label => labels.Contains(label, StringComparer.Ordinal))) { continue; }
             returned = id;
             yield return node;
+        }
+    }
+
+    // The nodes of an index build in the same order. The build reads the property it indexes
+    // itself, so this pass leaves the chains of large values alone.
+    private IEnumerable<ulong> StreamLabelIds(IReadOnlyList<string> labels, TransactionSnapshot snapshot,
+        CancellationToken token, Action? visit, Action<long>? reserve)
+    {
+        token.ThrowIfCancellationRequested();
+        Guid[] tokens;
+        lock (_sync)
+        {
+            tokens = labels.SelectMany(label => _labelTokens.TryGetValue(label, out var found) ? found : [])
+                .Distinct().ToArray();
+        }
+        if (tokens.Length == 0) { yield break; }
+        using var postings = new PostingUnion(this, labelsId, tokens, snapshot, visit, reserve, token);
+        ulong returned = 0;
+        while (postings.MoveNext(out ulong id))
+        {
+            if (returned == id || ReadAt(postings.Location, snapshot, property: "") is not { Record: var record } ||
+                record.Node is not { } node || node.Id != id || !record.LabelIds!.Contains(postings.Token) ||
+                !node.Labels.Any(label => labels.Contains(label, StringComparer.Ordinal))) { continue; }
+            returned = id;
+            yield return id;
         }
     }
 }

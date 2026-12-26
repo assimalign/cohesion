@@ -272,7 +272,7 @@ use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
 recognized by name in every model. Sql also recognizes its configured temp directory and
 ancestors under the root, using Path.GetRelativePath's platform comparison; the other four
-models have no configurable temp directory.
+models have no configurable temp directory and use the folder of their model below `.cohesion-temp`.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
 A foreign entry refuses construction with DatabaseException and structured CK06007. The message
@@ -330,8 +330,9 @@ facts it depicts are stated here in prose so the section stands without it:
 - **Engines share the kernel and never reference each other.** Both reach `Database.Storage`,
   `Database.Transactions`, and `Database.Indexing`; neither depends on the other. Writes serialize
   per database at the apply gate, so a write in one model never contends with a write in another.
-- **All five models ship servers and clients.** Graph serves scalar
-  `MATCH` results, `INSERT`, `DELETE`, `DETACH DELETE`, and the existing read-only `SHOW` surface
+- **All five models ship servers and clients.** Graph serves scalar, list and map
+  `MATCH` results, also with nodes, relationships and paths inside a list or map, `INSERT`,
+  `DELETE`, `DETACH DELETE`, and the existing read-only `SHOW` surface
   through the engine's database-bound session. Its separate `ExecutePaths` request returns real
   engine paths for a single bound node, relationship, or named MATCH path projection, preserving
   identities, labels, relationship types, properties and traversal order. Paths are materialized

@@ -122,6 +122,12 @@ public sealed class StorageTempRegressionTests : IDisposable
         File.GetUnixFileMode(DirectoryPath).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         File.GetUnixFileMode(RunFile(run).Name).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
         File.GetUnixFileMode(Path.Combine(DirectoryPath, ".cohesion-temp.lock")).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        // The missing parent of a directory is private as well.
+        string parent = Path.Combine(_root, "shared");
+        using var nested = StorageTempSpace.Create(Path.Combine(parent, "model"), null, () => 0);
+        using var nestedStatement = nested.CreateStatement(8192);
+        using var nestedRun = nestedStatement.CreateRun(); nestedRun.Append([1]);
+        File.GetUnixFileMode(parent).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         string unsafePath = Path.Combine(_root, "unsafe"); Directory.CreateDirectory(unsafePath);
         File.SetUnixFileMode(unsafePath, (UnixFileMode)511);
         using var refused = StorageTempSpace.Create(unsafePath, null, () => 0);

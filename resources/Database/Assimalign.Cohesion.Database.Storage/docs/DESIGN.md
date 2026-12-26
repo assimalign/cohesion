@@ -49,13 +49,17 @@ open/create/drop behavior are unchanged; persisted formats are unchanged.
 |---|---|
 | CK06007 | Unix root grants group write or access to others and cannot be tightened automatically |
 
-## Disposable query spill substrate (#1789, EN-X1)
+## Temporary space (#1789, #2167)
 
 StorageTempSpace, StorageTempStatement, StorageTempRun, StorageTempRunReader,
 StorageTempSorter, StorageTempSortReader and StorageTempPartitions are sealed public leaves.
 The model owns one space and supplies a required free-space reserve delegate; Storage references
 no model. StorageTempException carries an unprefixed message, a CK05 identity and the I/O cause.
-SQL keeps its space internal and consumes it for eligible root SELECT and CTAS source-root sorts; OQL and GQL retain their existing memory refusals.
+Every engine keeps its space internal. Two kinds of data use it. SQL queries write their sorts,
+hash tables and spools here for as long as the statement runs; OQL and GQL queries stay in memory
+and keep their refusals. Transactions of all five models write the undo that no longer fits in
+memory here, and those files live until the transaction ends (the
+[Transactions design](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#temporary-files)).
 
 A space fixes its engine quota after sweeping: an explicit nonnegative quota, or min(10 GiB,
 floor(available volume bytes / 4)). Leftovers do not shrink the quota for the engine's lifetime.
@@ -100,11 +104,17 @@ Each contributes its buffer pool capacity, journal cap and one reclamation brack
 `TempFreeSpaceFloor` reserves another quarter, rounded up, with a minimum addition of 1 MiB.
 The result saturates on overflow. A refused spill preserves database headroom. An in-memory
 engine uses the 1 MiB minimum because it has no journal on the temporary volume.
+The other four engines count the buffer pool and the journal cap of each open database, plus the
+same quarter (`DatabaseTempSpace`). They have no reclamation bracket.
 
 Files are lazy, delete-on-close, sequential-scan and opened with FileShare.Delete only. The run
 caches its handle once. A directory belongs to one spilling engine: two engines over one root
 can start and open different databases; a second spill refuses with CK05005 and names
-TempDirectory as the way to choose another directory. No per-engine subdirectories are added.
+that each needs a directory of its own. The space adds no subdirectory for an engine; the caller
+names the whole path. SQL uses `.cohesion-temp` below its root, or `TempDirectory`. The other
+models have no option, so each uses the folder of its model, such as `.cohesion-temp/graph`, and
+engines of different models can share a root. On Unix the space creates a missing parent with mode
+0700 as well.
 Startup releases its sweep lease immediately, keeping idle format preflights free of sidecars;
 the first run reacquires and sweeps again, holding the lease until space disposal. Both the
 lease path and temporary directory must have no LinkTarget; the lease path is checked again
@@ -2311,12 +2321,12 @@ Recovery never replays onto page 0 either: nothing journals it, so an image of i
 An open over a data stream whose `CanWrite` is false is a recovered read-only view. The existing
 model storage factories own these streams; no new public interface or producer-to-consumer
 visibility grant is needed. When journal analysis finds applicable page records, engines
-gate the recovered view before physical recovery. SQL and KeyValuePair borrow the open
-streams through read-only wrappers with independent cursors. They also probe when no
-slot proves a generation above one or a declaration asks to resume bootstrap. Other
-engines open read-only handles and dispose the probes before opening the files for writing.
+gate the recovered view before physical recovery. KeyValuePair, Graph, Documents and Blob do it
+in one [checked open](#checked-open-2277), at every open. SQL borrows the open
+streams through read-only wrappers with independent cursors. It also checks when no
+slot proves a generation above one, and when a declaration asks to resume bootstrap.
 
-Without applicable records the writable open can run the gates directly. Empty physical
+Without applicable records SQL's writable open can run the gates directly. Empty physical
 plans write nothing, `checkpointOnOpen` is false, and an unwritten store writes nothing
 on disposal. The source-shared JournalFormat module provides the frame reader and analysis.
 The preliminary scan stops at the first full image of an existing page above zero. Only
@@ -2344,25 +2354,29 @@ length, with no per-record length queries. `StorageRecovery.GetPlans`,
 `ShouldApply` and `Apply` are shared with physical recovery: protected anchors, page zero, absent
 uncommitted extensions, commit selection, images, deltas and base-LSN checks have one implementation.
 There is no separate undo algorithm: recovery is already redo-only and overwrites stolen bytes.
-The owner/free-space scan consumes recovered headers one page at a time. Unchanged pages read only
-the requested header bytes, so a body I/O fault unrelated to any gate cannot introduce a refusal. The read-only
-buffer pool caches only pages subsequently read by a gate; its write guard, all transaction-begin overloads,
-the data stream and journal append/truncation guards reject mutation.
+The pass that fills the index also applies each record to a 96-byte header per page, with the same
+checks. The owner/free-space scan takes the recovered headers from there, so it rebuilds no page
+body. Until #2277 it rebuilt every indexed page, which read the journal once more. Unchanged pages
+read only the requested header bytes, so a body I/O fault unrelated to any gate cannot introduce a
+refusal. The read-only buffer pool caches only pages subsequently read by a gate; its write guard,
+all transaction-begin overloads, the data stream and journal append/truncation guards reject
+mutation.
 
-Let R be retained applicable page records, D distinct indexed pages, P file pages, T journal transaction identities, G the
-number of distinct pages gates read and C the buffer capacity. Storage's retained page bytes are
-at most `8192 * (min(G, C) + 1)`; the extra page is the reconstruction scratch page. The retained
-record index charges exactly 8R bytes for packed frame locations, 28 bytes per dictionary capacity slot
-(8-byte key, 8-byte start/count range, 8-byte entry metadata and 4-byte bucket), and 160 bytes of
-conservative object/array headers. With the pre-sized dictionary's capacity slack this is at most
-`8 * R + 56 * D + 256` bytes (`RetainedIndexBytes`, an allocation-free getter). Existing
+Let R be retained applicable page records, D distinct indexed pages, P file pages, T journal
+transaction identities, G the number of distinct pages gates read and C the buffer capacity.
+Storage's retained page bytes are at most `8192 * (min(G, C) + 1)`; the extra page is the
+reconstruction scratch page. The retained record index charges exactly 8R bytes for packed frame
+locations, 36 bytes per dictionary capacity slot (8-byte key, 12-byte range and ordinal with 4 bytes
+of padding, 8-byte entry metadata and 4-byte bucket), 96 bytes per page for its header, and 160
+bytes of conservative object/array headers. With the pre-sized dictionary's capacity slack this is
+at most `8 * R + 168 * D + 256` bytes (`RetainedIndexBytes`, an allocation-free getter). Existing
 allocator/owner and analysis identity state is unchanged from physical recovery: file-page and
-transaction identities and distinct journal page identities, with no retained payloads. Scan workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an optional 8 KiB page
-for existing owner-scan checksum verification. Model-decoded catalog
-metadata follows the gate-read pages. No journal-size cap refuses an otherwise openable database;
-there is no temporary file and no dependence on query spill.
-SQL and KeyValuePair borrow the streams prepared for the in-memory open. The other
-models borrow closed `MemoryStream` buffers through non-writable views.
+transaction identities and distinct journal page identities, with no retained payloads. Scan
+workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an
+optional 8 KiB page for existing owner-scan checksum verification. Model-decoded catalog metadata
+follows the gate-read pages. No journal-size cap refuses an otherwise openable database; there is no
+temporary file and no dependence on query spill. SQL borrows the streams prepared for the in-memory
+open.
 
 A probe is invisible to Storage lifecycle telemetry: no HeaderReadFallback, RecoveryStart,
 RecoveryStop, JournalTailLost, open/close counting or current-storages gauge transition. Only the
@@ -2400,6 +2414,30 @@ compare every probe page with real recovery over mixed histories and protected a
 for grouped writes. The unread-journal and many-small-record
 tests assert retained-byte ceilings, per-page replay byte and call ceilings for contiguous and round-robin layouts, and the pre-scan frame ceiling; durations never decide outcomes.
 A missing image is checked before the physical redo cache can evict and write another page.
+
+### Checked open (#2277)
+
+`OpenExisting` takes an optional check. A model passes it to accept the recovered pages before
+recovery writes them. The open then has three steps over one storage:
+
+1. The journal is verified and analyzed, and the plan is made. Nothing is written.
+2. `Data` is the recovered view of the previous section, over the writable file. The buffer pool
+   and the journal refuse every change. The header scan runs, then the check.
+3. The same plan is written to the file, the pool and the journal accept changes, and `Data` is
+   the file again.
+
+The pages that the check has read stay in the pool, because recovery writes the same bytes. The
+owners, the free space map and the LSN floor come from step 2 and are not read again.
+`StorageRecovery` has a part that plans and a part that writes for this. An ordinary open calls
+one after the other.
+
+A check that throws, a canceled token and an I/O failure before step 3 leave every file as it was.
+The view stays in place, so the shutdown writes nothing either. A token canceled in step 3 leaves
+some pages written, as a stop of the process does, and the next open replays the same journal.
+
+Compared with a probe and a second open, this saves the second read of the journal's checksums and
+analysis, and the second header scan. The write of the pages and its flushes are unchanged, and they
+are most of the time. The transaction summary comes from the first pass in both cases.
 
 ### Checkpoints
 
@@ -2616,9 +2654,9 @@ the journal's checkpoint record, and under a deferred open-time checkpoint it wo
 truncate records the owner never analyzed. Skipping it is crash-equivalent (as if
 the process stopped right after recovery, which the next open already handles), and
 it also avoids writes when an instance-level recheck refuses an open. Engine format
-preflights use the recovered read-only view described above (#1744), whose disposal
+checks use the recovered view described above (#1744), alone or in a checked open. Its disposal
 always skips shutdown writes. A refused clean or crashed file set stays byte-identical;
-only an accepted open acquires writable handles and runs physical redo.
+only an accepted open runs physical redo.
 
 With a background checkpointer (#902) checkpoints race live transactions, so the
 emptiness check hardened from "no page write locks" to an **active-transaction count**
@@ -3008,7 +3046,9 @@ Neither path copies page payloads for classification.
 
 **Verified extent.** A torn frame contributes nothing, including its header. Replay is
 bounded by the end of the last verified frame. Only the immediate recovery enumeration
-on the same instance can reuse verification, through a single-use token. Every unrelated
+on the same instance can reuse verification, through a single-use token. The pass that indexes a
+recovered view hands the token on when it has read to the end, so the write of a checked open
+reuses it too. Every unrelated
 public or borrowed scan verifies frames afresh. A header fallback checks coverage against
 the first verified frame during initialization. The first later append still cuts off
 any torn tail. Memory scales with identities and the bounded page cache so recovery can

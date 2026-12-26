@@ -629,7 +629,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    // The Execute exchange carries scalar and composite rows; entity and path projections use ExecutePaths.
+    // The Execute exchange carries scalar, list and map columns, also with nodes, relationships and paths
+    // inside a list or map. A column that is itself an entity or a path uses ExecutePaths.
     // A parse or validation failure is written and propagates unchanged. The filter takes the
     // failures ExecuteAsync answers as statement failures; anything else is an unexpected fault,
     // which the pump reports once, as SessionFaulted.
