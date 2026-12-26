@@ -329,8 +329,10 @@ without an alias take the name of the last member. After an element or a slice, 
 MERGE need an alias. A value takes at most 128 steps beside the fixed steps of a path (CD00005).
 [*] and an empty pair of brackets are refused with CD00002.
 
-A grouped select reads a part of a key through the alias of the key: GROUP BY o.lines AS l, then
-l[0]. Fixed steps on the key itself, as in o.lines[0], are another path and need a key of their own.
+A grouped select can read a part of a key: after GROUP BY o.lines it may use o.lines[0], o.lines[-1]
+and FROM o.lines[0], and after GROUP BY o every field of o. The steps read the value of the key, so
+they give MISSING where the key has no such part. With GROUP BY o.lines AS l, l[0] is the same
+value. META(o).id is no field of o and needs a key of its own.
 
 An assignment target, UNSET and an index key name a place in the document. Their paths take
 member names and nonnegative integer positions only. (a.b).c is the path a.b.c, so an index on
@@ -638,7 +640,14 @@ ORDER BY; the existing prohibition in WHERE, GROUP BY, RETURNING and nested aggr
 ARRAY_AGG promises no input ordering. Its DISTINCT variant includes at most one explicit NULL;
 all-MISSING input gives NULL. Boolean aggregates are Cohesion extensions and do not coerce SQL++
 Truth values: BOOL_AND(1) is NULL. EVERY(expr) is an aggregate call; the existing quantified
-predicate EVERY v IN arr SATISFIES cond END retains its own AST and empty-array TRUE rule. Quantified collections and predicates may contain aggregate calls wherever the enclosing clause allows aggregates; those calls use the enclosing group. An aggregate inside another aggregate remains CD05001.
+predicate EVERY v IN arr SATISFIES cond END retains its own AST and empty-array TRUE rule.
+Quantified collections and predicates may contain aggregate calls wherever the enclosing clause
+allows aggregates; those calls use the enclosing group. The same holds for ARRAY and FIRST.
+The aggregates of a group are computed before the elements are visited, so the argument of an
+aggregate cannot use the variable of a quantifier or comprehension around it (CD05001):
+ANY v IN [1, 2] SATISFIES SUM(d.n) * v > 5 END is valid, and SUM(d.n * v) in its place is not. A
+variable that the argument itself introduces is visible in it. An aggregate inside another aggregate
+remains CD05001.
 STDDEV and VARIANCE divide by n - 1 for n > 1 and return zero for one numeric input. They use
 exact integer moments at decimal scale 28; retained state is bounded by the decimal domain and
 Int64 input count. VARIANCE rounds the final rational value to decimal using nearest-even rounding.
@@ -699,8 +708,9 @@ ANY/SOME/EVERY predicates. A path such as `g[0].d.name` addresses a wrapper; a c
 such as `ARRAY r.d.name FOR r IN g END` maps the members. Local variables shadow group bindings
 only within their lexical scope. Existing standalone projection aliases still take precedence
 in ORDER BY. WHERE and GROUP BY retain input-field lookup and do not see these new bindings.
-Original input fields outside aggregate calls still require grouping; GROUP AS does not relax
-that rule. Names are ordinal and case-sensitive; quoted whitespace names retain their exact identifier value. Empty/duplicate declarations and collisions
+Original input fields outside aggregate calls still have to be a key or a part of one; GROUP AS
+does not relax that rule. Names are ordinal and case-sensitive; quoted whitespace names retain
+their exact identifier value. Empty/duplicate declarations and collisions
 with FROM or UNNEST names are CD01030; malformed direct-AST alias lists use that code too.
 GROUP AS cannot appear in an aggregate's row input (CD01031), where the array does not yet
 exist; a local variable introduced inside that row-input expression may reuse the name.
@@ -729,7 +739,10 @@ ANY/SOME/EVERY expressions without extra parentheses. Mapping and WHEN may nest 
 The expressions compose with all current scalar contexts,
 including registered arguments, grouped projections, aggregate arguments, UNNEST and RETURNING.
 Closed mappings using only local paths also execute in INSERT/UPSERT VALUES. Calls in VALUES
-retain their existing refusal. Aggregates inside a comprehension remain forbidden (CD05001); collection, mapping and WHEN are all validated even on empty inputs.
+retain their existing refusal. Collection, mapping and WHEN are all validated even on empty inputs.
+They may contain aggregate calls wherever the enclosing clause allows aggregates, under the
+[rule for quantifiers](#aggregate-quantifiers-and-native-aggregates-1729-oq-g1):
+ARRAY v FOR v IN ARRAY_AGG(d.n) WHEN v < MAX(d.n) END.
 
 Closed comprehensions and quantified predicates preserve ordinary short-circuit evaluation in
 WHERE, VALUES and constructors. A failed speculative index-bound evaluation is discarded; its

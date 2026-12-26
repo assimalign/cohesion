@@ -905,6 +905,11 @@ under inner aggregates and in FROM. Only group keys, group bindings and the encl
 row inputs remain visible; hidden source paths use the direct-reference CD05001 refusal. GROUP AS
 captures in that aggregate's row input retain CD01031. The visitor matches complete group keys
 before their components and preserves inner source, comprehension and projection-alias shadowing.
+A path that goes on behind a key is visible too, because the value of the key determines it. The
+grouping records the first such key and the first step behind it, and the evaluator applies the
+other steps to the value that the group keeps, so no row is needed for it. Only a subquery reads the
+part from the first row of the group, as it reads the key itself. An order key that is such a part
+gets a buffer of its own, because the group and its key are released after their turn.
 Repeated subquery group keys also compare their free receiver bindings across enclosing scopes;
 identical text cannot prove a key after a captured UNNEST/comprehension binding is shadowed.
 This follows the SQL++ rule that grouping hides original objects
@@ -1200,10 +1205,10 @@ match ANY. See the [dialect](../../Assimalign.Cohesion.Database.Documents.Langua
 Planner scope frames are keyed by expression and enclosing frame for both quantifiers and
 comprehensions. Group-key equivalence compares the input in the outer scope and mapping/WHEN
 in corresponding inner scopes, preventing a shadowed variable from matching an outer group key.
-Metadata and input/function walkers traverse all children; aggregates inside comprehensions retain
-the quantifier prohibition. Closed locally bound expressions qualify as VALUES constants; functions
-keep their existing nonconstant rule. CD01027 refuses an empty direct-AST variable. No interface,
-assembly reference, storage or wire contract is added.
+Metadata and input/function walkers traverse all children; comprehensions inherit aggregate
+permission, as quantifiers do. Closed locally bound expressions qualify as VALUES constants;
+functions keep their existing nonconstant rule. CD01027 refuses an empty direct-AST variable. No
+interface, assembly reference, storage or wire contract is added.
 
 Seek-bound evaluation is speculative for every constant expression, including closed comprehensions
 and quantifiers. An OQL evaluation failure discards that bound; the full residual predicate retains
@@ -1519,8 +1524,11 @@ structurally equal objects regardless of member order. MIN and MAX need no set.
 ARRAY_AGG returns independently owned JSON through the ordinary constructor writer; no input-order
 promise is made. Equal native aggregates of a select share one state. Each appearance of a
 registered aggregate in projection/HAVING/ORDER BY remains independent, as #1711 states. Quantified
-predicates inherit aggregate permission and carry the enclosing group through collection and
-SATISFIES evaluation; aggregate arguments still disable nested aggregates.
+predicates and comprehensions inherit aggregate permission and carry the enclosing group through
+their evaluation; aggregate arguments still disable nested aggregates. A group folds its rows before
+an element of the quantifier has a value, so an aggregate whose argument reads the variable of a
+quantifier or comprehension around it is refused with CD05001. Without the check the name would
+read the field of the document that has the same name.
 EXPLAIN names aggregate kinds/quantifiers on Group without calling an accumulator or reading data.
 PostgreSQL src/backend/executor/nodeAgg.c:888-906 also removes DISTINCT duplicates before the
 transition function; src/backend/utils/adt/float.c:2937-2955 explains why stable online moments

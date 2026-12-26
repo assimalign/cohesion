@@ -35,7 +35,7 @@ internal sealed partial class DocumentPlanner
         return EquivalentExpression(left, right, query, variables, scopes, bound, bound);
     }
 
-    // An expression that repeats a key shows the value of the key.
+    // An expression that repeats a key shows the value of the key, and a path that goes on behind a key a part of it.
     private static bool IsGroupKey(OqlExpression expression, OqlSelectExpression query, IReadOnlySet<string>? variables,
         DocumentBindingScopes scopes, DocumentBindingScope? bound)
     {
@@ -49,14 +49,40 @@ internal sealed partial class DocumentPlanner
         }
         // It equals the key and prints other digits, so it is computed from the row.
         if (repeats) { scopes.Grouping!.ReadsRow = true; }
-        return repeats;
+        if (expression is not OqlPathExpression path) { return repeats; }
+        int part = FindKeyBefore(path, query, variables, out int start);
+        if (part >= 0) { scopes.Grouping!.AddKeyPart(path, part, start); }
+        return part >= 0;
+    }
+
+    // Finds the key that a path begins with, and the first step of the path behind it. The caller has excluded local variables.
+    private static int FindKeyBefore(OqlPathExpression path, OqlSelectExpression query, IReadOnlySet<string>? variables, out int start)
+    {
+        start = 0;
+        for (int index = 0; index < query.GroupBy.Count; index++)
+        {
+            if (query.GroupBy[index] is not OqlPathExpression key || IsVariablePath(key, variables) != IsVariablePath(path, variables)) { continue; }
+            int first = FirstStep(path);
+            int skipped = FirstStep(key);
+            int steps = key.Segments.Count - skipped;
+            if (path.Segments.Count - first <= steps ||
+                !path.Segments.Skip(first).Take(steps).SequenceEqual(key.Segments.Skip(skipped))) { continue; }
+            start = first + steps;
+            return index;
+        }
+        return -1;
+
+        int FirstStep(OqlPathExpression value) => value.Segments.Count > 0 && value.Segments[0].Name == DocumentSourceName.Of(query) ? 1 : 0;
     }
 
     private static void AddAggregate(OqlCallExpression call, OqlSelectExpression query, IReadOnlySet<string>? variables,
-        DocumentBindingScopes scopes, DocumentFunctionCatalog functions)
+        DocumentBindingScopes scopes, DocumentFunctionCatalog functions, DocumentBindingScope? bound)
     {
         var grouping = scopes.Grouping!;
         if (grouping.TryFind(call, out _)) { return; }
+        // The rows of a group are read before an element of ARRAY, FIRST, ANY or EVERY has a value.
+        if (!EquivalentNestedBindings(call, bound, scopes.FindGroup(query), 0))
+        { throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateInputVariable, call.Location); }
         if (IsDeterministic(call, functions))
         {
             // The limit keeps the planning of a select with very many aggregates linear.

@@ -52,11 +52,11 @@ internal sealed partial class DocumentPlanner
             EquivalentPath(a, b, query, variables, leftScope, rightScope, localDepth);
     }
 
-    private static bool EquivalentNestedBindings(OqlQueryExpression query, DocumentBindingScope? left,
+    private static bool EquivalentNestedBindings(OqlExpression expression, DocumentBindingScope? left,
         DocumentBindingScope? right, int localDepth)
     {
         if (ReferenceEquals(left, right)) { return true; }
-        return SameQuery(query, null);
+        return expression is OqlQueryExpression query ? SameQuery(query, null) : Same(expression, null);
 
         bool SameName(string? name, DocumentBindingScope? local)
         {
@@ -186,6 +186,8 @@ internal sealed partial class DocumentPlanner
                 if (SourceName(path.Segments[0].Name) && DocumentBindingScope.Resolve(local, path.Segments[0].Name, out _) is null)
                 {
                     if (groupArrayInput) { ValidateGroupArrayInput(path, query, scopes, functions, aggregateInput: true); }
+                    // A path that goes on behind a key reads the first row of the group, as the key itself does.
+                    else if (FindKeyBefore(path, query, variables, out _) >= 0) { scopes.Grouping!.ReadsRow = true; }
                     // Complete keys were compared above in their respective scopes.
                     // An unmatched, unshadowed source path is hidden after grouping.
                     else { throw new DocumentPlanningException("CD05001", ErrorMessages.DocumentPlannerValidateGroupedFailure, path.Location); }
