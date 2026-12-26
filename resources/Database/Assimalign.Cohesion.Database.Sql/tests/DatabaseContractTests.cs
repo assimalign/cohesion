@@ -11,7 +11,6 @@ using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 
 // Deviates from RootNamespace to bind the shared engine tests to this model.
@@ -57,8 +56,13 @@ public sealed partial class DatabaseContractTests
     // Whether the session ends after a failed request.
     private static bool EndsAfterFailure => false;
 
-    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
-        => ((SqlDatabaseServer)server).AcceptedRole = role;
+    private static void AddPrincipals(SqlDatabaseBuilder database, DeclaredPrincipal[] principals)
+    {
+        foreach (var principal in principals)
+        {
+            database.AddPrincipal(principal.Name, principal.Role, principal.Choose);
+        }
+    }
 
     private static bool EndsResponse(ProtocolMessageType type) => type == ProtocolMessageType.Ready;
 
@@ -76,7 +80,7 @@ public sealed partial class DatabaseContractTests
     {
         public override SqlStorage CreateStorage(string databaseName) => throw new NotSupportedException();
         public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
-            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume, cancellationToken));
+            => OpenFiles((data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume, cancellationToken));
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => true;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];

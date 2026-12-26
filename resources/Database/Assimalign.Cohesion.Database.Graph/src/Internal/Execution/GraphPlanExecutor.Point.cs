@@ -18,15 +18,19 @@ internal static partial class GraphPlanExecutor
         IReadOnlyDictionary<string, object?> input, IReadOnlyDictionary<string, object?>? parameters,
         ExpansionBudget budget, [EnumeratorCancellation] CancellationToken token)
     {
-        object? Evaluate(GqlExpression operand)
-            => GraphExpressionEvaluator.Evaluate(operand, input, operation.EvaluationContext, parameters);
-
-        object? first = Evaluate(probe.Point);
-        if (first is null) { yield break; }
-        object? upper = probe.Upper is null ? null : Evaluate(probe.Upper);
-        if (probe.Upper is not null && upper is null) { yield break; }
-        object? radius = probe.Radius is null ? null : Evaluate(probe.Radius);
-        if (probe.Radius is not null && radius is null) { yield break; }
+        object? upper = null, radius = null;
+        bool read = TryReadOperand(probe.Point, operation, input, parameters, out object? first);
+        if (read && first is null) { yield break; }
+        if (read && probe.Upper is { } corner)
+        {
+            read = TryReadOperand(corner, operation, input, parameters, out upper);
+            if (read && upper is null) { yield break; }
+        }
+        if (read && probe.Radius is { } limit)
+        {
+            read = TryReadOperand(limit, operation, input, parameters, out radius);
+            if (read && radius is null) { yield break; }
+        }
 
         using var memory = new GraphMemoryOwner(budget.Memory);
         memory.Add(16 * 1024); // bounded cover, inclusive key endpoints and one cursor buffer
@@ -36,7 +40,7 @@ internal static partial class GraphPlanExecutor
         double? distance = radius is not null && GraphValueComparer.IsNumber(radius)
             ? Convert.ToDouble(radius, CultureInfo.InvariantCulture) : null;
         if (distance < 0) { yield break; }
-        var ranges = first is GraphPoint point && upper is null or GraphPoint &&
+        var ranges = read && first is GraphPoint point && upper is null or GraphPoint &&
             (radius is null || distance is double d && double.IsFinite(d))
                 ? GraphPointCells.Cover(probe.Index.Extent!, point, upper as GraphPoint, distance, token)
                 : null;
@@ -69,7 +73,7 @@ internal static partial class GraphPlanExecutor
             if (!node) { budget.VisitCandidate(); }
             budget.Consume();
         }
-        int srid = ((GraphPoint)first).Srid;
+        int srid = ((GraphPoint)first!).Srid;
         foreach (var range in ranges)
         {
             token.ThrowIfCancellationRequested();

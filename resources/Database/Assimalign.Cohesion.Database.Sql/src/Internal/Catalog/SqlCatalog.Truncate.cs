@@ -39,6 +39,13 @@ internal sealed partial class SqlCatalog
         }
     }
 
+    // True between a publication and the end of its marker. A snapshot taken in between cannot
+    // see the replacement, although the binding generation has already moved.
+    internal bool IsPublishingReplacement
+    {
+        get { lock (_sync) { return _truncateRetirementsPublishing.Count != 0; } }
+    }
+
     // BEGIN holds this only across creation of its MVCC snapshot and catalog capture;
     // TRUNCATE holds it only across final publication. BEGIN takes no table locks, so
     // table-X -> this gate -> catalog writer cannot form a cycle with snapshot admission.

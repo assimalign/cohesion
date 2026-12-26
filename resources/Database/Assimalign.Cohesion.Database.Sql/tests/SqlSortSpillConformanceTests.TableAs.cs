@@ -121,7 +121,6 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("SELECT nextval('s') AS n,id FROM t ORDER BY k", "CS05067")]
     [InlineData("WITH RECURSIVE r(id) AS (SELECT 0 UNION ALL SELECT id+1 FROM r WHERE id<4000) SELECT id FROM r ORDER BY id", "CS05067")]
     [InlineData("SELECT nextval('s') AS n,(SELECT u.id FROM u) AS v,id FROM t ORDER BY id", "CS05067")]
-    [InlineData("SELECT id,JSON_VALUE('[1]', '$[0]' RETURNING BIGINT) AS n FROM t ORDER BY id", "CS05067")]
     public async Task ExecuteAsync_TableAsIneligibleSource_ShouldKeepRootRefusal(string query, string code)
     {
         // Arrange
@@ -174,10 +173,11 @@ public sealed partial class SqlSortSpillConformanceTests
         Files(engine).ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - CTAS inferred SQL/JSON domain checks also exclude source spill (#1789)")]
-    public async Task ExecuteAsync_TableAsJsonDomain_ShouldConservativelyRefuseSpill()
+    [Fact(DisplayName = "Cohesion Test [Sql] - CTAS spills its source beside inferred SQL/JSON domain checks (#1789)")]
+    public async Task ExecuteAsync_TableAsJsonDomain_ShouldSpillSource()
     {
-        // Arrange: the source only reads the domain; the destination executes its check.
+        // Arrange: the source only reads the domain; the destination executes its check
+        // on the share of the budget that the statement keeps for expressions.
         await using var engine = await Create("ctas-json-domain", 262144);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
@@ -186,10 +186,12 @@ public sealed partial class SqlSortSpillConformanceTests
         for (int first = 0; first < 4000; first += 200)
         { await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(first, 200).Select(i => $"({i},'[1]')"))); }
         // Act
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("CREATE TABLE archive AS SELECT * FROM t ORDER BY id"));
+        (await session.ExecuteAsync("CREATE TABLE archive AS SELECT * FROM t ORDER BY id")).AffectedCount.ShouldBe(4000);
         // Assert
-        failure.Diagnostics[0].Code.ShouldBe("CS05067"); SqlSortSpillMetrics.For(session.LastStatementMetrics!).ShouldBeNull();
-        database.IsOffline.ShouldBeFalse(); database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse();
+        SqlSortSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull().Runs.ShouldBeGreaterThan(0);
+        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
+        await using var copy = (DatabaseResultSet)await session.ExecuteAsync("SELECT COUNT(*),SUM(id),MIN(CAST(payload AS TEXT)) FROM archive");
+        (await Rows(copy)).ShouldHaveSingleItem().Cells.ShouldBe(new object?[] { 4000L, 7998000L, "[1]" });
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
     }
 
@@ -209,6 +211,7 @@ public sealed partial class SqlSortSpillConformanceTests
             "SELECT id,CAST(id AS DECIMAL(10,2)) AS amount FROM t ORDER BY id",
             "SELECT id,DATE '2024-01-02' AS d,TIME '12:34:56' AS tm,TIMESTAMP '2024-01-02 12:34:56' AS ts,TIMESTAMP WITH TIME ZONE '2024-01-02 12:34:56+03:00' AS tz FROM t ORDER BY id",
             "SELECT id,CAST('{\"x\":1}' AS JSON) AS j,CAST('{\"x\":1}' AS JSONB) AS jb,X'00FF' AS bytes FROM t ORDER BY id",
+            "SELECT id,JSON_VALUE('[1]', '$[0]' RETURNING BIGINT) AS n FROM t ORDER BY id",
             "SELECT id,CAST(note AS CHAR(10)) AS padded FROM t ORDER BY id",
             "SELECT id,k FROM t ORDER BY k DESC NULLS FIRST,id",
             "SELECT id,k FROM t ORDER BY k LIMIT 2500 OFFSET 13",

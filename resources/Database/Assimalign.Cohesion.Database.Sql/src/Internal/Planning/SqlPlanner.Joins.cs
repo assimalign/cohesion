@@ -357,7 +357,7 @@ internal sealed partial class SqlPlanner
                 if (!metadataOnly && kind == SqlJoinType.FullOuter)
                 {
                     var keys = HashKeys(condition, bindings, allColumns, rightIndex, bindings.Count - 1,
-                        fullFrame: true, allowFallibleKeys: queryOwner is not null)
+                        fullFrame: true, allowFallibleKeys: queryOwner is not null, isFull: true)
                         ?? FullVirtualKey(condition, bindings, allColumns, rightIndex);
                     if (keys is null)
                     {

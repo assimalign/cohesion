@@ -22,24 +22,38 @@ internal sealed partial class DocumentStorage
     // Owning-assembly tests inject a chunk failure without taking the journal offline.
     internal Action? BeforeContentChunkWrite { get; set; }
 
+    // Owning-assembly tests count the reads of whole contents.
+    internal Action? BeforeContentRead { get; set; }
+
     // Reject malformed Unicode in names and values, duplicate properties and numbers outside the decimal domain.
-    public static void ValidateContent(ReadOnlyMemory<byte> content)
+    public static void ValidateContent(ReadOnlyMemory<byte> content) => ParseValidContent(content).Dispose();
+
+    // Content that passes the validation, parsed. It borrows the content until the caller disposes it.
+    public static JsonDocument ParseValidContent(ReadOnlyMemory<byte> content)
     {
-        using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = maxDepth });
-        if (!DocumentUnicode.IsValid(JsonMarshal.GetRawUtf8Value(document.RootElement)))
+        var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = maxDepth });
+        try
         {
-            throw new JsonException(ErrorMessages.DocumentUnicodeInvalid);
+            if (!DocumentUnicode.IsValid(JsonMarshal.GetRawUtf8Value(document.RootElement)))
+            {
+                throw new JsonException(ErrorMessages.DocumentUnicodeInvalid);
+            }
+            Validate(document.RootElement);
+            return document;
         }
-        Validate(document.RootElement);
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
     }
 
-    // Validate before writing the first chunk. The caller owns logical completion and
+    // The image has passed the validation. The caller owns logical completion and
     // must abort on failure to undo any chunks already written.
     public async ValueTask<DocumentContentReference> WriteContentAsync(TransactionCoordinator coordinator,
-        TransactionContext context, ReadOnlyMemory<byte> content, CancellationToken cancellationToken = default)
+        TransactionContext context, DocumentImage image, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        ValidateContent(content);
         DocumentContentReference result = default;
         // The caller owns logical completion. The engine orders its operation completion gate,
         // transaction end gate, then coordinator apply gate. Returning the failure to that path
@@ -50,7 +64,7 @@ internal sealed partial class DocumentStorage
             return default;
         }, static () => ValueTask.CompletedTask, cancellationToken))
         {
-            await write.WriteAsync(content, cancellationToken).ConfigureAwait(false);
+            await write.WriteAsync(image.Content, cancellationToken).ConfigureAwait(false);
         }
         return result;
     }
@@ -59,6 +73,7 @@ internal sealed partial class DocumentStorage
     // to the caller. The content was validated before its first chunk was written, so it is not parsed here.
     public ReadOnlyMemory<byte> ReadContent(DocumentContentReference content)
     {
+        BeforeContentRead?.Invoke();
         if (content.Length <= 0 || content.Length > int.MaxValue)
         {
             throw new StorageCorruptionException(ErrorMessages.DocumentStorageReadContentFailure);

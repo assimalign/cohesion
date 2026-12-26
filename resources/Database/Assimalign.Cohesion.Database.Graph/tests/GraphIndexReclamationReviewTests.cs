@@ -22,10 +22,10 @@ public sealed class GraphIndexReclamationReviewTests
     private readonly ITestOutputHelper _output;
     public GraphIndexReclamationReviewTests(ITestOutputHelper output) { _output = output; }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - Failed statement registry rebuild and retirement cannot interleave (#1644)")]
+    [Fact(DisplayName = "Cohesion Test [Graph] - The read of the index trees after a failed statement and retirement cannot interleave (#1644)")]
     public async Task Execute_FailingStatementDuringRetirement_ShouldPreserveOriginalErrorAsync()
     {
-        // Arrange: stop the failed statement just after clearing registrations, outside the apply gate.
+        // Arrange: the first use after a failed statement stops while it reads the registrations, outside the apply gate.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
         await using var engine = GraphDatabaseEngine.Create("registry-race", GraphTextIndexTests.Quiet());
@@ -40,13 +40,12 @@ public sealed class GraphIndexReclamationReviewTests
         await writer.ExecuteAsync("DROP INDEX e", cancellationToken: token);
         using var cleared = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        using var attempted = new ManualResetEventSlim();
         using var finished = new ManualResetEventSlim();
         int rebuilds = 0;
         int attempts = 0;
         database.Store.AfterIndexRegistrationsCleared = () =>
         { if (Interlocked.Increment(ref rebuilds) == 1) { cleared.Set(); release.Wait(token); } };
-        database.Store.BeforeIndexReclamation = () => { Interlocked.Increment(ref attempts); attempted.Set(); };
+        database.Store.BeforeIndexReclamation = () => Interlocked.Increment(ref attempts);
         Exception? maintenanceError = null;
         var maintenance = new Thread(() =>
         {
@@ -54,26 +53,30 @@ public sealed class GraphIndexReclamationReviewTests
             catch (Exception error) { maintenanceError = error; }
             finally { finished.Set(); }
         });
-        var write = Task.Run(async () => await Should.ThrowAsync<DatabaseException>(async () => await writer.ExecuteAsync(
-            GraphQueryRequest.FromGql("MATCH (n:N) SET n.p=$pattern", GraphTextIndexTests.Bind(new string('z', 1024)),
-                new() { WorkUnits = 1500 }), token)), token);
+        var use = Task.Run(async () =>
+        {
+            var refused = await Should.ThrowAsync<DatabaseException>(async () => await writer.ExecuteAsync(
+                GraphQueryRequest.FromGql("MATCH (n:N) SET n.p=$pattern", GraphTextIndexTests.Bind(new string('z', 1024)),
+                    new() { WorkUnits = 1500 }), token));
+            await GraphTextIndexTests.RowsAsync(writer, GraphTextIndexTests.Query("CONTAINS"), "aaa");
+            return refused;
+        }, token);
 
         // Act: the dedicated maintenance thread either waits on the registry monitor or exposes the old race.
         try
         {
             cleared.Wait(token);
             maintenance.Start();
-            attempted.Wait(token);
             SpinWait.SpinUntil(() => finished.IsSet || (maintenance.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(30)).ShouldBeTrue();
         }
         finally { release.Set(); }
-        var error = await write;
+        var error = await use;
         finished.Wait(token);
         maintenance.Join();
         database.Store.AfterIndexRegistrationsCleared = null;
         database.Store.BeforeIndexReclamation = null;
 
-        // Assert: both sides ran; rebuilding must not replace CG05004 with duplicate-key failure.
+        // Assert: both sides ran, and the statement reported its own error.
         _output.WriteLine($"registry interleaving: rebuilds={rebuilds}, retire attempts={attempts}, statement={string.Join(',', error.Diagnostics.Select(d => d.Code))}; owner pages={database.DataStorage.GetOwnerIndexPages(retired).Count}; maintenance={maintenanceError}");
         database.DataStorage.GetOwnerIndexPages(retired).ShouldBeEmpty();
         rebuilds.ShouldBeGreaterThanOrEqualTo(2);

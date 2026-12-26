@@ -96,7 +96,9 @@ which shares the database's write-ahead log with row changes.
 
 - **Engine lifecycle** — create, open, drop and enumerate databases on disk or
   in memory. A database has one data file set (`sql.dat`, `sql.log`, `sql.bak`).
-  The catalog occupies owner 0. Tables and indexes have distinct positive owners.
+  The catalog occupies owner 0. Tables and indexes have distinct positive owners. The database's
+  [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+  have the owner that every engine reserves for them.
 - **Sessions and transactions** — explicit transactions map to storage
   transactions (durable commit, page-image rollback); statements outside a
   transaction auto-commit. The session and transaction are sealed leaves of the root
@@ -208,7 +210,7 @@ which shares the database's write-ahead log with row changes.
   start and releases at stop; the session state
   machine, guardrails, and two-phase drain are implemented inside this package
   (servers are per-model and each model carries its own copy of the machinery —
-  owner decision 2026-07-14; see DESIGN.md).
+  owner decision 2026-07-14; see DESIGN.md). The login is shared source of the root.
 - **Storage operations** — a failed journal or data fsync takes the database offline.
   Every later operation, in process and over the server, is refused with
   `DatabaseOfflineException` (`CS04004`) until `OpenDatabaseAsync` reopens it and
@@ -279,6 +281,9 @@ SqlDatabase sales = await engine.OpenDatabaseAsync("sales", cancellationToken);
 
 The `Listen` helper ships in `Database.Tcp`. Omit `AddServer` for embedded
 SQL. `SqlDatabaseEngine.Create(name, options)` also remains available for standalone use.
+A server on loopback without an authenticator gives every caller full access. A server with an
+authenticator also needs the principals of the database, declared with `database.AddPrincipal`
+([example](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)).
 See [DESIGN.md](DESIGN.md) for the execution model and its decisions.
 
 `SqlDatabaseServerOptions.Listener` takes an `IDuplexConnectionListener`, including TCP and InMemory listeners. The server owns accepted duplex connections and their protocol I/O.

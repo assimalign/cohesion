@@ -53,7 +53,7 @@ internal sealed partial class SqlPlanner
             ValidatePredicate(targetWhere, scope, "ON CONFLICT target WHERE");
             inference = scope.BindPredicate(targetWhere);
         }
-        var indexes = _catalog.GetIndexes(table.ObjectId);
+        var indexes = ReadIndexes(table.ObjectId);
         var arbiters = new List<SqlCatalogIndex>();
         if (clause.TargetKind == SqlOnConflictTargetKind.None)
         {
@@ -62,7 +62,7 @@ internal sealed partial class SqlPlanner
         }
         else if (clause.TargetKind == SqlOnConflictTargetKind.Constraint)
         {
-            if (!_catalog.TryGetIndex(table.ObjectId, clause.ConstraintName!, out var index) || !index.IsUnique || index.Predicate is not null)
+            if (!TryReadIndex(table.ObjectId, clause.ConstraintName!, out var index) || !index.IsUnique || index.Predicate is not null)
             {
                 string reason = table.Constraints.Exists(constraint => string.Equals(constraint.Name, clause.ConstraintName, StringComparison.OrdinalIgnoreCase))
                     ? ErrorMessages.UpsertConstraintNotUnique : ErrorMessages.UpsertConstraintMissing;

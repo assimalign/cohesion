@@ -172,7 +172,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : BlobStorageStrategy
     /// </summary>
     internal Exception? OpenFailure { get; set; }
 
-    public override BlobStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+    public override BlobStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability)
     {
         if (OpenFailure is { } failure) { throw failure; }
         Files files;
@@ -181,13 +181,6 @@ internal sealed class FaultInjectingJournalStorageStrategy : BlobStorageStrategy
             if (!_databases.TryGetValue(databaseName.ToString(), out var closed))
             {
                 throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
-            }
-
-            if (readOnly)
-            {
-                return BlobStorage.Open(DatabaseMemoryFiles.ReadOnly(closed.Data),
-                    DatabaseMemoryFiles.ReadOnly(closed.Journal, LoseUnconfirmedJournalOnReopen ? closed.Journal.ConfirmedLength : null),
-                    DatabaseMemoryFiles.ReadOnly(closed.Backup), checkpointOnOpen: false);
             }
 
             var journal = Copy(closed.Journal, new FaultInjectingStream());
@@ -201,8 +194,8 @@ internal sealed class FaultInjectingJournalStorageStrategy : BlobStorageStrategy
             _databases[databaseName.ToString()] = files;
         }
 
-        return BlobStorage.Open(DataStream(files, databaseName.ToString()), JournalStream(files, databaseName.ToString()),
-            new StorageStream(files.Backup), checkpointOnOpen: false, durability);
+        return OpenExisting(DataStream(files, databaseName.ToString()), JournalStream(files, databaseName.ToString()),
+            new StorageStream(files.Backup), durability);
     }
 
     public override void DropStorage(DatabaseName databaseName)

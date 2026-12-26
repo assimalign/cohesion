@@ -182,7 +182,7 @@ internal static partial class DocumentPlanExecutor
         private readonly DocumentAggregateMemory.Reservation _retained;
         private readonly DocumentOrderedRows<OrderedRow>? _ordered;
         private readonly List<EvaluatedRow> _rows = [];
-        private readonly SortedSet<object?[]>? _seen;
+        private readonly HashSet<object?[]>? _seen;
         private readonly bool _keepsRows;
         private readonly bool _sharesDocument;
         private readonly bool _bindsAliases;
@@ -218,7 +218,7 @@ internal static partial class DocumentPlanExecutor
             _keepsRows = keepsRows;
             _ordersById = ordersById;
             _retained = evaluator.Memory.Reserve();
-            if (query.IsDistinct) { _seen = new SortedSet<object?[]>(TupleComparer.Instance); }
+            if (query.IsDistinct) { _seen = new HashSet<object?[]>(new DocumentValueEquality(cancellationToken)); }
             if (!isOrdered)
             {
                 _ordered = new DocumentOrderedRows<OrderedRow>(query.OrderBy, RowsNeeded(logical.Offset, logical.Limit));
@@ -342,7 +342,9 @@ internal static partial class DocumentPlanExecutor
             for (int index = 0; index < keys.Length; index++)
             {
                 _retained.Retain(keys[index]);
-                if (keys[index] is JsonElement json) { keys[index] = json.Clone(); }
+
+                // A part of a key would hold the whole key after the group has given its memory back.
+                if (keys[index] is JsonElement json) { keys[index] = group?.OwnsKey(json) == false ? DocumentJsonValue.Own(json) : json.Clone(); }
             }
             var source = _projectsLast ? new StagedRow(shared is null ? row : _kept, group) : default;
             _ordered.Add(new OrderedRow(projected, source, shared, bytes + _retained.Bytes - before), keys, id);
@@ -364,13 +366,13 @@ internal static partial class DocumentPlanExecutor
         // Null when DISTINCT has the same values already.
         private EvaluatedRow? Own(object?[] values, DocumentEvaluationContext row, DocumentGroup? group, long before)
         {
-            if (_seen is not null && _seen.Contains(values)) { _retained.Rewind(before); return null; }
+            // The set holds the array, so it has the copies as well once the values are owned.
+            if (_seen is not null && !_seen.Add(values)) { _retained.Rewind(before); return null; }
 
             // A star keeps the original bytes as well as its JSON cell.
             var rawContent = ReturnsWholeDocument(_logical.Query) ? row.RawContent : default;
             _retained.Charge(rawContent.Length);
             OwnValues(_logical, values, _sharesDocument ? row : row with { Content = default }, group);
-            _seen?.Add(values);
             return new EvaluatedRow(values, rawContent, _retained.Bytes - before);
         }
 
@@ -432,20 +434,14 @@ internal static partial class DocumentPlanExecutor
         }
     }
 
-    private sealed class TupleComparer : IComparer<object?[]>
+    // The order of the groups and of the partitions of a window. The keys have as many values on both sides.
+    private static int CompareKeys(object?[] left, object?[] right, CancellationToken cancellationToken)
     {
-        internal static TupleComparer Instance { get; } = new();
-
-        public int Compare(object?[]? left, object?[]? right)
+        for (int index = 0; index < left.Length; index++)
         {
-            if (left is null) { return right is null ? 0 : -1; }
-            if (right is null) { return 1; }
-            for (int i = 0; i < Math.Min(left.Length, right.Length); i++)
-            {
-                int comparison = DocumentExpressionEvaluator.Compare(left[i], right[i]);
-                if (comparison != 0) { return comparison; }
-            }
-            return left.Length.CompareTo(right.Length);
+            int comparison = DocumentExpressionEvaluator.Compare(left[index], right[index], cancellationToken);
+            if (comparison != 0) { return comparison; }
         }
+        return 0;
     }
 }

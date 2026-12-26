@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal sealed partial class DocumentExpressionEvaluator
 {
     // One entry of the hash table and of the sorted array, without the value itself.
-    private const long inListEntryBytes = 96;
+    internal const long InListEntryBytes = 96;
 
     // A list that no document changes is read once, before the first document. It belongs to the
     // statement, never to the reusable syntax tree.
@@ -52,7 +52,7 @@ internal sealed partial class DocumentExpressionEvaluator
         {
             _cancellationToken.ThrowIfCancellationRequested();
             // An array or object keeps the buffer it was read from, which its owner has counted.
-            retained?.Charge(inListEntryBytes + Memory.ValueBytes(item is JsonElement ? null : item));
+            retained?.Charge(InListEntryBytes + Memory.ValueBytes(item is JsonElement ? null : item));
             switch (item)
             {
                 case null: hasNull = true; break;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -39,7 +40,7 @@ internal sealed partial class QueryTranslator
         ConstantExpression constant => constant.Value,
         // A variable is a field of a class that the compiler creates.
         MemberExpression { Member: FieldInfo field, Expression: { } owner } when Evaluate(owner) is { } target => field.GetValue(target),
-        _ => Expression.Lambda<Func<object?>>(Expression.Convert(expression, typeof(object))).Compile(preferInterpretation: true)()
+        _ => Expression.Lambda<Func<object?>>(Expression.Convert(SpanSubstitution.Apply(expression), typeof(object))).Compile(preferInterpretation: true)()
     };
 
     /// <summary>
@@ -56,17 +57,28 @@ internal sealed partial class QueryTranslator
     }
 
     /// <summary>
+    /// Filters the rows. The conditions on lists come last, because then the database needs their items only for the rows that
+    /// the others keep.
+    /// </summary>
+    /// <param name="conditions">The conditions.</param>
+    public void AddConditions(IEnumerable<Expression> conditions)
+    {
+        ILookup<bool, Expression> parts = conditions.SelectMany(Split).ToLookup(UsesList);
+        bool canHaveRows = parts[false].All(AddCondition);
+        Select.KeepRows();
+        _ = canHaveRows && parts[true].All(AddCondition);
+    }
+
+    private static IEnumerable<Expression> Split(Expression condition)
+        => condition is BinaryExpression { NodeType: ExpressionType.AndAlso } both ? Split(both.Left).Concat(Split(both.Right)) : [condition];
+
+    /// <summary>
     /// Filters the rows.
     /// </summary>
     /// <param name="condition">The condition.</param>
     /// <returns><see langword="false"/> when no row can satisfy it.</returns>
-    public bool AddCondition(Expression condition)
+    private bool AddCondition(Expression condition)
     {
-        if (condition is BinaryExpression { NodeType: ExpressionType.AndAlso } both)
-        {
-            return AddCondition(both.Left) && AddCondition(both.Right);
-        }
-
         switch (Translate(condition))
         {
             case ConstantNode { Value: bool isTrue }:
@@ -135,7 +147,10 @@ internal sealed partial class QueryTranslator
         }
     }
 
-    private bool UsesRow(Expression expression) => ParameterFinder.IsUsed(expression, Rows.Select(row => row.Item));
+    private bool UsesRow(Expression expression) => ExpressionFinder.Contains(expression, part => Rows.Any(row => row.Item == part));
+
+    private bool UsesList(Expression expression) => ExpressionFinder.Contains(expression,
+        part => part.Type != typeof(string) && part.Type.IsAssignableTo(typeof(IEnumerable)) && UsesRow(part));
 
     /// <summary>
     /// Gets how the database writes an operator or a member of C#.
@@ -203,6 +218,7 @@ internal sealed partial class QueryTranslator
             EntityNode { Source: var source } => GetMember(source, name, member),
             ValueObjectNode part => GetMember(part.Source, $"{part.Path}.{name}", member),
             CollectionNode collection when name == "Count" => Aggregate(collection, name, null, member),
+            ConstantNode known => Continue(known, member, member.Expression, member.Update),
             ValueNode value => TranslateProperty(value, name, member),
             _ => throw NotSupported(member)
         };
@@ -223,6 +239,10 @@ internal sealed partial class QueryTranslator
 
         return map.GetValues(path).Any() ? new ValueObjectNode(source, path) : throw NotSupported(member);
     }
+
+    // The model can decide a choice, such as one that asks for a required reference. Then C# evaluates the rest as well.
+    private static ConstantNode Continue(ConstantNode known, Expression whole, Expression operand, Func<Expression, Expression> update)
+        => new(known.Value is { } value ? Evaluate(update(Expression.Constant(value, operand.Type))) : null, whole.Type);
 
     private QueryNode TranslateUnary(UnaryExpression unary)
     {
@@ -248,6 +268,11 @@ internal sealed partial class QueryTranslator
 
     private static QueryNode ConvertTo(QueryNode node, UnaryExpression conversion)
     {
+        if (node is ConstantNode known)
+        {
+            return Continue(known, conversion, conversion.Operand, conversion.Update);
+        }
+
         Type type = Nullable.GetUnderlyingType(conversion.Type) ?? conversion.Type;
         if (node is not ValueNode value)
         {
@@ -338,6 +363,9 @@ internal sealed partial class QueryTranslator
                 EnsureSameForm(left, right, binary);
                 return left.CanBeNull ? Coalesce(left, right) : left;
 
+            case ExpressionType.And or ExpressionType.Or:
+                return TranslateBits(binary.NodeType.ToString(), binary.Left, binary.Right, binary) with { IsOperation = true };
+
             default:
                 ValueMapping? result = ValueMapping.Find(binary.Type);
                 string format = binary.NodeType switch
@@ -347,8 +375,6 @@ internal sealed partial class QueryTranslator
                     ExpressionType.Multiply or ExpressionType.MultiplyChecked => "{0} * {1}",
                     ExpressionType.Modulo => "{0} % {1}",
                     ExpressionType.Divide => GetFormat(result is { Stored.IsInteger: true } ? "DivideWhole" : "Divide", 2),
-                    ExpressionType.And => GetFormat("And", 2),
-                    ExpressionType.Or => GetFormat("Or", 2),
                     _ => null
                 } ?? throw NotSupported(binary);
                 ValueNode a = TranslateNumber(binary.Left);
@@ -387,6 +413,20 @@ internal sealed partial class QueryTranslator
     {
         ValueNode value = TranslateValue(expression);
         return value.Mapping is { ToStored: null, Stored.IsNumber: true } ? value : throw NotSupported(expression);
+    }
+
+    // Only SQL has operators for bits. A ulong is a decimal there, and they do not widen the smallest integer as all others do.
+    private ValueNode TranslateBits(string name, Expression left, Expression right, Expression whole)
+    {
+        ValueNode a = TranslateValue(left);
+        ValueNode b = TranslateValue(right, a.Mapping);
+        return Call(name, whole, a.Mapping, Widen(a, left), Widen(b, right));
+
+        ValueNode Widen(ValueNode number, Expression expression)
+            => number.Mapping is not { ToStored: null, Stored.IsInteger: true } || HasCode(number.Mapping.Type, TypeCode.UInt64) ? throw NotSupported(whole)
+                : ExpressionFinder.Contains(expression, part => HasCode(part.Type, TypeCode.SByte)) ? Call("Widen", whole, number.Mapping, number) : number;
+
+        static bool HasCode(Type type, TypeCode code) => Type.GetTypeCode(Nullable.GetUnderlyingType(type) ?? type) == code;
     }
 
     // C# leaves out the right side when the left one decides, and a variable there may be null then.

@@ -4,6 +4,12 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
+		<!-- The nesting tests run the server's parser out of stack. A thread gets 8 MB or more on Linux,
+		     and that holds 45,000 levels of "(L1|" once the JIT has optimized the parser. Every thread gets
+		     1.5 MB here, the default of Windows and macOS. -->
+		<RuntimeHostConfigurationOption Include="System.Threading.DefaultStackSize" Value="1572864" />
+	</ItemGroup>
+	<ItemGroup>
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />
 		<CohesionPackageReference Include="coverlet.collector" />
 		<CohesionPackageReference Include="xunit" />

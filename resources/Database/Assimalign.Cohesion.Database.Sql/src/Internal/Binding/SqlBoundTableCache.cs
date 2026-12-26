@@ -384,7 +384,7 @@ internal sealed class SqlBoundTableCache
         }
         catch (InsufficientExecutionStackException exception)
         {
-            // Only the open knows that a larger stack is the remedy (#1151).
+            // Only the open knows whose stack was too small (#1151).
             string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogStackInsufficient, exception.Message);
             throw new DatabaseException(message, [new Diagnostic
             {

@@ -34,7 +34,7 @@ public sealed class SqlExpressionDepthTests
     public static TheoryData<string> Constructs => new()
     {
         "additive", "multiplicative", "power", "regex", "concatenation", "bitwise", "shift", "right-nested", "and-right-nested", "or-and-alternating",
-        "minus", "plus", "bitwise-not", "not", "case", "function", "cast", "in-list", "collate", "between",
+        "minus", "plus", "bitwise-not", "not", "case", "function", "cast", "in-list", "collate", "between", "between-symmetric",
     };
 
     private static string Build(string construct, int depth) => construct switch
@@ -67,6 +67,7 @@ public sealed class SqlExpressionDepthTests
         "in-list" => string.Concat(Enumerable.Repeat("1 IN (", depth - 1)) + "1" + new string(')', depth - 1),
         "collate" => "'a'" + string.Concat(Enumerable.Repeat(" COLLATE binary", depth - 1)),
         "between" => string.Concat(Enumerable.Repeat("1 BETWEEN 0 AND (", depth - 1)) + "1" + new string(')', depth - 1),
+        "between-symmetric" => string.Concat(Enumerable.Repeat("1 BETWEEN SYMMETRIC 2 AND (", depth - 1)) + "1" + new string(')', depth - 1),
         _ => throw new ArgumentOutOfRangeException(nameof(construct)),
     };
 

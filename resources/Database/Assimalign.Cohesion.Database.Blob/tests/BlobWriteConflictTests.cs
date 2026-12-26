@@ -100,7 +100,7 @@ public sealed class BlobWriteConflictTests
     [Fact(DisplayName = "Cohesion Test [Blob] - Write conflict: Should name the database whose containers changed while a declaration waited")]
     public async Task ProvisionContainersAsync_ContainerCreatedWhileWaiting_ShouldNameTheDatabaseAsync()
     {
-        // Arrange: the open transaction holds the writer lock while the declaration captures its snapshot.
+        // Arrange: the open transaction is a writer while the declaration captures its snapshot.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var engine = BlobDatabaseEngine.Create("write-conflict", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);

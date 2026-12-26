@@ -76,7 +76,7 @@ internal sealed class SqlVersionPurgeWorker : DatabaseVersionPurgeWorker<SqlData
     protected override TransactionCoordinator GetCoordinator(SqlDatabase database) => database.Coordinator;
     protected override void Purge(SqlDatabase database, CancellationToken cancellationToken)
     {
-        try { database.Coordinator.RunVersionPurgePass(cancellationToken); }
+        try { database.Coordinator.RunVersionPurgePass(cancellationToken, finishSearch: false); }
         finally { database.DataStorage.RowVersionLinks.Prune(database.Coordinator.PruneBound, cancellationToken); }
     }
 

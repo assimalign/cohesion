@@ -63,6 +63,17 @@ internal sealed partial class DocumentExpressionEvaluator
         return slice;
     }
 
+    // The fixed steps of a path behind a group key.
+    private static object? ReadSteps(object? value, OqlPathExpression path, int start)
+    {
+        for (int index = start; index < path.Segments.Count; index++)
+        {
+            var step = path.Segments[index];
+            value = step.Name is string name ? Member(value, name) : Element(value, (decimal)step.Index!.Value);
+        }
+        return value;
+    }
+
     private static object? Member(object? value, string name)
         => value is JsonElement { ValueKind: JsonValueKind.Object } json && json.TryGetProperty(name, out var member)
             ? ReadJson(member) : DocumentMissing.Instance;

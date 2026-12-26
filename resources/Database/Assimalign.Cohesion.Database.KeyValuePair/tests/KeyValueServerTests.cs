@@ -309,6 +309,30 @@ public class KeyValueServerTests
         await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Server execute: a parameter outside the range of its type is a protocol violation, not a server fault")]
+    [InlineData(DatabaseType.Date, 4)]
+    [InlineData(DatabaseType.Time, 8)]
+    [InlineData(DatabaseType.DateTime, 9)]
+    [InlineData(DatabaseType.DateTimeOffset, 10)]
+    public async Task Execute_ParameterOutsideRange_ShouldReportProtocolViolation(DatabaseType type, int length)
+    {
+        // Arrange
+        await using var harness = await KeyValueServerHarness.StartAsync();
+        await using var client = await harness.DialAsync();
+        await client.HandshakeAsync();
+        var encoded = new byte[length + 1];
+        encoded[0] = (byte)type;
+
+        // Act
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute,
+            new ProtocolExecuteMessage("GET @k", new Dictionary<string, byte[]> { ["k"] = encoded }).Encode());
+
+        // Assert
+        var frame = await client.ExpectAsync(ProtocolMessageType.Error);
+        ProtocolErrorMessage.Decode(frame.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        (await client.ReadAsync()).ShouldBeNull();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Server execute: a conditional miss is a first-class outcome on the wire, not an error")]
     public async Task Execute_ConditionalMiss_ShouldReturnNotAppliedOutcome()
     {

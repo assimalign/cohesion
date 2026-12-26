@@ -15,6 +15,9 @@ internal static partial class TestWire
     private static ProtocolMessageFamily Family => GraphProtocol.Family;
     private static GraphDatabaseEngineBuilder CreateBuilder() => GraphDatabaseEngine.CreateBuilder("wire");
 
+    // The smallest request that uses the database.
+    internal static ProtocolFrame Request { get; } = new((ProtocolMessageType)GraphProtocolMessageType.Execute, GraphProtocolExecuteMessage.Create("RETURN 1 AS n").Encode());
+
     internal static ValueTask WriteErrorAsync(DatabaseServerSession session, string message, CancellationToken token)
         => WriteErrorAsync((GraphDatabaseServerSession)session, ProtocolErrorCode.ExecutionFailure, message, token);
 

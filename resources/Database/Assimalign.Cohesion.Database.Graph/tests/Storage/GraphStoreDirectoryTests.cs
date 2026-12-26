@@ -181,19 +181,14 @@ public sealed class GraphStoreDirectoryTests
         ulong id = (ulong)state.Storage.ReserveTransactionSequence();
         int registrations = 0;
         state.Store.BeforeIndexRegistrationInsert = () => { if (++registrations == 3) { throw new IOException("injected"); } };
-        // The rollback has freed the pages of the trees here, and the store still knows the trees.
-        var found = new List<int>();
-        state.Store.AfterIndexRegistrationsCleared = () => found.Add(
-            state.Store.GetNodes(null, writer.Snapshot).Count + (state.Store.FindNode(id, writer.Snapshot) is null ? 0 : 1));
 
         // Act
         await Should.ThrowAsync<IOException>(async () => await state.Store.CreateNodeAsync(new(id, [], _empty), TestLabelIds.All, writer));
         state.Store.BeforeIndexRegistrationInsert = null;
-        state.Store.AfterIndexRegistrationsCleared = null;
 
-        // Assert
-        found.ShouldBe([0]);
+        // Assert: the rollback has freed the pages of the trees, and the store has not read the trees since.
         state.Store.GetNodes(null, writer.Snapshot).ShouldBeEmpty();
+        state.Store.FindNode(id, writer.Snapshot).ShouldBeNull();
         state.Registrations().ShouldBe(0);
         await state.Store.CreateNodeAsync(new(id, [], _empty), TestLabelIds.All, writer);
         await state.Coordinator.CommitAsync(writer);

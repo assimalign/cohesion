@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Execution;
@@ -392,6 +393,8 @@ public sealed class DocumentReturningTests
     {
         // Arrange: violate executor ownership through existing test-only internal access.
         // Removing a while projecting b leaves two staged images but only one later deletion.
+        DocumentDatabase? database = null;
+        DocumentDatabaseSession? session = null;
         DocumentCollection? collection = null;
         DocumentDatabaseTransaction? transaction = null;
         int injected = 0;
@@ -400,14 +403,15 @@ public sealed class DocumentReturningTests
         {
             if (value == 2)
             {
-                collection!.DeleteAsync(transaction!.Context, "a", null, CancellationToken.None).AsTask().GetAwaiter().GetResult().ShouldBeTrue();
+                collection!.DeleteAsync(new DocumentOperation(database!, session!, transaction!.Context, transaction, default), "a", null, CancellationToken.None).AsTask().GetAwaiter().GetResult().ShouldBeTrue();
                 injected++;
             }
             return value;
         }));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
-        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        session = await database.CreateSessionAsync(CancellationToken.None);
+        await using var _ = session;
         collection = await SeedAsync(session);
         var before = await ImagesAsync(collection, session);
         transaction = await session.BeginTransactionAsync(cancellationToken: CancellationToken.None);

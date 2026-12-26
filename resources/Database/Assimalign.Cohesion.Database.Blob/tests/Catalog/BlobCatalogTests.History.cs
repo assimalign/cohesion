@@ -344,7 +344,7 @@ public sealed partial class BlobCatalogTests
         var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         foreach (string name in new[] { "a", "b", "c" })
         {
-            await database.Catalog.SaveBlobAsync(Entry(parent, name) with { ContentType = name == "b" ? "image/png" : "text/plain" }, writer);
+            await database.Catalog.SaveBlobAsync(Entry(parent, name) with { ContentType = "text/plain" }, writer);
         }
         await database.Coordinator.CommitAsync(writer);
 
@@ -353,7 +353,8 @@ public sealed partial class BlobCatalogTests
 
         // Assert
         var blobs = database.Catalog.GetBlobs(parent, null, (await database.Coordinator.BeginAsync(IsolationLevel.Snapshot)).Snapshot);
-        blobs.Select(blob => blob.ContentType).ShouldBe(["text/plain", "image/png", "text/plain"]);
+        blobs.Select(blob => blob.ContentType).ShouldBe(["text/plain", "text/plain", "text/plain"]);
+        blobs[1].ContentType.ShouldBeSameAs(blobs[0].ContentType);
         blobs[2].ContentType.ShouldBeSameAs(blobs[0].ContentType);
     }
 

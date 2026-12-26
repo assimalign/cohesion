@@ -30,12 +30,11 @@ internal static partial class GraphPlanExecutor
         if (input[plan.Pattern.Variable!] is null) { yield break; }
         if (input[plan.Pattern.Variable!] is not GraphPath value)
         { throw new GraphPlanningException("CG02016", ErrorMessages.CorrelatedEntityRequired); }
-        using var memory = budget.Memory.Reserve(256 + 8L * value.Relationships.Count);
+        using var memory = budget.Memory.Reserve(256);
         var bound = new BoundPathSearch(plan, value)
         {
             Anchor = new GraphAnchor(0, null, null, null), Start = value.Nodes[0].Id.Value,
             End = value.Nodes[^1].Id.Value, HopLimit = value.Relationships.Count, ExactLength = true,
-            Identity = value.Relationships.Select(edge => edge.Id.Value).ToArray(),
         };
         await foreach (var match in SearchPathStreamAsync(database, operation, bound, input, budget, parameters, token, deferUnbound).ConfigureAwait(false))
         { yield return match; }

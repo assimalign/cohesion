@@ -459,7 +459,7 @@ internal sealed partial class SqlExpressionEvaluator
         low = BindCharacterComparand(between.Low, low, between.Operand);
         high = BindCharacterComparand(between.High, high, between.Operand);
         collation = default;
-        return new SqlBoundBetween(lowOperand, highOperand, low, high, between.IsNegated,
+        return new SqlBoundBetween(lowOperand, highOperand, low, high, between.IsNegated, between.IsSymmetric,
             SqlBoundCollation.Of(operandCollation.Comparand, lowCollation.Comparand, _defaultCollation),
             SqlBoundCollation.Of(operandCollation.Comparand, highCollation.Comparand, _defaultCollation));
     }

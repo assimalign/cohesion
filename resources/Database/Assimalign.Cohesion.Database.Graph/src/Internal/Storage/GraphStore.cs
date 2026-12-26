@@ -34,10 +34,11 @@ internal sealed partial class GraphStore
     {
         _storage = storage;
         _coordinator = coordinator;
+        _forgetIndexes = ForgetIndexes;
         _directoryUndo = new DirectoryUndo(this);
         _mutationGateFactory = CreateMutationGate;
         IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
-            (owner, name) => _indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
+            (owner, name) => Indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
         LoadDefinitions();
         OpenIndexes();
         EnsureDirectory(storage, _hasDirectory);
@@ -277,7 +278,7 @@ internal sealed partial class GraphStore
         TransactionSnapshot snapshot, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_indexes.TryGetIndex(adjacencyId, treeName, out var index)) { yield break; }
+        if (!Indexes.TryGetIndex(adjacencyId, treeName, out var index)) { yield break; }
         var low = AdjacencyKey(nodeId, direction, Guid.Empty, 0);
         var high = AdjacencyKey(nodeId, direction, _maximumTypeId, ulong.MaxValue);
         bool inclusive = true;
@@ -307,7 +308,7 @@ internal sealed partial class GraphStore
         ArgumentNullException.ThrowIfNull(snapshot);
         if (!(direction is GraphIncidentDirection.Both or GraphIncidentDirection.Outgoing or GraphIncidentDirection.Incoming)) { throw new ArgumentOutOfRangeException(nameof(direction)); }
         cancellationToken.ThrowIfCancellationRequested();
-        if (typeIds is { Count: 0 } || !_indexes.TryGetIndex(adjacencyId, treeName, out var index)) { yield break; }
+        if (typeIds is { Count: 0 } || !Indexes.TryGetIndex(adjacencyId, treeName, out var index)) { yield break; }
         // Copy the caller's selection once; duplicate type ids must not duplicate visits.
         var types = typeIds?.Distinct().ToArray();
         foreach (var selected in direction == GraphIncidentDirection.Both
@@ -505,26 +506,20 @@ internal sealed partial class GraphStore
 
     private async ValueTask<T> ApplyAsync<T>(TransactionContext context, Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken)
     {
-        try
-        {
-            var result = await _coordinator.ApplyStatementAsync(context, apply, durable: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-            AfterApply?.Invoke();
-            return result;
-        }
-        catch { OpenIndexes(); throw; }
+        var result = await _coordinator.ApplyStatementAsync(context, apply, durable: false, cancellationToken, rolledBack: _forgetIndexes).ConfigureAwait(false);
+        AfterApply?.Invoke();
+        return result;
     }
 
     // Keep the ordinary-write helper's signature and state machine unchanged. Builds alone
     // need durable intermediate brackets; carrying that flag through every write affects JIT code.
-    private async ValueTask<T> ApplyIndexBuildAsync<T>(TransactionContext context, Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken)
+    private async ValueTask<T> ApplyIndexBuildAsync<T>(TransactionContext context, Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken,
+        bool publishes = false)
     {
-        try
-        {
-            var result = await _coordinator.ApplyStatementAsync(context, apply, durable: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-            AfterApply?.Invoke();
-            return result;
-        }
-        catch { OpenIndexes(); throw; }
+        var result = await _coordinator.ApplyStatementAsync(context, apply, durable: true, cancellationToken,
+            publishes ? _ => ForgetIndexes() : null, _forgetIndexes).ConfigureAwait(false);
+        AfterApply?.Invoke();
+        return result;
     }
 
     [global::System.Diagnostics.DebuggerDisplay("Reference")]

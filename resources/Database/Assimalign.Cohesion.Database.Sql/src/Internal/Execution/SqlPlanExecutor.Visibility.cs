@@ -17,8 +17,11 @@ internal sealed partial class SqlPlanExecutor
     private static bool MustDecode(ReadOnlySpan<byte> record, SqlCatalogTable table, TransactionSnapshot snapshot)
     {
         return !SqlRowCodec.TryReadStamps(record, table.ObjectId, out var writer, out var deleter) ||
-            snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter));
+            IsVisibleVersion(writer, deleter, snapshot);
     }
+
+    private static bool IsVisibleVersion(TransactionSequence writer, TransactionSequence deleter, TransactionSnapshot snapshot)
+        => snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter));
 
     /// <summary>
     /// Opens a scan over the table's record chain that returns only the records

@@ -300,8 +300,8 @@ public sealed class SqlEngineContractTests
     /// <summary>
     /// A drop during a holder's close of the database waits for the close to end before it drops
     /// the files: the engine lets the database go and disposes it, and that disposal waits for the
-    /// close a holder started, whose end does not wait for the engine's lock (owner decision 33,
-    /// #1289). Nothing deadlocks; the database is gone afterwards and its name can be created again.
+    /// close a holder started, whose end does not wait for the drop (owner decision 33, #1289).
+    /// Nothing deadlocks; the database is gone afterwards and its name can be created again.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Engine: a drop during a holder's close waits for the close, then drops the database")]
     public async Task DropDatabaseAsync_WhileAHolderClosesTheDatabase_ShouldWaitForTheCloseThenDropIt()

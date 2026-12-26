@@ -220,7 +220,11 @@ public sealed class GraphClosedWriteTests
         _output.WriteLine($"{path}: {open.Work ?? 0} work units, {open.PeakBytes ?? 0} peak grant bytes, {open.CatalogReads} catalog reads");
         foreach (string scenario in new[] { "closed", "close_after_snapshot", "edit_after_snapshot" })
         {
-            (await DeleteAsync(scenario)).ShouldBe(open, scenario);
+            // A statement is planned twice. The second planning takes the plan of the first, unless the snapshot
+            // misses a change of the catalog: it then reads the token of the pattern once more.
+            bool readsTwice = scenario != "closed" && open.Work is not null;
+            var expected = readsTwice ? open with { CatalogReads = open.CatalogReads + 1 } : open;
+            (await DeleteAsync(scenario)).ShouldBe(expected, scenario);
         }
 
         async Task<(long? Work, long? PeakBytes, int CatalogReads)> DeleteAsync(string scenario)

@@ -82,6 +82,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         ThrowIfFormatIsNotCurrent(name, _catalog);
         if (recover) { KeyValueCreation.CheckState(name, storage, storage.Data, _catalog, resume); }
         EnsureIndexFormats(name, storage, _catalog);
+        Principals = DatabasePrincipalStore.Load(storage, storage.InsertEntry, storage.DeleteEntry);
 
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
             KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
@@ -165,6 +166,22 @@ public sealed class KeyValueDatabase : DatabaseInstance
         {
             _storage.TakeOffline(StorageOfflineCause.RecoveryInterrupted, construction.InterruptionReason, failure);
             throw;
+        }
+    }
+
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
         }
     }
 
@@ -372,60 +389,6 @@ public sealed class KeyValueDatabase : DatabaseInstance
     internal TransactionCoordinator Coordinator => _coordinator;
 
     internal KeyValueStatistics Statistics { get; }
-
-    /// <summary>
-    /// Persists the index manager's current registrations when they differ from
-    /// the stored set. A tree's root page stays fixed through splits (#1159), so
-    /// this normally finds nothing to write; it runs at the engine's persistence
-    /// point (disposal), in addition to the creation bootstrap itself, as a
-    /// backstop. Checkpoints never acquire catalog metadata locks.
-    /// </summary>
-    internal void SaveIndexRegistrationsIfChanged()
-    {
-        var current = _indexManager.ExportRegistrations();
-        var stored = _catalog.GetIndexRegistrations();
-
-        if (RegistrationsEqual(current, stored))
-        {
-            return;
-        }
-
-        // Close is quiescent and waits for confirmation before disposing storage.
-        _catalog.SaveIndexRegistrationsAsync(current).AsTask().GetAwaiter().GetResult();
-
-        static bool RegistrationsEqual(
-            IReadOnlyList<BTreeIndexRegistration> left,
-            IReadOnlyList<BTreeIndexRegistration> right)
-        {
-            if (left.Count != right.Count)
-            {
-                return false;
-            }
-
-            // Registration sets are tiny; order-insensitive comparison by value
-            // (BTreeIndexRegistration is a record).
-            foreach (var registration in left)
-            {
-                bool found = false;
-
-                foreach (var candidate in right)
-                {
-                    if (registration == candidate)
-                    {
-                        found = true;
-                        break;
-                    }
-                }
-
-                if (!found)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-    }
 
     /// <summary>
     /// Checkpoints the data storage through the coordinator, so the truncating
@@ -745,14 +708,11 @@ public sealed class KeyValueDatabase : DatabaseInstance
     /// <inheritdoc />
     protected override void DisposeCore()
     {
-        // Offline disposal performs no undo, registration save or checkpoint.
-        bool offline = OfflineError is not null;
-
         // The coordinator first: the manager aborts every still-active logical
         // transaction (undoing its stamps through the version store's ledger)
         // while the storage is still open. Synchronous over the ValueTask by
         // design — the in-process implementations complete synchronously.
-        // Registrations re-export after the aborts and before storage closes.
+        // Nothing else is left to save: the root page of the primary index never moves.
         // Storage closes even when the coordinator reports a writer whose undo
         // still failed: it kept that writer in flight in the data storage, so the
         // close does not truncate the journal recovery classifies the writer from
@@ -760,10 +720,6 @@ public sealed class KeyValueDatabase : DatabaseInstance
         try
         {
             _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            if (!offline && !IsOffline)
-            {
-                SaveIndexRegistrationsIfChanged();
-            }
         }
         finally
         {
@@ -775,14 +731,9 @@ public sealed class KeyValueDatabase : DatabaseInstance
     protected override async ValueTask DisposeAsyncCore()
     {
         // See DisposeCore: an offline database closes without writing anything (#1243).
-        bool offline = OfflineError is not null;
         try
         {
             await _coordinator.DisposeAsync().ConfigureAwait(false);
-            if (!offline && !IsOffline)
-            {
-                SaveIndexRegistrationsIfChanged();
-            }
         }
         finally
         {

@@ -182,7 +182,12 @@ internal static partial class GraphPlanExecutor
             { endpoints.Add(other); }
             candidates = StreamBoundNodesAsync(endpoints, budget, token);
         }
-        else { candidates = anchor.RelationshipTypes is null && anchor.Value is not GraphPointAnchor ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null; }
+        else
+        {
+            if (BindAnchor(operation, anchor, input, parameters) is not { } supplied) { yield break; }
+            anchor = supplied;
+            candidates = anchor.RelationshipTypes is null && anchor.Value is not GraphPointAnchor ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null;
+        }
 
         var seeds = candidates is null && anchor.Value is GraphPointAnchor point
             ? StreamPointSeedsAsync(operation, anchor, point, shape, input, parameters, budget, token)
@@ -328,6 +333,7 @@ internal static partial class GraphPlanExecutor
                             // The same rule works when the right side runs before the left.
                             if (plan.Mode == GqlPathMode.Simple && state.Nodes.Count > 1 && state.Nodes[0].Id == state.Nodes[^1].Id)
                             { break; }
+                            if (plan is PathSearch { Hops: not null } listed && state.Relationships.Count == listed.HopLimit) { break; }
                             if (plan is BoundPathSearch boundSearch)
                             {
                                 if (state.Relationships.Count >= boundSearch.Value.Relationships.Count) { break; }
@@ -343,6 +349,7 @@ internal static partial class GraphPlanExecutor
                                 edgeTask = edgeTask with { Seed = boundEdge };
                             }
                             var incident = (edgeTask.Seed is { } seedEdge ? StreamSeedEdgeAsync(seedEdge, token)
+                                : plan is PathSearch { Hops: { } hops } ? StreamHopsAsync(operation, hops(state.Relationships.Count, state.Current.Id.Value), budget, token)
                                 : operation.Updates.StreamIncidentAsync(state.Current.Id.Value,
                                 GraphLabelEvaluator.IncidentDirection(edgeTask.Pattern, edgeTask.Forward),
                                 operation.Updates.SelectTypes(edgeTask.Pattern), token, budget)).GetAsyncEnumerator(token);
@@ -369,14 +376,6 @@ internal static partial class GraphPlanExecutor
                             if (plan.Mode == GqlPathMode.Trail && state.Used.Contains(edge.Id) || !GraphLabelEvaluator.Accepts(hop.Pattern, edge.Type) ||
                                 outgoing && edge.SourceId != from || incoming && edge.TargetId != from) { break; }
                             ulong next = edge.SourceId == from ? edge.TargetId : edge.SourceId;
-                            if (plan is PathSearch { Identity: { } identity } && state.Relationships.Count < identity.Count &&
-                                edge.Id != identity[state.Relationships.Count]) { break; }
-                            if (plan is PathSearch && state.Relationships.Count < ((PathSearch)plan).HopLimit)
-                            {
-                                int remaining = ((PathSearch)plan).HopLimit - state.Relationships.Count - 1;
-                                if (((PathSearch)plan).Distances is { } distances && (!distances.TryGetValue(next, out int distance) || distance != remaining) ||
-                                    ((PathSearch)plan).Layers is { } layers && !layers[remaining].Contains(next)) { break; }
-                            }
                             // Nodes is the accounted, source-ordered identity state (at most 65
                             // entries). SIMPLE can repeat only the opposite endpoint, then stops.
                             if (plan.Mode is GqlPathMode.Acyclic or GqlPathMode.Simple && ContainsNodeIdentity(state.Nodes, next) &&
@@ -433,6 +432,35 @@ internal static partial class GraphPlanExecutor
         }
     }
 
+    // Reads the value of a seek from the row. NULL equals nothing. A value that no index holds, or that cannot be
+    // read, leaves the anchor that the statement has without this seek, so it gives the same rows or the same error.
+    private static GraphAnchor? BindAnchor(GraphOperation operation, GraphAnchor anchor, IReadOnlyDictionary<string, object?> input,
+        IReadOnlyDictionary<string, object?>? parameters)
+    {
+        if (anchor.Value is not GqlExpression expression) { return anchor; }
+        bool read = TryReadOperand(expression, operation, input, parameters, out object? value);
+        return read && value is null ? null
+            : read && GraphRecordCodec.IsIndexed(value) ? anchor with { Value = value }
+            : (anchor as GraphRowAnchor)?.Otherwise ?? anchor with { Property = null, Value = null };
+    }
+
+    // Reads an operand of a seek. False when the expression fails: the statement then meets the error at the
+    // first element that is compared, or not at all.
+    private static bool TryReadOperand(GqlExpression operand, GraphOperation operation, IReadOnlyDictionary<string, object?> input,
+        IReadOnlyDictionary<string, object?>? parameters, out object? value)
+    {
+        try
+        {
+            value = GraphExpressionEvaluator.Evaluate(operand, input, operation.EvaluationContext, parameters);
+            return true;
+        }
+        catch (GraphPlanningException)
+        {
+            value = null;
+            return false;
+        }
+    }
+
     private static async IAsyncEnumerable<(StoredGraphNode Node, StoredGraphRelationship? Edge)> StreamPathSeedsAsync(
         GraphOperation operation, GraphAnchor anchor, GraphPathShape shape, IAsyncEnumerable<StoredGraphNode>? nodes,
         ExpansionBudget budget, [EnumeratorCancellation] CancellationToken token)
@@ -459,6 +487,17 @@ internal static partial class GraphPlanExecutor
     {
         token.ThrowIfCancellationRequested();
         yield return edge; // Its posting/overlay visit already consumed the physical unit.
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private static async IAsyncEnumerable<StoredGraphRelationship> StreamHopsAsync(GraphOperation operation, IEnumerable<ulong> hops,
+        ExpansionBudget budget, [EnumeratorCancellation] CancellationToken token)
+    {
+        foreach (ulong hop in hops)
+        {
+            token.ThrowIfCancellationRequested(); budget.Consume();
+            if (operation.Updates.FindRelationship(hop) is { } edge) { yield return edge; }
+        }
         await Task.CompletedTask.ConfigureAwait(false);
     }
 

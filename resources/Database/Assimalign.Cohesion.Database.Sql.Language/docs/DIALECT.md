@@ -235,7 +235,7 @@ ANALYZE adds spill bytes and runs only when a stage actually spills.
 | INTERSECT/EXCEPT counts and representatives | Both sides partition by comparison hash; bounded local counts/seen sets; survivors return to left ordinal order |
 | Nested-loop reader | One live allowance of 8,192 + L + 256 + 2D bytes per staged buffer, for largest record L and decoded row cost D; each pass opens a fresh independent page and record destination |
 | Stage handoff | Fixed workspace; at most 65,536 bytes beyond the statement grant |
-| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or insufficient workspace, reference-observing catalogs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
+| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or insufficient workspace, reference-observing catalogs, excluded window ledgers and joined DML keep their existing refusals |
 
 The value-identity exclusion covers catalogs with reference-bearing or pseudo-type
 application/SQL parameters, application casts or checked domains, including unused
@@ -310,7 +310,7 @@ and non-FULL builds in multi-join plans,
 can vary by process. Rows, order, JoinCandidatePairs, RecordsExamined, calls and the first
 evaluation error retain fitting semantics.
 Residual ON terms, WHERE and projections remain in the caller. Correlated/lateral inputs,
-deferred collations, SQL/JSON, application binary build cells and joined DML retain their existing
+deferred collations, application binary build cells and joined DML retain their existing
 join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool. Probing does not encode payloads.
 Retained left inputs and intermediate outputs of a normalized join tree use the same
 chained row format when they spill. An application-produced binary probe cell
@@ -337,8 +337,9 @@ prefix. Physical fields do not count cumulative I/O. Joins do not report batches
 passes. Aggregation's hash_spill_batches and hash_spill_passes keep their meanings when an
 aggregation also spills. Fitting joins keep base representation, charges and allocations.
 Each analyzed hash build reports hash_budget=spill_on_refusal or no_spill from its executed
-permission, and hash_status=fitting or spilled. Plain EXPLAIN uses spill_on_refusal_if_eligible
-for configured spilling.
+permission, and hash_status=fitting, spilled or not_used (a hash on derived text or CHAR
+whose step ran as a nested loop). Plain EXPLAIN uses spill_on_refusal_if_eligible for
+configured spilling.
 An unbuilt analyzed hash step still reports its executed permission; zero-candidate hash actuals remain NULL.
 Non-hash steps keep hash_budget=no_spill. Fitting descriptions keep base text apart from the hash_budget value, which reports the step's permission, and the added hash_status field. A spilled JoinPlan uses "bounded hash" in place of "bounded in-memory hash".
 
@@ -397,9 +398,15 @@ results; a further spill refuses CS05067 until one is disposed. Active reader wo
 result, including one row of decoding overlap, cannot exceed its sort grant. A new reader that would exceed it refuses CS05067 at
 its first MoveNextAsync, reporting live and requested bytes without affecting other readers.
 
+A statement with an array operation, SQL/JSON or a regular expression sets 1/8 of
+StatementMemoryBudget aside for these expressions if it may use temporary files. The other
+operators then move to files at 7/8 of the budget. State that cannot move, such as the values
+of STRING_AGG and ARRAY_AGG, gives CS05067 at 7/8. An expression that needs more than this
+share for one row can give CS05067 or CS05094. Nothing is set aside without a temporary
+directory or with a StatementTempSpaceQuota of zero.
+
 CS05067 remains for excluded correlated frames,
-recursion, grouping sets, SQL/JSON statements, inferred SQL/JSON domain checks
-during CTAS assignment (a conservative exclusion using a private expression scope), deferred subqueries,
+recursion, grouping sets, deferred subqueries,
 ordered aggregates, ordered sequence deferral, and
 buffers belonging to operators preceding the root sort that have no handoff.
 Window and SQL/JSON owners keep their specific grant codes when they fill first.
@@ -1108,7 +1115,7 @@ existing refusal. CTAS and INSERT SELECT use the same source path.
 | Stage input and sort handoff | At most 131,072 fixed bytes beyond the grant |
 | Indexed partition evaluation | Row and index readers, aggregate caches and ordered frames share the grant. The live-heap guard allows 65,536 bytes beyond it |
 | Deferred collation, unsupported key family or unencodable cell | Refusals follow the rule below; no approximate encoding or spilled-stage restart |
-| Non-membership correlated/deferred frames and SQL/JSON | Existing ownership and refusal |
+| Non-membership correlated/deferred frames | Existing ownership and refusal |
 | DML source | In-memory window state and SELECT buffers share the statement grant |
 | Statement reaching application or SQL-defined reference/pseudo-type parameters, application casts or checked application/SQL domains | Keeps the existing window owner because callbacks can observe reference identity. Binding includes nested calls, views, writes and unevaluated branches. Uncertain calls and conversions count as reachable. Unused registrations have no effect |
 | Statement reaching a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows retain their original path and partitions needing indexed rows retain their refusal |
@@ -3489,9 +3496,9 @@ between the two inputs. In SELECT a single equality may use typed expressions
 that can fail or call an application function. Each operand must reference only
 its own input. Compound conditions still require the non-throwing proof.
 CS05070 refuses unsupported physical conditions before either input is read.
-Inequality-only or OR-only conditions, CHAR-only keys, subqueries and unvalidated
-derived text are excluded. Safe merged USING COALESCE keys and widening casts
-can join later inputs. The written right subtree builds even when the left is empty. Every
+Inequality-only or OR-only conditions and subqueries are excluded. Safe merged
+USING COALESCE keys and widening casts can join later inputs. The written right
+subtree builds even when the left is empty. Every
 build row, including NULL keys and duplicates, has its own match flag; only TRUE ON marks it.
 Unmatched rows from both sides receive NULL for all columns of the opposite subtree.
 WHERE filters after null extension. EXPLAIN JoinStep names FullHashJoin and unmatched=both;
@@ -3547,9 +3554,10 @@ WHERE predicates after null extension; nullable-side ON predicates may filter be
 Only predicates whose entire evaluation is proven unable to raise an error may move:
 comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE over columns, constants and supplied
 parameters with compatible operand types and fixed collations (index-backed for text).
-LIKE also requires a validated constant/parameter pattern and escape. Text predicates
-over derived outputs remain residual because those values lack stored rows' valid-Unicode
-guarantee; unknown column types likewise provide no safety proof. Standard identity
+LIKE also requires a validated constant/parameter pattern and escape. A text predicate
+over a derived input moves only when the engine finds no invalid Unicode text in the
+derived inputs of the join, and never for the columns of JSON_TABLE or a LATERAL input.
+Unknown column types provide no safety proof. Standard identity
 and widening numeric casts qualify only without target modifiers; narrowing,
 text-to-number, domain and application casts remain at their original level.
 Predicate pushdown admits only text LENGTH/CHAR_LENGTH/CHARACTER_LENGTH and the six
@@ -3754,7 +3762,9 @@ comparison decides the result even when the other bound is NULL. For example,
 `3 BETWEEN NULL AND 2` is false and its negation is true. A CHECK accepts an
 unknown result. A WHERE clause or partial index includes only true results.
 `BETWEEN SYMMETRIC` accepts either ordering of the bounds. With a NULL bound,
-both `BETWEEN SYMMETRIC` and `NOT BETWEEN SYMMETRIC` return NULL.
+both `BETWEEN SYMMETRIC` and `NOT BETWEEN SYMMETRIC` return NULL. Each of its
+three operands is evaluated once. An index gives it no range: it filters the
+rows that the other predicates leave.
 
 - **Binary:** unsigned byte-by-byte lexicographic order. The first differing
   byte decides; a proper prefix sorts before its extension. Equality requires
@@ -3853,10 +3863,10 @@ but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
 open a database on any format except 53 with an error that names
-the database, the format it found and the format it supports. When the journal
-needs replay, the engine checks the catalog marker and index roots in Storage's
-read-only recovered view before writing to the database. A format refusal leaves
-all three files byte-identical. B-tree page format 3 (#1809) is required. An
+the database, the format it found and the format it supports. The engine checks
+the catalog marker and index roots in Storage's recovered view before it writes
+to the database. A format refusal leaves all three files byte-identical. B-tree
+page format 3 (#1809) is required. An
 unsupported tree format is refused with CK06101. An established database
 requires its format marker. Only a declaration can finish an interrupted creation.
 Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE
@@ -4129,6 +4139,19 @@ SqlInvalidStatementConformanceTests corpus exercises these refusals in process a
 CREATE TABLE IF NOT EXISTS succeeds without validating key declarations when the table already
 exists and leaves it unchanged, matching PostgreSQL parse_utilcmd.c:202 (without its NOTICE).
 Refusing repeated FOREIGN KEY child columns is stricter than PostgreSQL.
+
+`ALTER TABLE t DROP CONSTRAINT name` drops a primary key (#2266). The key and its index go in
+one catalog commit, so after a crash the table has its old key or none. The key's columns stay
+NOT NULL, as in PostgreSQL; `ALTER COLUMN c DROP NOT NULL` removes that afterwards. A foreign
+key whose referenced columns are the key's, on another table or on the table itself, refuses
+the drop with CS03056, and the message names the foreign key and its table. DROP INDEX and
+DROP CONSTRAINT on a unique index that a foreign key uses give the same message. The refusal
+stands even when another unique index covers the same columns. DROP INDEX on a primary key's
+index stays refused with CS03056, and the message names the DROP CONSTRAINT statement. A new
+primary key can be added afterwards, on other columns or under the old name. Statements bound
+after the drop do not use the key: ON CONFLICT without a target arbitrates on the remaining
+unique indexes, and a cached plan binds again. CASCADE or RESTRICT after the constraint name is
+a syntax error (CS00003).
 
 ## Grouping and aggregate functions (#1020)
 
@@ -5013,11 +5036,11 @@ that would refuse the same text as a statement. `SqlExpressionRenderer` refuses 
 tree deeper than 4096 levels with `NotSupportedException`, because no parser would
 read its text back. An `AND`/`OR` chain renders term by term to the text the nested
 binary form rendered (`a AND b AND c`, `a AND (b AND c)`), so canonical text stored
-before chains were n-ary reads back to the same chain and renders unchanged. A
-database opened on a thread too small to read its deepest definition back fails to
-open with an error that says so, that the catalog is not damaged, and to open it on
-a thread with a larger stack. A statement that reads a definition back on such a
-thread, such as a DDL proving its canonical text, fails with `CS05004` instead.
+before chains were n-ary reads back to the same chain and renders unchanged. An
+engine opens a database on a thread of its own with a large stack. If even that is too
+small for the deepest definition, the open fails with an error that says so and that
+the catalog is not damaged. A statement that reads a definition back on a thread that
+is too small, such as a DDL proving its canonical text, fails with `CS05004` instead.
 
 **The engine checks its stack too.** Every recursive walk over a statement (the
 session's system-relation scan, planning, evaluation, CHECK validation, and
@@ -6598,7 +6621,8 @@ use that order. An ordinary string literal or a text parameter takes the
 enum type in an assignment or comparison. Use `CAST(text_expression AS mood)`
 for typed text and `state::text` for the label. Unknown labels, including
 wrong case, raise CS02022 (22P02). Comparisons with a different enum type,
-numeric operand or typed text raise CS02055. A common type cannot combine
+numeric operand or typed text raise CS02055, and so does a foreign key between
+columns of two enum types or of an enum and text (42804). A common type cannot combine
 an enum with a number (CS02080). CASE branches, COALESCE, GREATEST,
 LEAST, VALUES and set operations can combine one enum type with untyped
 labels and NULL. GREATEST and LEAST ignore NULL arguments and return NULL
@@ -8008,8 +8032,8 @@ An earlier target passes through the destructive-change gate (CS03105).
 Verify compares the target to the record (CS03103). The engine tracks only scripts.
 SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
 
-The add-on can add a named primary key to a table without one. SQL cannot drop or
-replace a primary key, redefine a domain in place, or declare principals and grants.
+The add-on can add, drop or replace a named primary key, as a destructive change.
+SQL cannot redefine a domain in place or declare principals and grants.
 The add-on refuses those plans before any script runs in that database. SQL has no
 column-reorder operation. The add-on ignores declaration order for surviving columns
 and appends new columns. A pure reorder records a revision with no table change.

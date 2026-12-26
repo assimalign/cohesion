@@ -28,7 +28,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// the server machinery (owner decision 2026-07-14, made with this second model's
 /// extraction evidence in hand: model independence outweighs the duplication
 /// cost — wire parity is held by the protocol contract and per-model E2Es, not
-/// by shared code; see docs/DESIGN.md). The key-value command grammar
+/// by shared code; see docs/DESIGN.md). Only the login is one shared source file of
+/// the root. The key-value command grammar
 /// (<c>docs/COMMANDS.md</c>) travels the protocol's existing Execute message
 /// (statement text + named tuple-codec parameters) into the root's text-execute
 /// seam, and the model's result sets ride the generic ResultHeader/Row/Complete
@@ -79,6 +80,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
         _options = options;
         _listener = options.Listener!;
         _authenticator = options.Authenticator ?? DatabaseAuthenticator.AllowAll;
+        Opens = new DatabaseServerOpens<KeyValueDatabase>(engine);
     }
 
     /// <summary>
@@ -92,12 +94,13 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     /// </summary>
     internal KeyValueDatabaseServerOptions ServerOptions => _options;
 
+    /// <summary>
+    /// Gets the databases this server opens for its logins.
+    /// </summary>
+    internal DatabaseServerOpens<KeyValueDatabase> Opens { get; }
+
     // Tests can pause after publication and before the pump takes its first step.
     internal Func<KeyValueDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
-
-    // The role of every accepted identity: a database stores no principals that would give
-    // another one. Tests set a lower role.
-    internal DatabaseRole AcceptedRole { get; set; } = DatabaseRole.Owner;
 
     /// <inheritdoc />
     public override IReadOnlyCollection<DatabaseServerSession> Sessions => [.. _sessions.Values];
@@ -204,6 +207,10 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
                 }
 
                 await drain.ConfigureAwait(false);
+
+                // The stop signal has canceled every open that still runs. An open that is past the
+                // point where it can end early is waited for, as the engine's disposal waits for it.
+                await Opens.DrainAsync().ConfigureAwait(false);
             }
         }
         finally

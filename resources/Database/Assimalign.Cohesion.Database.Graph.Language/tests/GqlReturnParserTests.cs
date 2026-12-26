@@ -103,6 +103,28 @@ public sealed class GqlReturnParserTests
         { statement.GqlExpression.Projections[0].Expression.Text.ShouldBe("1 < - 2"); }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - RETURN: the text of a query keeps its signs")]
+    [InlineData("RETURN [p=(a)<->*(b) WHERE length(p)>0 | length(p)]", "RETURN [p = (a) <-> * (b) WHERE length(p) > 0 | length(p)]")]
+    [InlineData("RETURN +(1) AS n", "RETURN (+ (1)) AS \"n\"")]
+    [InlineData("RETURN - + -2.5 AS n", "RETURN (- (+ (-2.5))) AS \"n\"")]
+    [InlineData("RETURN - 3 AS n", "RETURN -3 AS \"n\"")]
+    [InlineData("RETURN NOT TRUE AS n, -$p AS m", "RETURN (NOT TRUE) AS \"n\", (- $p) AS \"m\"")]
+    public void ToString_Signs_ShouldReadAsTheSameQuery(string source, string expected)
+    {
+        // Arrange
+        var query = Parse(source);
+
+        // Act
+        string rendered = query.GqlExpression.ToString();
+        var again = Parse(rendered);
+
+        // Assert
+        query.Diagnostics.ShouldBeEmpty();
+        rendered.ShouldBe(expected);
+        again.Diagnostics.ShouldBeEmpty();
+        again.GqlExpression.ToString().ShouldBe(rendered);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - RETURN: excluded compositions keep precise capability diagnostics")]
     [InlineData("MATCH (a) RETURN a {.name}", "MAP PROJECTION")]
     [InlineData("MATCH (a) DELETE a RETURN *", "RETURN AFTER DELETE")]

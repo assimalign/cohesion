@@ -22,9 +22,12 @@ internal sealed partial class QueryTranslator
         // An integer is already whole here, but a ulong is a decimal in the database, and so is the sum of integers.
         "DivideWhole" => "FLOOR({0} / {1})",
         "SumWhole" => "CAST(SUM({0}) AS BIGINT)",
+        // The average of integers is a decimal with more digits than the double of C#.
+        "AverageWhole" => "CAST(AVG({0}) AS DOUBLE PRECISION)",
         "And" => "{0} & {1}",
         "Or" => "{0} | {1}",
         "HasFlag" => "({0} & {1}) = {1}",
+        "Widen" => "CAST({0} AS BIGINT)",
         "ToDecimal" => "CAST({0} AS DECIMAL)",
         "ToDouble" => "CAST({0} AS DOUBLE PRECISION)",
         "ToSingle" => "CAST({0} AS REAL)",
@@ -132,6 +135,9 @@ internal sealed partial class QueryTranslator
 
         return keys;
     }
+
+    private partial ValueNode FindItem(QuerySelect items, IReadOnlyList<string> keys, bool isThere)
+        => Condition($"{Select.AddGroups(items, keys, column: 0)} IS {(isThere ? "NOT NULL" : "NULL")}", canBeNull: false);
 
     private IReadOnlyList<string> GetKeys() => [.. Rows.SelectMany(row => row.Source.Map.Key.Select(row.Source.GetColumn))];
 }

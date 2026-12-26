@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -112,7 +113,7 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
         return true;
     }
 
-    internal int PendingForeignKeyCount => (Context.BeforeCommit?.Target as SqlDeferredForeignKeys)?.PendingKeyCount ?? 0;
+    internal int PendingForeignKeyCount => SqlDeferredForeignKeys.Find(Context)?.CountPendingForTest() ?? 0;
 
     internal SqlDeferredForeignKeys GetDeferredForeignKeys()
         => SqlDeferredForeignKeys.Find(Context) ?? new SqlDeferredForeignKeys(
@@ -188,7 +189,20 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     internal DatabaseException CreateStatementRefusal()
         => _database.IsClosed ? CreateAbortedException(null, commit: false) : CreateRefusal();
 
-    internal bool CanPublishRead => IsUsable;
+    /// <summary>
+    /// Gets whether the result of a statement may leave the session. A rollback and the close of the database
+    /// count from their start: the kernel keeps the transaction active while it takes back what it wrote, so a
+    /// statement on another thread reads fewer rows, or older ones, before the state changes.
+    /// </summary>
+    internal bool CanPublishResult => IsUsable && !_database.IsClosed;
+
+    /// <summary>
+    /// Gets whether a failed statement reports the end of the transaction instead of its own failure.
+    /// </summary>
+    /// <param name="error">The statement's failure.</param>
+    /// <returns>True when the transaction or the database ended while the statement ran.</returns>
+    internal bool EndedBefore(Exception error)
+        => !CanPublishResult && !TransactionCoordinator.IsPartialUndoPending(KernelContext) && !DatabaseFailure.StaysTrueAfterEnd(error);
 
     internal bool HasStorageFailure => _storageFailure is not null;
 

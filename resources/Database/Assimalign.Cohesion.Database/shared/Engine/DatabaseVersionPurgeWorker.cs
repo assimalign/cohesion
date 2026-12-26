@@ -117,8 +117,15 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
         => !state.RetryAt.HasValue || (ReclaimsDuringPurge && state.FullPassPending);
 
     private bool HasLeftover(TDatabase database, State state)
-        => (!state.RetryAt.HasValue && GetCoordinator(database).HasVersionPurgeWork)
+        => (!state.RetryAt.HasValue && HasVersionWork(database, state))
             || (CanReclaim(state) && ReclamationReady && HasReclamation(database));
+
+    // The search for versions from before the open begins with the first full pass, not beside the
+    // first requests. It can take minutes and goes on like versions left over, but it does not make
+    // a visit unfinished: an earlier failure must not wait for its end.
+    private bool HasVersionWork(TDatabase database, State state)
+        => GetCoordinator(database).HasVersionPurgeWork
+            || (state.AttemptedEpoch != 0 && GetCoordinator(database).HasVersionSearchWork);
 
     protected sealed override Func<DatabasePurgeResult> CreateWork(TDatabase database, CancellationToken cancellationToken)
     {
@@ -128,7 +135,7 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
         state.InFlightEpoch = state.OwedEpoch;
         // A full pass already made the first visit to the old versions, and in some models to
         // the pages of dropped indexes too.
-        bool purge = !full && !state.RetryAt.HasValue;
+        bool purge = !full && !state.RetryAt.HasValue && HasVersionWork(database, state);
         bool reclaim = full ? !ReclaimsDuringPurge : CanReclaim(state);
         return () => Execute(database, full, purge, reclaim, cancellationToken);
     }
@@ -152,7 +159,7 @@ internal abstract class DatabaseVersionPurgeWorker<TDatabase> : DatabaseMaintena
                 BeforeDeferredUndoRetry?.Invoke(database);
                 result.UndoRetried = true;
                 GetCoordinator(database).RetryDeferredUndo(cancellationToken);
-                if (purge && GetCoordinator(database).HasVersionPurgeWork)
+                if (purge)
                 {
                     result.PurgePending = true;
                     GetCoordinator(database).ContinueVersionPurge(cancellationToken);

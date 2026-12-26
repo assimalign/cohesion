@@ -31,7 +31,7 @@ public sealed class ProvisionalFlushLaneTests
     private static async Task VerifyTransitionAsync(bool publish, int pumpPauseMilliseconds)
     {
         // Arrange: hold publication after construction's normal commits. The real WAL pump
-        // still sees the provisional storage snapshot while the engine registry lock is held.
+        // still sees the storage of a database that is under construction.
         var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
         await using var engine = SqlDatabaseEngine.Create("provisional-lane", new SqlDatabaseEngineOptions
         {

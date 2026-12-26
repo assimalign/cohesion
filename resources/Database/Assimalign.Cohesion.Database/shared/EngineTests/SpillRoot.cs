@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 using Shouldly;
 
@@ -26,12 +27,27 @@ internal sealed class SpillRoot : IDisposable
 
     internal string TempDirectory => Path.Combine(DirectoryPath, ".cohesion-temp", _model);
 
-    // Listing by name is stable while the engine deletes files.
-    internal int CountFiles()
-        => Directory.Exists(TempDirectory) ? Directory.GetFiles(TempDirectory, "cohesion-*.ctmp").Length : 0;
+    internal int CountFiles() => ListFiles().Count(path => !IsDeleted(path));
 
-    internal long CountBytes()
-        => Directory.Exists(TempDirectory) ? new DirectoryInfo(TempDirectory).GetFiles("cohesion-*.ctmp").Sum(file => file.Length) : 0;
+    // Windows lists the size an open file had at its last flush. A query by path gets the real one.
+    internal long CountBytes() => ListFiles().Select(path => new FileInfo(path)).Sum(file => file.Exists ? file.Length : 0);
+
+    // Listing by name is stable while the engine deletes files.
+    private string[] ListFiles() => Directory.Exists(TempDirectory) ? Directory.GetFiles(TempDirectory, "cohesion-*.ctmp") : [];
+
+    // Windows keeps the name of a deleted file while another process, such as a virus scanner, has
+    // it open, and denies access to it. A file the engine still has is a sharing violation instead.
+    private static bool IsDeleted(string path)
+    {
+        if (!OperatingSystem.IsWindows()) { return false; }
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return false;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or FileNotFoundException) { return true; }
+        catch (IOException) { return false; }
+    }
 
     // A regular file in the place of the temporary directory's parent refuses the first spill.
     internal string Block()
@@ -80,5 +96,18 @@ internal sealed class SpillRoot : IDisposable
         return copy;
     }
 
-    public void Dispose() => Directory.Delete(DirectoryPath, recursive: true);
+    public void Dispose()
+    {
+        // On Windows the name of a deleted file can outlive it, see IsDeleted.
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(DirectoryPath, recursive: true);
+                return;
+            }
+            catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 100 && (error is IOException or UnauthorizedAccessException))
+            { Thread.Sleep(50); }
+        }
+    }
 }

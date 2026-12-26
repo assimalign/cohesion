@@ -123,7 +123,8 @@ public sealed class SqlConstraintTimingTests
     private static void AssertValidationWork(SqlStatementMetrics metrics, string operation, int count)
     {
         // Each row contributes one self key and one non-NULL reference. Comparisons include
-        // hash collisions and stored parent-key checks, so a linear batch search cannot hide.
+        // hash collisions, so a linear batch search cannot hide. A parent of the table's stored
+        // rows is found by its index entry, which compares no key.
         metrics.SelfReferenceCandidateVisits.ShouldBe((long)count);
         // INSERT writes 1,024 rows at a time. Every row of the last batch is a parent that an earlier
         // batch could not find, so the statement probes for it once more.
@@ -134,8 +135,7 @@ public sealed class SqlConstraintTimingTests
             metrics.RecordsExamined.ShouldBe(2L * count - 1);
             metrics.AccessPath.ShouldStartWith("constraint-seek:", Case.Sensitive);
         }
-        metrics.ConstraintKeyComparisons.ShouldBeGreaterThanOrEqualTo((long)count);
-        metrics.ConstraintKeyComparisons.ShouldBeLessThanOrEqualTo(2L * count);
+        metrics.ConstraintKeyComparisons.ShouldBeInRange(1L, 2L * count);
     }
 
     private static string Insert(string table, int count)

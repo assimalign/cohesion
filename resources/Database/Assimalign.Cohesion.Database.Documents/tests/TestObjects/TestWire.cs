@@ -15,6 +15,9 @@ internal static partial class TestWire
     private static ProtocolMessageFamily Family => DocumentProtocol.Family;
     private static DocumentDatabaseEngineBuilder CreateBuilder() => DocumentDatabaseEngine.CreateBuilder("wire");
 
+    // The smallest request that uses the database.
+    internal static ProtocolFrame Request { get; } = new((ProtocolMessageType)DocumentProtocolMessageType.Execute, DocumentProtocolExecuteMessage.Create("SELECT 1 AS n FROM [1] AS o").Encode());
+
     internal static ValueTask WriteErrorAsync(DatabaseServerSession session, string message, CancellationToken token)
         => WriteErrorAsync((DocumentDatabaseServerSession)session, ProtocolErrorCode.ExecutionFailure, message, token);
 

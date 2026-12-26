@@ -458,7 +458,7 @@ internal sealed partial class SqlPlanner
             (SqlJsonFunctionExpression a, SqlJsonFunctionExpression b) => SqlPersistedExpression.SameJsonFunction(a, b),
             (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind && a.WithUniqueKeys == b.WithUniqueKeys,
             (SqlIsNullExpression a, SqlIsNullExpression b) => a.IsNegated == b.IsNegated,
-            (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated,
+            (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated && a.IsSymmetric == b.IsSymmetric,
             (SqlInExpression a, SqlInExpression b) => a.IsNegated == b.IsNegated &&
                 SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
             (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive && a.IsSimilar == b.IsSimilar,

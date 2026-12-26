@@ -534,7 +534,9 @@ subpath assignments and nested quantifiers remain named CK00001. Inline WHERE fo
 Subpath parsing uses CG00009 on stack exhaustion, with no separate text nesting cap; direct AST
 nesting beyond 128, cycles and repeated path instances in one walk are CG05001.
 
-A NULL binding in a later pattern matches nothing. Property access, labeled predicates and
+A NULL binding in a later pattern matches nothing. A property map in MATCH compares as `=` does:
+`(n {p: NULL})`, or a parameter or row value that is NULL, matches nothing, not even an element that
+stores an explicit NULL. Use `WHERE n.p IS NULL` for those. Property access, labeled predicates and
 ordinary comparisons over NULL yield NULL/UNKNOWN; IS NULL is TRUE. RETURN expressions and
 DISTINCT reuse the existing exact numeric and NULL rules. DELETE ignores NULL and counts only
 entities actually deleted. INSERT with a NULL endpoint fails with CG03003 and rolls back.
@@ -611,10 +613,11 @@ EXPLAIN exposes SelectPaths, PathSearch, ElementPrefilter, PathPrefilter and Pos
 including the count unit, partition, mode, order and configured work/state/output ceilings.
 Selectors and inline predicates execute in process and over InMemory/TCP with the existing
 CG05004 work/64-hop and CG05020 retained-memory refusals. No partial selection is returned on
-exhaustion. ANY SHORTEST and SHORTEST k stop at their path quota, including within a tie;
-element-local searches use filtered breadth-first distances and lazy identity-ordered witnesses.
-Longer lengths retain mode histories and respect quantifier minimums. Path-level predicates
-retain the accounted history search. ALL SHORTEST and counted length groups must finish the
+exhaustion. ANY SHORTEST and SHORTEST k stop at their path quota, including within a tie.
+Every end of one start shares the search of a shortest selector, unless a hop reads a variable of
+the end. Longer lengths retain mode histories and respect quantifier minimums. A predicate on the
+path, or a hop that reads a variable of another hop, needs whole paths: each endpoint pair then has
+its own search. ALL SHORTEST and counted length groups must finish the
 complete selected tie group and can refuse combinatorial output. ANY stops only
 when no lower identity prefix can improve its witness. An unbounded WALK with infinitely many
 lexicographically improving cyclic paths can exhaust the backstop even for ANY; ALL similarly
@@ -1580,7 +1583,9 @@ raise CG02013.
 A non-negated labeled predicate in a MATCH clause's top-level AND chain supplies required node
 labels when its label expression is a pure conjunction: `MATCH (n) WHERE n:Keep RETURN n` and
 `MATCH (n) WHERE n IS LABELED Keep RETURN n` anchor like `(n:Keep)`. Required labels also enable
-property index seeks with inline or conjunctive WHERE equalities. Bound entities take precedence,
+property index seeks with inline or conjunctive WHERE equalities. The value can be a constant, a
+parameter or an expression over the variables of earlier clauses and earlier paths, such as
+`UNWIND $edges AS e MATCH (a:N {k: e.from})`. Bound entities take precedence,
 then the smallest candidate estimate across property seeks, required labels,
 pure pattern unions and fixed relationship-type anchors chooses the access path. Ties prefer
 an exact equality seek, then node candidates in source order, then relationship candidates

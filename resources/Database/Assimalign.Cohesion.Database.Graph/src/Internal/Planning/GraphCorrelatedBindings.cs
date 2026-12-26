@@ -16,6 +16,12 @@ internal sealed class GraphCorrelatedBindings : IReadOnlyDictionary<GqlNamedFunc
         IReadOnlyDictionary<GqlExpression, GraphCorrelatedSubplan> subplans, IReadOnlySet<GqlExpression>? anti)
     { _functions = functions; Subplans = subplans; Anti = anti; }
 
+    /// <summary>
+    /// Creates the bindings of another execution. The counters start again.
+    /// </summary>
+    internal GraphCorrelatedBindings With(IReadOnlyDictionary<GqlExpression, GraphCorrelatedSubplan> subplans)
+        => new(_functions, subplans, Anti);
+
     internal IReadOnlyDictionary<GqlExpression, GraphCorrelatedSubplan> Subplans { get; }
     internal IReadOnlySet<GqlExpression>? Anti { get; }
     internal System.Action? OnInnerAdvance { get; set; }

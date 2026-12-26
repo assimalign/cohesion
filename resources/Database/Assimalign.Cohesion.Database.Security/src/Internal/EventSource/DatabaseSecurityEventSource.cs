@@ -38,8 +38,6 @@ internal sealed class DatabaseSecurityEventSource : EventSource
     /// </summary>
     internal const int MaxNameLength = 256;
 
-    private const string subjectClaimType = "sub";
-
     public static readonly DatabaseSecurityEventSource Log = new();
 
     private DatabaseSecurityEventSource()
@@ -60,7 +58,7 @@ internal sealed class DatabaseSecurityEventSource : EventSource
         {
             if (caller is not null)
             {
-                Claim? named = FindSubject(caller);
+                Claim? named = CallerClaims.FindSubject(caller);
                 AuthenticationSucceeded(
                     authenticator.GetType().Name,
                     Bound(database, MaxNameLength),
@@ -110,15 +108,6 @@ internal sealed class DatabaseSecurityEventSource : EventSource
         captured = exception;
         return false;
     }
-
-    /// <summary>
-    /// Finds the claim that names a caller at its issuer: <c>sub</c>, as a token writes it, or the
-    /// runtime's own <see cref="ClaimTypes.NameIdentifier"/>.
-    /// </summary>
-    private static Claim? FindSubject(ClaimsPrincipal caller)
-        => caller.Identity is ClaimsIdentity identity
-            ? identity.FindFirst(subjectClaimType) ?? identity.FindFirst(ClaimTypes.NameIdentifier)
-            : null;
 
     /// <summary>
     /// Cuts a name to <paramref name="maxLength"/> characters and marks the cut with an ellipsis,

@@ -25,6 +25,15 @@ internal sealed class SqlBoundConstraintKey
         return key;
     }
 
+    internal bool HasNull(object?[] row)
+    {
+        foreach (int ordinal in Ordinals)
+        {
+            if (row[ordinal] is null) { return true; }
+        }
+        return false;
+    }
+
     private sealed class DebugView
     {
         public DebugView(global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundConstraintKey value)

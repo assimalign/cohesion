@@ -50,6 +50,7 @@ internal sealed class BlobReadStream : Stream
         {
             if (_buffer.IsEmpty)
             {
+                _storage.ContentReading?.Invoke();
                 var (page, slot) = BlobStorage.UnpackLocation(_next);
                 var chunk = BlobChunkCodec.Decode(_storage.ReadEntry(page, slot), _content.Length - _position, page, slot);
                 _next = chunk.Next;

@@ -77,7 +77,8 @@ public abstract class ProtocolFrameReader : IAsyncDisposable
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="stream"/> is null.</exception>
     /// <remarks>
     /// The reader validates each header's declared payload length before it allocates the
-    /// payload, requires the whole declared payload, and tells a clean end of stream between
+    /// payload, allocates a payload of more than 64 KiB as its bytes arrive and never by the
+    /// declared length alone, requires the whole declared payload, and tells a clean end of stream between
     /// frames apart from a truncated frame. It does not check message identifiers against a
     /// family; <see cref="ProtocolChannel"/> does.
     /// </remarks>

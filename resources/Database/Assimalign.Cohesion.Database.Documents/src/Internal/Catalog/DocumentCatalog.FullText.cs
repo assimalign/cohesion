@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal sealed partial class DocumentCatalog
 {
     // The engine supplies the analyzer. Catalog only handles encoded postings.
-    internal Func<ReadOnlyMemory<byte>, DocumentIndexMetadata, CancellationToken, Action<long>?, DocumentText>? AnalyzeText { get; set; }
+    internal Func<JsonElement, DocumentIndexMetadata, CancellationToken, Action<long>?, DocumentText>? AnalyzeText { get; set; }
 
     // Null keeps the input of a full-text index build in memory.
     internal StorageTempSpace? TempSpace { get; set; }
@@ -23,7 +23,7 @@ internal sealed partial class DocumentCatalog
         => new(registration.ObjectId, registration.Definition.Name, registration.RootPageId);
 
     internal PostingIndex ResolvePostings(DocumentIndexMetadata metadata)
-        => _postings.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
+        => PostingIndexes.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
             ? index : throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
 
     internal DocumentCatalogEntry? PostingDocument(Guid collection, ulong reference, TransactionSnapshot snapshot)
@@ -36,16 +36,23 @@ internal sealed partial class DocumentCatalog
         return document?.CollectionId == collection ? document : null;
     }
 
-    private DocumentText ReadText(DocumentCatalogEntry document, DocumentIndexMetadata metadata,
-        CancellationToken token, Action<long>? reserve = null)
+    // The terms of a document that an index build reads.
+    private DocumentText TextFor(DocumentCatalogEntry document, DocumentIndexMetadata metadata, CancellationToken token, Action<long> reserve)
+    {
+        using var image = OpenImage(document);
+        return ReadText(image, metadata, reserve, reserve, token);
+    }
+
+    // The terms of an image. The first reservation pays for the image, the second one for what the
+    // analysis needs.
+    private DocumentText ReadText(DocumentImage image, DocumentIndexMetadata metadata, Action<long>? reserveImage,
+        Action<long>? reserve, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        reserve?.Invoke(32L + document.Length);
-        var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
         try
         {
             var analyze = AnalyzeText ?? throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid);
-            return analyze(_storage.ReadContent(reference), metadata, token, reserve);
+            return analyze(image.Read(reserveImage, token), metadata, token, reserve);
         }
         catch (JsonException error)
         {
@@ -80,13 +87,13 @@ internal sealed partial class DocumentCatalog
             // Only one DOM is live at a time.
             using var extraction = memory.Reserve();
             DocumentText text;
-            try { text = ReadText(document, metadata, token, extraction.Charge); }
+            try { text = TextFor(document, metadata, token, extraction.Charge); }
             catch (DocumentCatalogException refusal) when (refusal.Code == "CD05018")
             {
                 // The entries so far may hold the memory that a large document needs.
                 extraction.Dispose();
                 if (!input.TrySpill()) { throw; }
-                text = ReadText(document, metadata, token, extraction.Charge);
+                text = TextFor(document, metadata, token, extraction.Charge);
             }
             input.AddDocument(version.Location, text.Length);
             foreach (var term in text.Terms) { input.AddPosting(term, version.Location); }
@@ -111,8 +118,11 @@ internal sealed partial class DocumentCatalog
             var inserted = _storage.InsertEntry(bracket, definition);
             _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
             return ValueTask.FromResult(inserted);
-        }, token, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
-        OpenIndexes();
+        }, token, location =>
+        {
+            Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
+            ForgetIndexes();
+        }).ConfigureAwait(false);
         AfterIndexRetirementMutation?.Invoke("build-published");
     }
 }

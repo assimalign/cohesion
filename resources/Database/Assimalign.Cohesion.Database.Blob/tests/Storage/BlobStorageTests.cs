@@ -77,7 +77,7 @@ public sealed class BlobStorageTests
             await using var coordinator = Coordinate(storage);
             var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
             BlobContentReference reference = default;
-            await using (var upload = storage.OpenWrite(coordinator, writer, value =>
+            await using (var upload = storage.OpenUpload(coordinator, writer, value =>
             {
                 reference = value;
                 return coordinator.CommitAsync(writer);
@@ -139,7 +139,7 @@ public sealed class BlobStorageTests
         await using var coordinator = Coordinate(storage);
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         int published = 0;
-        await using (var upload = storage.OpenWrite(coordinator, writer, async _ =>
+        await using (var upload = storage.OpenUpload(coordinator, writer, async _ =>
         {
             published++;
             await coordinator.CommitAsync(writer);
@@ -162,7 +162,7 @@ public sealed class BlobStorageTests
         await using var coordinator = Coordinate(storage);
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         bool published = false;
-        var upload = storage.OpenWrite(coordinator, writer, _ =>
+        var upload = storage.OpenUpload(coordinator, writer, _ =>
         {
             published = true;
             return default;
@@ -188,7 +188,7 @@ public sealed class BlobStorageTests
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         using var cancellation = new CancellationTokenSource();
         bool published = false;
-        var upload = storage.OpenWrite(coordinator, writer, _ =>
+        var upload = storage.OpenUpload(coordinator, writer, _ =>
         {
             published = true;
             return default;
@@ -209,7 +209,7 @@ public sealed class BlobStorageTests
         int records = Count(storage);
         var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         var deleting = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        await storage.TombstoneContentAsync(coordinator, deleting, reference);
+        await storage.TombstoneAsync(coordinator, deleting, reference);
         await coordinator.CommitAsync(deleting);
         coordinator.RunVersionPurgePass(default).ShouldBe(0);
         Count(storage).ShouldBe(records);
@@ -240,7 +240,7 @@ public sealed class BlobStorageTests
         var committed = await WriteAsync(storage, coordinator, content);
         int committedChunks = Count(storage);
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        var abandoned = storage.OpenWrite(coordinator, writer, _ => default, _ => coordinator.RollbackAsync(writer));
+        var abandoned = storage.OpenUpload(coordinator, writer, _ => default, _ => coordinator.RollbackAsync(writer));
         await abandoned.WriteAsync(Pattern(2_000_000));
         // Drain journal buffering into the in-memory crash image. MemoryStream
         // has no durable-flush contract; physical persistence is tested separately.
@@ -320,7 +320,7 @@ public sealed class BlobStorageTests
     {
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         BlobContentReference reference = default;
-        await using (var upload = storage.OpenWrite(coordinator, writer, async value =>
+        await using (var upload = storage.OpenUpload(coordinator, writer, async value =>
         {
             reference = value;
             await coordinator.CommitAsync(writer);
