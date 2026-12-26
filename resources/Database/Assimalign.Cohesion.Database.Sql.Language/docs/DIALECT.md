@@ -293,8 +293,9 @@ prefix. Physical fields do not count cumulative I/O. Joins do not report batches
 passes. Aggregation's hash_spill_batches and hash_spill_passes keep their meanings when an
 aggregation also spills. Fitting joins keep base representation, charges and allocations.
 Each analyzed hash build reports hash_budget=spill_on_refusal or no_spill from its executed
-permission, and hash_status=fitting or spilled. Plain EXPLAIN uses spill_on_refusal_if_eligible
-for configured spilling.
+permission, and hash_status=fitting, spilled or not_used (a hash on derived text or CHAR
+whose step ran as a nested loop). Plain EXPLAIN uses spill_on_refusal_if_eligible for
+configured spilling.
 An unbuilt analyzed hash step still reports its executed permission; zero-candidate hash actuals remain NULL.
 Non-hash steps keep hash_budget=no_spill. Fitting descriptions keep base text apart from the hash_budget value, which reports the step's permission, and the added hash_status field. A spilled JoinPlan uses "bounded hash" in place of "bounded in-memory hash".
 
@@ -3444,9 +3445,9 @@ between the two inputs. In SELECT a single equality may use typed expressions
 that can fail or call an application function. Each operand must reference only
 its own input. Compound conditions still require the non-throwing proof.
 CS05070 refuses unsupported physical conditions before either input is read.
-Inequality-only or OR-only conditions, CHAR-only keys, subqueries and unvalidated
-derived text are excluded. Safe merged USING COALESCE keys and widening casts
-can join later inputs. The written right subtree builds even when the left is empty. Every
+Inequality-only or OR-only conditions and subqueries are excluded. Safe merged
+USING COALESCE keys and widening casts can join later inputs. The written right
+subtree builds even when the left is empty. Every
 build row, including NULL keys and duplicates, has its own match flag; only TRUE ON marks it.
 Unmatched rows from both sides receive NULL for all columns of the opposite subtree.
 WHERE filters after null extension. EXPLAIN JoinStep names FullHashJoin and unmatched=both;
@@ -3502,9 +3503,10 @@ WHERE predicates after null extension; nullable-side ON predicates may filter be
 Only predicates whose entire evaluation is proven unable to raise an error may move:
 comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE over columns, constants and supplied
 parameters with compatible operand types and fixed collations (index-backed for text).
-LIKE also requires a validated constant/parameter pattern and escape. Text predicates
-over derived outputs remain residual because those values lack stored rows' valid-Unicode
-guarantee; unknown column types likewise provide no safety proof. Standard identity
+LIKE also requires a validated constant/parameter pattern and escape. A text predicate
+over a derived input moves only when the engine finds no invalid Unicode text in the
+derived inputs of the join, and never for the columns of JSON_TABLE or a LATERAL input.
+Unknown column types provide no safety proof. Standard identity
 and widening numeric casts qualify only without target modifiers; narrowing,
 text-to-number, domain and application casts remain at their original level.
 Predicate pushdown admits only text LENGTH/CHAR_LENGTH/CHARACTER_LENGTH and the six

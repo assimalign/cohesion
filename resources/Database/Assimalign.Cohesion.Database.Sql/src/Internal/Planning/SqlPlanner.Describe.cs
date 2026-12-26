@@ -129,7 +129,7 @@ internal sealed partial class SqlPlanner
                 && join.Bindings.TrueForAll(binding => binding.Source.Derived is not { IsCorrelated: true })
                 && join.Steps.TrueForAll(candidate => candidate.Hash is not null);
             return "; hash_budget=" + (eligible || spilled ? metrics is null ? "spill_on_refusal_if_eligible" : "spill_on_refusal" : "no_spill")
-                + (metrics is null ? "" : "; hash_status=" + (spilled ? "spilled" : "fitting"));
+                + (metrics is null ? "" : "; hash_status=" + (metrics.ComparedInsteadOfHash(step) ? "not_used" : spilled ? "spilled" : "fitting"));
         }
 
         void Visit(SqlPlan current, int? parent, SqlSubqueryBinding? subqueryBinding = null)
