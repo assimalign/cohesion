@@ -14,7 +14,8 @@ namespace Assimalign.Cohesion.Database.Graph.Protocol.Internal;
 
 /// <summary>Encodes Graph composite values, exact Decimal bits and scalar DatabaseValueCodec components.</summary>
 /// <remarks>This wire format is independent of index keys.
-/// Lists decode to object arrays; maps decode to read-only ordinal string dictionaries.</remarks>
+/// Lists decode to object arrays; maps decode to read-only ordinal string dictionaries.
+/// Only a result carries nodes, relationships and paths. Each one counts as one value.</remarks>
 internal static class GraphValueEncoding
 {
     /// <summary>The maximum nested container depth (a root value has depth zero).</summary>
@@ -26,7 +27,9 @@ internal static class GraphValueEncoding
 
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
-    /// <summary>Encodes one scalar, list or map with explicit runtime type tags.</summary>
+    /// <summary>
+    /// Encodes one scalar, list or map of a request with explicit runtime type tags.
+    /// </summary>
     /// <param name="value">The value to encode.</param>
     /// <returns>The complete encoded value.</returns>
     /// <exception cref="DatabaseTypeException">A type or format bound is unsupported.</exception>
@@ -45,13 +48,14 @@ internal static class GraphValueEncoding
 
     /// <summary>Decodes one bounded composite component.</summary>
     /// <param name="payload">The complete component.</param>
+    /// <param name="entities">Whether the component belongs to a result, which can carry nodes, relationships and paths.</param>
     /// <returns>The decoded value with scalar runtime types preserved.</returns>
     /// <exception cref="ProtocolException">The component is malformed or exceeds a bound.</exception>
-    internal static (object? Value, bool ContainsVector, bool ContainsArray, bool ContainsSpatial) Decode<TMessages>(ReadOnlySpan<byte> payload)
+    internal static (object? Value, bool ContainsVector, bool ContainsArray, bool ContainsSpatial) Decode<TMessages>(ReadOnlySpan<byte> payload, bool entities = false)
         where TMessages : struct, IGraphEncodingMessages
     {
         if (payload.Length > MaxPayloadLength) { throw new ProtocolException(TMessages.CompositeMalformed); }
-        var state = new ReadState { Count = 1 };
+        var state = new ReadState { Count = 1, Entities = entities };
         var remaining = payload;
         try
         {
@@ -63,15 +67,16 @@ internal static class GraphValueEncoding
         { throw new ProtocolException(TMessages.CompositeMalformed, error); }
     }
 
-    internal static int Measure<TMessages>(object? value)
+    // Only a result that is written measures the content of an entity. In process an entity is one value of fixed size.
+    internal static int Measure<TMessages>(object? value, bool entities = false)
         where TMessages : struct, IGraphEncodingMessages
     {
         int count = 0;
-        try { return Measure<TMessages>(value, 0, ref count); }
+        try { return Measure<TMessages>(value, 0, ref count, entities); }
         catch (EncoderFallbackException error) { throw new DatabaseTypeException(TMessages.CompositeMalformed, error); }
     }
 
-    private static int Measure<TMessages>(object? value, int depth, ref int count)
+    private static int Measure<TMessages>(object? value, int depth, ref int count, bool entities)
         where TMessages : struct, IGraphEncodingMessages
     {
         if (depth > MaxDepth || ++count > MaxValueCount) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
@@ -81,19 +86,70 @@ internal static class GraphValueEncoding
             if (map.Count > MaxValueCount - count) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
             size = 5;
             foreach (var entry in map)
-            { size += 4L + _utf8.GetByteCount(entry.Key) + Measure<TMessages>(entry.Value, depth + 1, ref count); }
+            { size += 4L + _utf8.GetByteCount(entry.Key) + Measure<TMessages>(entry.Value, depth + 1, ref count, entities); }
         }
         else if (value is IList list && value is not byte[])
         {
             if (list.Count > MaxValueCount - count) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
             size = 5;
-            foreach (var child in list) { size += Measure<TMessages>(child, depth + 1, ref count); }
+            foreach (var child in list) { size += Measure<TMessages>(child, depth + 1, ref count, entities); }
         }
         else if (value is DatabaseVector vector) { size = 1 + GraphTypedEncoding.Size(vector); }
         else if (value is GraphPoint point) { size = 1 + GraphTypedEncoding.Size(point); }
+        else if (entities && value is GraphNode node) { size = 1 + NodeLength<TMessages>(node); }
+        else if (entities && value is GraphRelationship relationship) { size = 1 + RelationshipLength<TMessages>(relationship); }
+        else if (entities && value is GraphPath path) { size = 1 + PathLength<TMessages>(path); }
         else { size = value is decimal ? 17 : ScalarLength<TMessages>(value) + (value is byte or ushort or uint or ulong ? 0 : 5L); }
         if (size > MaxPayloadLength) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
         return (int)size;
+    }
+
+    private static long NodeLength<TMessages>(GraphNode node)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        long size = 12;
+        foreach (string label in node.Labels) { size += 4L + _utf8.GetByteCount(label); }
+        return size + PropertiesLength<TMessages>(node.Properties);
+    }
+
+    private static long RelationshipLength<TMessages>(GraphRelationship relationship)
+        where TMessages : struct, IGraphEncodingMessages
+        => 28L + _utf8.GetByteCount(relationship.Type) + PropertiesLength<TMessages>(relationship.Properties);
+
+    private static long PathLength<TMessages>(GraphPath path)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        if (!IsConnected(path.Nodes, path.Relationships)) { throw new DatabaseTypeException(TMessages.CompositeMalformed); }
+        long size = 4;
+        foreach (var node in path.Nodes) { size += NodeLength<TMessages>(node); }
+        foreach (var relationship in path.Relationships) { size += RelationshipLength<TMessages>(relationship); }
+        return size;
+    }
+
+    private static long PropertiesLength<TMessages>(IReadOnlyDictionary<string, object?> properties)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        long size = 4;
+        foreach (var property in properties)
+        {
+            if (property.Value is IList and not byte[] or IReadOnlyDictionary<string, object?> or GraphNode or GraphRelationship or GraphPath)
+            { throw new DatabaseTypeException(TMessages.CompositeRequired); }
+            int count = 0;
+            size += 4L + _utf8.GetByteCount(property.Key) + Measure<TMessages>(property.Value, 0, ref count, entities: false);
+        }
+        return size;
+    }
+
+    // A path has one relationship between each pair of neighboring nodes, in either direction.
+    private static bool IsConnected(IReadOnlyList<GraphNode> nodes, IReadOnlyList<GraphRelationship> relationships)
+    {
+        if (nodes.Count == 0 || relationships.Count != nodes.Count - 1) { return false; }
+        for (int i = 0; i < relationships.Count; i++)
+        {
+            var (from, to) = (relationships[i].From, relationships[i].To);
+            if (!(from == nodes[i].Id && to == nodes[i + 1].Id || to == nodes[i].Id && from == nodes[i + 1].Id)) { return false; }
+        }
+        return true;
     }
 
     internal static int ScalarLength<TMessages>(object? value)
@@ -135,7 +191,7 @@ internal static class GraphValueEncoding
     private static int ZeroCount(string text) { int count = 0; foreach (char c in text) { if (c == 0) { count++; } } return count; }
     private static int ZeroCount(byte[] bytes) { int count = 0; foreach (byte b in bytes) { if (b == 0) { count++; } } return count; }
 
-    internal static void Write<TMessages>(BinaryWriter writer, object? value, int depth, ref int count, DatabaseKeyWriter scalarWriter)
+    internal static void Write<TMessages>(BinaryWriter writer, object? value, int depth, ref int count, DatabaseKeyWriter scalarWriter, bool entities = false)
         where TMessages : struct, IGraphEncodingMessages
     {
         if (depth > MaxDepth || ++count > MaxValueCount)
@@ -152,13 +208,13 @@ internal static class GraphValueEncoding
                     int size = _utf8.GetByteCount(entry.Key);
                     if (size > MaxPayloadLength - writer.BaseStream.Length - 4) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
                     writer.Write(size); writer.Write(_utf8.GetBytes(entry.Key));
-                    Write<TMessages>(writer, entry.Value, depth + 1, ref count, scalarWriter);
+                    Write<TMessages>(writer, entry.Value, depth + 1, ref count, scalarWriter, entities);
                 }
                 break;
             case IList list when value is not byte[]:
                 if (list.Count > MaxValueCount - count) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
                 writer.Write((byte)1); writer.Write(list.Count);
-                foreach (var item in list) { Write<TMessages>(writer, item, depth + 1, ref count, scalarWriter); }
+                foreach (var item in list) { Write<TMessages>(writer, item, depth + 1, ref count, scalarWriter, entities); }
                 break;
             case byte number: writer.Write((byte)3); writer.Write(number); break;
             case ushort number: writer.Write((byte)4); writer.Write(number); break;
@@ -183,12 +239,62 @@ internal static class GraphValueEncoding
                 decimal.GetBits(number, bits);
                 foreach (int part in bits) { writer.Write(part); }
                 break;
+            case GraphNode node when entities:
+                writer.Write((byte)10);
+                WriteNode<TMessages>(writer, node, scalarWriter);
+                break;
+            case GraphRelationship relationship when entities:
+                writer.Write((byte)11);
+                WriteRelationship<TMessages>(writer, relationship, scalarWriter);
+                break;
+            case GraphPath path when entities:
+                writer.Write((byte)12); writer.Write(path.Nodes.Count);
+                foreach (var node in path.Nodes) { WriteNode<TMessages>(writer, node, scalarWriter); }
+                foreach (var relationship in path.Relationships) { WriteRelationship<TMessages>(writer, relationship, scalarWriter); }
+                break;
             default:
                 scalarWriter.Reset(); AppendScalar<TMessages>(scalarWriter, value);
                 writer.Write((byte)0); writer.Write(scalarWriter.Length); writer.Write(scalarWriter.WrittenSpan);
                 break;
         }
         if (writer.BaseStream.Length > MaxPayloadLength) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
+    }
+
+    private static void WriteNode<TMessages>(BinaryWriter writer, GraphNode node, DatabaseKeyWriter scalarWriter)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        writer.Write(node.Id.Value);
+        writer.Write(node.Labels.Count);
+        foreach (string label in node.Labels) { WriteText(writer, label); }
+        WriteProperties<TMessages>(writer, node.Properties, scalarWriter);
+    }
+
+    private static void WriteRelationship<TMessages>(BinaryWriter writer, GraphRelationship relationship, DatabaseKeyWriter scalarWriter)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        writer.Write(relationship.Id.Value);
+        writer.Write(relationship.From.Value);
+        writer.Write(relationship.To.Value);
+        WriteText(writer, relationship.Type);
+        WriteProperties<TMessages>(writer, relationship.Properties, scalarWriter);
+    }
+
+    private static void WriteProperties<TMessages>(BinaryWriter writer, IReadOnlyDictionary<string, object?> properties, DatabaseKeyWriter scalarWriter)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        writer.Write(properties.Count);
+        foreach (var property in properties)
+        {
+            WriteText(writer, property.Key);
+            int count = 0;
+            Write<TMessages>(writer, property.Value, 0, ref count, scalarWriter);
+        }
+    }
+
+    private static void WriteText(BinaryWriter writer, string text)
+    {
+        byte[] bytes = _utf8.GetBytes(text);
+        writer.Write(bytes.Length); writer.Write(bytes);
     }
 
     // Keep the original binary pattern, including CLR arrays assignable to byte[].
@@ -204,6 +310,7 @@ internal static class GraphValueEncoding
     private struct ReadState
     {
         internal int Count;
+        internal bool Entities;
         internal bool ContainsVector;
         internal bool ContainsArray;
         internal bool ContainsSpatial;
@@ -246,6 +353,15 @@ internal static class GraphValueEncoding
             return number;
         }
         if (tag is 8 or 9) { return GraphTypedEncoding.Read<TMessages>(ref payload, tag == 8); }
+        if (tag is >= 10 and <= 12 && state.Entities)
+        {
+            return tag switch
+            {
+                10 => ReadNode<TMessages>(ref payload, ref state),
+                11 => ReadRelationship<TMessages>(ref payload, ref state),
+                _ => (object)ReadPath<TMessages>(ref payload, ref state),
+            };
+        }
         if (tag is not (1 or 2) || payload.Length < 4) { throw new ProtocolException(TMessages.CompositeMalformed); }
         int items = BinaryPrimitives.ReadInt32LittleEndian(payload); payload = payload[4..];
         // Check counts, minimum bytes and depth before any container allocation.
@@ -262,12 +378,84 @@ internal static class GraphValueEncoding
         var map = new Dictionary<string, object?>(items, StringComparer.Ordinal);
         for (int i = 0; i < items; i++)
         {
-            int length = Length<TMessages>(ref payload);
-            string key = _utf8.GetString(payload[..length]); payload = payload[length..];
+            string key = ReadText<TMessages>(ref payload);
             object? value = Read<TMessages>(ref payload, depth + 1, ref state);
             if (!map.TryAdd(key, value)) { throw new ProtocolException(TMessages.CompositeMalformed); }
         }
         return new ReadOnlyDictionary<string, object?>(map);
+    }
+
+    private static GraphNode ReadNode<TMessages>(ref ReadOnlySpan<byte> payload, ref ReadState state)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        ulong id = ReadIdentity<TMessages>(ref payload);
+        var labels = new string[Count<TMessages>(ref payload, 4)];
+        for (int i = 0; i < labels.Length; i++) { labels[i] = ReadText<TMessages>(ref payload); }
+        return new(new(id), labels, ReadProperties<TMessages>(ref payload, ref state));
+    }
+
+    private static GraphRelationship ReadRelationship<TMessages>(ref ReadOnlySpan<byte> payload, ref ReadState state)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        ulong id = ReadIdentity<TMessages>(ref payload);
+        ulong from = ReadIdentity<TMessages>(ref payload);
+        ulong to = ReadIdentity<TMessages>(ref payload);
+        string type = ReadText<TMessages>(ref payload);
+        return new(new(id), type, new(from), new(to), ReadProperties<TMessages>(ref payload, ref state));
+    }
+
+    private static GraphPath ReadPath<TMessages>(ref ReadOnlySpan<byte> payload, ref ReadState state)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        var nodes = new GraphNode[Count<TMessages>(ref payload, 16)];
+        for (int i = 0; i < nodes.Length; i++) { nodes[i] = ReadNode<TMessages>(ref payload, ref state); }
+        var relationships = new GraphRelationship[Math.Max(nodes.Length - 1, 0)];
+        for (int i = 0; i < relationships.Length; i++) { relationships[i] = ReadRelationship<TMessages>(ref payload, ref state); }
+        return IsConnected(nodes, relationships) ? new(nodes, relationships) : throw new ProtocolException(TMessages.CompositeMalformed);
+    }
+
+    // A property is a scalar, a vector or a point. Refusing the container and entity tags here
+    // also keeps a hostile payload from nesting entities without a bound.
+    private static IReadOnlyDictionary<string, object?> ReadProperties<TMessages>(ref ReadOnlySpan<byte> payload, ref ReadState state)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        int count = Count<TMessages>(ref payload, 5);
+        var properties = new Dictionary<string, object?>(count, StringComparer.Ordinal);
+        for (int i = 0; i < count; i++)
+        {
+            string key = ReadText<TMessages>(ref payload);
+            if (payload.IsEmpty || payload[0] is 1 or 2 or > 9 || !properties.TryAdd(key, Read<TMessages>(ref payload, 0, ref state)))
+            { throw new ProtocolException(TMessages.CompositeMalformed); }
+        }
+        return properties;
+    }
+
+    private static ulong ReadIdentity<TMessages>(ref ReadOnlySpan<byte> payload)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        if (payload.Length < 8) { throw new ProtocolException(TMessages.CompositeMalformed); }
+        ulong id = BinaryPrimitives.ReadUInt64LittleEndian(payload);
+        payload = payload[8..];
+        return id == 0 ? throw new ProtocolException(TMessages.CompositeMalformed) : id;
+    }
+
+    private static string ReadText<TMessages>(ref ReadOnlySpan<byte> payload)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        int length = Length<TMessages>(ref payload);
+        string text = _utf8.GetString(payload[..length]);
+        payload = payload[length..];
+        return text;
+    }
+
+    // Checks a count against the bytes that are left before anything is allocated for it. As an unsigned number a negative count is too large.
+    private static int Count<TMessages>(ref ReadOnlySpan<byte> payload, int minimumSize)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        if (payload.Length < 4) { throw new ProtocolException(TMessages.CompositeMalformed); }
+        int count = BinaryPrimitives.ReadInt32LittleEndian(payload);
+        payload = payload[4..];
+        return (uint)count > payload.Length / minimumSize ? throw new ProtocolException(TMessages.CompositeMalformed) : count;
     }
 
     private static int Length<TMessages>(ref ReadOnlySpan<byte> payload)

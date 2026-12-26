@@ -2,6 +2,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Database.Graph.Protocol;
+
 namespace Assimalign.Cohesion.Database.Graph.Client;
 
 /// <summary>
@@ -29,7 +31,8 @@ public sealed class GraphRow : IReadOnlyList<object?>
     /// Gets a value by ordinal.
     /// </summary>
     /// <param name="index">The zero-based column ordinal.</param>
-    /// <returns>The scalar, object array, read-only ordinal map, or null.</returns>
+    /// <returns>The scalar, object array, read-only ordinal map, or null. An array or map can contain
+    /// <see cref="GraphNode"/>, <see cref="GraphRelationship"/> and <see cref="GraphPath"/> values.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The ordinal is outside the row.</exception>
     public object? this[int index]
     {
@@ -45,7 +48,8 @@ public sealed class GraphRow : IReadOnlyList<object?>
     /// Gets a value by column name; the first duplicate name wins.
     /// </summary>
     /// <param name="name">The exact column name.</param>
-    /// <returns>The scalar, object array, read-only ordinal map, or null.</returns>
+    /// <returns>The scalar, object array, read-only ordinal map, or null. An array or map can contain
+    /// <see cref="GraphNode"/>, <see cref="GraphRelationship"/> and <see cref="GraphPath"/> values.</returns>
     /// <exception cref="ArgumentNullException">The name is null.</exception>
     /// <exception cref="KeyNotFoundException">No column has that name.</exception>
     public object? this[string name] => _values[_ordinals[name]];

@@ -23,9 +23,7 @@ internal static partial class GraphPlanExecutor
             { headerLength += 5L + System.Text.Encoding.UTF8.GetByteCount(projection.Name); }
             if (headerLength > GraphValueCodec.MaxPayloadLength)
             { throw new GraphPlanningException("CG02013", ErrorMessages.CompositeLimit, plan.Query.Location); }
-            if (scalarsOnly && plan.Projections.Any(projection => projection.Kind == GraphProjectionKind.EntityValue && projection.MayBeComposite))
-            { throw new GraphPlanningException("CG05001", ErrorMessages.EntityListWireUnsupported, plan.Query.Location); }
-            if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar))
+            if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar && !projection.MayBeComposite))
             { throw new GraphPlanningException("CG05001", ErrorMessages.ExecuteScalarRequired, plan.Query.Location); }
         }
     }
@@ -60,12 +58,12 @@ internal static partial class GraphPlanExecutor
                     if (unsigned || row[i] is decimal or DatabaseVector or GraphPoint) { compositeColumns[i] = true; }
                 }
             }
-            if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns); }
+            if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns, scalarsOnly); }
             retained.Add(16);
             retained.RetainValue(row, token);
             rows.Add(row);
         }
-        if (!paths) { foreach (var row in rows) { token.ThrowIfCancellationRequested(); GraphResultRowEncoder.Validate(row, compositeColumns); } }
+        if (!paths) { foreach (var row in rows) { token.ThrowIfCancellationRequested(); GraphResultRowEncoder.Validate(row, compositeColumns, scalarsOnly); } }
         retained.Add(32 + 8L * rows.Count);
         if (paths)
         {

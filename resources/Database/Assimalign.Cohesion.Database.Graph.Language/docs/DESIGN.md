@@ -757,10 +757,9 @@ and NEXT. Ordinary list expressions and aggregates can consume them in process. 
 survives CASE, COALESCE, NULLIF, aggregates and container construction/access at the corresponding
 depth. Direct member access (`r.w`), DELETE of a group, and reuse of a name as both group and singleton are CG03003.
 Property maps inside a repeated segment cannot reference group variables (CG03003); no
-implicit choice between an iteration's singleton and the final list is made. The existing Execute prohibition
-on entity-valued results still applies to a possibly nonempty group-list projection,
-as for collect(entity), with CG05001 naming lists of nodes or relationships. A Max=0 group is
-provably empty and projects as `[]`; scalar projections after FOR/UNWIND use the existing wire codec. Named full paths use ExecutePaths.
+implicit choice between an iteration's singleton and the final list is made. A group projection
+crosses Execute as a list of nodes or relationships, as collect(entity) does. A Max=0 group is
+provably empty and projects as `[]`. Named full paths use ExecutePaths.
 
 INSERT quantifiers and node quantifiers are CG00002 before writes. Questioned paths
 after an edge or parenthesized path, subpath assignments and nested quantifiers each produce
@@ -1101,10 +1100,11 @@ owner's DISTINCT defaults. Reference behavior consulted, no code copied: local N
 ordered path identities rather than property maps.
 
 The owner default for Execute is static and conservative: planned result kinds are Scalar, Node,
-Relationship, Path and EntityValue (a value that may contain an entity). Only statically scalar columns pass Execute, even on empty matches; the
-check precedes reads, writer locking and mutations. Entity columns retain the ExecutePaths error
-and ExecutionFailure. EXPLAIN describes the plan and remains scalar even for an entity RETURN.
-Collection and CASE result branches propagate possible entities through the closed
+Relationship, Path and EntityValue (a value that may be or contain an entity). A statically scalar
+column and a column that may be a list or a map pass Execute. Any other column fails, even on empty
+matches; the check precedes reads, writer locking and mutations. Entity columns retain the
+ExecutePaths error and ExecutionFailure. EXPLAIN describes the plan and remains scalar even for an
+entity RETURN. Collection and CASE result branches propagate possible entities through the closed
 kind dispatch, including under list/map constructors and field references (#1146). Path requests accept one bare bound variable, including DISTINCT, or star over
 one named binding. Computed, multiple and multi-binding star projections use the existing
 CG05001 request-shape diagnostic. GraphPathResult completion diagnostics remain unchanged.
@@ -1259,11 +1259,10 @@ names in hand-built ASTs use CG01017; ordinary missing bindings retain CG05001.
 
 GqlListComprehensionExpression and GqlListSliceExpression preserve optional operands and source
 spans. Both render through the path renderer and source-free EXPLAIN expression renderer.
-Shape propagation substitutes the source's element shape for the lexical iterator. Scalar
-projections such as `[r IN rs | r.w]` cross Execute for quantified-pattern groups and path lists,
-including through nested containers, slices and WITH/NEXT. Entity-producing results keep the
-existing static Execute refusal until #1662, even when a filter is FALSE or a source is empty.
-Composite scalar lists use GraphValueCodec.
+Shape propagation substitutes the source's element shape for the lexical iterator. Scalar and
+entity projections such as `[r IN rs | r.w]` and `[r IN rs | r]` cross Execute for
+quantified-pattern groups and path lists, including through nested containers, slices and WITH/NEXT.
+Lists use GraphValueCodec.
 
 Every visited comprehension element and copied slice element consumes the same statement work
 budget (CG05004). Sources, output buffers and nested results share the retained-memory ledger
@@ -1312,10 +1311,8 @@ bars use the list-comprehension disambiguation rule: prefer a complete WHERE | p
 Malformed missing-projection forms use CG00014 or the ordinary CG00002 syntax diagnostic.
 
 Lexical shape analysis binds inner node/relationship kinds and leaves outer callbacks live
-through projection, including reduce accumulator closure. Scalar projections of inner entities
-and groups cross Execute using GraphValueCodec. Entity-valued lists retain CG05001 until #1662, including empty
-or FALSE-filtered lists. In-process results can contain nodes, relationships and paths.
-No public interface, assembly reference, wire capability, format or disk version changes.
+through projection, including reduce accumulator closure. Lists of scalars, nodes, relationships and
+paths cross Execute using GraphValueCodec, with the values of an in-process result.
 
 Reference evidence (local Neo4j clone; no code copied):
 

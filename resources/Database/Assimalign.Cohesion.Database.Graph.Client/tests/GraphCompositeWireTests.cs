@@ -168,10 +168,10 @@ public sealed class GraphCompositeWireTests
         async Task<ProtocolFrame> Read() => (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Comprehensions: scalar entity-list projections cross Execute over both transports")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Comprehensions: Should return scalar and entity lists through Execute over both transports")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task QueryAsync_ComprehensionsAndSlices_ShouldPreserveScalarAdmissionAsync(bool tcp)
+    public async Task QueryAsync_ComprehensionsAndSlices_ShouldReturnListsAsync(bool tcp)
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync(tcp);
@@ -197,11 +197,11 @@ public sealed class GraphCompositeWireTests
         values[0].ShouldBeOfType<object?[]>().ShouldBe(new object?[] { 2L, 6L });
         values[1].ShouldBeOfType<object?[]>().ShouldBe(new object?[] { null, 3L });
         values[2].ShouldBeNull(); values[3].ShouldBeNull();
-        foreach (string expression in new[] { "[r IN rs | r]", "[r IN rs WHERE FALSE]", "rs[0..]", "[r IN rs | {r:r}]" })
+        foreach (var (expression, count) in new[] { ("[r IN rs | r]", 2), ("[r IN rs WHERE FALSE]", 0), ("rs[0..]", 2), ("[r IN rs | {r:r}]", 2) })
         {
-            var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(
-                "MATCH (a:N {k:1})-[rs:T]->{2}(b) INSERT (:Unwritten) RETURN " + expression, cancellationToken: harness.Token));
-            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05001");
+            var entities = (await connection.QueryAsync("MATCH (a:N {k:1})-[rs:T]->{2}(b) RETURN " + expression, cancellationToken: harness.Token)).ShouldHaveSingleItem();
+            entities[0].ShouldBeOfType<object?[]>().Select(value => (value is IReadOnlyDictionary<string, object?> map ? map["r"] : value).ShouldBeOfType<GraphRelationship>().Properties["w"])
+                .ShouldBe(new object?[] { 2L, 3L }.Take(count));
         }
         var badBound = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("INSERT (:Unwritten) RETURN [1]['x'..]", cancellationToken: harness.Token));
         badBound.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02014");
@@ -234,6 +234,7 @@ public sealed class GraphCompositeWireTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
     public async Task Execute_MalformedCompositeParameter_ShouldReportProtocolViolation(int form)
     {
         // Arrange
@@ -249,6 +250,7 @@ public sealed class GraphCompositeWireTests
             3 => [(byte)Types.DatabaseType.Int32, 128, 0, 0, 21],
             0 => [255],
             1 => [1, 255, 255, 255, 127],
+            4 => [10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], // A node: only results carry entities.
             _ => Enumerable.Repeat(new byte[] { 1, 1, 0, 0, 0 }, GraphValueCodec.MaxDepth + 1)
                 .SelectMany(bytes => bytes).Concat(GraphValueCodec.Encode(null)).ToArray(),
         };

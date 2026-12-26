@@ -393,8 +393,8 @@ This reconciliation includes a composite ending a NEXT chain. Carried path varia
 path kind in every operand; path member access is CG03003 before reading data. Quoted display
 names bind later references and star by their decoded variable names.
 Value encoding accounts for values from all operands. EXPLAIN retains grouping and shows every operand and its
-correlated subplans. The #1662 entity-list wire gate is checked for every operand, including empty
-ones, before execution. No disk or wire format changes are needed.
+correlated subplans. The Execute gate for entity columns is checked for every operand, including
+empty ones, before execution.
 
 ## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
@@ -523,10 +523,10 @@ and direction, bound-identity and own-property filtering raises CG05004; endpoin
 Variables inside quantifiers are lists in source order, including under RETURN * and WITH *.
 FOR/UNWIND preserve the singleton entity kind; list expressions and aggregates can consume them.
 Using a group as a singleton, accessing `r.w`, deleting the list, or referencing a group in a map
-inside a repeated segment is CG03003. Execute returns a provably empty Max=0 group as `[]` and retains CG05001
-for possible nonempty lists of nodes or relationships. Group provenance survives result-preserving
-expressions and container access. Project scalar values
-after FOR/UNWIND, or project a full named path through ExecutePaths. No wire format is added.
+inside a repeated segment is CG03003. Execute returns a group as a list of its nodes or
+relationships. Group provenance survives result-preserving
+expressions and container access. A full named path crosses Execute inside a list or map and
+ExecutePaths as itself.
 
 Node and INSERT quantifiers are CG00002. Questioned paths after an edge or subpath,
 subpath assignments and nested quantifiers remain named CK00001. Inline WHERE follows the selector execution contract below. Outer path modes execute (#1733 below). A touching `--` after `}`, `+`, `*` or a subpath's `)` is CG00008.
@@ -740,8 +740,12 @@ Bare binding references also permit entity equality and IS NULL tests in value e
 entity/path equality compares identity across independent materializations.
 
 The wire Execute gate uses static planned projection kinds before data access or mutation.
-`MATCH (a) RETURN *` now parses and fails with ExecutionFailure containing ExecutePaths
-(previously ParseFailure). `INSERT ... RETURN a` and `INSERT ... RETURN *` fail before writing.
+A column that is itself a node, relationship or path is CG05001 with a message that names
+ExecutePaths. `MATCH (a) RETURN *`, `INSERT ... RETURN a` and `INSERT ... RETURN *` fail this way,
+before writing. A list or map can contain nodes, relationships and paths: `RETURN collect(a)`,
+`RETURN [a, r]`, `RETURN {person: a}` and a group variable cross Execute, also after a write, with
+the values of an in-process result. An entity counts as one of the 65,536 values, and its labels and
+properties count toward the 16 MiB of a row (CG02013).
 Computed scalar columns such as `a.age + 1` pass; EXPLAIN returns scalar descriptions even for
 entity projections. ExecutePaths accepts one bound variable, DISTINCT included, or star over one
 named binding. Computed/multiple columns or star over several bindings are CG05001. The
@@ -1057,7 +1061,7 @@ WHERE keeps TRUE only. Projection is required and cannot aggregate over the inne
 Pattern collections can nest and appear in RETURN, WHERE, scalar SET values, aggregate operands,
 list comprehensions, list predicates and reduce. Existing limits, cancellation and scalar-only
 property storage apply. EXPLAIN shows CollectApply, its correlated names and inner projection.
-Scalar lists use GraphValueCodec; entity-valued lists remain refused until #1662.
+Lists of scalars, nodes, relationships and paths use GraphValueCodec.
 Path modes, selectors, parenthesized quantified groups, map comprehensions and allReduce are
 outside this form. See [reference semantics](DESIGN.md#pattern-comprehensions-1736-gq-c3).
 
@@ -1079,8 +1083,8 @@ EXPLAIN. Dynamic numeric bounds truncate toward zero then require Int32 range, m
 runtime conversion. Invalid list sources or bounds
 are CG02014; filters require Boolean/NULL (CG02013).
 
-Scalar projections over entity groups/path lists, such as `[r IN rs | r.w]`, cross Execute.
-Entity-valued results retain the existing static gate until #1662. Scalar lists use GraphValueCodec. Each visited element/copy consumes
+Projections over entity groups/path lists, such as `[r IN rs | r.w]` and `[r IN rs | r]`, cross
+Execute with GraphValueCodec. Each visited element/copy consumes
 statement work (CG05004); every materialized list and nested result shares the memory grant
 (CG05020). Constructed-value bounds retain CG02013, and failure rolls back writes.
 
@@ -1125,8 +1129,9 @@ back writes. EXPLAIN validates and describes the forms without invoking expressi
 
 Scalar reductions over entity groups, such as `reduce(s=0,r IN rs | s+r.w)`, cross Execute.
 Shape analysis includes both the seed and possible repeated body results, so an empty source
-cannot bypass entity-result admission. Entity-valued wire results retain the existing gate
-until #1662. Lists and maps use GraphValueCodec. See [design and local reference evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
+cannot bypass the Execute gate for a result that is itself an entity. Lists and maps use
+GraphValueCodec, also with entities. See [design and local reference
+evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
 
 ## Point indexes
 

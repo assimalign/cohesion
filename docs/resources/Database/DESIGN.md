@@ -329,8 +329,9 @@ facts it depicts are stated here in prose so the section stands without it:
 - **Engines share the kernel and never reference each other.** Both reach `Database.Storage`,
   `Database.Transactions`, and `Database.Indexing`; neither depends on the other. Writes serialize
   per database at the apply gate, so a write in one model never contends with a write in another.
-- **All five models ship servers and clients.** Graph serves scalar
-  `MATCH` results, `INSERT`, `DELETE`, `DETACH DELETE`, and the existing read-only `SHOW` surface
+- **All five models ship servers and clients.** Graph serves scalar, list and map
+  `MATCH` results, also with nodes, relationships and paths inside a list or map, `INSERT`,
+  `DELETE`, `DETACH DELETE`, and the existing read-only `SHOW` surface
   through the engine's database-bound session. Its separate `ExecutePaths` request returns real
   engine paths for a single bound node, relationship, or named MATCH path projection, preserving
   identities, labels, relationship types, properties and traversal order. Paths are materialized
