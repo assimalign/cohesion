@@ -170,6 +170,107 @@ public sealed class BTreePruneQueueSweepTests
         state.Dead.ShouldBe(0);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sweep: the count of a vector index follows its inserts and every walk")]
+    public async Task DeleteAsync_InsertsAndASecondSweep_ShouldCountTheElements()
+    {
+        // Arrange: a hundred elements stay, and a hundred come.
+        await using var state = await SweepState.CreateAsync(vector: true);
+        await state.DeleteAsync(0, 100);
+        state.Bound = deleter + 1;
+        state.RunToEnd();
+        await state.InsertAsync(entries, 100);
+
+        // Act / Assert: a tenth of two hundred, and after the second walk a tenth of the rest.
+        await state.DeleteAsync(100, 19);
+        state.Queue.Count.ShouldBe(0);
+        await state.DeleteAsync(119, 1);
+        state.Queue.Count.ShouldBe(1);
+        state.RunToEnd();
+        await state.DeleteAsync(120, 17);
+        state.Queue.Count.ShouldBe(0);
+        await state.DeleteAsync(137, 1);
+        state.Queue.Count.ShouldBe(1);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sweep: entries of a text index that die behind the walk get another one")]
+    public async Task Run_EntriesDieBehindTheWalk_ShouldWalkAgain()
+    {
+        // Arrange: more terms than one run walks.
+        const int count = 10 * entries;
+        await using var state = await SweepState.CreateAsync(vector: false);
+        await state.InsertAsync(entries, count - entries);
+        await state.DeleteAsync(0, count / 4);
+        state.Bound = deleter + 1;
+        state.Queue.Run();
+        state.Queue.Count.ShouldBe(1);
+
+        // Act
+        await state.DeleteAsync(count / 4, count / 4, deleter + 5);
+        state.Bound = deleter + 6;
+        state.RunToEnd();
+
+        // Assert
+        state.Dead.ShouldBe(0);
+        state.AssertLive(Enumerable.Range(count / 2, count / 2));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sweep: a leaf that is ready does not start the walk of an index that is not")]
+    public async Task Run_LeafBesideAPinnedIndex_ShouldNotWalk()
+    {
+        // Arrange: a snapshot still reads the deleted entries. The tree of the leaf is gone.
+        await using var state = await SweepState.CreateAsync(vector: false);
+        await state.DeleteAsync(0, entries / 2);
+        state.Bound = deleter;
+        state.Queue.Add(1, "tree", 1, new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1), 1);
+        state.Queue.HasWork.ShouldBeTrue();
+
+        // Act
+        int steps = state.Queue.Run();
+
+        // Assert
+        steps.ShouldBe(0);
+        state.Queue.Count.ShouldBe(1);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sweep: a walk whose bound is the newest deleter does not end the wait")]
+    public async Task Run_PurgePassStoppedBelowTheNewestEntry_ShouldWalkAgain()
+    {
+        // Arrange: the last of the entries that make the index wait is newer than the others.
+        await using var state = await SweepState.CreateAsync(vector: true);
+        int due = (int)((state.Entries + 9) / 10);
+        await state.DeleteAsync(0, due - 1);
+        await state.DeleteAsync(due - 1, 1, deleter + 5);
+        for (int step = 0; step < 3; step++) { state.Structure.Prune(new(deleter + 5), CancellationToken.None).Completed.ShouldBeFalse(); }
+
+        // Act
+        state.Bound = deleter + 6;
+        state.RunToEnd();
+
+        // Assert
+        state.Dead.ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sweep: vectors that die after the walk has counted them get another one")]
+    public async Task Run_VectorsDieDuringTheWalk_ShouldRemoveThemNext()
+    {
+        // Arrange: the walk has visited every element once.
+        await using var state = await SweepState.CreateAsync(vector: true);
+        await state.DeleteAsync(0, entries / 4);
+        state.Bound = deleter + 1;
+        while (state.Vectors!.Pages.ReadPrunePosition().Phase == HnswPages.PrunePhase.Discover) { state.Structure.Prune(new(state.Bound), CancellationToken.None); }
+
+        // Act
+        await state.DeleteAsync(entries / 4, entries / 4, deleter + 5);
+        state.RunToEnd();
+        state.Dead.ShouldBe(entries / 4);
+        state.Bound = deleter + 6;
+        state.RunToEnd();
+
+        // Assert
+        state.Dead.ShouldBe(0);
+        state.AssertLive(Enumerable.Range(entries / 2, entries / 2));
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Sweep: entries that die while an index waits make it wait again")]
     [InlineData(false)]
     [InlineData(true)]
@@ -217,8 +318,11 @@ public sealed class BTreePruneQueueSweepTests
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Sweep: a run divides its turns between leaves and an index")]
     public async Task Run_LeavesAndAnIndexWait_ShouldTakeTurns()
     {
-        // Arrange: more leaves than one run visits, and an index that two holds do not finish.
+        // Arrange: more leaves than one run visits, and an index that eight holds do not finish.
         await using var state = await SweepState.CreateAsync(vector: false);
+        var setup = await state.Harness.BeginAsync();
+        await state.Harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("tree"));
+        await state.Harness.CommitAsync(setup);
         for (int leaf = 0; leaf < 400; leaf++)
         {
             state.Queue.Add(1, "tree", leaf, new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1), 1);
@@ -229,9 +333,9 @@ public sealed class BTreePruneQueueSweepTests
         // Act
         int steps = state.Queue.Run();
 
-        // Assert: eight holds of sixteen leaves, whose tree does not exist, and eight of sixteen steps.
-        steps.ShouldBeInRange(8 * 16, 16 * 16);
-        state.Queue.Count.ShouldBeInRange(1, 400 - 8 * 16 + 1);
+        // Assert: eight holds of sixteen leaves and eight of sixteen steps.
+        steps.ShouldBe(16 * 16);
+        state.Queue.Count.ShouldBe(400 - 8 * 16 + 1);
         state.RunToEnd();
         state.Dead.ShouldBe(0);
     }
@@ -258,7 +362,7 @@ public sealed class BTreePruneQueueSweepTests
         }
 
         // Assert: the run asks for a bound in each hold of the gate, and it took one hold.
-        state.BoundReads.ShouldBeLessThan(4);
+        state.BoundReads.ShouldBeLessThan(4UL);
         state.Queue.Count.ShouldBe(1);
         wakes.ShouldBe(0);
         state.RunToEnd();
@@ -330,8 +434,10 @@ public sealed class BTreePruneQueueSweepTests
         await state.DeleteAsync(0, entries / 4);
         state.Bound = deleter + 1;
         using var cancellation = new CancellationTokenSource();
+        int running = 0;
         state.Vectors!.AfterPruneElementForTest = () =>
         {
+            running = state.Queue.Count;
             if (!canceled) { throw new InvalidOperationException("step"); }
             cancellation.Cancel();
         };
@@ -341,7 +447,8 @@ public sealed class BTreePruneQueueSweepTests
         else { Should.Throw<InvalidOperationException>(() => state.Queue.Run()).Message.ShouldBe("step"); }
         state.Vectors.AfterPruneElementForTest = null;
 
-        // Assert: a failed index waits again when more entries die.
+        // Assert: the index counts while a run is in it. A failed one waits again when more entries die.
+        running.ShouldBe(1);
         state.Queue.Count.ShouldBe(canceled ? 1 : 0);
         await state.DeleteAsync(entries / 4, entries / 4);
         state.Queue.Count.ShouldBe(1);
@@ -396,7 +503,7 @@ public sealed class BTreePruneQueueSweepTests
             }
         }
 
-        private readonly HashSet<int> _live = [.. Enumerable.Range(0, entries)];
+        private readonly HashSet<int> _live = [];
 
         internal static async Task<SweepState> CreateAsync(bool vector)
         {
@@ -429,6 +536,7 @@ public sealed class BTreePruneQueueSweepTests
             {
                 if (_postings is not null) { await _postings.InsertAsync(bracket, PostingTestModel.View(transaction), (ulong)entry + 1, 1, Terms(entry)); }
                 else { await Vectors!.InsertAsync(bracket, PostingTestModel.View(transaction), (ulong)entry + 1, HnswTestModel.Point(entry)); }
+                _live.Add(entry);
             }
             bracket.Commit();
         }

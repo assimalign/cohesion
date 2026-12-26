@@ -8,14 +8,109 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Transactions;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Indexing.Tests;
 
 // The walk that removes dead elements goes on while transactions insert, delete, replace and undo.
 public sealed class HnswPruneWriteTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: the undo of the element that a walk would make its entry point starts it again")]
+    public async Task UndoAsync_BestElementOfTheWalk_ShouldBeginAgain()
+    {
+        // Arrange: elements come until one stands higher than all that the walk has seen.
+        await using var harness = new IndexTestHarness();
+        var graph = await CreateAsync(harness, 40, reference => reference < 10);
+        graph.Prune(new(21), default).IsCompleted.ShouldBeFalse();
+        HnswUndo best;
+        ulong next = 100;
+        do
+        {
+            next.ShouldBeLessThan(10_000UL);
+            best = await InsertAsync(harness, graph, next++, 30);
+        } while (graph.Pages.ReadPrunePosition().Best != best.Element);
+
+        // Act
+        using (var undo = harness.Storage.BeginTransaction())
+        {
+            await graph.UndoAsync(undo, best);
+            undo.Commit();
+        }
+
+        // Assert
+        var position = graph.Pages.ReadPrunePosition();
+        position.Started.ShouldBeFalse();
+        position.Pending.ShouldBeTrue();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: an insert after the entry point was detached starts from a live element")]
+    public async Task InsertAsync_EntryPointDetached_ShouldStartFromTheActiveChain()
+    {
+        // Arrange
+        await using var harness = new IndexTestHarness();
+        var graph = await CreateAsync(harness, 40, _ => false);
+        long head = graph.Pages.ReadHead().Entry;
+        using (var bracket = harness.Storage.BeginTransaction())
+        {
+            await graph.DeleteAsync(bracket, PostingTestModel.View(20), graph.Pages.ReadState(head).Reference);
+            bracket.Commit();
+        }
+        while (graph.Pages.ReadPrunePosition().Bridge == 0) { graph.Prune(new(21), default).IsCompleted.ShouldBeFalse(); }
+
+        // Act
+        await InsertAsync(harness, graph, 100, 30);
+
+        // Assert
+        graph.Pages.ReadPrunePosition().Bridge.ShouldBe(0);
+        var entry = graph.Pages.ReadState(graph.Pages.ReadHead().Entry);
+        entry.Tombstone.ShouldBeFalse();
+        entry.Deleter.ShouldBe(0UL);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: a grant ends after four searches for new links")]
+    public async Task Prune_EveryListHasADeadLink_ShouldEndTheGrantEarly()
+    {
+        // Arrange: every second element is dead, and those need no search.
+        await using var harness = new IndexTestHarness();
+        var graph = await CreateAsync(harness, 200, reference => reference % 2 == 0);
+        int visits = 0;
+        int most = 0;
+        graph.AfterPruneElementForTest = () => visits++;
+
+        // Act
+        bool completed = false;
+        while (!completed)
+        {
+            bool repairs = graph.Pages.ReadPrunePosition().Phase == HnswPages.PrunePhase.Repair;
+            visits = 0;
+            completed = graph.Prune(new(21), default).IsCompleted;
+            if (repairs) { most = Math.Max(most, visits); }
+        }
+
+        // Assert
+        most.ShouldBeInRange(4, 9);
+    }
+
+    private static async Task<HnswIndex> CreateAsync(IndexTestHarness harness, ulong count, Func<ulong, bool> isDead)
+    {
+        var (_, graph) = await HnswTestModel.CreateAsync(harness);
+        for (ulong reference = 0; reference < count; reference++) { await InsertAsync(harness, graph, reference, 10); }
+        using var bracket = harness.Storage.BeginTransaction();
+        for (ulong reference = 0; reference < count; reference++)
+        {
+            if (isDead(reference)) { await graph.DeleteAsync(bracket, PostingTestModel.View(20), reference); }
+        }
+        bracket.Commit();
+        return graph;
+    }
+
+    private static async Task<HnswUndo> InsertAsync(IndexTestHarness harness, HnswIndex graph, ulong reference, ulong writer)
+    {
+        using var bracket = harness.Storage.BeginTransaction();
+        var receipt = await graph.InsertAsync(bracket, PostingTestModel.View(writer), reference, HnswTestModel.Point((int)reference));
+        bracket.Commit();
+        return receipt;
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: random writes between the grants leave no edge to a removed element")]
     [InlineData(1)]
     [InlineData(2)]
