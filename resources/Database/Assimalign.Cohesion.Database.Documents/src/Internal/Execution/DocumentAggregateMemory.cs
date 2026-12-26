@@ -26,7 +26,7 @@ internal sealed class DocumentAggregateMemory
     // not be read or has no room here: the predicate walks it.
     internal System.Collections.Generic.Dictionary<OqlInExpression, DocumentInList?>? InLists { get; set; }
 
-    internal int WindowRestartVisits => _windowRestartVisits;
+    internal int WindowRestartVisits { get => _windowRestartVisits; set => _windowRestartVisits = value; }
 
     internal long Bytes => _bytes;
     internal long Remaining => _limit - _bytes;

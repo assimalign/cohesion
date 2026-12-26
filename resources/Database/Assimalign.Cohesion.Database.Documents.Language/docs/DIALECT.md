@@ -1445,7 +1445,11 @@ document ID. NULL distances sort first by default. Use NULLS LAST or a distance
 IS NOT NULL predicate to keep them off a full page. When NULLs can contribute,
 the executor checks the same catalog snapshot for unindexed values. EXPLAIN gives
 the reason for `ExactGeo`, including non-point origins, descending or additional
-sort keys, a missing index or LIMIT, and a larger window.
+sort keys, a missing index or LIMIT, a larger window, and a WHERE for which another
+index or the ids name a few documents (`few_documents`). Both accesses serve a select
+anywhere in a statement, such as a subquery, where the path belongs to the collection of that
+select. They only save time: a statement without the memory for the search reads the documents
+without the index.
 
 #### Differences from MongoDB 2dsphere
 
@@ -1537,7 +1541,11 @@ Equal distances use ascending ordinal document ID. NULL distances come first by
 default and last with NULLS LAST, including when a page cuts through a tie.
 The same exact functions apply with or without an index. EXPLAIN reports
 `ExactPlanar` with the reason when a spatial access cannot be used, including
-a larger window, descending order or an origin outside the closed grid.
+a larger window, descending order, an origin outside the closed grid or a WHERE for
+which another index or the ids name a few documents (`few_documents`). Both accesses
+serve a select anywhere in a statement, such as a subquery, where the path belongs to the
+collection of that select. They only save time: a statement without the memory for the
+search reads the documents without the index.
 
 #### Differences from MongoDB 2d
 
@@ -1605,14 +1613,17 @@ alias and indexed path, with a literal array or JSON array parameter and a liter
 metric matching the index. Dimensions must agree. `EXPLAIN` reports `HnswScan` with
 the index, page demand and breadth, or `ExactVectorDistance` with the reason for
 ordinary evaluation, including DESC, an earlier sort key, no LIMIT, a different
-metric or dimension, or no matching index. Exact functions always compare exactly.
+metric or dimension, no matching index, or a WHERE for which another index names a few
+documents (`few_documents`). The select may stand anywhere in a statement, such as a
+derived table or a subquery. Exact functions always compare exactly.
 The scan requests LIMIT plus OFFSET, at most 4,096 total. A larger page uses exact
 evaluation. Search breadth (`ef_search`) is the greater of that demand and 200
 without WHERE or 4,096 with WHERE. The scan checks the predicate on each visible
 candidate and continues until enough qualify. It can make 20,000 visits, including
-upper levels, invisible versions and repair revisits. If exploration ends short,
-the statement recomputes the page exactly at the same snapshot. Insufficient
-statement memory gives CD05018.
+upper levels, invisible versions and repair revisits. If exploration ends short, or has
+read as many documents as the statement reads without the index, the page is computed
+exactly at the same snapshot. The same follows where the statement has no memory for the
+exploration.
 
 A companion tree records documents without a usable vector for this index.
 These rows participate in filtering, ordinary NULL ordering (first for ascending
@@ -1676,8 +1687,10 @@ indexed paths. Unqualified clauses can match different paths, while every phrase
 one path. Among snapshot-visible full-text indexes covering all the effective restrictions,
 the first in ordinal index-name order wins. The `index` option restricts this choice to
 that name. A failed lookup is an error even under OR or NOT. EXPLAIN shows `FullTextSearch`
-and the selected index. AND evaluates the remaining filter on candidates. OR and NOT test
-membership against the visible source, including documents with no postings.
+and the selected index. Under AND the statement reads the documents that the search finds, less
+those that an index or the ids of another condition leave out, and evaluates the remaining filter on
+them. Below OR and NOT the search is a test on the documents that the other conditions name, or on
+the collection, including documents with no postings.
 
 #### Query string
 
@@ -1873,8 +1886,10 @@ as the last id of the page before, the second statement reads the next page and 
 where OFFSET reads all documents up to the page.
 
 EXPLAIN shows `KeyRangeScan` with the limits. An index that finds fewer documents than the range
-holds is read instead, and `id_range=` on it shows that it keeps only ids of the range. LIKE, a
-condition below OR or NOT, and a limit with a function call or a subquery stay filters. The [engine
+holds is read instead, and `id_range=` on it shows that it keeps only ids of the range. A condition
+below OR or NOT, and a limit with a function call or a subquery stay filters. `LIKE 'ab%'` is a
+range as well, from `ab` up to `ac`, on the document id and on an indexed path. The pattern must
+begin with a text, and no document may change it. The [engine
 design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#reading-in-portions-and-ranges-of-ids-2323)
 says what a statement keeps in memory while it reads.
 

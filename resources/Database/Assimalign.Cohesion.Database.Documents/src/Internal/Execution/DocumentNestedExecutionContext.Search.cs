@@ -56,20 +56,30 @@ internal sealed partial class DocumentNestedExecutionContext
         _searches ??= new(ReferenceEqualityComparer.Instance);
         if (!_searches.ContainsKey(path.Inputs[0].Predicate))
         {
-            _retained.Charge(path.QueryBytes);
-            foreach (var input in path.Inputs)
+            // The statement can go on without a select that found no room, so a search is kept with all of
+            // its inputs or not at all.
+            long kept = _retained.Bytes;
+            var inputs = new List<SearchHits>(path.Inputs.Count);
+            try
             {
-                bool ranked = path.Scores.Values.Contains(input.Alias);
-                var hits = new SearchHits(input, new(StringComparer.Ordinal), path.RankOrdered ? [] : null);
-                try { await LoadAsync(hits, ranked, path.TopK, input.Joined ? null : path.IdentityRange, token).ConfigureAwait(false); }
-                catch (IndexException error) when (error is not (IndexCorruptionException or IndexFormatException))
-                { throw new DocumentPlanningException("CD02030", ErrorMessages.SearchLimit, input.Predicate.Arguments[1].Location, error); }
-                _searches.Add(input.Predicate, [hits]);
+                _retained.Charge(path.QueryBytes);
+                foreach (var input in path.Inputs)
+                {
+                    bool ranked = path.Scores.Values.Contains(input.Alias);
+                    var hits = new SearchHits(input, new(StringComparer.Ordinal), path.RankOrdered ? [] : null);
+                    try { await LoadAsync(hits, ranked, path.TopK, input.Joined ? null : path.IdentityRange, token).ConfigureAwait(false); }
+                    catch (IndexException error) when (error is not (IndexCorruptionException or IndexFormatException))
+                    { throw new DocumentPlanningException("CD02030", ErrorMessages.SearchLimit, input.Predicate.Arguments[1].Location, error); }
+                    inputs.Add(hits);
+                }
             }
-            foreach (var score in path.Scores)
+            catch
             {
-                _searches.Add(score.Key, path.Inputs.Where(i => i.Alias == score.Value).Select(i => _searches[i.Predicate][0]).ToArray());
+                _retained.Rewind(kept);
+                throw;
             }
+            foreach (var hits in inputs) { _searches.Add(hits.Input.Predicate, [hits]); }
+            foreach (var score in path.Scores) { _searches.Add(score.Key, inputs.Where(hits => hits.Input.Alias == score.Value).ToArray()); }
         }
 
         // Only a mandatory conjunct can restrict the input universe. The full

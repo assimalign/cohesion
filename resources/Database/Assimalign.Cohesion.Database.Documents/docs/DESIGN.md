@@ -1875,7 +1875,8 @@ include every new node and every branch, even when runtime evaluation skips it.
 Positive BETWEEN on an indexed path with constant bounds supplies inclusive lower and
 upper seeks; the full predicate remains a residual filter. A positive IN seeks an index or
 names documents when no document changes its list
-([Lists and document ids](#lists-and-document-ids-2321-2322)). LIKE may scan. No catalog
+([Lists and document ids](#lists-and-document-ids-2321-2322)). A positive LIKE seeks the texts that
+begin as its pattern does ([Ranges of ids](#reading-in-portions-and-ranges-of-ids-2323)). No catalog
 format, persisted query encoding, public interface or wire shape changes.
 
 ### Collection DDL (#1130)
@@ -2307,7 +2308,9 @@ The statement grant admits JSON construction, the parsed tree and topology
 scratch before parsing, plus the covering, cell and prefix cursor buffers,
 deduplication set, ranking queues and retained results. Build and maintenance
 lease content, JSON metadata and extraction scratch per version and account
-for the retained postings separately. Exhaustion raises CD05018. A malformed
+for the retained postings separately. Exhaustion raises CD05018, with two exceptions. A statement
+without room for the workspace of a candidate range reads the collection, and a nearest search
+[gives way](#nearest-pages) to the exact order. A malformed
 query raises CD02034. Traversal and spatial operations poll cancellation.
 
 ### Planar indexes
@@ -2361,7 +2364,8 @@ The envelope endpoints can be clipped to the grid for candidate selection,
 including a buffered point for circles. The full shape remains unchanged.
 `PlanarRangeScan` reads disjoint inclusive ancestor and descendant ranges
 at one snapshot. The normal WHERE stage rechecks the original predicate in
-document identity order. This applies to UPDATE and DELETE membership too.
+document identity order. This applies to UPDATE and DELETE membership too,
+and to every select of a statement.
 
 `PlanarNearest` serves a single ascending distance key through 4,096 rows
 including OFFSET. The range callback checks visibility and the entire WHERE
@@ -2384,9 +2388,42 @@ needs the content during this scan.
 The executor reloads only the winners for projection, ordering and
 paging. The range buffers, both queues, identities, candidate DOM and retained
 winners use the statement budget. Cursors and geometry operations poll cancellation.
-Candidate counter exhaustion reopens the complete input at the same snapshot.
+Candidate counter exhaustion, or a statement without the memory or the work for the
+search, reads the [access without the distance](#nearest-pages) at the same snapshot.
 Larger windows and unsupported ordering use exact evaluation. EXPLAIN records
 the access and fallback reason.
+
+#### Nearest pages
+
+`PlanarNearest`, `GeoNearest` and `HnswScan` serve a page of any select: the statement's own,
+a derived table, a subquery, an operand of a set operation and the source of a write. The
+distance has to name a path of the collection that the select reads. A path of an outer
+document is not one, even where the collection has an index of that name. The predicate and
+the projection may hold subqueries.
+
+Each of the three keeps the access that the planner chose for the predicate alone, and it
+decides twice about it:
+
+- **Before the search.** A page reads documents by their distance until LIMIT plus OFFSET of
+  them match, which takes `documents / matching` reads for a row on average. Where an index or
+  the ids name fewer documents than that, the executor reads and sorts those. EXPLAIN gives the
+  reason `few_documents`. A list from a subquery takes part once its values are known.
+- **After the search.** The executor reads the documents through that access where the search
+  ends before the page is full, and where it fails. The rows of the search are dropped, and its
+  work does not count.
+
+A search ends when it has read as many documents as the other access is expected to read, or
+as the collection holds where that is not known. Matching documents can lie far from the point,
+and a page then costs at most twice as much as without the search. A search fails when it needs
+more memory or work than the statement has left, or when the predicate is an error for a
+document that is near. The read without the distance decides about that error: it is raised only
+where that read reaches the document too.
+
+The number of documents in a spatial range is not known before they are read. In a predicate
+that also has a list of ids or an indexed condition, these go first when they name at most the
+square root of the number of documents, and EXPLAIN gives the reason `few_documents`. The range
+goes first otherwise, and a range of ids limits it. A list from a subquery decides once its
+values are known.
 
 ### Vector indexes
 
@@ -2459,12 +2496,16 @@ before the incremental scan advances its distance boundary. The executor reserve
 64 bytes per visit for up to 20,000 lifetime visits, plus query and row workspace.
 It checks the full predicate on each visible candidate before counting it toward
 demand. If a visit limit, late discovery or natural exhaustion leaves a short page,
-the executor releases the candidate workspace and evaluates the entire query exactly
-at the same snapshot. This also supplies any required NULLS LAST tail.
+the executor releases the candidate workspace and evaluates the query exactly at the
+same snapshot, through the [access without the graph](#nearest-pages). The same follows
+where the statement has no room for the search. This also supplies any required NULLS LAST
+tail.
 
 Default ascending order scans the filtered companion entries first and retains the
 whole NULL tie for secondary sort keys. The executor also reads the boundary ties
-of the graph. Each matching document goes to the ordinary projection, sort and paging
+that the graph delivers. A tie that the graph finds after it has gone on to the next document
+is left out, so among many equal distances the page can hold others than an exact read. Each
+matching document goes to the ordinary projection, sort and paging
 stages before the next one is read, and these put rows with equal keys in the order of
 their ids. Distances are recomputed on the stored vectors.
 Only membership among finite-distance candidates can be approximate.
@@ -2533,8 +2574,25 @@ selection skips FTS, vector, planar and geospatial definitions. EXPLAIN emits `F
 An execution stores visible hit sets by call identity and resolves scores by source binding.
 A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
 smallest such set, then evaluate the original predicate. Without a mandatory conjunct,
-evaluate membership over the visible source so OR, NOT, outer rows and nonmatching documents
-remain correct. UPDATE and DELETE materialize the same snapshot's targets before mutation.
+evaluate membership over the documents that the other conditions leave, so OR, NOT, outer rows and
+nonmatching documents remain correct. UPDATE and DELETE materialize the same snapshot's targets
+before mutation.
+
+`DocumentSearchPath.Input` is the access that the planner chose without the searches: an index, an
+intersection, named documents, a range of ids, or the collection. It supplies the documents when no
+search is mandatory, so `d.a = 5 AND (SEARCH(d, 'red') OR d.b = 1)` reads the documents of the index
+on `a`. The hits are loaded first all the same, because the condition and SEARCH_SCORE look them up
+by the id. A short page in the order of the ids reads the collection instead of a range with more
+than 512 entries, by the rule for [LIKE](#reading-in-portions-and-ranges-of-ids-2323).
+
+Beside a mandatory search the hits supply the documents, and Input only leaves some of them out.
+Named ids always do. An index or an intersection does where the planner expects fewer entries than
+there are hits, so it counts the entries of a single index too when a search is mandatory. The
+executor stops to read such a list when it has more entries than hits, or when it needs more than
+half of the memory that is left, and reads all hits then. A document without the words is never
+read, so a condition that would fail on it does not. EXPLAIN shows `narrowed_by=ids` or
+`narrowed_by=index_with_fewer_entries` on the search, with Input below it.
+
 Query structures, posting workspaces, retained hits and result buffers use the statement
 grant. A bound stop gives CD05018 instead of returning a partial answer. An overbroad
 prefix gives CD02030.
@@ -2633,8 +2691,8 @@ for composite key collation, NULL/MISSING rules, uniqueness arbitration, visibil
 not document paths and never select a content index. An equality or an IN on META(alias).id names
 the documents to read ([Lists and document ids](#lists-and-document-ids-2321-2322)). An inequality
 or BETWEEN on it limits the ids that are read ([Ranges of
-ids](#reading-in-portions-and-ranges-of-ids-2323)). Other metadata conditions stay residual filters
-over the access that another conjunct chose, or over a scan.
+ids](#reading-in-portions-and-ranges-of-ids-2323)), and so does LIKE. Other metadata conditions stay
+residual filters over the access that another conjunct chose, or over a scan.
 
 ## RETURNING results (#1727)
 
@@ -4558,8 +4616,8 @@ is read. Each one takes 224 bytes and its id during the search, and 80 bytes and
 finished list, which is handed over in blocks of 64. The memory of a block is free once its
 documents are read. A list that needs more than half of the memory the statement has left is given
 up, and the collection is read instead, by UPDATE and DELETE as well. An intersection leaves out an
-input that is too long. There are two exceptions. A full-text search keeps all of its hits, and a
-spatial index needs a workspace of 64 KiB.
+input that is too long. A spatial index needs a workspace of 64 KiB, and it is given up without
+one. A full-text search is the exception: it keeps all of its hits.
 
 **Ranges of ids.** `META(alias).id` compared with a text by `<`, `<=`, `>`, `>=` or BETWEEN limits
 the ids that are read. The text is a value that no document changes, as for a list of ids. AND
@@ -4572,6 +4630,33 @@ for up to 16 blocks of the directory (`estimate_kind=exact_ids`). For more it is
 average length of a block (`approximate_ids`). The complete predicate filters the documents of the
 range, so an error in another condition is raised only where one of them reaches it.
 
+**LIKE as a range.** Every text that matches `'ab%c'` begins with `ab`. `DocumentPlanner.LikeRange`
+reads the pattern up to its first `%` or `_` and makes a range of this text: from `ab` on, and
+before `ac`. A pattern without a wildcard names one text, and the condition is an equality. The
+range is used wherever a comparison with a text is: for `META(alias).id`, for a path that is the key
+of an index, behind the equal keys of an index with several paths, and for the elements of an array
+index. The condition itself filters the documents of the range, because `'ab%c'` does not match all
+of them.
+
+A beginning says little about how many texts have it, and `'a%'` can match the whole collection. A
+probe counts up to 512 entries. Beyond them a range that only LIKE limits is the last choice:
+
+- Any other index and any range of ids go first.
+- A page in the order of the ids, for `LIKE 'a%' LIMIT 10`, reads the collection until the page is
+  full. That takes `documents / entries` reads for a row on average. The index is used when its
+  entries are fewer than all these reads.
+
+The pattern and the escape are values that no document changes. An invalid one makes no range, so
+the error is raised only where a document reaches the condition. NOT LIKE, a pattern that begins
+with a wildcard and a pattern from the document stay filters.
+
+An index and the ids are in the order of UTF-16 units. The range ends before the first text that
+follows every text with this beginning, which is the beginning with its last scalar replaced by the
+next one in that order. The last scalar of two units is followed by U+E000, and U+D7FF by the first
+scalar of two units. U+FFFF has no next scalar. It is left out, and the one before it is replaced.
+Without one the range has no end. The replacement character U+FFFD ends the text, because it matches
+a broken surrogate as well, which stands elsewhere in the order.
+
 **Cost.** Documents are read in the order of their ids. A small one takes about 3 microseconds while
 its page is in the page cache. With random ids, neighbors in this order lie on different pages, so a
 collection larger than BufferPoolCapacity can need a page read for every document. A scan of
@@ -4580,8 +4665,7 @@ cache that holds the collection. With ids that grow with time it took 2.4 s with
 
 These parts are not there:
 
-- a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
-  function or a subquery
+- a range from a condition below OR or NOT, or with a limit that calls a function or a subquery
 - a sort or a grouping that moves rows to temporary files
 
 ### One parse for each document (#1528)
