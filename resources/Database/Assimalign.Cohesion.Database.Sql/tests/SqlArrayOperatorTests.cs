@@ -62,6 +62,59 @@ public sealed class SqlArrayOperatorTests
             .ShouldBe(new object?[][] { [true] });
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - NULLIF keeps the element type of an array that a CASE or a COALESCE gives it")]
+    [InlineData("NULLIF(CASE WHEN TRUE THEN ARRAY[1,2] END, ARRAY[3])::TEXT", "{1,2}")]
+    [InlineData("NULLIF(CASE WHEN TRUE THEN ARRAY[1,2] END, ARRAY[1,2])::TEXT", null)]
+    [InlineData("NULLIF(CASE WHEN FALSE THEN ARRAY[1] END, ARRAY[1]) IS NULL", true)]
+    [InlineData("(NULLIF(COALESCE(ARRAY[1], ARRAY[2.5]), ARRAY[3.5]))[1]::TEXT", "1")]
+    [InlineData("(NULLIF(NULLIF(CASE WHEN TRUE THEN ARRAY[5,6] END, ARRAY[1]), ARRAY[2]))[2]::TEXT", "6")]
+    [InlineData("(NULLIF(CASE WHEN TRUE THEN ARRAY['b'] END, ARRAY['a']) || ARRAY['c'])::TEXT", "{b,c}")]
+    [InlineData("2 = ANY(NULLIF(CASE WHEN TRUE THEN ARRAY[1,2] END, ARRAY[3]))", true)]
+    [InlineData("ARRAY[2] > NULLIF(CASE WHEN TRUE THEN ARRAY[1] END, ARRAY[2])", true)]
+    [InlineData("array_length(NULLIF(CASE WHEN TRUE THEN ARRAY[1,2] END, ARRAY[3]), 1)::TEXT", "2")]
+    [InlineData("COALESCE(NULLIF(CASE WHEN TRUE THEN ARRAY[1] END, ARRAY[1]), ARRAY[2.5])::TEXT", "{2.5}")]
+    [InlineData("(NULLIF(NULL, ARRAY[1]) || ARRAY[2])::TEXT", "{2}")]
+    [InlineData("(NULLIF(@none, ARRAY[1]) || ARRAY[2])::TEXT", "{2}")]
+    [InlineData("(NULLIF(NULL, ARRAY[1]))[1]", null)]
+    [InlineData("(NULLIF(CASE WHEN TRUE THEN ARRAY[1,2] END, NULL))[2]::TEXT", "2")]
+    public async Task ExecuteAsync_NullIfOfArrayAlternatives_ShouldKeepTheElementType(string expression, object? expected)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("array-nullif", new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+
+        // Act
+        var values = new List<object?>();
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT " + expression, new Dictionary<string, object?> { ["none"] = null });
+        await foreach (var row in result.GetRowsAsync()) { values.Add(row.GetValue(0)); }
+
+        // Assert
+        values.ShouldHaveSingleItem().ShouldBe(expected);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - NULLIF refuses two arrays of different element types before it reads a row")]
+    [InlineData("NULLIF(a, b)")]
+    [InlineData("NULLIF(a, COALESCE(b, b))")]
+    [InlineData("NULLIF(CASE WHEN TRUE THEN a END, ARRAY['x'])")]
+    [InlineData("NULLIF(COALESCE(a, b), a)")]
+    [InlineData("NULLIF(b, NULLIF(NULL, a))")]
+    public async Task ExecuteAsync_NullIfOfDifferentElementTypes_ShouldRefuseBeforeRows(string expression)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("array-nullif-types", new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await ExecuteAsync(session, "CREATE TABLE items (a INT[], b DECIMAL(5,2)[])");
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, "SELECT " + expression + " FROM items"));
+
+        // Assert
+        error.Diagnostics[0].Code.ShouldBe("CS01006");
+        error.Message.ShouldContain("[]");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - An array parameter remains a residual over an indexed column")]
     public async Task ExecuteAsync_QuantifiedArray_ShouldUseEachParameterAtExecution()
     {
