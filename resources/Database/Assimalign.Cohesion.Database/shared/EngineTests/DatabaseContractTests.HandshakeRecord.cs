@@ -80,6 +80,10 @@ public sealed partial class DatabaseContractTests
         await RecordAsync("asks for a database that does not open", new() { Frames = login, OpenFailure = new IOException("The disk is gone.") });
         await RecordAsync("has no principal", new() { Frames = login, Authenticator = new AcceptingAuthenticator(CreateCaller("stranger", "guests")) });
         await RecordAsync("asks for an offline database", new() { Frames = login, Offline = true });
+        await RecordAsync("waits when the server stops", new() { End = (server, _) => server.StopAsync() });
+        await RecordAsync("waits when its session ends", new() { End = (_, session) => session.DisposeAsync().AsTask() });
+        await RecordAsync("waits at the challenge when the server stops", new() { Frames = [login[0]], End = (server, _) => server.StopAsync() });
+        await RecordAsync("waits at the challenge when its session ends", new() { Frames = [login[0]], End = (_, session) => session.DisposeAsync().AsTask() });
 
         // Assert
         const string badName = "A database name must be 1 to 128 ASCII letters, digits, underscores, hyphens and dots, must not start or end with a dot or hold two dots in a row, and must not be a Windows device name (CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9) on its own or before a dot. 'CON' is a Windows device name.";
@@ -152,6 +156,16 @@ public sealed partial class DatabaseContractTests
               < \00\00\016\0a\00\09\00\00\010{{offline}}{{remedy}}
               ! HandshakeRefused Sales | tester | Unavailable | {{offline}} (The disk is full.){{remedy}} | 0
               ! SessionClosed HandshakeRefused
+            waits when the server stops
+              ! SessionClosed Cancelled
+            waits when its session ends
+              ! SessionClosed Cancelled
+            waits at the challenge when the server stops
+              < \00\00\00\00\02
+              ! SessionClosed Cancelled
+            waits at the challenge when its session ends
+              < \00\00\00\00\02
+              ! SessionClosed Cancelled
 
             """;
         record.ToString().ShouldBe(expected.ReplaceLineEndings("\n"));
@@ -183,7 +197,8 @@ public sealed partial class DatabaseContractTests
         }
         // An engine ends its own servers first, so this server is not one of them.
         await using var detached = run.EngineEnds ? CreateServer(engine, listener) : null;
-        await (detached ?? engine.Servers.Single()).StartAsync(token);
+        var server = detached ?? engine.Servers.Single();
+        await server.StartAsync(token);
         using var recorder = new EventSourceRecorder(source, EventLevel.Verbose);
         await using var connection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
         var accepted = await WaitForEventAsync(recorder, "SessionAccepted", null, token);
@@ -202,7 +217,14 @@ public sealed partial class DatabaseContractTests
         await stream.FlushAsync(token);
         if (run.Leaves) { await connection.Output.CompleteAsync(); }
         using var response = new MemoryStream();
-        await stream.CopyToAsync(response, token);
+        if (run.End is { } end)
+        {
+            byte[] challenge = new byte[run.Frames.Length * ProtocolFrameHeader.Size];
+            await stream.ReadExactlyAsync(challenge, token);
+            response.Write(challenge);
+            await end(server, server.Sessions.Single());
+        }
+        else { await stream.CopyToAsync(response, token); }
         await connection.DisposeAsync();
         await WaitForEventAsync(recorder, "SessionClosed", session, token);
 
@@ -265,6 +287,11 @@ public sealed partial class DatabaseContractTests
         /// Gets whether the engine ends between the accept and the first frame.
         /// </summary>
         internal bool EngineEnds { get; init; }
+
+        /// <summary>
+        /// Gets what ends the server or the session while the server waits for the client's next frame.
+        /// </summary>
+        internal Func<DatabaseServer, DatabaseServerSession, Task>? End { get; init; }
 
         /// <summary>
         /// Gets whether the database goes offline before the login.

@@ -1729,8 +1729,8 @@ compiles the same file and derives its server session from the class in it.
   authentication, the admission. A step that ends the login has told the peer and the log why, and
   the later ones do not run.
 - **Only the admission decides about an authenticated caller:** whether its database can be used,
-  which role it has there, and with which engine session it goes on. No earlier step tells a peer
-  anything about a database that exists.
+  which role it has there, and with which engine session it goes on. From the earlier steps a peer
+  learns only whether a database exists.
 - **One deadline covers the steps.** It is `AuthenticationTimeout`, and a slow open gives it once
   more ([below](#the-open-of-a-database-at-login)). A peer that is late is dropped without an error
   frame.
@@ -1742,7 +1742,7 @@ compiles the same file and derives its server session from the class in it.
   in the models.
 
 The contract test `DatabaseContractTests.HandshakeRecord.cs` holds every byte and every event of
-fifteen logins and compares the five servers with it.
+nineteen logins and compares the five servers with it.
 
 ## The open of a database at login
 
