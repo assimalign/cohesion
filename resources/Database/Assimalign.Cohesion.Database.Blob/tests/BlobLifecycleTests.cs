@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -164,6 +165,78 @@ public sealed class BlobLifecycleTests
                 Directory.Delete(directory, recursive: true);
             }
         }
+    }
+
+    /// <summary>
+    /// The end of a transaction waits until a change that the storage already holds is in the catalog in
+    /// memory too. An undo that ran between the two would find nothing to take back there, and the
+    /// directory would keep a change that every later snapshot reads as committed.
+    /// </summary>
+    /// <param name="change">The change that the transaction makes.</param>
+    /// <param name="disposeSession">True to end the transaction by closing its session; false to roll it back.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Blob] - Lifecycle: an end between the storage and the catalog in memory takes back both")]
+    [InlineData("create", true)]
+    [InlineData("create", false)]
+    [InlineData("drop", true)]
+    [InlineData("drop", false)]
+    [InlineData("write", true)]
+    [InlineData("write", false)]
+    [InlineData("replace", true)]
+    [InlineData("replace", false)]
+    [InlineData("delete", true)]
+    [InlineData("delete", false)]
+    public async Task CatalogChange_TransactionEndsBeforeTheDirectoryChanges_ShouldLeaveNothing(string change, bool disposeSession)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var engine = BlobDatabaseEngine.Create("blob-engine", new());
+        var database = await engine.CreateDatabaseAsync("lifecycle", timeout.Token);
+        var container = await AutocommitContainer.CreateAsync(database, "files", timeout.Token);
+        await AutocommitContainer.CreateAsync(database, "empty", timeout.Token);
+        await WriteAsync(container, "kept", timeout.Token);
+        var before = await container.GetPropertiesAsync("kept", timeout.Token);
+        await using var session = await database.CreateSessionAsync(timeout.Token);
+        var files = await session.GetContainerAsync("files", timeout.Token);
+        await using var transaction = await session.BeginTransactionAsync(timeout.Token);
+        Task? ending = null;
+        bool ended = true;
+        database.Catalog.DirectoryChanging = () =>
+        {
+            database.Catalog.DirectoryChanging = null;
+            using (ExecutionContext.SuppressFlow())
+            {
+                ending = Task.Run(async () =>
+                {
+                    if (disposeSession) { await session.DisposeAsync(); } else { await transaction.RollbackAsync(timeout.Token); }
+                });
+            }
+            // An end that does not wait for this change is over long before that.
+            ended = ending.Wait(TimeSpan.FromMilliseconds(250));
+        };
+
+        // Act: the change itself may succeed or report the end.
+        await Record.ExceptionAsync(async () => await (change switch
+        {
+            "create" => session.CreateContainerAsync("created", timeout.Token).AsTask(),
+            "drop" => session.DropContainerAsync("empty", timeout.Token).AsTask(),
+            "delete" => files.DeleteAsync("kept", timeout.Token).AsTask(),
+            _ => WriteAsync(files, change == "write" ? "written" : "kept", timeout.Token),
+        }));
+        await ending.ShouldNotBeNull().WaitAsync(timeout.Token);
+
+        // Assert
+        ended.ShouldBeFalse();
+        await using var observer = await database.CreateSessionAsync(timeout.Token);
+        (await observer.GetContainersAsync(timeout.Token).ToArrayAsync(timeout.Token)).Select(found => found.Name).ShouldBe(["empty", "files"]);
+        (await container.GetPropertiesAsync("written", timeout.Token)).ShouldBeNull();
+        (await container.GetPropertiesAsync("kept", timeout.Token)).ShouldBe(before);
+        (await ReadAsync(container, "kept", timeout.Token)).ShouldBe("kept"u8.ToArray());
+
+        // The names are free for the next writer.
+        await AutocommitContainer.CreateAsync(database, "created", timeout.Token);
+        await WriteAsync(container, "written", timeout.Token);
+        await container.DeleteAsync("kept", timeout.Token);
+        (await container.GetPropertiesAsync("kept", timeout.Token)).ShouldBeNull();
     }
 
     private static async Task WriteAsync(BlobContainer container, string name, CancellationToken cancellationToken)

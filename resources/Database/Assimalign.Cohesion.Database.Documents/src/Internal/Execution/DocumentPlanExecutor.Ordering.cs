@@ -73,7 +73,7 @@ internal static partial class DocumentPlanExecutor
                     return isRepeated;
                 });
             }
-            foreach (var row in ReadDocuments(database, operation, bucket, ReturnsWholeDocument(query), evaluator, cancellationToken))
+            foreach (var row in ReadDocuments(operation, bucket, readsContent: true, ReturnsWholeDocument(query), evaluator, cancellationToken))
             {
                 if (!await MatchesAsync(query.Predicate, row, null, evaluator, nested).ConfigureAwait(false)) { continue; }
                 await rows.AddAsync(row).ConfigureAwait(false);

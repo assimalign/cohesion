@@ -50,6 +50,9 @@ internal sealed partial class DocumentPlanner
                 if (ContainsWindow(m.Operand) || m.Array is not null && ContainsWindow(m.Array)) { return true; }
                 for (int i = 0; i < m.Values.Count; i++) { if (ContainsWindow(m.Values[i])) { return true; } }
                 break;
+            case OqlNavigationExpression n:
+                return ContainsWindow(n.Operand) || n.Index is not null && ContainsWindow(n.Index) ||
+                    n.Start is not null && ContainsWindow(n.Start) || n.End is not null && ContainsWindow(n.End);
             case OqlBetweenExpression b: return ContainsWindow(b.Operand) || ContainsWindow(b.Lower) || ContainsWindow(b.Upper);
             case OqlLikeExpression l: return ContainsWindow(l.Operand) || ContainsWindow(l.Pattern) || l.Escape is not null && ContainsWindow(l.Escape);
             case OqlCaseExpression c:

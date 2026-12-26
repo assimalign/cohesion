@@ -1,6 +1,4 @@
-using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -8,7 +6,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Internal;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -45,7 +42,7 @@ internal sealed partial class DocumentCatalog
         var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
         try
         {
-            var content = _storage.ReadContentForTraversal(reference);
+            var content = _storage.ReadContent(reference);
             DocumentIndexKeys.ReserveDom(content, index.Path.Length, token, extraction.Charge);
             using var json = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
             var value = DocumentIndexKeys.NavigateStored(json.RootElement, DocumentIndexKeys.ParsePath(index.Path));
@@ -53,8 +50,7 @@ internal sealed partial class DocumentCatalog
         }
         catch (JsonException error)
         {
-            throw new StorageCorruptionException(string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.DocumentStorageReadContentFailure2, error.Message));
+            throw DocumentStorage.InvalidContent(error.Message);
         }
     }
 
@@ -157,16 +153,15 @@ internal sealed partial class DocumentCatalog
             AfterIndexRetirementMutation?.Invoke("build-chunk");
         }, async cancellation =>
         {
-            var location = await ApplyIndexBuildAsync(context, bracket =>
+            await ApplyIndexBuildAsync(context, bracket =>
             {
                 _storage.UpdateEntry(bracket, graphReceipt.PageId, graphReceipt.SlotIndex, RegistrationBytes(owner, graphRoot, metadata.Name, 3));
                 _storage.UpdateEntry(bracket, treeReceipt.PageId, treeReceipt.SlotIndex, RegistrationBytes(nullOwner, treeRoot, metadata.Name, 0));
                 var inserted = _storage.InsertEntry(bracket, definition);
                 _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
                 return ValueTask.FromResult(inserted);
-            }, cancellation).ConfigureAwait(false);
+            }, cancellation, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
             OpenIndexes();
-            Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
             AfterIndexRetirementMutation?.Invoke("build-published");
         }, token).ConfigureAwait(false);
     }

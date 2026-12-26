@@ -12709,11 +12709,12 @@ but every reader validates independently. Each execution owns its executor,
 cursors, grants, buffers, cancellation, counters and spill handles. Entries
 retain no index tree, session, transaction or result set.
 
-Eight buckets of up to sixteen entries cap each open database at 128 plans.
-A reader takes one immutable array. Admission prepends to a replacement array,
-keeping the newest prefix that fits both limits. A single compare-exchange
-publishes it. A losing writer stops. A change in either generation or the
-function environment can replace the directory in one operation.
+The entries live in the root's
+[shared statement store](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538).
+Eight buckets of up to sixteen entries cap each open database at 128 plans, and
+the entry whose last use is the oldest leaves first. A change in either generation
+or the function environment can replace the directory, and the store in it, in one
+operation.
 
 Each bucket holds at most 2 MiB of estimated weight, 16 MiB in total. Text over
 40,960 UTF-16 characters bypasses lookup and publication. Charge 1,024 units

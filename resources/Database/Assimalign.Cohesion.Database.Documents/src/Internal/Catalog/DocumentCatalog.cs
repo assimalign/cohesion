@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
@@ -280,7 +281,7 @@ internal sealed partial class DocumentCatalog
         TransactionContext context, CancellationToken cancellationToken)
     {
         byte[] bytes = DocumentCatalogCodec.Encode(record, context.Sequence);
-        var place = await ApplyAsync(context, async bracket =>
+        await ApplyAsync(context, async bracket =>
         {
             if (previous is not null) { Tombstone(bracket, previous.Location, context.Sequence); }
             var inserted = _storage.InsertEntry(bracket, bytes);
@@ -288,12 +289,15 @@ internal sealed partial class DocumentCatalog
             await ApplyIndexChangesAsync(changes, inserted, context, cancellationToken).ConfigureAwait(false);
             SaveRegistrations(bracket);
             return inserted;
-        }, cancellationToken).ConfigureAwait(false);
-
-        // Only now, because the bracket can still fail. No other transaction sees the change before its
-        // writer commits, and one that starts after that finds it here.
-        if (previous is not null) { previous.Deleter = context.Sequence; }
-        Publish(record, place, context.Sequence);
+        }, cancellationToken, place =>
+        {
+            // Not before the bracket, which can still fail, and not after the apply: the transaction can
+            // end on another thread then, and its undo has to find the change here. No other transaction
+            // sees it before its writer commits.
+            DirectoryChanging?.Invoke();
+            if (previous is not null) { previous.Deleter = context.Sequence; }
+            Publish(record, place, context.Sequence);
+        }).ConfigureAwait(false);
     }
 
     private async ValueTask DeleteAsync<TRecord>(RecordVersion<TRecord>? previous, List<IndexChange> changes, TransactionContext context,
@@ -307,9 +311,15 @@ internal sealed partial class DocumentCatalog
             await ApplyIndexChangesAsync(changes, default, context, cancellationToken).ConfigureAwait(false);
             SaveRegistrations(bracket);
             return true;
-        }, cancellationToken).ConfigureAwait(false);
-        previous.Deleter = context.Sequence;
+        }, cancellationToken, _ =>
+        {
+            DirectoryChanging?.Invoke();
+            previous.Deleter = context.Sequence;
+        }).ConfigureAwait(false);
     }
+
+    // Runs between the commit of a change in the storage and the change of the directory.
+    internal Action? DirectoryChanging { get; set; }
 
     private void Tombstone(StorageTransaction bracket, ulong location, TransactionSequence writer)
     {

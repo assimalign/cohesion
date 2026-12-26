@@ -46,8 +46,7 @@ public sealed partial class OqlQueryParser
         if (!Failed && source is OqlSubqueryExpression && alias is null)
         { Error("CD00015", ErrorMessages.DerivedSourceAliasRequired, sourceToken); }
         bool implicitAlias = alias is null;
-        if (source is OqlPathExpression { Segments.Count: > 0 } sourcePath && implicitAlias)
-        { alias = sourcePath.Segments[^1].Name; }
+        if (source is not null && implicitAlias) { alias = LastName(source); }
 
         List<OqlUnnestExpression> unnest = [];
         List<OqlSourceBindingExpression>? bindings = null;
@@ -100,12 +99,12 @@ public sealed partial class OqlQueryParser
             if (Take("AS")) { variableToken = Current; variable = Identifier(); }
             else if (Current.Type is TokenType.Identifier or TokenType.QuotedIdentifier or TokenType.Function && !IsSourceBindingClause() && !IsReturningClause() && !IsWindowDeclaration() && !IsSetOperator())
             { variable = Identifier(); }
-            else if (expression is OqlPathExpression { Segments.Count: > 0 } path)
+            else if (expression is OqlPathExpression { Segments.Count: > 0 } or OqlNavigationExpression)
             {
-                variable = path.Segments[^1].Name;
+                variable = LastName(expression);
                 implicitVariable = true;
                 int pathEnd = _position - 1;
-                while (pathEnd > 0 && _tokens[pathEnd].End > path.Location!.End) { pathEnd--; }
+                while (pathEnd > 0 && _tokens[pathEnd].End > expression.Location!.End) { pathEnd--; }
                 if (_tokens[pathEnd].Type == TokenType.RightBracket) { pathEnd--; }
                 variableToken = _tokens[pathEnd];
             }
@@ -149,6 +148,14 @@ public sealed partial class OqlQueryParser
             groups.AsReadOnly(), having, new List<OqlOrdering>().AsReadOnly(), distinct, value, null, null, Span(start, Previous), unnest.AsReadOnly(),
             groupAliases?.AsReadOnly(), groupAs, source, bindings?.AsReadOnly(), implicitAlias, windows);
     }
+
+    // The name an expression ends with stands for a missing alias. An element or a slice has none.
+    private static string? LastName(OqlExpression expression) => expression switch
+    {
+        OqlPathExpression { Segments.Count: > 0 } path => path.Segments[^1].Name,
+        OqlNavigationExpression step => step.Member,
+        _ => null,
+    };
 
     private void UnsupportedKeyJoin(Lexeme token, string suffix = " general ON predicate")
         => AddDiagnostic(QueryDiagnostics.UnsupportedClause(token.Text.ToUpperInvariant() + suffix, Profile.Language, Span(token, token)));

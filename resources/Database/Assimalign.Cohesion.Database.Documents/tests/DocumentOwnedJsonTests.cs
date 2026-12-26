@@ -548,9 +548,9 @@ public sealed class DocumentOwnedJsonTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session, 1);
         var lent = DocumentQueryRequest.FromOql("SELECT d.k FROM c d");
-        var kept = DocumentQueryRequest.FromOql("SELECT COUNT(*) OVER () FROM c d");
-        var path = DocumentQueryRequest.FromOql("SELECT COUNT(*) OVER () FROM c d UNNEST d.pad AS i");
-        var computed = DocumentQueryRequest.FromOql("SELECT COUNT(*) OVER () FROM c d UNNEST CASE WHEN d.k = 0 THEN d.pad END AS i");
+        var kept = DocumentQueryRequest.FromOql("SELECT COUNT(d.k) OVER () FROM c d");
+        var path = DocumentQueryRequest.FromOql("SELECT COUNT(d.k) OVER () FROM c d UNNEST d.pad AS i");
+        var computed = DocumentQueryRequest.FromOql("SELECT COUNT(d.k) OVER () FROM c d UNNEST CASE WHEN d.k = 0 THEN d.pad END AS i");
         foreach (var request in new[] { lent, kept, path, computed }) { await AllocateAsync(database, session, request); }
 
         // Act
