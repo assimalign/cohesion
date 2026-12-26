@@ -1776,9 +1776,9 @@ source associations for one UPDATE target fail with structured CS05068 before an
 even for equal source values. DELETE deduplicates physical targets and retains one source association
 for RETURNING; which source is retained and result order are unspecified. Unkeyed equal target rows
 remain distinct. UPDATE RETURNING sees new target values and collected source values; DELETE sees
-old target values and collected source values. Concurrent committed target changes fail through the
-existing first-updater-wins conflict, preserving the original physical identity rather than following
-a replacement row. Constraint and statement-rollback behavior is the same as plain UPDATE/DELETE.
+old target values and collected source values. After a concurrent committed target change the
+statement begins again and collects the associations anew; in a transaction at SNAPSHOT the change is
+the first-updater-wins conflict. Constraint and statement-rollback behavior is the same as plain UPDATE/DELETE.
 This deliberately differs from PostgreSQL's first-update behavior at
 `src/backend/executor/nodeModifyTable.c:2599-2608`.
 
@@ -2150,7 +2150,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `START TRANSACTION` / `BEGIN [WORK\|TRANSACTION]` / `COMMIT [WORK\|TRANSACTION]` / `END` / `ROLLBACK [WORK\|TRANSACTION]` | Supported | Spellings map to the existing BEGIN/COMMIT/ROLLBACK session commands (+0 clauses). Like every SQL statement, a valid spelling without `;` receives informational CS00009, with no error or warning; with `;` it has no parser diagnostics. START and WORK are contextual, so columns named start/work remain valid. END takes no suffix; without a transaction its CS04002 message names COMMIT. Commit and rollback observe caller cancellation only before their end starts (#1246); a pre-canceled explicit end leaves the transaction usable. Once execution completes, automatic commit ignores caller cancellation and delivers the committed result; real append and durability failures retain their normal errors. Catalog DDL that self-committed finishes mandatory cleanup with CancellationToken.None and delivers its committed result even if the caller canceled; a successful CREATE TABLE requires no retry and exists once after reopen. `SqlCommitCancellationConformanceTests` covers the end boundary and committed rows after reopen. END WORK/TRANSACTION, AND [NO] CHAIN, BEGIN TRAN/named transactions and COMMIT PREPARED stay CS00003. ABORT [WORK\|TRANSACTION] and PREPARE TRANSACTION stay CS00002; TRANSACTION alone is not a statement. |
 | `DEFERRABLE` / `SET CONSTRAINTS` | Supported for foreign keys (+2 clauses) | Column and table declarations set the initial mode. SET CONSTRAINTS changes the selected modes and IMMEDIATE checks outstanding references. A failed COMMIT reports CS03039 and rolls back. |
 | `BEGIN` / `START TRANSACTION ... ISOLATION LEVEL` and `SET TRANSACTION ISOLATION LEVEL` | Supported (+2 clauses) | READ COMMITTED, READ UNCOMMITTED and REPEATABLE READ execute; SERIALIZABLE is CS04073. SET is early-block-only, with an outside-block CS04071 warning/no-op and CS04072 late-state refusals. See Transaction isolation (#1012) for mode lists, timing and begin-snapshot semantics. |
-| `MERGE` | Ordered actions, BY SOURCE and RETURNING, ReadCommitted target rechecks and mixed-action final-state foreign keys | Existing constraint/action codes; CS04064 for Snapshot target conflicts |
+| `MERGE` | Ordered actions, BY SOURCE and RETURNING, ReadCommitted target rechecks and mixed-action final-state foreign keys | Existing constraint/action codes; CS04064 for target conflicts in a Snapshot transaction |
 | `GRANT` | Not in the dialect | `CS00002` |
 
 CREATE INDEX and constraint backing builds retain the table lock and statement snapshot while
@@ -2191,9 +2191,9 @@ detection (CS04065) and the lock timeout (CS04044). NOWAIT fails immediately
 with CS04077 (PostgreSQL 55P03). SKIP LOCKED drops the candidate and continues
 until LIMIT is satisfied or the input ends. The resulting subset depends on
 other transactions and is suitable for queues. A concurrent commit that changed
-or deleted a selected version causes a retryable CS04064 (40001) after the lock
-is granted, even at READ COMMITTED. The executor checks the original version
-instead of following its successor and reapplying the predicate.
+or deleted a selected version makes the statement begin again after the lock is
+granted: it reads the new state, and applies the predicate and the order to it. In
+a transaction at SNAPSHOT the change causes a retryable CS04064 (40001).
 
 All locks and version checks complete before the first result row is delivered.
 A conflict partway through the statement returns an error with no result prefix.
@@ -3630,7 +3630,8 @@ SQ-M3 locks the latest version of a concurrently changed modifying target under 
 and reevaluates the original ON predicate and ordered WHEN clauses against it, retaining the
 original source. A broken match produces both unmatched directions; a deleted MATCHED target
 produces BY TARGET only. BY SOURCE never becomes MATCHED and a concurrently deleted BY SOURCE
-row disappears. Snapshot retains a retryable serialization refusal with CS04064. Competing INSERTs
+row disappears. A transaction at Snapshot retains a retryable serialization refusal with CS04064, and a
+MERGE outside a transaction begins again. Competing INSERTs
 use ordinary uniqueness enforcement. Independent action subqueries remain cached per statement;
 scalar assignments reevaluate on a target recheck.
 
@@ -8034,7 +8035,7 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS02062` | INTERVAL duration overflow in assignment, DEFAULT or CAST | 22015 (`interval_field_overflow`) |
 | `CS02063` | FOREIGN KEY columns have incompatible collations | 42P21 (`collation_mismatch`) |
 | `CS02064` | ALTER COLUMN TYPE old value, USING result or dependent DEFAULT has no assignment cast | 42804 (`datatype_mismatch`) |
-| `CS04064` | Retryable conflict when a selected row changed before its lock was granted, or the catalog changed before a pending function replacement could commit | 40001 (`serialization_failure`) |
+| `CS04064` | Retryable conflict when a row that a Snapshot transaction selects or merges changed before its lock was granted (elsewhere the statement begins again, and reports this only after ten tries), or the catalog changed before a pending function replacement could commit | 40001 (`serialization_failure`) |
 | `CS04066` | TRUNCATE inside an explicit transaction | 25001 (`active_sql_transaction`) |
 | `CS04071` | SET TRANSACTION outside a transaction block | 25000 (`invalid_transaction_state`) |
 | `CS04072` | SET TRANSACTION after data or during an operation | 25001 (`active_sql_transaction`) |

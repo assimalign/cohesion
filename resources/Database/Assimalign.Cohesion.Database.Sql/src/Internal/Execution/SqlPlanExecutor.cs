@@ -890,8 +890,9 @@ internal sealed partial class SqlPlanExecutor
     //   target against its CURRENT stamps — the latest-state check under the
     //   exclusive lock, the B+Tree uniqueness-discipline precedent; a
     //   snapshot-only check here would admit write skew. A target tombstoned
-    //   by a concurrently COMMITTED transaction fails the statement with a
-    //   retryable write-write conflict (first-updater-wins); a tombstone from
+    //   by a concurrently COMMITTED transaction is a write-write conflict
+    //   (first-updater-wins): the session begins the statement again or fails
+    //   it (SqlDatabaseSession.BeginAgain.cs); a tombstone from
     //   a transaction that rolled back was already cleared by its undo before
     //   its locks released, so the re-validation passes. Then apply: inserts
     //   and new update-versions stamp the writer, tombstones stamp the
@@ -1612,8 +1613,8 @@ internal sealed partial class SqlPlanExecutor
 
     /// <summary>
     /// The latest-state check under the exclusive row lock: a target tombstoned
-    /// by a concurrently committed transaction fails the statement with a
-    /// retryable write-write conflict — first-updater-wins. (A snapshot
+    /// by a concurrently committed transaction is a write-write conflict,
+    /// first-updater-wins, and ends this try of the statement. (A snapshot
     /// visibility check alone would admit write skew; this is the B+Tree
     /// uniqueness-discipline precedent applied to row updates.)
     /// </summary>
@@ -1623,20 +1624,17 @@ internal sealed partial class SqlPlanExecutor
     /// deleted slot, so a short record is a live slot's, and it is damaged, not a reclaimed version
     /// to retry against (#1362).
     /// </exception>
-    private void EnsureLatestVersion(SqlCatalogTable table, PageId pageId, int slotIndex, TransactionSequence self, bool codeSerialization = false)
+    private void EnsureLatestVersion(SqlCatalogTable table, PageId pageId, int slotIndex, TransactionSequence self, bool codeSerialization = false,
+        LockMode mode = LockMode.Exclusive)
     {
         var (_, deleter) = ReadVersionStamps(table, pageId, slotIndex);
 
         if (deleter != TransactionSequence.None && deleter != self)
         {
-            var conflict = new TransactionAbortedException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, deleter));
-            if (codeSerialization)
-            {
-                throw new DatabaseTransactionAbortedException(conflict.Message,
-                    [new Diagnostic { Code = SqlExecutionException.SerializationFailureCode, Severity = DiagnosticSeverity.Error, Message = conflict.Message }], conflict);
-            }
-            throw conflict;
+            var conflict = new SqlWriteConflictException(
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, deleter),
+                LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(pageId, slotIndex)), mode);
+            throw codeSerialization ? SqlExecutionException.SerializationFailure(conflict) : conflict;
         }
     }
 

@@ -30,20 +30,16 @@ public sealed class SqlCascadeSnapshotConflictTests
     private const string createGrandchildTable = "CREATE TABLE g (id INT PRIMARY KEY, cid INT, CONSTRAINT fk_g FOREIGN KEY(cid) REFERENCES c(id) ON DELETE CASCADE)";
 
     /// <summary>
-    /// The #1363 repro at <see cref="IsolationLevel.Snapshot"/>, in an explicit transaction and in
-    /// auto-commit (which runs at <see cref="IsolationLevel.Snapshot"/>): a child writer that
+    /// The #1363 repro at <see cref="IsolationLevel.Snapshot"/>: a child writer that
     /// updates the child row, or inserts a second child, commits while the delete waits for the
     /// parent row. The delete fails with the retryable conflict, writes nothing, and a retry after
     /// the writer committed deletes the closure and frees its keys.
     /// </summary>
-    /// <param name="explicitTransaction">Whether the delete runs in an explicit transaction rather than auto-commit.</param>
     /// <param name="childChange">The child writer's statement.</param>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Cascade: A snapshot cascade that reaches a child version newer than its snapshot fails first-updater-wins and deletes nothing (#1370)")]
-    [InlineData(true, "UPDATE c SET pid = pid WHERE id = 10")]
-    [InlineData(true, "INSERT INTO c (id, pid) VALUES (11, 1)")]
-    [InlineData(false, "UPDATE c SET pid = pid WHERE id = 10")]
-    [InlineData(false, "INSERT INTO c (id, pid) VALUES (11, 1)")]
-    public async Task Cascade_SnapshotReachesANewerChildVersion_ShouldFailFirstUpdaterWinsAndDeleteNothing(bool explicitTransaction, string childChange)
+    [InlineData("UPDATE c SET pid = pid WHERE id = 10")]
+    [InlineData("INSERT INTO c (id, pid) VALUES (11, 1)")]
+    public async Task Cascade_SnapshotReachesANewerChildVersion_ShouldFailFirstUpdaterWinsAndDeleteNothing(string childChange)
     {
         // Arrange: the child writer holds a shared lock on the parent row its child references, and
         // the deleter's snapshot is taken while it is in flight.
@@ -55,21 +51,16 @@ public sealed class SqlCascadeSnapshotConflictTests
         var writer = await writerSession.BeginTransactionAsync(IsolationLevel.Snapshot, TestTimeout.Token());
         await writerSession.ExecuteAsync(childChange, cancellationToken: TestTimeout.Token());
         var expectedChildren = await RowsAsync(writerSession, "SELECT id, pid FROM c ORDER BY id");
-        var deleter = explicitTransaction
-            ? await deleterSession.BeginTransactionAsync(IsolationLevel.Snapshot, TestTimeout.Token())
-            : null;
+        var deleter = await deleterSession.BeginTransactionAsync(IsolationLevel.Snapshot, TestTimeout.Token());
 
         // Act: the delete waits for the parent row while the child writer commits.
         var pending = deleterSession.ExecuteAsync(delete, cancellationToken: TestTimeout.Token()).AsTask();
         pending.IsCompleted.ShouldBeFalse();
         await writer.CommitAsync(TestTimeout.Token());
         var conflict = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
-        var stateAfter = deleter?.State;
-        var deleterSees = deleter is null ? null : await RowsAsync(deleterSession, "SELECT id, pid FROM c ORDER BY id");
-        if (deleter is not null)
-        {
-            await deleter.RollbackAsync(TestTimeout.Token());
-        }
+        var stateAfter = deleter.State;
+        var deleterSees = await RowsAsync(deleterSession, "SELECT id, pid FROM c ORDER BY id");
+        await deleter.RollbackAsync(TestTimeout.Token());
 
         var parents = await RowsAsync(setup, "SELECT id FROM p");
         var children = await RowsAsync(setup, "SELECT id, pid FROM c ORDER BY id");
@@ -82,16 +73,13 @@ public sealed class SqlCascadeSnapshotConflictTests
         var reinserted = await setup.ExecuteAsync("INSERT INTO c (id, pid) VALUES (10, 1), (11, 1)", cancellationToken: TestTimeout.Token());
 
         // Assert: the retryable conflict, never a deadlock, naming the child table; the failed
-        // statement left an explicit transaction active on its own snapshot.
+        // statement left its transaction active on its own snapshot.
         conflict.ShouldBeOfType<DatabaseTransactionAbortedException>();
         conflict.Message.ShouldContain("first-updater-wins", Case.Sensitive);
         conflict.Message.ShouldContain("'dbo.c'", Case.Sensitive);
-        conflict.InnerException.ShouldBeOfType<TransactionAbortedException>();
-        if (explicitTransaction)
-        {
-            stateAfter.ShouldBe(TransactionState.Active);
-            deleterSees.ShouldBe(["10,1"]);
-        }
+        conflict.InnerException.ShouldBeOfType<SqlWriteConflictException>();
+        stateAfter.ShouldBe(TransactionState.Active);
+        deleterSees.ShouldBe(["10,1"]);
 
         // Nothing was half-deleted: the parent, every child and the primary-key entry of the child
         // the writer replaced are still live, and the index seek agrees with the scan.
@@ -105,6 +93,40 @@ public sealed class SqlCascadeSnapshotConflictTests
         childrenAfterRetry.ShouldBeEmpty();
         reinserted.AffectedCount.ShouldBe(2);
         (await RowsAsync(setup, "SELECT id, pid FROM c ORDER BY id")).ShouldBe(["10,1", "11,1"]);
+    }
+
+    /// <summary>
+    /// The same race outside a transaction. The delete begins again and deletes the version that the child writer
+    /// committed. It leaves no entry of a key behind.
+    /// </summary>
+    /// <param name="childChange">The child writer's statement.</param>
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Cascade: A single statement that reaches a child version newer than its snapshot begins again and deletes it")]
+    [InlineData("UPDATE c SET pid = pid WHERE id = 10")]
+    [InlineData("INSERT INTO c (id, pid) VALUES (11, 1)")]
+    public async Task Cascade_AutoCommitReachesANewerChildVersion_ShouldDeleteIt(string childChange)
+    {
+        // Arrange
+        await using var engine = CreateEngine();
+        var database = await CreateDatabaseAsync(engine);
+        await using var setup = await database.CreateSessionAsync();
+        await using var writerSession = await database.CreateSessionAsync();
+        await using var deleterSession = await database.CreateSessionAsync();
+        var writer = await writerSession.BeginTransactionAsync(IsolationLevel.Snapshot, TestTimeout.Token());
+        await writerSession.ExecuteAsync(childChange, cancellationToken: TestTimeout.Token());
+
+        // Act: the delete waits for the parent row while the child writer commits.
+        var pending = deleterSession.ExecuteAsync(delete, cancellationToken: TestTimeout.Token()).AsTask();
+        pending.IsCompleted.ShouldBeFalse();
+        await writer.CommitAsync(TestTimeout.Token());
+        var deleted = await pending;
+
+        // Assert
+        deleted.AffectedCount.ShouldBe(1);
+        deleterSession.LastRepeats.ShouldBe(1);
+        (await RowsAsync(setup, "SELECT id FROM p")).ShouldBeEmpty();
+        (await RowsAsync(setup, "SELECT id FROM c")).ShouldBeEmpty();
+        await setup.ExecuteAsync("INSERT INTO p (id) VALUES (1)", cancellationToken: TestTimeout.Token());
+        (await setup.ExecuteAsync("INSERT INTO c (id, pid) VALUES (10, 1), (11, 1)", cancellationToken: TestTimeout.Token())).AffectedCount.ShouldBe(2);
     }
 
     /// <summary>
@@ -158,7 +180,7 @@ public sealed class SqlCascadeSnapshotConflictTests
         conflict.ShouldBeOfType<DatabaseTransactionAbortedException>();
         conflict.Message.ShouldContain("first-updater-wins", Case.Sensitive);
         conflict.Message.ShouldContain("'dbo.g'", Case.Sensitive);
-        conflict.InnerException.ShouldBeOfType<TransactionAbortedException>();
+        conflict.InnerException.ShouldBeOfType<SqlWriteConflictException>();
         stateAfter.ShouldBe(TransactionState.Active);
 
         // Nothing was half-deleted, at any level.
@@ -227,7 +249,7 @@ public sealed class SqlCascadeSnapshotConflictTests
         conflict.Message.ShouldContain("first-updater-wins", Case.Sensitive);
         conflict.Message.ShouldContain("'dbo.c'", Case.Sensitive);
         conflict.Message.ShouldNotContain("committed", Case.Sensitive);
-        conflict.InnerException.ShouldBeOfType<TransactionAbortedException>();
+        conflict.InnerException.ShouldBeOfType<SqlWriteConflictException>();
         stateAfter.ShouldBe(TransactionState.Active);
         deleterSees.ShouldBe(["1"]);
 
@@ -368,7 +390,7 @@ public sealed class SqlCascadeSnapshotConflictTests
         var children = await RowsAsync(setup, "SELECT id, pid FROM c ORDER BY id");
 
         // Assert
-        conflict.ShouldBeOfType<TransactionAbortedException>();
+        conflict.ShouldBeOfType<SqlWriteConflictException>();
         conflict.Message.ShouldContain("first-updater-wins", Case.Sensitive);
         stateAfter.ShouldBe(TransactionState.Active);
         (await RowsAsync(setup, "SELECT id FROM p")).ShouldBe(["1"]);

@@ -37,13 +37,14 @@ internal readonly struct SqlStatementContext
         Action<long, long?>? provisioningProgress = null,
         SqlCatalogScriptPublication? scriptReceipt = null,
         DateTimeOffset? transactionStart = null,
-        SqlResultPreparation? resultPreparation = null)
+        SqlResultPreparation? resultPreparation = null,
+        TransactionSnapshot? snapshot = null)
     {
         _transactionStartTicks = (transactionStart ?? DateTimeOffset.UtcNow).UtcTicks;
         _names = provisioningSchema is null ? databaseName : new ProvisioningNames(provisioningSchema, databaseName);
         Transaction = transaction;
         Coordinator = coordinator;
-        Snapshot = transaction.Snapshot;
+        Snapshot = snapshot ?? transaction.Snapshot;
         Metrics = new SqlStatementMetrics();
         Metrics.CatalogSnapshot = catalogSnapshot;
         DdlLockOwner = ddlLockOwner ?? transaction.Sequence;

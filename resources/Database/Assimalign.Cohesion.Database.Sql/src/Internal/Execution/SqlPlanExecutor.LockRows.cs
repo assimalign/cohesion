@@ -141,7 +141,7 @@ internal sealed partial class SqlPlanExecutor
                 keysToReturn.Add(candidate);
                 if (keysToReturn.Count == limit?.Count) { break; }
             }
-            RevalidateLockedRows(acquired, owner, cancellationToken);
+            RevalidateLockedRows(plan.Clause, acquired, owner, cancellationToken);
             for (int i = 0; i < keysToReturn.Count; i++)
             {
                 var row = keysToReturn[i];
@@ -249,24 +249,24 @@ internal sealed partial class SqlPlanExecutor
     private static SqlExecutionException Unavailable(SqlCatalogTable table)
         => new("CS04077", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LockRowsUnavailable, table.Schema, table.Name));
 
-    private void RevalidateLockedRows(Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)> acquired,
+    private void RevalidateLockedRows(SqlLockingClause clause, Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)> acquired,
         TransactionSequence owner, CancellationToken cancellationToken)
     {
         // The snapshot pin protects the old slot. Take the same gate as apply
         // without enrolling this read as a durable writer. Never await here.
         using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
             unchecked((long)owner.Value), cancellationToken);
-        foreach (var (table, row) in acquired.Values)
+        foreach (var (key, (table, row)) in acquired)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (page, slot) = SqlRecordLocation.Unpack(row.Location);
             var (writer, deleter) = ReadVersionStamps(table, page, slot);
             if (writer != row.Writer || deleter != TransactionSequence.None && deleter != owner)
             {
-                string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name);
-                throw new DatabaseTransactionAbortedException(message,
-                    [new Diagnostic { Code = SqlExecutionException.SerializationFailureCode, Severity = DiagnosticSeverity.Error, Message = message }],
-                    new TransactionAbortedException(message));
+                // NOWAIT and SKIP LOCKED never wait, so the statement begins again without the row.
+                throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name),
+                    clause.WaitPolicy == SqlLockWaitPolicy.Wait ? key : null, clause.IsUpdate ? LockMode.Exclusive : LockMode.Shared));
             }
         }
     }

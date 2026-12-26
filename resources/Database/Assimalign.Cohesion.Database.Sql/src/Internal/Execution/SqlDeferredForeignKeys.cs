@@ -35,6 +35,8 @@ internal sealed class SqlDeferredForeignKeys
 
     private readonly SqlPlanExecutor _executor;
     private readonly TransactionContext _transaction;
+    // The snapshot of the latest check. A statement that began again has a newer one than its transaction.
+    private TransactionSnapshot? _snapshot;
     private readonly TransactionCoordinator _coordinator;
 
     internal SqlDeferredForeignKeys(long budget, SqlPlanExecutor executor, TransactionContext transaction,
@@ -71,7 +73,7 @@ internal sealed class SqlDeferredForeignKeys
     {
         try
         {
-            await ValidateAsync(_executor, new SqlStatementContext(_transaction.Current ?? _transaction, _coordinator),
+            await ValidateAsync(_executor, new SqlStatementContext(_transaction.Current ?? _transaction, _coordinator, snapshot: _snapshot),
                 null, cancellationToken).ConfigureAwait(false);
         }
         catch (TransactionDeadlockException error) { throw SqlExecutionException.Deadlock(error); }
@@ -95,6 +97,7 @@ internal sealed class SqlDeferredForeignKeys
         if (!_checks.TryGetValue(identity, out var check) || !ReferenceEquals(check.Reference.Child, reference.Child) ||
             !ReferenceEquals(check.Reference.Parent, reference.Parent))
         { _checks[identity] = check = new SqlDeferredForeignKeyCheck(reference, isParentRemoval); }
+        _snapshot = statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? null : statement.Snapshot;
         statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, check, default, location);
         _transaction.BeforeCommit = _validate;
     }

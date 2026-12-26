@@ -681,8 +681,8 @@ public sealed class SqlUpsertArbitrationConformanceTests
             (await writer.ExecuteAsync("UPDATE t SET id = 3 WHERE id = 1", cancellationToken: timeout.Token)).AffectedCount.ShouldBe(1);
             await holder.CommitAsync(timeout.Token);
 
-            // Assert: the parent disappeared; the refusal is a serialization abort, with no victim.
-            await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
+            // Assert: the parent disappeared, which the statement finds when it begins again. No victim.
+            (await SqlConstraintAssertions.ThrowAsync(async () => await pending)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03039");
             await insertion.RollbackAsync(timeout.Token);
             (await QueryAsync(writer, "SELECT id, pid FROM t")).ShouldHaveSingleItem().ShouldBe(new object?[] { 3, null });
         });
