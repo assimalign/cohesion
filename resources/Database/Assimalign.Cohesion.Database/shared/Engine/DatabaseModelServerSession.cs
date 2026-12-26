@@ -259,6 +259,12 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
             // The database refuses every session until it is opened again (#1243).
             return await RefuseAsync(login, exception).ConfigureAwait(false);
         }
+        catch (ObjectDisposedException) when (!(_engine.TryGetDatabase(database.Name, out var current) && ReferenceEquals(current, database)))
+        {
+            // The database was closed or dropped after this login had found it.
+            string message = DatabaseWire.PrepareClosedDatabase(database.Name, out byte[] diagnostics);
+            return await RefuseAsync(login, ProtocolErrorCode.Unavailable, message, message, diagnostics).ConfigureAwait(false);
+        }
 
         SetAuthenticatedPrincipal(login.Startup.Principal, caller, role);
         var agreement = channel.Negotiate(login.Version, login.Startup.Capabilities);
