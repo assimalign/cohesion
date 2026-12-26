@@ -2013,7 +2013,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `KeyLookup` | Documents read by id: the target of a MERGE source key, or the documents that a condition on `META().id` names (`ids=n` in Detail) |
 | `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
-| `CollectionScan` | Candidate retrieval from the named collection |
+| `CollectionScan` | Candidate retrieval from the named collection. Detail ends with `content=not_read`, here and for KeyLookup and KeyRangeScan, when [the catalog alone answers the select](#selects-that-the-catalog-answers) |
 | `KeyRangeScan` | The documents of the named collection whose ids lie in a range. Detail names the limits of the range |
 | `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds, the number of values of an IN list and bounded index-entry estimate. `id_range=` names a range that the ids have to lie in as well, here and on the other index operators |
 | `IndexOrderCandidate` | Per-index ordering eligibility, reason, direction and equal-key bucket contract; consumed=True and sort=elided when selected |
@@ -4586,6 +4586,38 @@ document returns the bytes as they are.
 
 **Cost.** A read of a document of 1 KB allocates 1.7 KB. A query allocates the bytes of each
 document that it reads, about 0.3 KB for its record, and what its expressions create.
+
+### Selects that the catalog answers
+
+The catalog holds the id, the version and the place of every document. A select that needs no more
+than these reads no document:
+
+- `COUNT(*)`, `META(d).id` and `META(d).version`, and every expression that is built from them
+- a condition, a sort, a group, DISTINCT and a window over these
+- a subquery that meets the document of an outer query by its id or version only
+
+Planning decides it (`DocumentPlanner.ReadsContent`). A path reads the document unless its first
+name is known to be something else: the name of a group, the variable of ARRAY, ANY or EVERY, or a
+source of an outer query. In ORDER BY, the name of a projection stands for its expression. A nested
+query that gives a source of its own the name of the outer one counts as a path of the outer one.
+These always read: `*` as a projection, UNNEST, JOIN, NEST, GROUP AS, and a full-text search.
+
+The source hands out the same entries as for any other select, so the snapshot of the statement and
+the pending writes of its transaction count. A row has the id and the version, and its content is an
+undefined element. The evaluator refuses to read such an element, so a mistake in the plan ends the
+statement with an error and does not look like a document without fields.
+
+**Memory.** Such a row counts 128 bytes while it is lent, whatever the size of its document.
+
+**Damage.** A statement does not notice a damaged document that it does not read. `COUNT(*)` counts
+it.
+
+These parts are not there:
+
+- a number of documents that is kept. COUNT(*) passes over every entry, because each one must be
+  visible to the snapshot
+- UPDATE, DELETE and MERGE, which read a document to take it out of the indexes
+- a condition or a projection that the keys of an index answer
 
 ### Groups are computed while the rows arrive (#2323)
 

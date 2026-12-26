@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -43,7 +44,7 @@ internal static partial class DocumentPlanExecutor
     private static void RetainSource(DocumentEvaluationContext source, DocumentAggregateMemory.Reservation reservation,
         DocumentAggregateMemory memory)
     {
-        reservation.Charge(memory.ValueBytes(source.Content) + source.RawContent.Length);
+        reservation.Charge(source.Content.ValueKind == JsonValueKind.Undefined ? 128L : memory.ValueBytes(source.Content) + source.RawContent.Length);
         if (source.Id is not null) { reservation.Retain(source.Id); }
     }
 

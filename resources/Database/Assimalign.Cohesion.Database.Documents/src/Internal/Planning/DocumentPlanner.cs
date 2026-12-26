@@ -115,6 +115,7 @@ internal sealed partial class DocumentPlanner
     internal DocumentPlan Plan(OqlSelectExpression query, IReadOnlySet<string>? outerNames = null, DocumentOperation? operation = null)
     {
         var logical = CreateLogicalPlan(query, _cancellationToken, _parameters, _functions, outerNames);
+        if (!ReadsContent(logical.Query, outerNames)) { logical = logical with { ReadsContent = false }; }
         return PlanAccess(logical, ResolveCollection(query.Collection, query.Location), outerNames, operation);
     }
 
