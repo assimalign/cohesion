@@ -1538,11 +1538,10 @@ build grants remain statement-owned; direct GraphStore callers retain caller-own
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
 adds exact-key workspace charges to ordinary INSERT, SET or DELETE, including one on the same label and property.
 
-A real text seek shares exact seeks' candidate-dependent error evaluation. For example,
-MATCH (n:N) WHERE n.p CONTAINS 'abc' AND n.q + 1 > 0 RETURN n.k can avoid CG02013 on
-an excluded non-string p row with q='x'; a label scan evaluates that row's second operand.
-With the unseekable pattern 'ab', both access paths evaluate the complete label-scan
-predicate and raise CG02013. Qualifying rows always equal the label scan's rows.
+A text seek gives the rows and the errors of the label scan. For example,
+MATCH (n:N) WHERE n.p CONTAINS 'abc' AND n.q + 1 > 0 RETURN n.k raises CG02013 for a node with
+p='xabcx' and q='x', and not for one with p=5 and q='x', whose first condition is not true
+([errors in a WHERE](#where-expressions)).
 
 ## Named scalar parameters
 
@@ -1578,6 +1577,16 @@ otherwise a match wins, then a NULL operand or item yields UNKNOWN, otherwise FA
 Thus `1 IN [1, NULL]` is TRUE and `1 IN [2, NULL]` is UNKNOWN.
 IS truth tests accept Boolean/NULL and return Boolean. Evaluated non-Boolean logical values
 raise CG02013.
+
+The conditions that a top-level AND joins in the WHERE of a MATCH have no order. Each is tested as
+soon as the search has bound the variables that it names, so `MATCH (a:A), (b:B) WHERE a.k = 1`
+reads the nodes B once for each A with the key 1. A condition that fails, for example with a
+division by zero, raises its error for a row that all other conditions accept. The other rows
+are excluded without an error: `WHERE 6 / a.k > 2 AND a.k > 0` and `WHERE a.k > 0 AND 6 / a.k > 2`
+both skip a node with the key 0. FILTER, a WHERE inside a pattern, the WHERE of a MATCH with a path
+selector and the WHERE of a statement with a CALL that writes test their conditions from left to
+right and stop at the first one that is FALSE. An UNKNOWN one does not stop them there, so a later
+condition can still raise its error.
 
 A non-negated labeled predicate in a MATCH clause's top-level AND chain supplies required node
 labels when its label expression is a pure conjunction: `MATCH (n) WHERE n:Keep RETURN n` and

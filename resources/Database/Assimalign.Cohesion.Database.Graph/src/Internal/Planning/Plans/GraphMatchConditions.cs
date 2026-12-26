@@ -101,7 +101,7 @@ internal sealed class GraphMatchConditions
 
         void Place(string? name, int path, bool element)
         {
-            if (name is not null && declared.Contains(name)) { places.TryAdd(name, (path, element)); }
+            if (name is not null) { places.TryAdd(name, (path, element)); }
         }
     }
 }

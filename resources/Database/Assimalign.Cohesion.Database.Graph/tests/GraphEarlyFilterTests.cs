@@ -199,6 +199,11 @@ public sealed class GraphEarlyFilterTests
     [InlineData("MATCH (a:P) WHERE 1 / 0 = 1 AND a.k > 50 RETURN a.k", "")]
     [InlineData("MATCH (a:P) WHERE 1 / 0 = 1 RETURN a.k", "CG02013")]
     [InlineData("MATCH (a:Nothing) WHERE 1 / 0 = 1 RETURN a.k", "")]
+    [InlineData("MATCH (a:P)-[h:R]->{1,2}(b) WHERE size(h) = NULL AND 1 / 0 = 1 RETURN a.k", "")]
+    [InlineData("MATCH (a:P)-[h:R]->{1,2}(b) WHERE 1 / 0 = 1 AND size(h) = 5 RETURN a.k", "")]
+    [InlineData("MATCH (a:P)-[h:R]->{1,2}(b) WHERE 1 / (size(h) - 2) = 1 AND a.k = 50 RETURN a.k", "")]
+    [InlineData("MATCH (a:P)-[h:R]->{1,2}(b) WHERE 1 / (size(h) - 2) = 1 AND a.k = 4 RETURN a.k", "CG02013")]
+    [InlineData("MATCH (a:P) WHERE 6 / (a.k * (a.k - 2)) > 0 AND 6 / (a.k - 1) = 3 RETURN a.k", "3")]
     [InlineData("MATCH (a:P) OPTIONAL MATCH (b:Q) WHERE 6 / a.k = b.k AND a.k = 6 RETURN a.k, b.k", "0|; 1|; 2|; 3|; 4|; 5|; 6|1; 7|")]
     public async Task Execute_FailingCondition_ShouldFailForAnAcceptedRowAsync(string statement, string outcome)
     {

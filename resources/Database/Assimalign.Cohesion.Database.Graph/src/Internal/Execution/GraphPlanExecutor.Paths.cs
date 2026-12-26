@@ -61,11 +61,35 @@ internal static partial class GraphPlanExecutor
         List<GraphNode> Nodes, List<GraphRelationship> Relationships, HashSet<ulong> Used,
         Dictionary<string, object?[]> Groups, MatchedProperties? Properties, PathTask? Task)
     {
-        internal PathState Fork(Dictionary<string, object?>? bindings = null) => this with
+        // The state of a hop's target. The hop adds one entry to each collection, so each starts with room for it. A
+        // pattern without a repeated segment never writes to the groups, and its states share the empty ones.
+        internal PathState Fork(Dictionary<string, object?>? bindings = null, bool repeats = true) => this with
         {
-            Bindings = bindings ?? new(Bindings, StringComparer.Ordinal), Nodes = new(Nodes), Relationships = new(Relationships),
-            Used = new(Used), Groups = new(Groups, StringComparer.Ordinal),
+            Bindings = bindings ?? CopyBindings(Bindings), Nodes = Copy(Nodes), Relationships = Copy(Relationships),
+            Used = Copy(Used), Groups = repeats ? new(Groups, StringComparer.Ordinal) : Groups,
         };
+
+        private static List<T> Copy<T>(List<T> items)
+        {
+            var copy = new List<T>(items.Count + 1);
+            copy.AddRange(items);
+            return copy;
+        }
+
+        private static HashSet<ulong> Copy(HashSet<ulong> items)
+        {
+            var copy = new HashSet<ulong>(items.Count + 1);
+            foreach (ulong item in items) { copy.Add(item); }
+            return copy;
+        }
+    }
+
+    // Copies the bindings with room for the relationship and the node of a hop.
+    private static Dictionary<string, object?> CopyBindings(Dictionary<string, object?> bindings)
+    {
+        var copy = new Dictionary<string, object?>(bindings.Count + 2, StringComparer.Ordinal);
+        foreach (var binding in bindings) { copy.Add(binding.Key, binding.Value); }
+        return copy;
     }
 
     private sealed record FilteredPathState : PathState
@@ -383,7 +407,7 @@ internal static partial class GraphPlanExecutor
                             if (plan.Mode is GqlPathMode.Acyclic or GqlPathMode.Simple && ContainsNodeIdentity(state.Nodes, next) &&
                                 (plan.Mode == GqlPathMode.Acyclic || next != (hop.Forward ? state.Nodes[0] : state.Nodes[^1]).Id.Value))
                             { break; }
-                            var bindings = new Dictionary<string, object?>(state.Bindings, StringComparer.Ordinal);
+                            var bindings = CopyBindings(state.Bindings);
                             var relationship = GraphDatabase.Materialize(edge);
                             if (!Accept(hop.Pattern.Variable, relationship, bindings) ||
                                 !PropertiesMatch(hop.Pattern.Properties, relationship.Properties, bindings, operation.EvaluationContext, parameters, deferUnbound: true)) { break; }
@@ -411,7 +435,7 @@ internal static partial class GraphPlanExecutor
                             if (hop.Next is NodeTask targetNodes &&
                                 !AcceptTarget(targetNodes.Patterns, nextNode, bindings, operation.EvaluationContext, parameters, filter)) { break; }
                             budget.ConsumeViable();
-                            var copy = state.Fork(bindings);
+                            var copy = state.Fork(bindings, shape.HasQuantifier);
                             cursor.TargetMemory = budget.Memory.Reserve(GraphValueMemory.Node(nextNode, token));
                             if (plan.Mode == GqlPathMode.Trail) { copy.Used.Add(edge.Id); }
                             if (hop.Forward) { copy.Nodes.Add(nextNode); copy.Relationships.Add(relationship); }

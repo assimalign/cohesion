@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -7,8 +8,9 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// Tests the WHERE of one MATCH clause while its pattern is searched, for one execution.
 /// </summary>
 /// <remarks>
-/// A test in the middle of the search never fails a statement: an operand that raises an error is tested at the end of
-/// the match from then on, where the operands before it can still exclude the row.
+/// A row is kept when every operand is true, so an error of one operand counts only for a row that all others accept. An
+/// operand that raises an error is therefore postponed: from then on it is tested at the end of the match, after the
+/// others.
 /// </remarks>
 [DebuggerDisplay("GraphMatchFilter")]
 [DebuggerTypeProxy(typeof(DebugView))]
@@ -50,31 +52,21 @@ internal sealed class GraphMatchFilter
     }
 
     /// <summary>
-    /// Tests what the search has not tested: the operands of the last path and the postponed ones.
+    /// Tests what the search has not tested: the operands of the last path, then the postponed ones.
     /// </summary>
     internal bool AcceptsMatch(IReadOnlyDictionary<string, object?> bindings)
     {
-        bool unknown = false;
-        if (_postponed is null)
-        {
-            foreach (int position in _conditions.ByPath[^1])
-            {
-                if (Evaluate(position, bindings) is not { } value) { unknown = true; }
-                else if (!value) { return false; }
-            }
-            return !unknown;
-        }
-        var last = _conditions.ByPath[^1];
-        int next = 0;
+        if (!AcceptsAll(_conditions.ByPath[^1], bindings)) { return false; }
+        if (_postponed is null) { return true; }
+        ExceptionDispatchInfo? failure = null;
         for (int position = 0; position < _postponed.Length; position++)
         {
-            bool ofLast = next < last.Count && last[next] == position;
-            if (ofLast) { next++; }
-            if (!ofLast && !_postponed[position]) { continue; }
-            if (Evaluate(position, bindings) is not { } value) { unknown = true; }
-            else if (!value) { return false; }
+            if (!_postponed[position]) { continue; }
+            try { if (Evaluate(position, bindings) is not true) { return false; } }
+            catch (GraphPlanningException error) { failure ??= ExceptionDispatchInfo.Capture(error); }
         }
-        return !unknown;
+        failure?.Throw();
+        return true;
     }
 
     private static bool HasAll(string[] variables, IReadOnlyDictionary<string, object?> bindings)

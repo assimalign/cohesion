@@ -465,11 +465,11 @@ versions use the same predicate. Parameter values bind anew for every execution;
 keeps the bound pattern and execution rechecks its eligibility before cursor open. Fewer
 than three code points uses a plain label scan with no stored or overlay prefilter. Parameters
 retain strict planning validation; in-process lone-surrogate literals retain evaluation-time
-CG02013 when a row evaluates them. As with exact seeks, a real seek can avoid evaluating a
-residual error on excluded rows; DIALECT gives the example. Supplementary pairs count once;
-combining marks remain separate. EXPLAIN exposes TextIndexSeek/LabelScan, parameter and
-execution-decision flags, the anchor rule with the number of distinct trigrams it may count, and
-recheck. There is no scoring or SEARCH surface.
+CG02013 when a row evaluates them. A seek and a label scan raise the same errors, because an
+error in a WHERE counts only for a row that all other conditions accept (DIALECT, "WHERE
+expressions"). Supplementary pairs count once; combining marks remain separate. EXPLAIN exposes
+TextIndexSeek/LabelScan, parameter and execution-decision flags, the anchor rule with the number
+of distinct trigrams it may count, and recheck. There is no scoring or SEARCH surface.
 
 **Choosing the trigram.** The postings of a trigram are sorted by node identity, and every
 trigram of the pattern leads to every match. A seek can therefore leave one trigram and go on
@@ -537,6 +537,13 @@ GraphTextIndexTests records the 1 KiB unique-trigram page/entry cost and indexes
 524,288 characters. The codec shares its private,
 strict UTF-8 encoding instance, as the catalog codec does, to avoid per-record encoding objects
 while preserving invalid-input refusal and the original ordinary-write allocation ceilings.
+
+`GraphRecordCodec.Decode` reads a record in place (`GraphRecordReader`), so it allocates only what
+the entity keeps. The labels, types and property names of a database repeat in every record. The
+store keeps the last 256 short ones that it read (`GraphRecordNames`) and gives the same string to
+all records, and a statement's memory is charged for a shared string once. Every length and count
+is checked against the bytes that are left, so a damaged record is refused as corrupt and never
+read past its end.
 
 Maintenance retires an index only when all definition versions are absent or have creator and
 deleter stamps below the safe prune bound. An orphan id must also be below that bound. The engine
@@ -2321,12 +2328,44 @@ variables and unsatisfiable flag. The planner validates WHERE immediately after 
 declarations and chooses fresh anchors from that clause's predicate only. Nodes bound by earlier
 paths or clauses take precedence over every label scan or index seek at any pattern position;
 otherwise a bound relationship supplies its adjacent endpoint, trying both orientations for an
-undirected pattern. Each input row runs all paths of a clause, then its WHERE; mandatory joins
-discard failures and optional joins preserve exactly
+undirected pattern. Each input row runs all paths of a clause and keeps the matches that its WHERE
+accepts; mandatory joins discard failures and optional joins preserve exactly
 one row with explicit NULL entries for all new variables when none survives. The initial table has
 one empty row, including for a leading OPTIONAL MATCH. Earlier variables are preserved, and
 trail uniqueness resets for every path. The retained-memory and physical-work budgets are shared across clauses. A null-bound node or relationship
 refuses a later pattern before reading candidates, including when it is not the selected anchor.
+
+**Conditions tested during the search.** A row needs every operand of a WHERE's top-level AND, so
+the first operand that is false or unknown decides it. The planner splits the WHERE
+(`GraphMatchConditions`), and the executor tests each operand at the first place where its
+variables have their values (`GraphMatchFilter`):
+
+| The operand | Tested |
+| --- | --- |
+| names no variable that the clause declares | once for an input row, before the first path |
+| names only nodes and relationships outside repeated segments | where the search binds the last of them, before it copies a state for the element, and for a relationship before it reads the node behind it |
+| names a path variable or a variable of a repeated segment | at the end of the last path that it names |
+| contains a subquery or a function of the application | at the end of the last path that it names, because it can cost more than the search that it saves |
+
+`MATCH (a:A), (b:B) WHERE a.k = 1` thus reads B once for each accepted A. The split changes no
+order: the paths run in source order, and an anchor is chosen as before. The 64-hop cap comes
+before the operands of a relationship, so a WHERE never hides it.
+
+An operand that raises an error is postponed: the row goes on, and from then on this execution
+tests that operand at the end of a match, after the others. The error is raised when all of them
+accept the row. Which operand comes first, which element is the anchor and whether an index serves
+an operand therefore never decide between rows and an error. A subquery that reaches the hop cap
+or the limit of the statement's memory is postponed in the same way.
+
+A clause with a path selector keeps its WHERE whole, because it filters the paths that the selector
+chose. So does a statement with a CALL that writes: it reads a property as the statement has left
+it so far, and an early test could read another value than the test at the end.
+
+**A pattern of one node.** `(a:A)` has no hop to come back to, so `SearchNodeStreamAsync` keeps no
+frontier and builds no state for a candidate. One set of bindings serves all of them. The bindings
+of a match belong to its search until the next advance, in every search: a stage that keeps a match
+copies it. Rows copy their values into slots, and the branch of a MERGE copies its bindings. The
+charge to the statement's memory is that of the path search.
 
 Property access and RETURN expressions over null-extended variables yield NULL using #1140/#1141's
 existing three-valued and exact numeric rules. DELETE ignores NULL and does not count it. INSERT
@@ -2623,7 +2662,8 @@ flowchart TD
 
 - **The planner chooses the seek once.** The row supplies the variables of earlier clauses, of
   earlier paths of the same MATCH and of the statement around a subquery. A variable that the same
-  or a later path binds has no value yet, so its equality stays a residual.
+  or a later path binds has no value yet, so its equality is only tested, where that variable is
+  bound.
 - **The count is assumed.** The planner does not know the value, so it takes one entry in 200 of the
   label, at least 1. PostgreSQL does the same without statistics (`DEFAULT_EQ_SEL` in
   `src/include/utils/selfuncs.h`; behavior consulted, no code copied). A label, a union or a type

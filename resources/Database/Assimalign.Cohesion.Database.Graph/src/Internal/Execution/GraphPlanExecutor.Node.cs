@@ -22,12 +22,12 @@ internal static partial class GraphPlanExecutor
         operation.EnsureActive();
         var pattern = shape.Nodes[0][0];
         IAsyncEnumerable<StoredGraphNode> candidates;
-        GraphNodeId? bound = null;
+        string? variable = pattern.Variable;
         if (pattern.Variable is { } known && input.TryGetValue(known, out var value))
         {
             if (value is null) { yield break; }
             if (value is not GraphNode entity) { throw new GraphPlanningException("CG02013", ErrorMessages.EntityBindingRequired); }
-            bound = entity.Id;
+            variable = null;
             candidates = StreamBoundNodesAsync(operation.Updates.FindNode(entity.Id.Value) is { } stored ? [stored] : [], budget, token);
         }
         else
@@ -38,7 +38,6 @@ internal static partial class GraphPlanExecutor
                 : operation.Updates.StreamAnchorAsync(anchor, budget, token);
         }
 
-        string? variable = bound is null ? pattern.Variable : null;
         string? path = plan.Pattern.Variable;
         using var memory = new GraphMemoryOwner(budget.Memory);
         memory.Add(448 + 80L * (input.Count + (variable is null ? 0 : 1)));
@@ -48,7 +47,7 @@ internal static partial class GraphPlanExecutor
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
             var node = GraphDatabase.Materialize(candidate);
-            if (!GraphLabelEvaluator.Accepts(pattern, node.Labels) || bound is { } id && id != node.Id) { continue; }
+            if (!GraphLabelEvaluator.Accepts(pattern, node.Labels)) { continue; }
             if (path is not null) { bindings.Remove(path); }
             if (variable is not null) { bindings[variable] = node; }
             if (!PropertiesMatch(pattern.Properties, node.Properties, bindings, operation.EvaluationContext, parameters, deferUnbound: true)) { continue; }
