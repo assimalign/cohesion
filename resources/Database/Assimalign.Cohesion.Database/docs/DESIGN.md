@@ -10,7 +10,8 @@ opens, reopens or waits for a database. OfflineDatabases still names offline ope
 GetDatabasesAsync has one rule in every model (#1091): it opens every stored database through
 recovery, skips only a name whose open throws DatabaseNotFoundException, and returns each database
 once in ordinal name order ignoring case. Any other open failure propagates and is recorded in
-FailedOpens. Health reads OpenDatabases,
+FailedOpens. The Key-Value model also skips the unfinished creation of a database that no
+declaration names, and records it in FailedOpens (#2277). Health reads OpenDatabases,
 pending reopens and FailedOpens in every model. A stored database never attempted by this process
 is absent; a failed open of stored data remains Unhealthy until successful open/create/drop,
 DatabaseNotFoundException or engine disposal clears its record (#1790).
@@ -510,8 +511,9 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   an open copies the closed streams' bytes into new streams outside its lock, each allocated once
   at its final size (a `MemoryStream` keeps its buffer after it closes), and runs the same
   recovery a file reopen runs; it refuses a file set whose storage still has a stream open.
-  SQL and KeyValuePair run format preflight on a read-only view of those same streams
-  when required (#1744). The other models borrow the closed buffers for preflight and
+  SQL runs format preflight on a read-only view of those same streams
+  when required (#1744), and KeyValuePair checks the recovered pages in the open itself
+  (#2277). The other models borrow the closed buffers for preflight and
   open writable copies only on acceptance. The
   root suite pins the base's part with a test leaf (`TestEngine`) whose close a gate holds: an
   open, a canceled open, a drop and the engine's disposal during a holder's close, the refusal

@@ -8,7 +8,8 @@ namespace Assimalign.Cohesion.Orm.Internal;
 
 internal sealed partial class QuerySelect
 {
-    private readonly Dictionary<string, string> _groups = [];
+    private readonly Dictionary<string, (int Index, QuerySelect Select)> _groups = [];
+    private (QuerySelect Select, IReadOnlyList<string> Keys)? _owner;
 
     public partial bool TryStartFrom(string list, string value)
     {
@@ -24,17 +25,70 @@ internal sealed partial class QuerySelect
 
     public partial string AddGroups(QuerySelect groups, IReadOnlyList<string> keys, int column)
     {
-        string text = $"({groups.ToText()})";
+        string value = groups.Columns[column];
         // Two entities of a row can need the same groups, and each of them another one.
-        string id = string.Join(' ', keys.Append(text));
-        if (!_groups.TryGetValue(id, out string? name))
+        string id = $"{string.Join('\n', keys)}\n{groups.GetId()}";
+        if (!_groups.TryGetValue(id, out (int Index, QuerySelect Select) known))
         {
-            name = AddSource(text, "LEFT JOIN", name => string.Join(" AND ", keys.Select((key, i) => $"{name}.c{i} = {key}")));
-            _groups.Add(id, name);
+            if (Take is not null)
+            {
+                StartFromRows();
+            }
+
+            // Only GetSource writes the groups, because more of their columns can be needed until then.
+            groups._owner = (this, keys);
+            known = (Sources.Count, groups);
+            _groups.Add(id, known);
+            Sources.Add("LEFT JOIN");
         }
 
-        return $"{name}.c{column}";
+        return $"t{known.Index}.c{known.Select.AddColumn(value)}";
     }
 
-    private partial string GetFirstSource() => Inner is null ? Sources[0] : $"({Inner.ToText()}) AS t0";
+    // More columns can come, so they are not a part of it.
+    private string GetId()
+        => string.Join('\n', [.. Sources, .. Conditions, .. Groups, .. _groups.SelectMany(groups => groups.Value.Select.Columns.Prepend(groups.Key))]);
+
+    // Everything that needs the rows gets the same ones, also when several have the same place in the order.
+    private partial bool TryStartFromRows()
+    {
+        Sources[0] = $"{Statement.AddTable(ToText("t0.*"))} AS t0";
+        return true;
+    }
+
+    private partial string GetSource(int index)
+    {
+        if (index == 0)
+        {
+            return GetFirstSource();
+        }
+
+        return _groups.Values.FirstOrDefault(groups => groups.Index == index).Select is { } select
+            ? $"LEFT JOIN ({select.ToText()}) AS t{index} ON {string.Join(" AND ", select._owner!.Value.Keys.Select((key, i) => $"t{index}.c{i} = {key}"))}"
+            : Sources[index];
+    }
+
+    private partial string GetFirstSource()
+    {
+        if (Inner is not null && Sources[0].Length == 0)
+        {
+            string rows = Inner.ToText();
+            Sources[0] = _groups.Count > 0 ? $"{Statement.AddTable(rows)} AS t0" : $"({rows}) AS t0";
+        }
+
+        return _owner is var (owner, keys) && Sources[0].StartsWith('"') ? Restrict(owner, keys) : Sources[0];
+    }
+
+    private string Restrict(QuerySelect owner, IReadOnlyList<string> keys)
+    {
+        (string Key, string Column)[] parts = [.. keys.Zip(Columns).Where(part => part.Second.StartsWith("t0.", StringComparison.Ordinal))];
+        if (parts.Length == 0 || owner.GetRows(isFirst: parts.All(part => part.Key.StartsWith("t0.", StringComparison.Ordinal))) is not { } rows)
+        {
+            return Sources[0];
+        }
+
+        // The database keeps these rows in memory, and there can be very many. So they have only the keys.
+        string table = Statement.AddTable($"SELECT DISTINCT {string.Join(", ", parts.Select((part, i) => $"{part.Key} AS k{i}"))} FROM {rows}");
+        return $"{table} AS r JOIN {Sources[0]} ON {string.Join(" AND ", parts.Select((part, i) => $"{part.Column} = r.k{i}"))}";
+    }
 }

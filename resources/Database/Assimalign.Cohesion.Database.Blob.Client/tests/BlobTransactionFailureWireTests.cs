@@ -86,6 +86,50 @@ public sealed class BlobTransactionFailureWireTests
         (await ReadAsync(harness.Container, "keep", timeout.Token)).ShouldBe("original");
     }
 
+    [Theory(DisplayName = "Cohesion Test [Blob.Client] - Transaction: an upload that fails before or after its first content aborts the host transaction (#2258)")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task UploadAsync_FailureInsideHostTransaction_ShouldAbortTransaction(bool tcp, bool afterContent)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var harness = await BlobClientTestHarness.StartAsync(token, tcp);
+        await WriteAsync(harness.Container, "keep", "original", token);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
+        var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(token);
+        (await connection.DeleteAsync("files", "keep", token)).ShouldBeTrue();
+        using var source = new GatedContentStream();
+
+        // Act: the content fails only once the server has accepted its first part.
+        var upload = connection.UploadAsync(afterContent ? "files" : "missing", "target", source, cancellationToken: token).AsTask();
+        source.Resume.TrySetException(new IOException("The content cannot be read."));
+        var failure = await Should.ThrowAsync<BlobClientException>(() => upload);
+        await WaitUntilAsync(() => harness.Server.Sessions.Count == 0, token);
+        var commit = await Should.ThrowAsync<DatabaseException>(() => transaction.CommitAsync(token).AsTask());
+
+        // Assert
+        source.FirstChunkAccepted.Task.IsCompleted.ShouldBe(afterContent);
+        if (afterContent)
+        {
+            failure.GetBaseException().ShouldBeOfType<IOException>().Message.ShouldBe("The content cannot be read.");
+        }
+        else
+        {
+            failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            failure.Message.ShouldContain("Container 'missing' does not exist.", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB01001");
+            commit.Message.ShouldContain("Container 'missing' does not exist.", Case.Sensitive);
+        }
+        commit.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04001");
+        transaction.State.ShouldBe(TransactionState.RolledBack);
+        (await ReadAsync(harness.Container, "keep", token)).ShouldBe("original");
+        (await harness.Container.GetPropertiesAsync("target", token)).ShouldBeNull();
+    }
+
     [Theory(DisplayName = "Cohesion Test [Blob.Client] - A protocol failure before upload operation admission aborts earlier borrowed work with its exact cause (#1726)")]
     [InlineData(false)]
     [InlineData(true)]

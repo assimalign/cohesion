@@ -76,26 +76,34 @@ Writers' wait counts and total pause duration per episode are diagnostics; no du
 a test. Transactions DESIGN records the lock order, events and exact counters. No format change.
 
 Catalog writers wait for admission without holding the catalog monitor. Bootstrap runs before
-the size trigger is armed. Closing the coordinator ends the pause before the database saves any
-changed registration. The checkpointer never reads the catalog or exports registrations. The
-B-tree keeps its root page id through splits, so a normal close finds the bootstrap registration
-intact and skips the write.
+the size trigger is armed. The checkpointer never reads the catalog or exports registrations. The
+B-tree keeps its root page id through splits, merges and purges, so the bootstrap registration stays
+right for the life of the database. A close therefore writes no registration, and a drop or the
+disposal of the engine no longer waits for the grouped flush of one under the engine's lock (#2277).
+What such a close still does under that lock is the checkpoint of the storage.
 
 ## Refused opens preserve every file (#1744)
 
-The engine returns a cached online instance without touching its files. After the
-creation check the strategy [opens the three files](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership) once.
-When replay may change pages, a header may describe
-a creation in progress, or a declaration requests completion, the strategy first borrows the
-streams through read-only wrappers. Storage builds a recovered view on those wrappers.
-`KeyValueCreation.Validate` checks the catalog marker, bootstrap state, statistics, primary
-registration and tree format against that view. Disposing the view leaves the three handles with the strategy.
-An established database that needs neither replay nor creation checks skips this extra pass.
+The engine returns a cached online instance without touching its files. After the creation check
+the strategy [opens the three
+files](../../Assimalign.Cohesion.Database/docs/DESIGN.md#file-ownership) once. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277): Storage
+plans the recovery, shows the recovered pages, and calls `KeyValueCreation.Validate` before it
+writes any of them. The check covers the catalog marker, bootstrap state, statistics, primary
+registration and tree format. One storage serves the check and the database, so the journal is
+replayed once (#2277). A refused open releases the three files and changes none of them.
+
+The caller's token reaches every pass over the journal of a complete database. An open that is
+canceled before the check has ended changes no file. A later cancel can leave recovered pages in the
+data file, as a crash during recovery does, and the next open recovers them again.
+
+A declared create of a database that exists answers `CK03001` from the two header slots. It reads no
+journal and no other page.
 
 The writable open defers checkpointing. It loads the reserved catalog chain and runs these
 checks before attaching the primary tree. A format refusal preserves the data, journal and
-backup byte for byte, including committed and uncommitted crash records. The probe reports no
-Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits
+backup byte for byte, including committed and uncommitted crash records. A refused check reports a
+recovery that started and did not succeed, and counts no open. A corrupt page still emits
 `PageChecksumFailed`. Storage's design describes journal analysis and read-only replay.
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
@@ -962,15 +970,18 @@ and a transient failure under the window does not (the window starts again once 
 finishes). The suite's other engines set the minimum of passes and the journal cap out of
 reach, since they keep a database failing on purpose.
 
-GetDatabasesAsync combines open and stored names, removing duplicates and sorting in ordinal
-order with case ignored. It calls OpenDatabaseAsync for each name, so every stored database goes
-through recovery and reports its original spelling. It skips a name only when the open throws
-DatabaseNotFoundException. Health uses the lock-free OpenDatabases snapshot of open instances.
-Health never opens, reopens or waits for a database and takes no engine lock. A stored database
-never attempted by this process is absent from health. A failed stored open contributes an
-Unhealthy component from DatabaseEngine.FailedOpens. Successful open/create/drop, absence or
-engine disposal clears that failure record (#1790).
-OpenDatabases retains offline open instances and excludes closing ones.
+GetDatabasesAsync combines open and stored names, removing duplicates and sorting in ordinal order
+with case ignored. It calls OpenDatabaseAsync for each name, so every stored database goes through
+recovery and reports its original spelling. It skips a name when the open throws
+DatabaseNotFoundException. It also skips a database whose creation did not finish (`CV06106`): that
+database holds no data, and one of them must not hide the others (#2277).
+DatabaseEngine.FailedOpens names it, with the code and the time, until a declaration finishes it or
+a drop removes it. Every other refusal ends the enumeration. Health uses the lock-free
+OpenDatabases snapshot of open instances. Health never opens, reopens or waits for a database and
+takes no engine lock. A stored database never attempted by this process is absent from health. A
+failed stored open contributes an Unhealthy component from DatabaseEngine.FailedOpens. Successful
+open/create/drop, absence or engine disposal clears that failure record (#1790). OpenDatabases
+retains offline open instances and excludes closing ones.
 
 **A database closed outside the engine is skipped, then forgotten** (owner decision 33 of
 2026-10-06, #1289). A database its holder disposed (directly; `session.Database` is the same
@@ -1745,8 +1756,8 @@ the database takes storage offline before disposal. Cleanup preserves the origin
 exception and cannot checkpoint away journal evidence needed to finish either purge.
 
 On close the coordinator first aborts active logical transactions. After successful
-coordinator disposal, an online database saves changed registrations through the
-same interlock, then disposes storage. A failed undo leaves its writer in flight,
+coordinator disposal, an online database disposes storage. It has no registration to
+save (#2277). A failed undo leaves its writer in flight,
 preventing a truncating close checkpoint. Offline disposal writes nothing.
 
 The coordinator uses `WriteAheadJournal` to share the storage's journal.

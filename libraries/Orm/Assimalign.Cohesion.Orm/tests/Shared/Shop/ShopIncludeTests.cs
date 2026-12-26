@@ -96,6 +96,21 @@ public abstract class ShopIncludeTests
         customers.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 11", "", "", "Order 21", ""]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should filter a collection by what belongs to its items")]
+    public async Task Include_FilterByACount_AppliesToEachItem()
+    {
+        await using IOrmContext shop = _shop.CreateShop();
+        await using IOrmContext other = _shop.CreateShop();
+
+        List<CustomerEntity> customers = await shop.Customers.OrderBy(c => c.Id).Skip(1).Take(3)
+            .Include(c => c.Orders!.Where(o => o.Lines!.Count < 1 || o.Id == 12).OrderByDescending(o => o.Customer!.Orders!.Count).ThenBy(o => o.Id).Take(1)).ToListAsync();
+        List<CustomerEntity> known = await other.Customers.Where(c => c.Orders!.Count > 1 && c.Id == new CustomerId(1))
+            .Include(c => c.Orders!.OrderBy(o => o.Lines!.Count).Skip(1)).ToListAsync();
+
+        customers.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 12", "", "Order 20"]);
+        known.Select(c => ShopData.Name(c.Orders!)).ShouldBe(["Order 10"]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm] - Include: Should load a collection of the entity that an item leads back to")]
     public async Task Include_CollectionOnTheWayBack_LoadsIt()
     {
@@ -187,15 +202,20 @@ public abstract class ShopIncludeTests
     {
         decimal minimum = 100;
         int count = -1;
+        string[] roles = [];
         await using IOrmContext shop = _shop.CreateShop();
         IOrmNavigationQuery<CustomerEntity> query = shop.Customers.Where(c => c.Name == "Ada")
-            .Include(c => c.Orders!.Where(o => o.Total > minimum).OrderBy(o => o.Id).Skip(-1).Take(count));
+            .Include(c => c.Orders!.Where(o => o.Total > minimum || roles.Contains("admin")).OrderBy(o => o.Id).Skip(-1).Take(count));
 
         minimum = 1;
         (await query.FirstOrDefaultAsync())!.Orders.ShouldBeEmpty("as in C#, a negative number takes nothing");
         count = 1;
         ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10");
         count = 5;
+        ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10, Order 11");
+        minimum = 20;
+        ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10");
+        roles = ["admin"];
         ShopData.Name((await query.FirstOrDefaultAsync())!.Orders!).ShouldBe("Order 10, Order 11");
     }
 

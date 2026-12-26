@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -34,20 +33,20 @@ internal sealed partial class QueryTranslator
                 return operands.Length == 2 || TryEvaluate(operands[2], out object? comparer) && comparer is null
                     ? Contains(operands[0], operands[1], call) : throw NotSupported(call);
 
+            // C# compares the bytes of two arrays with it, and only the arrays themselves with ==.
+            case "SequenceEqual" when operands is [var bytes, var others] && SpanSubstitution.GetArray(bytes) is { } first && first.Type == typeof(byte[]):
+                return Compare(ExpressionType.Equal, first, SpanSubstitution.GetArray(others), call);
+
             case "ToString" when operands.Length == 1:
                 return Print(operands[0], call);
 
-            case "GetValueOrDefault":
+            case "GetValueOrDefault" when operands.Length == 1:
                 ValueNode optional = TranslateValue(operands[0]);
-                ValueNode otherwise = operands.Length > 1 ? TranslateValue(operands[1], optional.Mapping)
-                    : ToValue(new ConstantNode(Evaluate(Expression.Default(call.Type)), call.Type), optional.Mapping, call);
-                return Coalesce(optional, otherwise);
+                return Coalesce(optional, ToValue(new ConstantNode(Evaluate(Expression.Default(call.Type)), call.Type), optional.Mapping, call));
 
             case "HasFlag":
-                ValueNode flags = TranslateValue(operands[0]);
-                ValueNode flag = TranslateValue(operands[1], flags.Mapping);
-                return flags.Mapping.Stored.IsInteger && Format("HasFlag", flags.Operand, flag.Operand) is { } condition
-                    ? Condition(condition, flags.CanBeNull || flag.CanBeNull) : throw NotSupported(call);
+                ValueNode flags = TranslateBits("HasFlag", operands[0], operands[1], call);
+                return Condition(flags.Text, flags.CanBeNull);
         }
 
         return owner == typeof(string) ? TranslateText(call, operands, ignoresCase)
@@ -221,20 +220,14 @@ internal sealed partial class QueryTranslator
 
     private QueryNode Contains(Expression source, Expression item, Expression whole)
     {
-        // C# passes an array as a span.
-        source = source switch
-        {
-            MethodCallExpression { Method.Name: "op_Implicit", Arguments: [var array] } => array,
-            UnaryExpression { Method.Name: "op_Implicit", Operand: var array } => array,
-            _ => source
-        };
+        source = SpanSubstitution.GetArray(source);
         if (!TryEvaluate(source, out object? list))
         {
             ValueNode array = TranslateValue(source);
             StoredType items = array.Mapping.Stored;
-            ValueNode one = TranslateValue(item, new ValueMapping(items.Element, items.Item)).Match(array);
+            ValueNode one = items.IsArray ? TranslateValue(item, new ValueMapping(items.Element, items.Item)).Match(array) : throw NotSupported(whole);
             EnsureSameForm(one, array, whole);
-            if (!items.IsArray || one.Mapping.ToStored is not null)
+            if (one.Mapping.ToStored is not null)
             {
                 throw NotSupported(whole);
             }
@@ -246,7 +239,7 @@ internal sealed partial class QueryTranslator
 
         ValueNode value = TranslateValue(item).Match(new ConstantNode(list, source.Type));
         ValueMapping mapping = value.Mapping;
-        object?[] all = [.. ((IEnumerable)list!).Cast<object?>().Select(one => one is null || mapping.Type.IsInstanceOfType(one)
+        object?[] all = [.. SpanSubstitution.GetItems(list).Select(one => one is null || mapping.Type.IsInstanceOfType(one)
             ? mapping.ToSent(one) : throw NotSupported(whole)).Distinct()];
         object[] known = [.. all.OfType<object>()];
         bool findsNull = all.Length > known.Length && value.CanBeNull;
@@ -308,19 +301,17 @@ internal sealed partial class QueryTranslator
 
         QueryTranslator items = new(new QuerySelect(Select.Statement));
         IReadOnlyList<string> keys = AddItems(items, collection, collection.Filters.Append(argument).Any(part => part is not null && UsesRow(part)), whole);
-        foreach (Expression filter in collection.Filters)
-        {
-            items.AddCondition(filter);
-        }
-
+        List<Expression> filters = [.. collection.Filters];
         if (isFilter && argument is not null)
         {
-            items.AddCondition(name == "All" ? Expression.Not(argument) : argument);
+            filters.Add(name == "All" ? Expression.Not(argument) : argument);
         }
+
+        items.AddConditions(filters);
 
         if (name is "Any" or "All")
         {
-            return Condition(Format(name == "Any" ? "IsNotNull" : "IsNull", Select.AddGroups(items.Select, keys, column: 0))!, canBeNull: false);
+            return FindItem(items.Select, keys, isThere: name == "Any");
         }
 
         ValueNode? value = isFilter ? null : name is "Min" or "Max" ? items.TranslateOrder(argument!) : items.TranslateValue(argument!);
@@ -329,7 +320,7 @@ internal sealed partial class QueryTranslator
             "Sum" => (value!.Mapping.Stored.IsInteger ? Format("SumWhole", value.Text) : null) ?? $"SUM({value.Text})",
             "Min" => $"MIN({value!.Text})",
             "Max" => $"MAX({value!.Text})",
-            "Average" => $"AVG({value!.Text})",
+            "Average" => (value!.Mapping.Stored.IsInteger ? Format("AverageWhole", value.Text) : null) ?? $"AVG({value.Text})",
             _ => "COUNT(*)"
         });
         ValueNode result = new(Select.AddGroups(items.Select, keys, column), name is "Min" or "Max" ? value!.Mapping : ValueMapping.Find(whole.Type)!)
@@ -351,6 +342,15 @@ internal sealed partial class QueryTranslator
     /// The values of this query that lead to a group. The first columns of the groups have the same values. A nested query has none.
     /// </returns>
     private partial IReadOnlyList<string> AddItems(QueryTranslator items, CollectionNode collection, bool usesRows, Expression whole);
+
+    /// <summary>
+    /// Finds out whether a collection has an item.
+    /// </summary>
+    /// <param name="items">The query for the items, with all conditions on them.</param>
+    /// <param name="keys">The values that lead to a group of it.</param>
+    /// <param name="isThere"><see langword="false"/> for the condition that there is none.</param>
+    /// <returns>The condition.</returns>
+    private partial ValueNode FindItem(QuerySelect items, IReadOnlyList<string> keys, bool isThere);
 
     /// <summary>
     /// Calls a function of the database.

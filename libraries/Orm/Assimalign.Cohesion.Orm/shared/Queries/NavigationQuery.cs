@@ -59,7 +59,7 @@ internal class NavigationQuery<T> : Query<T>, IOrmNavigationQuery<T>
         Stack<QueryStep> filter = [];
         while (property is MethodCallExpression { Arguments: [var list, var argument] } call && GetStep(call.Method, argument) is { } step)
         {
-            if (ParameterFinder.IsUsed(argument, [owner]))
+            if (ExpressionFinder.Contains(argument, part => part == owner))
             {
                 throw Refuse(ErrorMessages.IncludeFilterUsesEntity, navigation.Body, owner);
             }

@@ -53,7 +53,8 @@ internal static class Program
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
     [return: UnsafeAccessorType(keyValueStorageType)]
     private static extern object OpenKeyValue([UnsafeAccessorType(keyValueStorageType)] object? type,
-        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability,
+        CancellationToken cancellationToken, [UnsafeAccessorType($"System.Action`1[[{keyValueStorageType}]]")] object? validate);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "InsertRecord")]
     private static extern (PageId PageId, int SlotIndex) InsertRecord(Storage storage, StorageTransaction transaction, ReadOnlySpan<byte> data);
@@ -337,7 +338,7 @@ internal static class Program
                 "Documents" => OpenDocument(null, data, journal, backup, false, null),
                 "Blob" => OpenBlob(null, data, journal, backup, false, null),
                 "Sql" => OpenSql(null, data, journal, backup, false, null, CancellationToken.None),
-                "KeyValuePair" => OpenKeyValue(null, data, journal, backup, false, null),
+                "KeyValuePair" => OpenKeyValue(null, data, journal, backup, false, null, CancellationToken.None, null),
                 _ => throw new ArgumentOutOfRangeException(nameof(model)),
             });
         }

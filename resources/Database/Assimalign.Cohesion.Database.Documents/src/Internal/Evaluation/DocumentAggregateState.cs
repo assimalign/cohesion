@@ -28,7 +28,7 @@ internal struct DocumentAggregateState
     /// <summary>
     /// Gets or sets the values that a DISTINCT aggregate has seen.
     /// </summary>
-    public SortedSet<object?>? Seen { get; set; }
+    public HashSet<object?>? Seen { get; set; }
 
     /// <summary>
     /// Gets or sets the error that ended the aggregate. It is thrown where the value is read, because

@@ -71,10 +71,12 @@ These parts of C# work in a `Where`, an `OrderBy` and for the values in a `Selec
 | What | Which |
 | --- | --- |
 | Comparisons and logic | `==`, `!=`, `<`, `<=`, `>`, `>=`, `Equals`, `CompareTo`, `&&`, <code>&#124;&#124;</code>, `!`, `? :`, `??` |
-| Numbers | `+`, `-`, `*`, `/`, `%`, `Math.Abs`, `Floor`, `Ceiling`, `Min`, `Max`, and `Round` with `MidpointRounding.AwayFromZero` |
+| Numbers | `+`, `-`, `*`, `/`, `%`, `&` and <code>&#124;</code> (not for a `ulong`), `Math.Abs`, `Floor`, `Ceiling`, `Min`, `Max`, and `Round` with `MidpointRounding.AwayFromZero` |
 | Texts | `+`, interpolation, `Length`, `Contains`, `StartsWith`, `EndsWith`, `IndexOf`, `Substring`, `Replace`, `Trim`, `TrimStart`, `TrimEnd`, `ToLower`, `ToUpper`, `IsNullOrEmpty`, `IsNullOrWhiteSpace`, `StringComparison.Ordinal` and `OrdinalIgnoreCase` |
 | Dates and times | `Year`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `Date`, `DayOfWeek`, `DayOfYear` |
 | Enums | `==`, `HasFlag`, `&`, and `<` or `>` when the number is stored |
+| Bytes | `==` and `SequenceEqual`, which both compare the bytes |
+| Conversions | A number to a type that can hold it, an enum to its number, a value object to the type that is stored |
 | Values that can be missing | `== null`, `HasValue`, `Value`, `GetValueOrDefault` |
 | Lists of the application | `ids.Contains(u.Id)` |
 | Lists in a column | `Contains`, `Any()`, `Count` |
@@ -82,9 +84,10 @@ These parts of C# work in a `Where`, an `OrderBy` and for the values in a `Selec
 | Related lists | `Any`, `All`, `Count`, `Sum`, `Min`, `Max`, `Average`, also after `Where` and `Select` |
 
 Everything else throws a `NotSupportedException` when the query is sent. Nothing is loaded and filtered in memory
-without the code saying so.
+without the code saying so. What does not use the entity is evaluated before the query is sent, as
+`roles.Contains("admin")` in `u => roles.Contains("admin") || u.Id == me`.
 
-`Select` can create objects. Their values come from the database, and C# creates the objects:
+`Select` can create objects and convert values to any type. The values come from the database, and C# does the rest:
 
 ```csharp
 List<UserRow> rows = await db.Users
@@ -97,7 +100,8 @@ something. [`Include` and `ThenInclude`](../../../../libraries/Orm/Assimalign.Co
 are the same for every database.
 
 **What is missing counts as `null`.** `n.User!.Info!.Surname != "Ada"` is true for a notification without a user. C#
-would throw there, and Entity Framework does the same as here.
+would throw there, and Entity Framework does the same as here. A `Select` returns such a value as `null` when its type
+allows that, as in `(UserId?)n.User!.Id`. Otherwise the query fails and names the value.
 
 ## Saving
 
