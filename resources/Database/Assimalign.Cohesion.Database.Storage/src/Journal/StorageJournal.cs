@@ -1236,7 +1236,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload,
         out long offset, out int frameLength, StorageTransaction? commit = null)
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         ThrowIfDisposed();
         EnsureInitialized();
         if (payload.Length > MaximumPayloadLength)
@@ -1494,7 +1494,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         long transactionSequence, JournalRecordType type, PageId pageId,
         ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength)
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         long lsn = _lastLsn + 1;
         offset = _length;
         frameLength = framePrefixSize + bodyHeaderSize + payload.Length + words.Length * sizeof(long) + sizeof(uint);
@@ -1522,7 +1522,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         long transactionSequence, JournalRecordType type, PageId pageId,
         ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength, StorageTransaction? commit = null)
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         long lsn = _lastLsn + 1;
         frameLength = framePrefixSize + bodyHeaderSize + payload.Length + words.Length * sizeof(long) + sizeof(uint);
         offset = _length;
@@ -1886,7 +1886,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// </summary>
     private void TruncateCore()
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         _scannedLength = 0;
         InvalidateRecovery();
         try

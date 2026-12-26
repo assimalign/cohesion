@@ -20,7 +20,7 @@ modifier can omit the SRID, encoded as -1. Every geography modifier stores
 4326. Any other stored geography modifier SRID fails catalog open with
 CS06059. Bare GEOGRAPHY has no modifier record. SQL modifiers never occupy
 a shared scalar length or precision field. Older markers including 48 fail
-the read-only open probe. The same catalog and row transactions protect
+the check of the recovered pages at the open. The same catalog and row transactions protect
 spatial writes and the persisted expressions in defaults, checks, views
 and SQL functions. The result header and Execute components reuse the
 same wire identifiers in both transports. Temporary rows use a separate
@@ -58,7 +58,7 @@ can choose explicit output bytes when they need representation identity.
 
 ## Spatial indexes
 
-The read-only probe refuses a record space of an earlier format with CS06041.
+The check at the open refuses a record space of an earlier format with CS06041.
 The extension tag of
 each kind-5 description encodes the method. Extension 4 describes a B-tree,
 5 describes full text and 6 describes one spatial key. Extension 6 carries
@@ -2039,15 +2039,21 @@ identical (ordered row representations, flags, effective collation) evaluations 
 ## Refused opens preserve every file (#1744)
 
 The [open sequence](#sql-creation) preserves the three files byte for byte on a
-format refusal, including committed and uncommitted crash records. The journal
-pre-scan stops at the first full image of an existing page above zero and delegates
-to the recovered view. Only the no-image path runs full analysis. A torn page
-can be reconstructed in that view before the format check reads it.
+format refusal, including committed and uncommitted crash records. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277):
+Storage plans the recovery, shows the recovered pages and calls `SqlCreation.Check`
+before it writes any of them. A torn page is reconstructed in that view before the
+format check reads it. One storage serves the check and the database, so the journal
+is replayed once, and the database keeps the catalog that the check has loaded (#2277).
+A refused open releases the three files and changes none of them.
 
-The probe reports no Storage lifecycle events, page-read counts or gauge changes.
-A corrupt page still emits `PageChecksumFailed`. The probe refuses the open, so
-writable replay cannot double-count that corruption. The frame codec and analysis
-come from Storage's `JournalFormat` shared-source module.
+The token of the open reaches every pass over the journal of a complete database. An
+open that is canceled before the check has ended changes no file. A later cancel can
+leave recovered pages in the data file, as a crash during recovery does, and the next
+open recovers them again.
+
+A refused check reports a recovery that started and did not succeed, and counts no
+open. A corrupt page still emits `PageChecksumFailed`.
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
 
@@ -2277,7 +2283,7 @@ schema v13 carries the same effective orders. All three enums use AscendingNulls
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
 LAST and bit 1 means DESC. Null and zero-filled key vectors, PRIMARY KEY and UNIQUE-constraint
 indexes use ASC NULLS FIRST. Format 36 and earlier databases and v11 and earlier artifacts are
-refused through the existing recovered read-only gate before any write; no upgrade is added.
+refused by the check of the recovered pages before any write; no upgrade is added.
 A format-35 refusal preserves every file byte for byte on both clean and crash opens,
 including repeated refusals after disposing the engine (#1744).
 
@@ -7248,12 +7254,13 @@ project reference or InternalsVisibleTo change is required.
   with a new storage id. With no data file, sidecar bytes or foreign entries give `CK06004`.
 
   **Open order.** A cached open touches no file. After the creation check, a cold
-  open acquires the three storage handles once. A resume, an initial header or a journal needing replay requires
-  a read-only recovered view borrowed from those handles. The strategy validates
-  that view before opening for writes. A clean established database skips the
-  recovered view. The writable open defers checkpointing. On both paths SQL loads the
+  open acquires the three storage handles once and opens one storage over them. A
+  resume of a complete database ends there: two header slots answer `CK03001`, and
+  the journal is not read. Storage checks its own format before reading the journal
+  (`CK06001`) and plans the recovery. From the recovered pages SQL then loads the
   catalog, checks the format, verifies creation state and validates the index
-  roots. Storage checks its own format before reading the journal (`CK06001`).
+  roots. Recovery writes the pages only after these checks, and the checkpoint is
+  deferred.
   SQL refuses an unsupported marker with `CS06041` or an unsupported tree
   format with `CK06101`. The server forwards these refusals to the client.
 

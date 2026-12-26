@@ -77,7 +77,10 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         _engine = engine;
         _storage = storage;
-        _catalog = recover ? SqlCreation.Load(name, storage, storage.Data, resume) : SqlCatalog.Open(storage);
+        // The check of an open has read the catalog. Only a new storage comes without one.
+        _catalog = (SqlCatalog?)storage.CheckedCatalog ?? (recover
+            ? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageNotChecked, name))
+            : SqlCatalog.Open(storage));
         Principals = DatabasePrincipalStore.Load(storage, storage.InsertRow, storage.DeleteRow);
 
         // Bind canonical CHECK and DEFAULT definitions once at open so a broken
@@ -134,7 +137,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
         catch (IndexFormatException exception)
         {
-            // The format gate above vouches for the trees only through the
+            // The check of the open vouches for the trees only through the
             // catalog's marker. The index manager checks each tree's own page
             // format as it attaches it, and a tree the marker does not describe —
             // a damaged root, or pages written by another engine build — fails the

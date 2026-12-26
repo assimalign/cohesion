@@ -18,7 +18,7 @@ internal static class EngineErrorMessages
     internal static string RootForeignEntry => ModelErrorMessages.RootForeignEntry;
     internal static string RootInspectionFailed => ModelErrorMessages.RootInspectionFailed;
     internal static string RootModeChangeFailed => ModelErrorMessages.RootModeChangeFailed;
-    internal static string RecoveryProbeRequired => ModelErrorMessages.RecoveryProbeRequired;
+    internal static string RecoveredViewRequired => ModelErrorMessages.RecoveredViewRequired;
     internal static string BuilderStateEnsureMutableFailure => ModelErrorMessages.BuilderStateEnsureMutableFailure;
     internal static string DatabaseDeclarationsDeclareFailure => ModelErrorMessages.DatabaseDeclarationsDeclareFailure;
     internal static string DatabaseDeclarationsRefuseDropFailure => ModelErrorMessages.DatabaseDeclarationsRefuseDropFailure;

@@ -2327,29 +2327,20 @@ overwrite the anchor open has just read (the next open would then refuse the fil
 corrupt). Open reads page 0 and both valid chains before recovery and passes their pages to it.
 Recovery never replays onto page 0 either: nothing journals it, so an image of it is damage.
 
-### Read-only recovered format preflight (#1744)
+### Recovered view (#1744)
 
-An open over a data stream whose `CanWrite` is false is a recovered read-only view. The existing
-model storage factories own these streams; no new public interface or producer-to-consumer
-visibility grant is needed. When journal analysis finds applicable page records, engines
-gate the recovered view before physical recovery. KeyValuePair, Graph, Documents and Blob do it
-in one [checked open](#checked-open-2277), at every open. SQL borrows the open
-streams through read-only wrappers with independent cursors. It also checks when no
-slot proves a generation above one, and when a declaration asks to resume bootstrap.
+Before recovery writes anything, an engine checks the recovered pages: its format markers, its
+catalog and its index roots. Every engine does it in one [checked open](#checked-open-2277), at
+every open. The checks read the view that this section describes. An open over a data stream whose
+`CanWrite` is false shows the same view for as long as the storage is open.
 
-Without applicable records SQL's writable open can run the gates directly. Empty physical
-plans write nothing, `checkpointOnOpen` is false, and an unwritten store writes nothing
-on disposal. The source-shared JournalFormat module provides the frame reader and analysis.
-The preliminary scan stops at the first full image of an existing page above zero. Only
-journals without such an image need full analysis. It checks
-cancellation between frames, including SQL's open token. An anchor-only journal conservatively retains the probe.
-Custom internal strategies without a raw-source precheck conservatively retain it too. Refusal,
-cancellation and probe disposal issue no writes, truncation, checkpoint, backup or sidecar creation.
-A read failure retains its existing I/O/corruption identity. A probe mutation is API misuse and
-throws resource-backed `NotSupportedException`, without a new Database diagnostic.
+The analysis checks cancellation between frames. Refusal, cancellation and disposal of a view issue
+no writes, truncation, checkpoint, backup or sidecar creation. A read failure keeps its
+I/O or corruption identity. A write through the view is API misuse and throws a resource-backed
+`NotSupportedException`, without a new Database diagnostic.
 
 The header and both valid checkpoint chains are read first. The same verification
-pass produces the transaction summary and page plan. The probe allocates no writable
+pass produces the transaction summary and page plan. The view allocates no writable
 redo buffers. Analysis counts applicable records per page. Prefix sums allocate one exact flat long[] grouped
 by page, and a streaming pass fills it with locations selected by ShouldApply: a 48-bit offset in
 the low bits and a 16-bit frame length in the high bits. Frames exceeding 65,535 bytes or offsets
@@ -2386,44 +2377,45 @@ transaction identities and distinct journal page identities, with no retained pa
 workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an
 optional 8 KiB page for existing owner-scan checksum verification. Model-decoded catalog metadata
 follows the gate-read pages. No journal-size cap refuses an otherwise openable database; there is no
-temporary file and no dependence on query spill. SQL borrows the streams prepared for the in-memory
-open.
+temporary file and no dependence on query spill.
 
-A probe is invisible to Storage lifecycle telemetry: no HeaderReadFallback, RecoveryStart,
-RecoveryStop, JournalTailLost, open/close counting or current-storages gauge transition. Only the
-real writable open reports recovery. Probe pool reads do not increment page-reads. A checksum failure still emits PageChecksumFailed (Error), the only signal for that corrupt page: refusal prevents a writable open and a second count. An engine refuses a strategy result whose Data.CanWrite is
-true at its probe boundary with a resource-backed internal invariant exception. Making probe mode
-explicit in the protected Storage construction API would widen a shipped boundary, so this pass
-uses the existing read-only Data contract and the engine assertion instead.
+A read-only open is invisible to Storage lifecycle telemetry: no HeaderReadFallback, RecoveryStart,
+RecoveryStop, JournalTailLost, open/close counting or current-storages gauge transition. Its pool
+reads do not increment page-reads. A checked open reports its recovery, and a refused one reports
+that the recovery did not succeed and counts no open. A checksum failure emits PageChecksumFailed
+(Error) in both. `DatabaseRecoveryPreflight.AssertRecovered` in the shared engine sources refuses a
+check over a storage whose Data.CanWrite is true with a resource-backed internal invariant
+exception.
 
 The complete database-open gate inventory (source locations on this implementation) is below.
 Paths use `<project>/...` as shorthand for
 `resources/Database/Assimalign.Cohesion.Database.<project>/...`.
 
-| Engine / layer | Gates (recovered read-only view when required) |
+| Engine / layer | Gates over the recovered view |
 |---|---|
 | Shared Storage, every set | `Storage/src/Storage.cs` ReadHeader (file format and checkpoint chains); `Storage/src/Journal/StorageJournal.cs` DecodeRecord (verified journal frame format) |
 | Shared Indexing | `Indexing/src/BTreeIndexManager.cs` EnsureFormat and `Indexing/src/BTreeIndex.cs` EnsureFormat, reading every registered root |
 | Graph | `Graph/src/Internal/Storage/GraphStore.cs` EnsureIndexFormat (entity headers via `Graph/src/Internal/Storage/GraphRecordCodec.cs`, registration version at `Graph/src/Internal/Storage/GraphStore.Indexes.cs`, roots) and `Graph/src/Internal/Catalog/GraphCatalog.cs` EnsureFormat (every catalog record version via `Graph/src/Internal/Catalog/GraphCatalogCodec.cs`) |
 | Documents | `Documents/src/Internal/Catalog/DocumentCatalog.cs` EnsureIndexFormat (metadata kind/version headers via `Documents/src/Internal/Catalog/DocumentCatalogCodec.cs` EnsureHeader and EnsureVersion, registrations at `Documents/src/Internal/Catalog/DocumentCatalog.Indexes.cs`, and roots) |
-| SQL | `Sql/src/Internal/Engine/Storage/SqlCreation.cs` Load checks catalog record versions via `SqlCatalog.Open`, the format marker, creation state and registered roots via `SqlDatabase.EnsureIndexFormats` |
+| SQL | `Sql/src/Internal/Engine/Storage/SqlCreation.cs` Check covers catalog record versions via `SqlCatalog.Open`, the format marker, creation state and registered roots via `SqlDatabase.EnsureIndexFormats` |
 | KeyValuePair | `KeyValuePair/src/KeyValueDatabase.cs` checks the entry-space marker and primary registration and root. `KeyValueCreation` checks bootstrap state in the same storage. |
 | Blob | `Blob/src/BlobDatabase.cs` EnsureFormats, decoding owner-zero records with `Blob/src/Internal/Catalog/BlobCatalogCodec.cs` catalog-version gate |
 | Transactions | No model-specific persisted database-open format gate |
 | Cache | No persisted database-open format gate; it owns no storage file set |
 
-The probe adds **no durable boundary**. Its boundaries are read header/chains, analyze/index journal,
-scan recovered headers, gate catalog/registrations/roots, dispose, then hand off to the existing
+The view adds **no durable boundary**. Its boundaries are read header/chains, analyze/index journal,
+scan recovered headers, gate catalog/registrations/roots, then hand off to the existing
 physical-recovery boundaries. Cancellation or a read fault before handoff leaves the original
 crash image intact. Acceptance proceeds through physical recovery, logical scrub and checkpoint.
 Process-exit fixtures leave committed and stolen uncommitted physical
 brackets in every engine. Refusals
 compare every file through engine disposal; current-format cases tear journal-covered root stamps
 and data pages and assert exact committed bytes after recovery and a second reopen. Storage tests
-compare every probe page with real recovery over mixed histories and protected anchors; the
+compare every page of a view with real recovery over mixed histories and protected anchors; the
 1,000-history oracle checks intermediate writes in ordered replay and full-file byte parity
-for grouped writes. The unread-journal and many-small-record
-tests assert retained-byte ceilings, per-page replay byte and call ceilings for contiguous and round-robin layouts, and the pre-scan frame ceiling; durations never decide outcomes.
+for grouped writes. The unread-journal and many-small-record tests assert retained-byte ceilings and
+per-page replay byte and call ceilings for contiguous and round-robin layouts; durations never
+decide outcomes.
 A missing image is checked before the physical redo cache can evict and write another page.
 
 ### Checked open (#2277)
@@ -2446,9 +2438,10 @@ A check that throws, a canceled token and an I/O failure before step 3 leave eve
 The view stays in place, so the shutdown writes nothing either. A token canceled in step 3 leaves
 some pages written, as a stop of the process does, and the next open replays the same journal.
 
-Compared with a probe and a second open, this saves the second read of the journal's checksums and
-analysis, and the second header scan. The write of the pages and its flushes are unchanged, and they
-are most of the time. The transaction summary comes from the first pass in both cases.
+Compared with a read-only open and a second open, this saves the second read of the journal's
+checksums and analysis, and the second header scan. The write of the pages and its flushes are
+unchanged, and they are most of the time. The transaction summary comes from the first pass in both
+cases.
 
 ### Checkpoints
 

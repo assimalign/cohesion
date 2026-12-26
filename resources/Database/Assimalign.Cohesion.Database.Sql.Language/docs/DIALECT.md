@@ -3841,10 +3841,10 @@ but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
 open a database on any format except 53 with an error that names
-the database, the format it found and the format it supports. When the journal
-needs replay, the engine checks the catalog marker and index roots in Storage's
-read-only recovered view before writing to the database. A format refusal leaves
-all three files byte-identical. B-tree page format 3 (#1809) is required. An
+the database, the format it found and the format it supports. The engine checks
+the catalog marker and index roots in Storage's recovered view before it writes
+to the database. A format refusal leaves all three files byte-identical. B-tree
+page format 3 (#1809) is required. An
 unsupported tree format is refused with CK06101. An established database
 requires its format marker. Only a declaration can finish an interrupted creation.
 Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE

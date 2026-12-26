@@ -1837,7 +1837,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | SQL checks the kind-8 marker for the current format 53 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 53 and the tree roots in the recovered view, before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
@@ -1849,13 +1849,12 @@ headers before roots; Graph checks entity/registration and root formats before c
 Graph carries CK06101 in `DatabaseException.Diagnostics`. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 
-When replay can change pages, engines use Storage's recovered read-only view for format
-checks (#1744). It applies the same commit selection, page-image decoder and LSN-chain checks
-as physical recovery. Metadata, registrations and roots pass before replay writes anything.
-SQL borrows its three streams for a probe that acceptance discards. The other models check the
-pages inside the open that then writes them (#2277). Refusal preserves every file, including a
-dirty journal. Torn pages are reconstructed before checking the tree format. Each engine has
-process-exit refusal and current-format recovery tests.
+Engines use Storage's recovered view for format checks (#1744). It applies the same commit
+selection, page-image decoder and LSN-chain checks as physical recovery. Metadata, registrations and
+roots pass before replay writes anything, and the open that has checked the pages then writes them
+(#2277). Refusal preserves every file, including a dirty journal. Torn pages are reconstructed
+before checking the tree format. Each engine has process-exit refusal and current-format recovery
+tests.
 
 **The fence against older engines is the model markers.** An engine before #1194
 reads neither the page stamp nor the format-2 layout, so it can be stopped only by

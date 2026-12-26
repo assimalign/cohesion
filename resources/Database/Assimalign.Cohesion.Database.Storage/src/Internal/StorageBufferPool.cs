@@ -1006,7 +1006,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
 
         public void MarkDirty()
         {
-            if (_pool.IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+            if (_pool.IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
             // Pool -> entry is the only lock order. Dirtying never enters the pool monitor.
             lock (_dirtySync)
             {

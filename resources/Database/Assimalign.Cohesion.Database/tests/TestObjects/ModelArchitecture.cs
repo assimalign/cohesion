@@ -181,9 +181,8 @@ internal static class ModelArchitecture
         // These modules are kernel-owned Storage infrastructure even when compiled into a
         // model. Check their dependencies as Storage, never as unchecked infrastructure.
         if (normalized.Contains("/Assimalign.Cohesion.Database.Indexing/shared/Build/", StringComparison.Ordinal)
-            || normalized.Contains("/Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/", StringComparison.Ordinal)) { return Layer.Storage; }
-        // Check the linked checksum as Storage. The journal recovery code also depends on FileSystem.
-        if (normalized.EndsWith("/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs", StringComparison.Ordinal)) { return Layer.Storage; }
+            || normalized.Contains("/Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/", StringComparison.Ordinal)
+            || normalized.Contains("/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal)
             || normalized.EndsWith("/src/Exceptions/DocumentConstraintViolationException.cs", StringComparison.Ordinal)
@@ -221,8 +220,7 @@ internal static class ModelArchitecture
             CSharpSyntaxTree.ParseText("internal class Engine { internal static void Run() {} }", path: "/src/Engine.cs"),
             CSharpSyntaxTree.ParseText("internal class Shared { internal void Run() { Engine.Run(); } }", path: "/Assimalign.Cohesion.Database.Indexing/shared/Build/Probe.cs"),
             CSharpSyntaxTree.ParseText("internal class Directory { internal void Run() { Engine.Run(); } }", path: "/Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/Directory.cs"),
-            CSharpSyntaxTree.ParseText("internal class Recovery { internal static void Run() {} }", path: "/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/StorageRecoveryJournal.cs"),
-            CSharpSyntaxTree.ParseText("internal class Checksum { internal void Run() { Recovery.Run(); } }", path: "/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs"),
+            CSharpSyntaxTree.ParseText("internal class Checksum { internal void Run() { Engine.Run(); } }", path: "/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs"),
         ], references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         sharedProbe.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
         string[] sharedViolations = FindViolations(sharedProbe, frameworkAssemblies);

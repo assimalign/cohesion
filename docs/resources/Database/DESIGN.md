@@ -14,7 +14,7 @@ Each `CohesionSharedSource` declaration selects one named subfolder of its owner
 | `Database.Sql.Language` | `Types` | SQL type resolution, cast rules, persisted expression walks, type modifiers, namespace names and temporal readers |
 | `Database.Sql.Schema` | `Defaults` | SQL default literal rendering |
 | `Database.Sql.Schema` | `MigrationLowering` | Column definitions and ALTER operations for the schema script renderer |
-| `Database.Storage` | `JournalFormat` | Journal frame codec, CRC-32C, recovery analysis and the header slot layout and verifier, compiled into Storage and the five model engines so each can pre-scan a journal before its format gate (#1744) |
+| `Database.Storage` | `JournalFormat` | CRC-32C and the header slot layout and verifier, compiled into Storage and the five model engines. SQL, Documents and Blob check stored content with the first. Every engine tells from page 0 whether a creation finished with the second (#1744) |
 | `Database.Transactions` | `RecordDirectory` | The versions of a catalog's named records in memory, for Blob and Documents |
 
 Owners use their full `Assimalign.Cohesion.` project names in declarations. The Database SDK
