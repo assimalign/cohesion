@@ -15,6 +15,9 @@ internal static partial class TestWire
     private static ProtocolMessageFamily Family => SqlProtocol.Family;
     private static SqlDatabaseEngineBuilder CreateBuilder() => SqlDatabaseEngine.CreateBuilder("wire");
 
+    // The smallest request that uses the database.
+    internal static ProtocolFrame Request { get; } = new((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1").Encode());
+
     internal static ValueTask WriteErrorAsync(DatabaseServerSession session, string message, CancellationToken token)
         => WriteErrorAsync((SqlDatabaseServerSession)session, ProtocolErrorCode.ExecutionFailure, message, token);
 

@@ -220,6 +220,14 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
             // carries; nothing is reported to the peer.
             _closeReason = reason;
         }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = KeyValueDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The peer gets an internal error frame only; the event carries the failure.

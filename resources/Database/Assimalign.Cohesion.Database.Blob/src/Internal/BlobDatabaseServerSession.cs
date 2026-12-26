@@ -220,6 +220,14 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
             // carries; nothing is reported to the peer.
             _closeReason = reason;
         }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = BlobDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The peer gets an internal error frame only; the event carries the failure.
@@ -398,7 +406,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
             }
             return true;
         }
-        catch (Exception exception) when (exception is not (ProtocolException or OperationCanceledException or OutOfMemoryException))
+        catch (Exception exception) when (exception is not (ProtocolException or OperationCanceledException or OutOfMemoryException)
+            && !(exception is ObjectDisposedException && _databaseSession!.Database.IsClosed))
         {
             // A transfer may already be in progress. An error is terminal: no uncertain frame
             // boundary or partially consumed content is returned to the connection pool. The
