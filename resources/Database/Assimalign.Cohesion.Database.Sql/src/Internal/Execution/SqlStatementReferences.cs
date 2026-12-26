@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Database.Types;
+
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // Shared by copies of the statement context. Definitions are read under object intent locks;
@@ -28,6 +30,9 @@ internal sealed class SqlStatementReferences
     internal HashSet<ulong> IncomingLocks => _incomingLocks ??= [];
     private HashSet<ulong>? _outgoingLocks;
     internal HashSet<ulong> OutgoingLocks => _outgoingLocks ??= [];
+
+    private DatabaseKeyWriter? _keyWriter;
+    internal DatabaseKeyWriter KeyWriter => _keyWriter ??= new DatabaseKeyWriter();
 
     // Every definition/lock-coverage claim was made while grants that may have just
     // been released were held. Rebuild all attempt-local caches after a wait.

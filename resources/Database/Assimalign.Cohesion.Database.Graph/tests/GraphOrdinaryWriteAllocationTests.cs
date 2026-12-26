@@ -40,8 +40,8 @@ public sealed class GraphOrdinaryWriteAllocationTests
     private static void CheckTypedCeilings(long[] minima)
     {
         minima[0].ShouldBeLessThanOrEqualTo(22_352 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(39_200 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(38_864 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(37_592 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(31_016 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Closed graph type INSERT and SET retain exact allocation minima")]
@@ -51,7 +51,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
     public async Task Execute_ClosedWrites_ShouldRetainExactAllocationMinimaAsync(int injectedKind)
     {
         // Arrange
-        long[] expected = [23_568, 40_448];
+        long[] expected = [23_568, 38_840];
 
         // Act
         var minima = await MeasureAsync(injectedKind, 129, closed: true);
@@ -81,7 +81,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
         else { CheckRemovalCeiling(minima); }
     }
 
-    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(35_840 + 128);
+    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(34_232 + 128);
 
     [Fact(DisplayName = "Cohesion Test [Graph] - ordinary INSERT SET DELETE retain strict-codec allocation minima (#1735, #1806)")]
     public async Task Execute_OrdinaryWrites_ShouldRetainBaseAllocations()
@@ -132,8 +132,8 @@ public sealed class GraphOrdinaryWriteAllocationTests
         // Each fixture takes the minimum over five warmed 100-statement rounds.
         // Keep exactly 128 bytes above the warmed .NET 11 Release minima.
         minima[0].ShouldBeLessThanOrEqualTo(21_056 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(37_920 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(38_864 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(36_312 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(31_016 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Exact-index write allocations retain measured minima (#1644)")]
@@ -164,15 +164,15 @@ public sealed class GraphOrdinaryWriteAllocationTests
     private static void CheckTextIndexedCeilings(long[] minima)
     {
         minima[0].ShouldBeLessThanOrEqualTo(28_688 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(46_936 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(45_568 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(45_328 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(37_720 + 128);
     }
 
     private static void CheckIndexedCeilings(long[] minima)
     {
         minima[0].ShouldBeLessThanOrEqualTo(27_184 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(45_400 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(44_728 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(43_792 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(36_880 + 128);
     }
 
     private async Task<long[]> MeasureAsync(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)

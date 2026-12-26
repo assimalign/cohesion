@@ -1351,7 +1351,12 @@ applies throughout enumeration, alongside each MoveNextAsync token. Moves comple
 and copy one visible entry in the first batch, then at most 64 per batch, or examine 256
 entries per latch hold. The one-entry probe bounds Graph incident-type discovery without a
 public batch-size API; continuing scans grow to the normal batch size. Invisible entries
-count toward that work bound. Both directions descend to their starting bound, then follow
+count toward that work bound. A move that filled its batch looks at the next entry on the leaf.
+When that entry lies past the range, or the leaf is the last one, the cursor is complete, so a
+lookup with one result takes one descent. It takes a second one when the result is the last entry of
+a leaf that has a neighbor, because the look ahead does not leave the leaf. The room for a batch
+grows with its entries, from one to eight to 64, so a lookup does not pay for a scan's batch.
+Both directions descend to their starting bound, then follow
 NextLeaf or PrevLeaf; a reverse scan never collects the forward range. Each move returns with
 all page handles and the tree latch released.
 For b batches and tree height h, a full scan costs O(b h + visited leaf pages), including
@@ -2473,6 +2478,8 @@ takes one descent and reads the entries of the key from the last to the first. I
 opens no cursor, so it allocates its page handles only. A cursor over the same key allocates its
 bounds, a batch and an enumeration state, and finds the same entry. When undo has emptied the leaf
 of the descent, or the entries of the key start on the leaf before, the walk goes on to the left.
+One hold of the latch covers all entries of the key and takes no cancellation token: a key has as
+many as its versions that wait for pruning, and each costs a comparison of its key and its stamps.
 
 `BTreeIndex.EstimateRange(IndexKeyRange)` answers how large a range is when `CountRange` would read
 too many leaves. Both bounds have a path from the root. The nodes on the paths tell how many

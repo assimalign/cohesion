@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerDisplay("SqlConstraintLookup")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlConstraintLookup.DebugView))]
 internal sealed record SqlConstraintLookup(SqlCatalogIndex? Metadata, BTreeIndex? Index,
-    int[] PrefixKeyOrdinals, int[] IndexOrdinals)
+    int[] PrefixKeyOrdinals, int[] IndexOrdinals, bool FindsOneRow)
 {
     internal string AccessPath { get; } = Metadata is null ? "constraint-scan" : $"constraint-seek:{Metadata.Name}";
 
@@ -23,5 +23,6 @@ internal sealed record SqlConstraintLookup(SqlCatalogIndex? Metadata, BTreeIndex
         public global::Assimalign.Cohesion.Database.Indexing.BTreeIndex? Index => _target.Index;
         public int[] PrefixKeyOrdinals => _target.PrefixKeyOrdinals;
         public int[] IndexOrdinals => _target.IndexOrdinals;
+        public bool FindsOneRow => _target.FindsOneRow;
     }
 }
