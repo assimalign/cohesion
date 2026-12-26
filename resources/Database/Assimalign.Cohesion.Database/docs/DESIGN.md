@@ -27,21 +27,67 @@ and another object's ObjectDisposedException are recorded. The model open cores
 validate existence before storage open, and their DatabaseNotFoundException distinguishes absence.
 Documents, Graph and Blob enumeration already routes each stored open through this base path.
 
-A separate completion gate covers synchronous lifecycle core invocation and completion, with
-create/open/drop taking that gate before any leaf registry lock. It never holds the composition
-or worker gate around model work and no health reader acquires it. Completed lifecycle calls take
-this engine-wide reentrant lock once, publishing success in the core's section. The base calls
-the synchronous part of every lifecycle core under that lock; cores run one at a time per engine.
-A core must not block on another thread that calls back into the same engine's lifecycle methods.
-Deferred completion paths force asynchronous continuations before taking the gate, including
-cleanup, so none takes it inline under a leaf's lock. The shipped leaves already serialize their
-cores under their registry locks. A deferred open retains
-a name-scoped completion token. Successful open/create/drop supersedes earlier deferred failures,
-even if the successful instance closes before the failure completes. A core returning a closing
-instance is not a successful public open; cancelling its close wait retains a prior record.
-The completed open path adds no allocation; failure publishes a new read-only collection, and
-clearing copies only when the name has a record. Events, exception delivery and corruption
-translation retain their existing paths.
+### One operation per database name
+
+`DatabaseOperations` (internal) is the table of the creates, opens and drops that run in an engine.
+At most one runs for a name, and different names run side by side, so a long recovery of one
+database delays no other one. The base owns the table, and a model's core knows nothing of it: it
+is alone with its name and may run beside the cores of other names.
+
+- **A create and a drop run on their caller's thread.** They take the name, run the core and give
+  the name back. When the name is taken they wait for the end of the operation that has it, with
+  the caller's token.
+- **An open runs on a thread of its own, and its callers share it.** An open blocks on files and
+  can recover for minutes, so it takes no thread of the pool. The thread has 16 MiB of stack,
+  because SQL reads the deepest expressions of its catalog back there, whatever stack the caller
+  has. It keeps the execution context of the first caller. Every caller that asks for the name
+  meanwhile waits for the same open with its own token, and gets the same instance or the same
+  failure, which `FailedOpens` counts once. `DatabaseOperationFailed` is written for each caller,
+  because each call failed. A caller that leaves does not disturb the others. The
+  last one that leaves cancels the open, and its call ends once the open has let go of the files,
+  so it can open the name again at once. Nobody joins a cancelled open. An open that succeeds in
+  spite of the cancellation keeps its database, and the last caller gets it.
+- **An open of a database that is open takes neither the name nor a thread.** It looks the instance
+  up and allocates nothing. For an instance that closes it waits for the close. An offline instance
+  is replaced by an open of its own.
+- **At most as many opens run at once as the machine has processors, and at least two.** The rest
+  wait in the order they came. Each recovery reads a journal and fills a buffer pool, so an
+  unlimited number would compete for memory and disk. A create and a drop do not count.
+  Measured on four processors: eight graphs of 176 MiB with a journal of 320 MiB each open in
+  4.0 s together and in 8.5 s one after the other, and the process peaks at 1,000 MiB and 730 MiB.
+  Eight SQL databases of 107 MiB with a journal of 85 MiB take 2.4 s and 3.4 s, 550 MiB and 480 MiB.
+- **The replacement of an offline instance starts after the old one has closed.** Both belong to
+  the one operation of the name, so the new instance never meets the old one on the files. The open
+  lets the old instance go before it closes it. A caller therefore reads the offline error before
+  it looks the instance up, so it never takes the old one for an online database.
+- **The disposal ends every operation before the workers stop.** It refuses new operations, fails
+  the opens that wait for their turn with `ObjectDisposedException`, cancels the ones that run, and
+  waits for all of them, creates and drops too. An operation that ends then either registered its
+  database, which the disposal closes, or closed it itself. The wait stands before the workers'
+  end because a create commits through the write-ahead flusher.
+
+The table has one lock. No core, file, event or continuation runs under it, and a deferred core
+that completes under a lock of its leaf resumes its caller elsewhere. A leaf's registry has a lock
+of its own, which covers a lookup or a change of the set of open databases: no leaf opens, reads,
+closes or deletes a file under it, and none disposes a database under it.
+
+Two names can reach one directory through a link. The table does not see that. The lease of the
+files refuses the second one with `CK06008`, whether the first one is open or still opens.
+
+An operation publishes its outcome in `FailedOpens` before it gives the name back, so the snapshot
+follows the order of the operations of each name. A lock of its own covers the change of the
+snapshot, and the disposal's empty snapshot always wins. A core returning a closing instance is not
+a successful open: a caller that leaves while it waits for that close keeps a prior record.
+Failure publishes a new read-only collection, and clearing copies only when the name has a record.
+
+A core must not create, open or drop its own name through the engine: that call would wait for the
+core itself. An open must not wait for the open of another name either. That one waits for a turn,
+and when every running open does this, none ends.
+
+PostgreSQL recovers the whole cluster before it accepts connections
+(`src/backend/access/transam/xlog.c`, `StartupXLOG`). RavenDB loads its databases side by side and
+limits how many load at once (its setting `Databases.MaxConcurrentLoads`); the others wait for a
+turn there too.
 
 ## Engine root permissions (owner decisions 115 and 121)
 
@@ -474,7 +520,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   stayed registered until it was dropped, and every later open handed back the disposed instance
   or refused it. Now `DatabaseInstance` disposal completes a close task once its core ends and
   then tells its engine, which calls the leaf's `protected abstract ForgetClosedDatabaseCore`;
-  the five leaves implement it through the shared `shared/Engine/DatabaseRegistry.Forget`, so the next
+  each leaf removes the instance under the lock of its registry, so the next
   `OpenDatabaseAsync` opens the database again from its files. The rules that make it race-free:
   - **The leaf keeps tracking the database until its close ends**, so every worker's closed-database
     skip (the `IsClosed` guards) still covers the window between the close and the forget.
@@ -485,27 +531,20 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     report a closing database. A second `Dispose` or `DisposeAsync` waits for the close in flight
     instead of returning early, so a drop, an offline reopen and the engine's disposal, which
     dispose the database, wait for a close a holder started.
-  - **The forget never blocks on the leaf's lock.** Those engine paths remove the database from
-    the leaf's lock-free instance snapshot and then dispose it while holding the leaf's lock, so a
-    forget that waited for that lock would deadlock with them. The forget reads the snapshot
-    first and returns at once when the database is not in it; otherwise it takes the lock through
-    a bounded `Monitor.TryEnter` loop (10 ms attempts) and rereads the snapshot between attempts,
-    and under the lock it removes the database only if the registry still holds that same
-    instance.
+  - **The forget removes only the instance that closed.** A drop, an offline reopen and the
+    engine's disposal remove the database from the registry before they close it, and by the time a
+    close ends the name can have a new instance. No leaf closes a database while it holds the lock
+    of its registry, so the forget can wait for that lock.
   - **The close chain never captures a synchronization context.** A second `Dispose` blocks on
-    the close in flight, and the engines' drop and offline reopen call `Dispose` under the leaf's
-    lock, so every await from a leaf's `DisposeAsyncCore` down to the storage streams uses
+    the close in flight, and the engines' drop and offline reopen call `Dispose`, so every await
+    from a leaf's `DisposeAsyncCore` down to the storage streams uses
     `ConfigureAwait(false)` (`Storage.DisposeAsync` and `StorageStream.DisposeAsync` included).
     One continuation posted to a desktop program's UI context would deadlock a drop made on that
     thread while a holder's close runs.
-  - **A stalled close stalls the engine's registry.** A drop and an offline reopen wait for a
-    holder's close while holding the leaf's lock, as the drop's own close always did. A close that
-    stalls (a data fsync that does not answer) therefore blocks every registry operation of that
-    engine until it ends: create, open, drop, a lookup that takes the lock, enumeration, a wire
-    server's handshake and the engine's disposal. The drop's cancellation token is not observed
-    during that wait. Moving the wait out of the lock (a `_dropping` set that open and create
-    refuse, the close awaited with the token, the files deleted under the lock again) is the
-    remedy if the stall matters; it is not done, because this behavior predates decision 33.
+  - **A stalled close holds back its own database.** A drop and an offline reopen wait for a
+    holder's close. When that close stalls (a data fsync that does not answer), every create, open
+    and drop of this name waits, and so does the engine's disposal. Other databases, lookups and
+    handshakes go on. The drop's token is not observed while its core waits.
   - **Engine-initiated closes are unchanged**: a drop, an offline reopen and the engine's disposal
     remove the database first, so its forget finds nothing to do.
 
@@ -925,7 +964,7 @@ ordinary storage transaction contention is retried as busy.
     `DefaultWorkerFailureMinimumPasses` = 3, at least one), the base asks the owning engine to
     give up on it (internal `DatabaseEngine.GiveUpOnDatabase`, then the leaf's
     `protected abstract TakeDatabaseOfflineCore`). The leaf finds the database in its
-    lock-free published snapshot, never waiting for its registry lock, and takes its
+    lock-free published snapshot and takes its
     storage offline with `Storage.TakeOffline(StorageOfflineCause, string, Exception)`;
     the storage's `OnOffline` hook ends the database's lock waits. The cause names the worker:
     `CheckpointFailures`, `PageWriteBackFailures`, `WriteAheadFlushFailures` or
@@ -1724,7 +1763,8 @@ available after the server stops.
 A login names a database, and the server opens it when the engine does not have it open. That open
 belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`).
 
-- **One open for every login that waits.** The open runs on its own task. A login for the same
+- **One open for every login that waits.** The engine opens the files on a thread of their own
+  ([One operation per database name](#one-operation-per-database-name)). A login for the same
   name, in any case, waits for the task that already runs. A login that leaves or reaches its
   deadline ends its own wait and nothing else. Only the end of the server cancels an open.
 - **Why.** Recovery after a crash can take longer than `AuthenticationTimeout`. If a login's
@@ -1743,9 +1783,8 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
 - **The end of the server.** The stop cancels the running opens and waits for their tasks after the
   last session has ended. An open ends early only where the model looks at the token, so a stop can
   take as long as the rest of an open. Afterwards nothing of the server runs in the engine.
-- **Other databases wait.** An engine opens one database at a time, and a lookup needs the same
-  lock. A login for another database waits in that lookup, and its deadline does not end this wait.
-  The lookup stays on the login's own thread, so `MaxSessions` bounds the threads that wait.
+- **Other databases do not wait.** A login for a database that is open gets in while another one
+  still opens. Opens of several databases run side by side, up to the engine's limit.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

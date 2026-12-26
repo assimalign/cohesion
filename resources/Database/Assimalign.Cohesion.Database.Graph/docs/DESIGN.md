@@ -3468,8 +3468,8 @@ operation is refused with `CG06012`, its lock waits end, nothing more is written
 engine lists it in `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's
 application reopens it with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a database already offline or closed is not counted.
 `GraphWorkerResilienceTests` pins it: a checkpoint failure that persists takes only its
@@ -3487,23 +3487,19 @@ they keep a database failing on purpose.
 **A database closed outside the engine is skipped, then forgotten** (owner decision 33 of
 2026-10-06, #1289). A database its holder disposed (directly; `session.Database` is the same
 instance) stays registered only until its close ends. The close then tells the engine
-(`GraphDatabaseEngine.ForgetClosedDatabaseCore`, through the root's shared
-`DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens it again
+(`GraphDatabaseEngine.ForgetClosedDatabaseCore`), which stops tracking it, so a later
+`OpenDatabaseAsync` opens it again
 from its files: a new instance with every committed node and relationship. An in-memory database
 reopens with its graph too, because the engine keeps each in-memory file set's streams until its
 own disposal releases them (`DatabaseMemoryFiles`) and the open copies the closed streams' bytes
 and runs the same recovery over them (#1272); before #1272 an in-memory reopen got empty storage.
 While the close runs, an open waits for it (the root `DatabaseEngine.OpenDatabaseAsync`),
 `TryGetDatabase` does not report the database, a create of its name is refused as existing, and a drop or the engine's
-disposal waits for the close, so nothing reuses the files under it. Before decision 33 the
-database stayed registered until it was dropped, and the open refused it with
-`ObjectDisposedException`. The forget reads the engine's lock-free instance snapshot and takes the
-engine's lock only through a bounded `Monitor.TryEnter` loop: a drop, an offline reopen and the
-engine's disposal dispose a database while holding that lock, and that disposal waits for a close
-a holder started, so a forget that blocked on the lock would deadlock with them. The same wait
-means a holder's close that stalls (a fsync that does not answer) stalls the engine's other
-registry operations until it ends, and a drop's token is not observed meanwhile (root
-`DESIGN.md`, "A stalled close stalls the engine's registry").
+disposal waits for the close, so nothing reuses the files under it. The forget removes the
+instance under the lock of the registry, and only when the registry still holds that same
+instance. A holder's close that stalls (a fsync that does not answer) holds back the creates,
+opens and drops of this database and the engine's disposal, and no other database (root
+`DESIGN.md`, "A stalled close holds back its own database").
 
 For the window between the close and the forget the workers skip the database:
 `GraphDatabase.IsClosed` reads the base's disposed flag, `GraphDatabaseEngine.IsOpen` is false

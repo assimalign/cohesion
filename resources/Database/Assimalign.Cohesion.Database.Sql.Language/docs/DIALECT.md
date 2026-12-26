@@ -4944,11 +4944,11 @@ that would refuse the same text as a statement. `SqlExpressionRenderer` refuses 
 tree deeper than 4096 levels with `NotSupportedException`, because no parser would
 read its text back. An `AND`/`OR` chain renders term by term to the text the nested
 binary form rendered (`a AND b AND c`, `a AND (b AND c)`), so canonical text stored
-before chains were n-ary reads back to the same chain and renders unchanged. A
-database opened on a thread too small to read its deepest definition back fails to
-open with an error that says so, that the catalog is not damaged, and to open it on
-a thread with a larger stack. A statement that reads a definition back on such a
-thread, such as a DDL proving its canonical text, fails with `CS05004` instead.
+before chains were n-ary reads back to the same chain and renders unchanged. An
+engine opens a database on a thread of its own with a large stack. If even that is too
+small for the deepest definition, the open fails with an error that says so and that
+the catalog is not damaged. A statement that reads a definition back on a thread that
+is too small, such as a DDL proving its canonical text, fails with `CS05004` instead.
 
 **The engine checks its stack too.** Every recursive walk over a statement (the
 session's system-relation scan, planning, evaluation, CHECK validation, and

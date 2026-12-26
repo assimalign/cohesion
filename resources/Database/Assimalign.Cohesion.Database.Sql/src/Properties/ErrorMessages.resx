@@ -370,7 +370,7 @@
   <data name="DefaultLoadNotLiteral" xml:space="preserve"><value>{0} cannot be loaded: its persisted definition '{1}' is not a literal value. {2}</value></data>
   <data name="PersistedRowExpressionInvalid" xml:space="preserve"><value>Parameters, subqueries and * have no value in a persisted row expression.</value></data>
   <data name="PersistedAggregateInvalid" xml:space="preserve"><value>Aggregate function '{0}' has no value in a persisted row expression.</value></data>
-  <data name="CatalogStackInsufficient" xml:space="preserve"><value>{0} Open the database on a thread with a larger stack.</value></data>
+  <data name="CatalogStackInsufficient" xml:space="preserve"><value>{0} It needs more stack than the engine gives the open of a database.</value></data>
   <data name="MissingValueNotLiteral" xml:space="preserve"><value>Missing value of column '{0}' must be a literal.</value></data>
   <data name="CheckFunctionResultMismatch" xml:space="preserve"><value>Function '{0}' returns {1}, where the CHECK needs {2}.</value></data>
   <data name="ScalarSubqueryCardinality" xml:space="preserve"><value>Scalar subquery returned more than one row; at most one row is allowed.</value></data>

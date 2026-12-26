@@ -49,7 +49,7 @@ namespace Assimalign.Cohesion.Database.Hosting.Internal;
 /// successful reopen does not start over at the initial delay: its first attempt waits the step
 /// after the last one its previous episode reached, so a fault the reopen does not clear (a version
 /// purge, a page write-back) is reopened less and less often instead of every few seconds, each time
-/// with a full recovery under the engine's lock. "Soon" is the carry-over window
+/// with a full recovery. "Soon" is the carry-over window
 /// (<see cref="GetCarryOverWindow"/>, owner decision 48 and its review): the engine's
 /// <see cref="DatabaseEngine.WorkerFailureWindow"/>, plus the longest interval among its workers that
 /// can take a database offline, plus <see cref="DatabaseApplicationOptions.ReopenMaximumDelay"/>,
@@ -67,8 +67,8 @@ namespace Assimalign.Cohesion.Database.Hosting.Internal;
 /// <para>
 /// <b>Stop never waits for it.</b> Every wait observes the stop signal, and an attempt or a check
 /// is awaited until that signal only: a stop during a backoff returns at once, and a stop during
-/// an attempt returns without it. The attempt then finishes on its own (an open runs to its end
-/// under the engine's lock, and the engine's disposal waits for that lock), and its outcome is
+/// an attempt returns without it. The engine cancels the open when nobody else waits for it, and
+/// its disposal waits for the open's end. The attempt then finishes on its own, and its outcome is
 /// still written to the event source.
 /// </para>
 /// <para>
@@ -566,9 +566,8 @@ internal sealed class DatabaseReopenService : IHostService, IAsyncDisposable
     /// Settles the first delay of a database found offline with a remembered reopen: it keeps the
     /// backoff only when the engine still holds the instance the service reopened. A database
     /// dropped and created again under the same name, or reopened by someone else, is another
-    /// instance, and starts over at the initial delay, from when it was found. The check waits for
-    /// the engine's registry lock, which an open holds through its recovery, so it runs on a thread
-    /// of its own and is awaited until the stop signal only.
+    /// instance, and starts over at the initial delay, from when it was found. The check runs on
+    /// the thread pool, as an attempt does, and is awaited until the stop signal only.
     /// </summary>
     private async Task VerifyCarryOverAsync(OfflineDatabase entry, CancellationToken stopping)
     {
@@ -612,8 +611,7 @@ internal sealed class DatabaseReopenService : IHostService, IAsyncDisposable
     /// <summary>
     /// Checks whether a database a failed attempt left closed is open again, and online, because
     /// someone else reopened it: the engine holds it open and does not list it offline. The check
-    /// waits for the engine's registry lock, which an open holds through its recovery, so it runs
-    /// on a thread of its own and is awaited until the stop signal only.
+    /// runs on the thread pool, as an attempt does, and is awaited until the stop signal only.
     /// </summary>
     private static async Task<bool> IsOpenAgainAsync(OfflineDatabase entry, CancellationToken stopping)
     {
@@ -649,8 +647,8 @@ internal sealed class DatabaseReopenService : IHostService, IAsyncDisposable
 
         DatabaseHostingEventSource.Log.ReopenAttempted(entry.Engine, entry.Name, attempt);
 
-        // On the thread pool, awaited until the stop signal only: an engine's open runs its
-        // recovery synchronously under its lock, and a stop must not wait for it.
+        // On the thread pool, awaited until the stop signal only: a recovery that does not observe
+        // its cancellation can take long, and a stop must not wait for it.
         var reopen = Task.Run(() => Reopen(entry.Engine, entry.Name, stopping).AsTask(), CancellationToken.None);
         DatabaseInstance instance;
         try

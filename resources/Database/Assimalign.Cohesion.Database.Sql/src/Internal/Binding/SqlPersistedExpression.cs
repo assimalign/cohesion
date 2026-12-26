@@ -136,8 +136,8 @@ internal static class SqlPersistedExpression
     /// It stays an exhausted-stack signal rather than a <see cref="DatabaseException"/>, because
     /// what to do about it depends on who was reading: a definition bound on first use inside a
     /// statement fails that statement with <c>CS05004</c> like any other walk out of stack,
-    /// and <see cref="SqlBoundTableCache.BindCatalog"/> fails the open with advice to open the
-    /// database on a thread with a larger stack.
+    /// and <see cref="SqlBoundTableCache.BindCatalog"/> fails the open and says that the open's
+    /// stack was too small.
     /// </remarks>
     /// <param name="subject">Names the definition.</param>
     /// <param name="innerException">The exhausted-stack signal a walker raised, when one did.</param>

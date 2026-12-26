@@ -143,12 +143,10 @@ public sealed partial class DatabaseContractTests
         host.Failure = new IOException("The device is not ready.");
         var opens = new DatabaseServerOpens<DatabaseInstance>(host.Engine);
 
-        // Act: a name is not case-sensitive, so both calls ask for one database. A second call that did
-        // not join would wait for the engine's lock, so it runs on a thread that the test can leave.
+        // Act: a name is not case-sensitive, so both calls ask for one database.
         var first = opens.OpenAsync("Sales", CancellationToken.None);
         await host.Opening.WaitAsync(timeout.Token);
-        Task<DatabaseInstance>? second = null;
-        await Task.Run(() => { second = opens.OpenAsync("SALES", CancellationToken.None); }, timeout.Token).WaitAsync(timeout.Token);
+        var second = opens.OpenAsync("SALES", CancellationToken.None);
         host.Release();
         var failure = await Should.ThrowAsync<DatabaseException>(() => first);
         host.Failure = null;
@@ -184,28 +182,6 @@ public sealed partial class DatabaseContractTests
         stoppedDuringTheOpen.ShouldBeFalse();
         host.Running.ShouldBeFalse();
         (await host.Engine.OpenDatabaseAsync("Sales", timeout.Token)).Name.ToString().ShouldBe("Sales");
-        host.Engine.FailedOpens.ShouldBeEmpty();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Database] - A server that stops cancels the open of a login that waits for the open of another database")]
-    public async Task StopAsync_LoginWaitsForAnotherOpen_ShouldCancelItsOpenAsync()
-    {
-        // Arrange: the engine opens one database at a time, so the second login waits in its lookup.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        await using var host = await SlowOpenHost.StartAsync(Timeout.InfiniteTimeSpan, authenticator: null, timeout.Token);
-        await using var first = await host.ConnectAsync("Sales", timeout.Token);
-        await host.Opening.WaitAsync(timeout.Token);
-        await using var second = await host.ConnectAsync("Stock", timeout.Token);
-        while (host.Server.Sessions.Count != 2) { await Task.Delay(10, timeout.Token); }
-
-        // Act
-        var stop = host.Server.StopAsync(timeout.Token);
-        while (host.Server.Sessions.Count > 1) { await Task.Delay(10, timeout.Token); }
-        host.Release();
-        await stop;
-
-        // Assert
-        host.Opens.ShouldBe(1);
         host.Engine.FailedOpens.ShouldBeEmpty();
     }
 
@@ -255,42 +231,10 @@ public sealed partial class DatabaseContractTests
 
         internal void Release() => _released.Set();
 
-        /// <summary>
-        /// Connects and names a database, as a client does first.
-        /// </summary>
-        internal async Task<Peer> ConnectAsync(string database, CancellationToken token)
-        {
-            var peer = new Peer(await _listener.CreateFactory().ConnectAsync(_listener.EndPoint, token));
-            var channel = peer.Channel;
-            await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester").Encode()), token);
-            await channel.Writer.FlushAsync(token);
-            return peer;
-        }
+        internal Task<Peer> ConnectAsync(string database, CancellationToken token) => Peer.ConnectAsync(_listener, database, token);
 
-        /// <summary>
-        /// Runs one login to its end. Returns the error the server sent with the code of its diagnostic, or
-        /// nulls for a session that is ready.
-        /// </summary>
-        internal async Task<(ProtocolErrorCode? Error, string? Code, string? Message)> LoginAsync(CancellationToken token)
-        {
-            await using var peer = await ConnectAsync("Sales", token);
-            var channel = peer.Channel;
-            (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Authenticate);
-            await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty), token);
-            await channel.Writer.FlushAsync(token);
-            var frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
-            if (frame.Type == ProtocolMessageType.Ready) { return (null, null, null); }
-
-            string? code = null;
-            if (frame.Type == ProtocolMessageType.Diagnostics)
-            {
-                code = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldHaveSingleItem().Code;
-                frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
-            }
-            frame.Type.ShouldBe(ProtocolMessageType.Error);
-            var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-            return (error.Code, code, error.Message);
-        }
+        internal Task<(ProtocolErrorCode? Error, string? Code, string? Message)> LoginAsync(CancellationToken token)
+            => Peer.LoginAsync(_listener, "Sales", token);
 
         public async ValueTask DisposeAsync()
         {
@@ -324,6 +268,43 @@ public sealed partial class DatabaseContractTests
         }
 
         internal ProtocolChannel Channel { get; }
+
+        /// <summary>
+        /// Connects and names a database, as a client does first.
+        /// </summary>
+        internal static async Task<Peer> ConnectAsync(InMemoryConnectionListener listener, string database, CancellationToken token)
+        {
+            var peer = new Peer(await listener.CreateFactory().ConnectAsync(listener.EndPoint, token));
+            var channel = peer.Channel;
+            await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester").Encode()), token);
+            await channel.Writer.FlushAsync(token);
+            return peer;
+        }
+
+        /// <summary>
+        /// Runs one login to its end. Returns the error the server sent with the code of its diagnostic, or
+        /// nulls for a session that is ready.
+        /// </summary>
+        internal static async Task<(ProtocolErrorCode? Error, string? Code, string? Message)> LoginAsync(InMemoryConnectionListener listener, string database, CancellationToken token)
+        {
+            await using var peer = await ConnectAsync(listener, database, token);
+            var channel = peer.Channel;
+            (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Authenticate);
+            await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty), token);
+            await channel.Writer.FlushAsync(token);
+            var frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+            if (frame.Type == ProtocolMessageType.Ready) { return (null, null, null); }
+
+            string? code = null;
+            if (frame.Type == ProtocolMessageType.Diagnostics)
+            {
+                code = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldHaveSingleItem().Code;
+                frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+            }
+            frame.Type.ShouldBe(ProtocolMessageType.Error);
+            var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
+            return (error.Code, code, error.Message);
+        }
 
         public async ValueTask DisposeAsync()
         {

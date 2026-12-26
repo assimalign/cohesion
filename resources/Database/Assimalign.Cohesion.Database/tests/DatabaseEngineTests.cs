@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Tests;
@@ -479,7 +482,7 @@ public class DatabaseEngineTests
         var close = database.DisposeAsync().AsTask();
         await database.Closing.WaitAsync(_timeout);
 
-        // Act: the leaf's drop core closes under its lock, so it runs off the test's thread.
+        // Act: the leaf's drop core waits for the close, so it runs off the test's thread.
         var drop = DedicatedTestTask.Run(async () => await engine.DropDatabaseAsync("appdb"));
         bool dropWaited = !await CompletesWithin(drop, TimeSpan.FromMilliseconds(200));
         gate.SetResult();
@@ -522,6 +525,99 @@ public class DatabaseEngineTests
     }
 
     /// <summary>
+    /// An open that replaces an offline instance lets it go before it closes it. A second caller that
+    /// looks the database up in that moment waits for the new instance: the old one is no longer
+    /// known as offline, and handing it out would give the caller a database that closes.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database] - Engine: an open never hands out the offline instance that another open replaces")]
+    public async Task OpenDatabaseAsync_WhileAnotherOpenReplacesTheOfflineInstance_ShouldReturnTheNewOne()
+    {
+        // Arrange: the second caller stops between its two lookups until the first one's open has
+        // let the offline instance go.
+        await using var engine = new TestEngine();
+        var offline = await engine.CreateDatabaseAsync("appdb");
+        var looked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var letGo = new ManualResetEventSlim();
+        using var closes = new ManualResetEventSlim();
+        using var released = new Release(() => { letGo.Set(); closes.Set(); });
+        var isSecond = new AsyncLocal<bool>();
+        int lookups = 0;
+        engine.OfflineError = _ => engine.Tracks(offline) ? CreateOfflineError("offline", StorageOfflineCause.CheckpointFailures, new IOException("disk")) : null;
+        engine.BeforeLookup = () =>
+        {
+            if (isSecond.Value && ++lookups == 2)
+            {
+                looked.SetResult();
+                letGo.Wait(_timeout);
+            }
+        };
+        engine.OpenOperation = (name, _) =>
+        {
+            engine.LetGo(offline);
+            letGo.Set();
+            closes.Wait(_timeout);
+            offline.Dispose();
+            return new ValueTask<DatabaseInstance>(engine.OpenCoreDirectly(name));
+        };
+
+        // Act
+        var second = DedicatedTestTask.Run(async () => { isSecond.Value = true; return await engine.OpenDatabaseAsync("appdb"); });
+        await looked.Task.WaitAsync(_timeout);
+        var first = engine.OpenDatabaseAsync("appdb").AsTask();
+        bool secondWaited = !await CompletesWithin(second, TimeSpan.FromMilliseconds(200));
+        closes.Set();
+        var replacement = await first.WaitAsync(_timeout);
+
+        // Assert
+        secondWaited.ShouldBeTrue();
+        (await second.WaitAsync(_timeout)).ShouldBeSameAs(replacement);
+        replacement.ShouldNotBeSameAs(offline);
+        engine.Reopens.ShouldBe(1);
+    }
+
+    /// <summary>
+    /// A holder closes the database after an open has made it and before that open has ended. A caller
+    /// that waited for the close joins the open and gets the closed instance once more. That is no
+    /// defect of the leaf, which forgot it: the caller opens the database again.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database] - Engine: a database closed before its open ended is opened again")]
+    public async Task OpenDatabaseAsync_ClosedBeforeItsOpenEnded_ShouldOpenItAgain()
+    {
+        // Arrange
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var end = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var made = new TaskCompletionSource<DatabaseInstance>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var engine = new TestEngine { CloseGate = gate };
+        using var released = new Release(() => { gate.TrySetResult(); end.TrySetResult(); });
+        engine.OpenOperation = async (name, _) =>
+        {
+            engine.OpenOperation = null;
+            var database = await engine.CreateCoreDirectly(name);
+            made.SetResult(database);
+            await end.Task;
+            return database;
+        };
+        var first = engine.OpenDatabaseAsync("appdb").AsTask();
+        var closed = await made.Task.WaitAsync(_timeout);
+        var close = closed.DisposeAsync().AsTask();
+        var second = engine.OpenDatabaseAsync("appdb").AsTask();
+
+        // Act
+        gate.SetResult();
+        await close.WaitAsync(_timeout);
+        bool secondWaited = !await CompletesWithin(second, TimeSpan.FromMilliseconds(200));
+        end.SetResult();
+        var opened = await first.WaitAsync(_timeout);
+
+        // Assert
+        secondWaited.ShouldBeTrue();
+        opened.ShouldNotBeSameAs(closed);
+        opened.IsClosing.ShouldBeFalse();
+        (await second.WaitAsync(_timeout)).ShouldBeSameAs(opened);
+        engine.FailedOpens.ShouldBeEmpty();
+    }
+
+    /// <summary>
     /// A leaf that keeps tracking a closed database would hand the closed instance back forever;
     /// the open reports the defect instead of spinning.
     /// </summary>
@@ -540,6 +636,9 @@ public class DatabaseEngineTests
         error.Message.ShouldBe("Engine 'test-engine' still tracks database 'appdb' after its close ended; the engine did not forget it.");
         engine.Forgets.ShouldBe(1);
     }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern StorageOfflineException CreateOfflineError(string message, StorageOfflineCause cause, Exception failure);
 
     private static async Task<bool> CompletesWithin(Task task, TimeSpan wait)
         => await Task.WhenAny(task, Task.Delay(wait)) == task;
