@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair;
 
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -87,6 +88,21 @@ public sealed class KeyValueDatabaseTransaction : DatabaseTransaction
     /// </summary>
     /// <returns>The refusal.</returns>
     internal DatabaseException CreateCommandRefusal() => CreateRefusal();
+
+    /// <summary>
+    /// Gets whether the result of a command may leave the session. A rollback and the close of the database count
+    /// from their start: the kernel keeps the transaction active while it takes back what it wrote, so a command
+    /// on another thread reads fewer entries, or older ones, before the state changes.
+    /// </summary>
+    internal bool CanPublishResult => IsUsable && !_database.IsClosed;
+
+    /// <summary>
+    /// Gets whether a failed command reports the end of the transaction instead of its own failure.
+    /// </summary>
+    /// <param name="error">The command's failure.</param>
+    /// <returns>True when the transaction or the database ended while the command ran.</returns>
+    internal bool EndedBefore(Exception error)
+        => !CanPublishResult && !TransactionCoordinator.IsPartialUndoPending(KernelContext) && !DatabaseFailure.StaysTrueAfterEnd(error);
 
     /// <summary>Aborts an explicit transaction after a storage read failed.</summary>
     /// <param name="cause">The coded failure reported to the caller.</param>

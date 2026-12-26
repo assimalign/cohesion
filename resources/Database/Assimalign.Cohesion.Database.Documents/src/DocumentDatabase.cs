@@ -54,6 +54,7 @@ public sealed class DocumentDatabase : DatabaseInstance
 
 
     private readonly DocumentDatabaseEngine _engine;
+    private ulong _lastWriter;
 
     /// <summary>
     /// Gets the statements that the sessions of this database share.
@@ -309,7 +310,7 @@ public sealed class DocumentDatabase : DatabaseInstance
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         DocumentSystemCollections.EnsureReadOnly(name, location);
-        await LockWriterAsync(operation.Context, token).ConfigureAwait(false);
+        await operation.LockWriterAsync(token).ConfigureAwait(false);
         var previous = Catalog.FindCollection(name, operation.Context.Snapshot);
         if (previous != Catalog.FindCollection(name, LatestSnapshot(operation.Context)))
         {
@@ -351,7 +352,7 @@ public sealed class DocumentDatabase : DatabaseInstance
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         DocumentSystemCollections.EnsureReadOnly(name, location);
-        await LockWriterAsync(operation.Context, token).ConfigureAwait(false);
+        await operation.LockWriterAsync(token).ConfigureAwait(false);
         var previous = Catalog.FindCollection(name, operation.Context.Snapshot);
         if (previous != Catalog.FindCollection(name, LatestSnapshot(operation.Context)))
         {
@@ -448,25 +449,35 @@ public sealed class DocumentDatabase : DatabaseInstance
         }
     }
 
+    // A write conflict lets a statement begin again once: outside an explicit transaction, or at READ COMMITTED. It
+    // holds the writer lock by then, so nothing it reads the second time can change, and no part of its result has
+    // left it, because CompleteAsync comes first.
     internal async ValueTask<T> RunAsync<T>(DocumentDatabaseSession session, Func<DocumentOperation, ValueTask<T>> action, CancellationToken token)
     {
         var operation = await BeginOperationAsync(session, token).ConfigureAwait(false);
-        try
+        for (bool again = false; ; again = true)
         {
-            var result = await action(operation).ConfigureAwait(false);
-            await operation.CompleteAsync().ConfigureAwait(false);
-            return result;
-        }
-        catch (Exception error)
-        {
-            // An explicit transaction records the error its caller sees as the cause of its abort.
-            // A failure the offline storage caused is reported with the database's offline code
-            // (#1243); the unconfirmed commit that took it offline keeps its own type.
-            var offline = TranslateOffline(error);
-            var reported = ReferenceEquals(offline, error) ? TranslateKernelFailure(error) : offline;
-            await operation.AbortAsync(reported).ConfigureAwait(false);
-            if (ReferenceEquals(reported, error)) { throw; }
-            throw reported;
+            try
+            {
+                if (again) { await operation.BeginAgainAsync().ConfigureAwait(false); }
+                var result = await action(operation).ConfigureAwait(false);
+                await operation.CompleteAsync().ConfigureAwait(false);
+                return result;
+            }
+            catch (DatabaseTransactionAbortedException conflict) when (operation.CanBeginAgain(conflict)) { }
+            catch (Exception error)
+            {
+                // An explicit transaction records the error its caller sees as the cause of its abort.
+                // A failure the offline storage caused is reported with the database's offline code
+                // (#1243); the unconfirmed commit that took it offline keeps its own type.
+                // If another thread ended the transaction, the session or the database meanwhile, that end is the error.
+                var reported = operation.FindEnd(error) ?? TranslateFailure(error);
+                try { await operation.AbortAsync(reported).ConfigureAwait(false); }
+                // The close of the database ends the transaction itself. It must not replace the statement's outcome.
+                catch (ObjectDisposedException) when (IsClosed) { }
+                if (ReferenceEquals(reported, error)) { throw; }
+                throw reported;
+            }
         }
     }
 
@@ -511,7 +522,9 @@ public sealed class DocumentDatabase : DatabaseInstance
 
     // One database writer at a time is deliberately conservative. The shared
     // lock manager owns waits and releases; readers remain snapshot based.
-    internal async ValueTask LockWriterAsync(TransactionContext context, CancellationToken token)
+    // Returns false when the snapshot of the context misses what the last writer committed. Writers follow one
+    // another, so a snapshot that sees the last one sees all of them, and its statement meets no conflict.
+    internal async ValueTask<bool> LockWriterAsync(TransactionContext context, CancellationToken token)
     {
         // An offline database grants no new writer (#1243). A wait for the lock ends with the
         // coded refusal when the database goes offline: the coordinator fails it with the
@@ -519,6 +532,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         // translates.
         ThrowIfOffline();
         await Coordinator.LockManager.AcquireAsync(context.Sequence, LockResource.Database(), LockMode.Exclusive, token).ConfigureAwait(false);
+        ulong last = Volatile.Read(ref _lastWriter);
         try
         {
             // A session may close or its transaction may roll back while this
@@ -542,6 +556,11 @@ public sealed class DocumentDatabase : DatabaseInstance
             Coordinator.LockManager.ReleaseAll(context.Sequence);
             throw;
         }
+
+        // The transaction was active, so the lock guarded the read. It can end from here on, and the next writer may
+        // have set the field already. That one stays then.
+        Interlocked.CompareExchange(ref _lastWriter, context.Sequence.Value, last);
+        return context.Snapshot.IsVisible(new TransactionSequence(last));
     }
 
     // Called only under the database writer lock, after all earlier writers
