@@ -148,7 +148,7 @@ HNSW index decodes its particular receipt from the key at undo. Graph B-tree
 postings use ordinary encoded keys. Keys can cross chunk boundaries.
 
 The side list holds state that requires an object. This includes Graph merge locks,
-SQL deferred foreign keys and function replacement, and coordinator memory undo.
+SQL constraint modes and function replacement, and coordinator memory undo.
 Empty-key, zero-reference callbacks use side slots unless the adapter recurs.
 Additional identities beyond the table also use side slots. The adapter table and
 the side objects stay in memory, because no file can hold an object of a model.
@@ -157,6 +157,19 @@ Model memory that changes with every row writes its before-image into the stream
 instead. Key-value statistics, SQL row links and the Graph directories do. Each has
 one adapter, or one for each writer, and its record holds only the values that undo
 needs. A record of this kind moves to a file like any other.
+
+A model can also keep a list in the stream. The deferred foreign key checks of SQL are one. Its
+adapter owns no index and undoes nothing, so an index record of it is just an entry of the list:
+18 bytes that move to a file with the rest and go when their statement fails or a savepoint
+takes them back. `ReadIndexEntriesCreated` reads the entries of one adapter type, oldest first,
+64 or so at a time. The adapter table knows the first and the last record of each adapter, and only
+the stretch between them is walked. `GetLedgerPosition` tells the model how far it has read.
+
+Another thread can roll the transaction back while a statement of it runs. A model therefore reads
+its list, and the row versions the entries name, inside `TransactionCoordinator.ReadOwnWrites`. The
+read counts as an apply, so a rollback, a savepoint rollback and the close of the database wait for
+it. It must not wait for a lock, and one call of `ReadIndexEntriesCreated` passes at most 4 MiB of
+other records, so the wait is short. After the end `ReadOwnWrites` refuses.
 
 ### Admission and release
 

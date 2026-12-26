@@ -1048,7 +1048,7 @@
   <data name="ConstraintNotDeferrable" xml:space="preserve"><value>Constraint '{0}' is not deferrable.</value></data>
   <data name="NamedConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist in schema '{1}'.</value></data>
   <data name="SetConstraintsOutside" xml:space="preserve"><value>SET CONSTRAINTS has no effect outside a transaction block.</value></data>
-  <data name="DeferredForeignKeyBudgetExceeded" xml:space="preserve"><value>Deferred foreign-key checks and their rollback records exceed the transaction memory budget of {0} bytes.</value></data>
+  <data name="ConstraintModeBudgetExceeded" xml:space="preserve"><value>The history of SET CONSTRAINTS in this transaction exceeds the statement memory budget of {0} bytes. Change the modes less often, or commit.</value></data>
   <data name="DistinctOnOrderingMismatch" xml:space="preserve">
     <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
   </data>

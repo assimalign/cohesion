@@ -105,7 +105,8 @@ Each contributes its buffer pool capacity, journal cap and one reclamation brack
 The result saturates on overflow. A refused spill preserves database headroom. An in-memory
 engine uses the 1 MiB minimum because it has no journal on the temporary volume.
 The other four engines count the buffer pool and the journal cap of each open database, plus the
-same quarter (`DatabaseTempSpace`). They have no reclamation bracket.
+same quarter (`DatabaseTempSpace`). They have no reclamation bracket. Their sum saturates as well,
+so a journal limit of `long.MaxValue` leaves no room for temporary files.
 
 Files are lazy, delete-on-close, sequential-scan and opened with FileShare.Delete only. The run
 caches its handle once. A directory belongs to one spilling engine: two engines over one root

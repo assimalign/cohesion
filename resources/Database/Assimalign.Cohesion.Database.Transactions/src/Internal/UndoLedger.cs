@@ -20,6 +20,7 @@ internal sealed class UndoLedger : IDisposable
 {
     internal const int ChunkSize = 16 * 1024;
     internal const int SideCharge = 256;
+    private const long longestWalk = 4 * 1024 * 1024;
     private const byte sideId = byte.MaxValue;
     private const byte highBit = 0x80;
     private const int rowSize = sizeof(byte) + 2 * sizeof(ulong);
@@ -173,6 +174,41 @@ internal sealed class UndoLedger : IDisposable
         return new Entry(kind, location, index, key);
     }
 
+    // Reads the entries that adapters of one type created, from a position on. The adapters know their
+    // first and last entry, so the walk skips what comes before and after. A full adapter table does not
+    // know about the entries that keep their adapter aside, so everything is walked then. A rollback waits
+    // for the call, so it stops after a stretch of the stream even when it found nothing.
+    internal int ReadCreated<TIndex>(ref long position, Span<(TIndex Index, ulong Location, long Position)> entries)
+        where TIndex : RecordVersionIndex
+    {
+        long first = AdapterCount == sideId ? 0 : long.MaxValue;
+        long last = AdapterCount == sideId ? Position : -1;
+        for (int i = 0; i < AdapterCount; i++)
+        {
+            if (_adapters![i].Index is not TIndex) { continue; }
+            first = Math.Min(first, _adapters[i].First);
+            last = Math.Max(last, _adapters[i].Last);
+        }
+
+        int count = 0;
+        long start = Math.Max(position, first);
+        long stop = Math.Min(Math.Min(last + 1, Position), Math.Min(start, Position) + longestWalk);
+        while (count < entries.Length && start < stop)
+        {
+            if (KindAt(start) == Kind.IndexEntryCreated && IndexAt(start) is TIndex index)
+            { entries[count++] = (index, ReadUInt64(start + prefixSize), start); }
+            start = Next(start);
+        }
+        position = start > last ? Position : start;
+        return count;
+    }
+
+    private RecordVersionIndex IndexAt(long start)
+    {
+        byte id = ReadByte(start + indexHeaderSize - 1);
+        return id == sideId ? _side![ReadInt32(start + indexHeaderSize)].Index : _adapters![id].Index;
+    }
+
     // Restores the memory that belongs to the entries after a mark. An adapter runs once for all
     // its entries, and nothing is read. Only the before-images of an adapter that restores its
     // entries are in the stream, and a statement can have pushed them to a file.
@@ -316,6 +352,13 @@ internal sealed class UndoLedger : IDisposable
         Span<byte> encoded = stackalloc byte[sizeof(int)];
         Copy(offset, encoded);
         return BinaryPrimitives.ReadInt32LittleEndian(encoded);
+    }
+
+    private ulong ReadUInt64(long offset)
+    {
+        Span<byte> encoded = stackalloc byte[sizeof(ulong)];
+        Copy(offset, encoded);
+        return BinaryPrimitives.ReadUInt64LittleEndian(encoded);
     }
 
     private void Copy(long offset, Span<byte> target)
