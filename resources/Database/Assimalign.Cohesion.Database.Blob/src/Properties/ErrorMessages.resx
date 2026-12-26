@@ -53,10 +53,10 @@
   <data name="BlobCatalogSaveContainerAsyncArgument" xml:space="preserve"><value>A container must have a nonempty identity.</value></data>
   <data name="BlobCatalogSaveContainerAsyncArgument2" xml:space="preserve"><value>A schema-owned container must name its owning schema.</value></data>
   <data name="BlobCatalogSaveBlobAsyncArgument" xml:space="preserve"><value>Blob metadata requires a container identity and a head for nonempty content.</value></data>
-  <data name="BlobCatalogEnsureActiveFailure" xml:space="preserve"><value>Catalog mutations require an active transaction.</value></data>
   <data name="BlobDatabaseServerSessionAbortFailure" xml:space="preserve"><value>The server is shutting down.</value></data>
   <data name="ServerSessionUploadAsyncProtocol" xml:space="preserve"><value>A Blob upload must begin with TransferStart.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="DatabaseServerSessionExecuteAsyncTask" xml:space="preserve"><value>The Blob engine is {0}.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
@@ -88,7 +88,7 @@
   <data name="AuthenticationFailed" xml:space="preserve"><value>Authentication failed for principal '{0}'.</value></data>
   <data name="DownloadLengthInvalid" xml:space="preserve"><value>The Blob content length does not match its metadata.</value></data>
   <data name="DownloadAcknowledgementInvalid" xml:space="preserve"><value>The Blob chunk acknowledgement is invalid.</value></data>
-  <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="RecoveredViewRequired" xml:space="preserve"><value>A format check reads the recovered view of a storage, and this storage can write its files.</value></data>
   <data name="RootForeignEntry" xml:space="preserve">
     <value>Engine root directory '{0}' has mode {1} and holds the foreign entry '{2}'. The engine will not change the mode of a directory holding it. Use 0700 or 0750, with no group write and no access to others. If the directory belongs to this engine, run chmod 700 "{0}", or point RootPath at a new subdirectory, which the engine creates with mode 0700.</value>
   </data>

@@ -15,10 +15,11 @@ internal static class EngineErrorMessages
     internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;
     internal static string DatabaseFilesInspectionFailed => ModelErrorMessages.DatabaseFilesInspectionFailed;
     internal static string DatabaseFilesWithoutData => ModelErrorMessages.DatabaseFilesWithoutData;
+    internal static string SessionDatabaseClosed => ModelErrorMessages.SessionDatabaseClosed;
     internal static string RootForeignEntry => ModelErrorMessages.RootForeignEntry;
     internal static string RootInspectionFailed => ModelErrorMessages.RootInspectionFailed;
     internal static string RootModeChangeFailed => ModelErrorMessages.RootModeChangeFailed;
-    internal static string RecoveryProbeRequired => ModelErrorMessages.RecoveryProbeRequired;
+    internal static string RecoveredViewRequired => ModelErrorMessages.RecoveredViewRequired;
     internal static string BuilderStateEnsureMutableFailure => ModelErrorMessages.BuilderStateEnsureMutableFailure;
     internal static string DatabaseDeclarationsDeclareFailure => ModelErrorMessages.DatabaseDeclarationsDeclareFailure;
     internal static string DatabaseDeclarationsRefuseDropFailure => ModelErrorMessages.DatabaseDeclarationsRefuseDropFailure;
@@ -44,4 +45,10 @@ internal static class EngineErrorMessages
     internal static string PrincipalRecordInvalid => ModelErrorMessages.PrincipalRecordInvalid;
     internal static string CallerWithoutPrincipal => ModelErrorMessages.CallerWithoutPrincipal;
     internal static string CallerWithoutPrincipalDetail => ModelErrorMessages.CallerWithoutPrincipalDetail;
+    internal static string StartupExpected => ModelErrorMessages.StartupExpected;
+    internal static string ProtocolVersionUnsupported => ModelErrorMessages.ProtocolVersionUnsupported;
+    internal static string EngineUnavailable => ModelErrorMessages.DatabaseServerSessionExecuteAsyncTask;
+    internal static string DatabaseNotFound => ModelErrorMessages.DatabaseNotFound;
+    internal static string AuthenticationResponseExpected => ModelErrorMessages.AuthenticationResponseExpected;
+    internal static string AuthenticationFailed => ModelErrorMessages.AuthenticationFailed;
 }

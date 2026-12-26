@@ -14,8 +14,8 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 /// <summary>
 /// A write that conflicts with a transaction that committed after its snapshot is refused with
 /// CD04102, and the message names what that transaction changed: the document, the collection, its
-/// indexes or its documents. The statements that wait for the writer lock before they conflict are in
-/// <see cref="DocumentCollectionDdlTests"/> and <see cref="DocumentIndexConcurrencyTests"/>.
+/// indexes or its documents. The transactions here are at SNAPSHOT. Everywhere else the statement begins again
+/// (<see cref="DocumentBeginAgainTests"/>).
 /// </summary>
 public sealed class DocumentWriteConflictTests
 {

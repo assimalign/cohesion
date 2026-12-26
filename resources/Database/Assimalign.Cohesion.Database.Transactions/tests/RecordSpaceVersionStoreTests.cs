@@ -157,11 +157,11 @@ public partial class RecordSpaceVersionStoreTests
     }
 
     /// <summary>
-    /// Uses a fresh coordinator so the only prune candidate comes from recovery.
+    /// Uses a fresh coordinator so the only prune candidate comes from the search after recovery.
     /// </summary>
     /// <returns>The test task.</returns>
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - AnalyzeAndScrub: a committed tombstone on a nonzero owner is pruned after reopen")]
-    public async Task AnalyzeAndScrub_OwnedTombstone_ShouldSeedPruningAfterReopenAsync()
+    public async Task AnalyzeAndScrub_OwnedTombstone_ShouldBePrunedAfterReopenAsync()
     {
         // Arrange
         using var storage = new UndoTestStorage();
@@ -182,7 +182,8 @@ public partial class RecordSpaceVersionStoreTests
         // Act
         recovered.AnalyzeAndScrub(CancellationToken.None);
         recovered.CompleteRecovery(CancellationToken.None);
-        recovered.VersionStore.TrackedVersionCount.ShouldBe(1);
+        recovered.VersionStore.TrackedVersionCount.ShouldBe(0);
+        recovered.HasVersionSearchWork.ShouldBeTrue();
         reopened.TryReadRecord(row.PageId, row.SlotIndex, 37, out _).ShouldBeTrue();
         long pruned = await recovered.VersionStore.PruneAsync(new TransactionSequence(ulong.MaxValue), CancellationToken.None);
 

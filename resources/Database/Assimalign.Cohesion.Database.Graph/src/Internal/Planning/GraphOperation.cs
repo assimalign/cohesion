@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
@@ -153,10 +154,30 @@ internal sealed class GraphOperation
         try { _session.ThrowIfNotOpen(); }
         catch (DatabaseException) when (_mergeLease is not null && _session.State == SessionState.Closed)
         { throw Ended(); }
-        if (Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0)
+        if (Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0) { throw Ended(); }
+    }
+
+    // Another thread can roll the transaction back while the statement runs. That counts from its start: the kernel
+    // keeps the transaction active while it takes back what it wrote, and the statement then finds fewer elements,
+    // or older ones. EnsureActive runs for every element and only looks at the state, without a lock.
+    private bool TransactionHasEnded => _transaction is { AcceptsStatements: false } && !TransactionCoordinator.IsPartialUndoPending(_context);
+
+    /// <summary>
+    /// Gets the error of a failed statement whose transaction, session or database another thread ended while it
+    /// ran. Its own failure then only says what the content taken back made of it.
+    /// </summary>
+    /// <param name="error">The statement's failure.</param>
+    /// <returns>The error that reports the end, or null when <paramref name="error"/> stands.</returns>
+    internal Exception? FindEnd(Exception error)
+    {
+        if ((!TransactionHasEnded && !Database.IsClosed && _session.State != SessionState.Closed)
+            || TransactionCoordinator.IsPartialUndoPending(_context) || DatabaseFailure.StaysTrueAfterEnd(error))
         {
-            throw DatabaseException.CreateGraphFailure("CK04002", ErrorMessages.GraphOperationEnsureActiveDatabase);
+            return null;
         }
+        try { EnsureActive(); }
+        catch (Exception end) when (end is ObjectDisposedException or DatabaseException) { return DatabaseFailure.ReportEnd(end, error); }
+        return DatabaseFailure.ReportEnd(Ended(), error);
     }
 
     internal async ValueTask CompleteAsync()
@@ -164,7 +185,9 @@ internal sealed class GraphOperation
         await _completionGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            // A result is complete only if its transaction has not begun to end.
             EnsureActive();
+            if (TransactionHasEnded) { throw Ended(); }
             bool committed = false;
             try
             {

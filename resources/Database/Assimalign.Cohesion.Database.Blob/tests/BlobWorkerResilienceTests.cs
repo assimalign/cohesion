@@ -358,7 +358,7 @@ public sealed class BlobWorkerResilienceTests
 
     /// <summary>
     /// Two writers in flight when a failed header slot write, journal fsync or journal drain takes
-    /// the database offline (#1268 review): the writer holding the database writer lock keeps it,
+    /// the database offline (#1268 review): the writer holding the lock of a blob keeps it,
     /// because an offline database undoes nothing and releasing the lock without the undo would
     /// hand the next writer versions that were never undone, so the writer queued behind it must
     /// end with the coded refusal instead. Before the review it waited until the database was
@@ -380,13 +380,13 @@ public sealed class BlobWorkerResilienceTests
     /// its begin record, so the writer is queued, and nothing of its own drains, before the fault
     /// switches on.
     /// </remarks>
-    [Theory(DisplayName = "Cohesion Test [Database.Blob] - Workers: a writer queued for the writer lock when the database goes offline ends with the coded refusal")]
+    [Theory(DisplayName = "Cohesion Test [Database.Blob] - Workers: a writer queued behind another when the database goes offline ends with the coded refusal")]
     [InlineData(DeviceFault.HeaderWrite)]
     [InlineData(DeviceFault.JournalFlush)]
     [InlineData(DeviceFault.JournalWrite)]
     public async Task QueuedWriter_DatabaseGoesOffline_ShouldEndWithTheOfflineRefusal(DeviceFault fault)
     {
-        // Arrange: the checkpointer looks every 100 ms; one writer holds the database writer lock in
+        // Arrange: the checkpointer looks every 100 ms; one writer holds the lock of a blob in
         // an explicit transaction, and another queues behind it.
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         await using var engine = BlobDatabaseEngine.Create("blob-engine", Options(strategy, checkpoint: TimeSpan.FromMilliseconds(100)));
@@ -397,7 +397,7 @@ public sealed class BlobWorkerResilienceTests
         var queuedFiles = await queued.GetContainerAsync("files");
         _ = await holder.BeginTransactionAsync();
         await WriteAsync(await holder.GetContainerAsync("files"), "held", "held");
-        var waiting = WriteAsync(queuedFiles, "queued", "queued");
+        var waiting = WriteAsync(queuedFiles, "held", "queued");
         bool queuedWhileOnline = !waiting.IsCompleted && failing.Coordinator.GetOpenContexts().Count == 2;
         string queuedState = $"queued {waiting.Status}, {failing.Coordinator.GetOpenContexts().Count} open contexts, offline {failing.IsOffline}";
 
@@ -431,7 +431,7 @@ public sealed class BlobWorkerResilienceTests
     /// The holder's own upload takes the database offline: its chunks overflow the journal's
     /// append buffer (#1252), whose drain fails. The failed operation aborts the holder's explicit
     /// transaction (#1225), but an offline database undoes nothing (#1268), so the abort rolls
-    /// nothing back and releases no lock: the holder keeps the database writer lock, and the writer
+    /// nothing back and releases no lock: the holder keeps the lock of its blob, and the writer
     /// queued behind it ends with the coded refusal instead of being granted the lock. The queued
     /// writer is started after the fault switched on, the latest it can start, and still drains
     /// nothing before it waits, so the holder's drain is the one failure. Nothing else drains: the
@@ -440,15 +440,15 @@ public sealed class BlobWorkerResilienceTests
     /// <remarks>
     /// The lock alone does not show that the abort rolled nothing back. A rollback the abort hands
     /// the kernel on the offline database ends the holder's context and fails its undo, which the
-    /// kernel defers with the writer lock still held (#1226): the lock checks pass, and so would a
+    /// kernel defers with the lock still held (#1226): the lock checks pass, and so would a
     /// count of the version store's ledger, which keeps the undo's entries for the retry. So the
     /// test also checks what only a rollback changes: the holder's context is still active and
     /// open in the coordinator, and no undo waits for a retry.
     /// </remarks>
-    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Workers: a holder whose upload's journal drain fails keeps the writer lock through its abort, and the queued writer gets the coded refusal")]
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Workers: a holder whose upload's journal drain fails keeps its locks through its abort, and the queued writer gets the coded refusal")]
     public async Task QueuedWriter_HolderUploadDrainFails_ShouldKeepTheHolderLockAndRefuseTheQueuedWriter()
     {
-        // Arrange: one writer holds the database writer lock in an explicit transaction; the other
+        // Arrange: one writer holds the lock of a blob in an explicit transaction; the other
         // session has looked its container up, and every journal write fails from now on.
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         await using var engine = BlobDatabaseEngine.Create("blob-engine", Options(strategy));
@@ -463,7 +463,7 @@ public sealed class BlobWorkerResilienceTests
         var holderContext = transaction.Context;
         faults.SwitchOn(DeviceFault.JournalWrite);
 
-        var waiting = WriteAsync(queuedFiles, "queued", "queued");
+        var waiting = WriteAsync(queuedFiles, "held", "queued");
         bool queuedWithoutADrain = !waiting.IsCompleted && failing.Coordinator.GetOpenContexts().Count == 2
             && faults.JournalWriteFailures == 0 && !failing.IsOffline;
         string queuedState = $"queued {waiting.Status}, {failing.Coordinator.GetOpenContexts().Count} open contexts, " +
@@ -482,11 +482,11 @@ public sealed class BlobWorkerResilienceTests
         bool ended = await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromSeconds(5))) == waiting;
         var queuedRefusal = ended ? await Record.ExceptionAsync(() => waiting) : null;
 
-        // The database writer lock is still the holder's: another owner cannot take it, the
+        // The lock of the blob is still the holder's: another owner cannot take it, the
         // holder's own request is a re-grant.
         var locks = failing.Coordinator.LockManager;
-        bool heldByAnother = !locks.TryAcquire(new TransactionSequence(ulong.MaxValue), LockResource.Database(), LockMode.Exclusive);
-        bool heldByTheHolder = locks.TryAcquire(holderContext.Sequence, LockResource.Database(), LockMode.Exclusive);
+        bool heldByAnother = !locks.TryAcquire(new TransactionSequence(ulong.MaxValue), BlobDatabase.GetBlobLock("files", "held"), LockMode.Exclusive);
+        bool heldByTheHolder = locks.TryAcquire(holderContext.Sequence, BlobDatabase.GetBlobLock("files", "held"), LockMode.Exclusive);
         var holderState = transaction.State;
 
         // The abort rolled nothing back: the kernel never ended the holder's context, and no undo
@@ -749,7 +749,8 @@ public sealed class BlobWorkerResilienceTests
         var gate = Assimalign.Cohesion.Database.Transactions.TransactionCheckpointInterlock.ForStorage(database.DataStorage);
         using var outside = database.DataStorage.BeginTransaction("LongHolder");
         gate.JournalSizeLimit = 2;
-        Should.Throw<StorageTransactionException>(() => database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token));
+        // The engine's own checkpoint worker may hold the gate for a moment, so this one waits for its turn.
+        Should.Throw<StorageTransactionException>(() => database.Coordinator.TryCheckpoint(TimeSpan.FromSeconds(30), ceiling.Token));
         gate.ObserveAdmissionPause().ShouldBeTrue();
         var writer = Task.Factory.StartNew(() => { using var admission = gate.Enter("ParkedWriter", cancellationToken: ceiling.Token); },
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);

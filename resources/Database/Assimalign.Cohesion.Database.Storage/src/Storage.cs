@@ -1992,9 +1992,24 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         HashSet<long>? excluded = null;
         while (true)
         {
-            if (currentWritePage is not null
-                && (!needsMeasurement || MeasureRecordCandidate(owner, currentWritePage.Value, generation, ownerId, data.Length))
-                && TryTouchPage(owner, currentWritePage.Value, out var currentHandle, generation, skipLocked: true))
+            StoragePageHandle? currentHandle = null;
+            if (currentWritePage is { } target)
+            {
+                try
+                {
+                    if (!needsMeasurement || MeasureRecordCandidate(owner, target, generation, ownerId, data.Length))
+                    {
+                        TryTouchPage(owner, target, out currentHandle, generation, skipLocked: true);
+                    }
+                }
+                catch (StorageCorruptionException)
+                {
+                    // A damaged page has no room for a record. The reads of its own records report it.
+                    lock (_ownerLock) { _recordFreeBytes.Measure((long)target, 0, nestedWriter: false); }
+                }
+            }
+
+            if (currentHandle is not null)
             {
                 handle = currentHandle;
                 try
@@ -2019,7 +2034,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     {
                         break;
                     }
-                    if (skip) { (excluded ??= new()).Add((long)currentWritePage.Value); }
+                    if (skip) { (excluded ??= new()).Add((long)handle.Id); }
                     handle.Dispose();
                 }
                 catch
@@ -2142,7 +2157,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// <exception cref="System.IO.IOException">The device failed the read.</exception>
     /// <exception cref="InvalidOperationException">The storage has not been initialized.</exception>
     public bool TryReadRecord(PageId pageId, int slotIndex, out ReadOnlyMemory<byte> record)
-        => TryReadRecordAt(pageId, slotIndex, null, out record);
+        => TryReadRecordAt(pageId, slotIndex, null, whole: true, default, out _, out record);
 
     /// <summary>
     /// Reads the record at a location captured earlier (an index entry, a cached directory
@@ -2182,10 +2197,40 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// <exception cref="System.IO.IOException">The device failed the read.</exception>
     /// <exception cref="InvalidOperationException">The storage has not been initialized.</exception>
     public bool TryReadRecord(PageId pageId, int slotIndex, ulong ownerId, out ReadOnlyMemory<byte> record)
-        => TryReadRecordAt(pageId, slotIndex, ownerId, out record);
+        => TryReadRecordAt(pageId, slotIndex, ownerId, whole: true, default, out _, out record);
 
-    private bool TryReadRecordAt(PageId pageId, int slotIndex, ulong? ownerId, out ReadOnlyMemory<byte> record)
+    /// <summary>
+    /// Copies the first bytes of the record at a location captured earlier when the location still
+    /// holds a record of <paramref name="ownerId"/>'s chain. A reader that needs only a record's
+    /// header does not pay for the rest of it.
+    /// </summary>
+    /// <remarks>
+    /// The classification and the confirmation of the copy are those of
+    /// <see cref="TryReadRecord(PageId, int, ulong, out ReadOnlyMemory{byte})"/>.
+    /// </remarks>
+    /// <param name="pageId">The page the reference names.</param>
+    /// <param name="slotIndex">The slot the reference names.</param>
+    /// <param name="ownerId">The owner whose chain the record belongs to; zero is the shared space.</param>
+    /// <param name="prefix">
+    /// Receives as much of the record as fits. Its content is undefined after <c>false</c> and past <paramref name="length"/>.
+    /// </param>
+    /// <param name="length">
+    /// The number of bytes copied: all of <paramref name="prefix"/>, or the record's length when it is shorter.
+    /// Zero when no record is there.
+    /// </param>
+    /// <returns><c>true</c> when the location still holds a record; <c>false</c> when the record was reclaimed beneath the reference.</returns>
+    /// <exception cref="StorageCorruptionException">The page failed its checksum, or it is malformed.</exception>
+    /// <exception cref="StorageIOException">The stream ended inside the page, or every buffer-pool frame is pinned.</exception>
+    /// <exception cref="System.IO.IOException">The device failed the read.</exception>
+    /// <exception cref="InvalidOperationException">The storage has not been initialized.</exception>
+    public bool TryReadRecordPrefix(PageId pageId, int slotIndex, ulong ownerId, Span<byte> prefix, out int length)
+        => TryReadRecordAt(pageId, slotIndex, ownerId, whole: false, prefix, out length, out _);
+
+    // Returns a copy of the whole record, or else fills the prefix.
+    private bool TryReadRecordAt(PageId pageId, int slotIndex, ulong? ownerId, bool whole, Span<byte> prefix, out int length,
+        out ReadOnlyMemory<byte> record)
     {
+        length = 0;
         record = ReadOnlyMemory<byte>.Empty;
 
         // A page freed after this check, and perhaps reallocated, is pinned anyway and fails the
@@ -2209,11 +2254,12 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 long restore = entry.BeginRead();
                 try
                 {
-                    bool found = TryReadSlotOf(handle.Page, slotIndex, ownerId, out byte[] bytes);
+                    bool found = TryReadSlotOf(handle.Page, slotIndex, ownerId, whole, prefix, out int copied, out byte[] bytes);
                     if (entry.IsUnchangedSince(restore))
                     {
                         if (found)
                         {
+                            length = copied;
                             record = bytes;
                         }
 
@@ -2232,15 +2278,18 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// <paramref name="ownerId"/>'s chain, when given) and the slot holds a record; one attempt of
     /// <see cref="TryReadRecordAt"/>, which confirms it against the page's restore.
     /// </summary>
-    private static bool TryReadSlotOf(Page page, int slotIndex, ulong? ownerId, out byte[] record)
+    private static bool TryReadSlotOf(Page page, int slotIndex, ulong? ownerId, bool whole, Span<byte> prefix, out int length,
+        out byte[] record)
     {
+        length = 0;
+        record = [];
         if (page.Type != PageType.Data || (ownerId is { } owner && page.OwnerId != owner))
         {
-            record = [];
             return false;
         }
 
-        return new SlottedPage(page).TryReadSlot(slotIndex, out record);
+        var slotted = new SlottedPage(page);
+        return whole ? slotted.TryReadSlot(slotIndex, out record) : slotted.TryReadSlotPrefix(slotIndex, prefix, out length);
     }
 
     /// <summary>
@@ -3247,7 +3296,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
     private void GuardWrite()
     {
-        if (_recoveredView is not null) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (_recoveredView is not null) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         ThrowIfOffline();
     }
 

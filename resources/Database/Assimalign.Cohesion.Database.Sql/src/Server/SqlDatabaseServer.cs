@@ -28,7 +28,8 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// the server machinery (owner decision 2026-07-14, made with the second model's
 /// extraction evidence in hand: model independence outweighs the duplication
 /// cost — wire parity is held by the protocol contract and per-model E2Es, not
-/// by shared code; see docs/DESIGN.md for the full placement history). This type
+/// by shared code; see docs/DESIGN.md for the full placement history). Only the login
+/// is one shared source file of the root. This type
 /// is where SQL-specific wire behavior grows (typed relational payloads, SQL
 /// transaction frames) as the protocol's model-specific surface lands; today
 /// execution rides the model-agnostic text-execute seam of the root's

@@ -55,12 +55,12 @@ public sealed class DocumentIndexConcurrencyTests
             .OrderBy(name => name).ShouldBe(changeIndex ? ["concurrent", "ix"] : ["ix"]);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Autocommit index DDL checks snapshot conflicts before conditional no-ops (#1135)")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - Autocommit index DDL that waited begins again, and a conditional no-op stays one (#1135)")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task ExecuteAsync_ConditionalIndexChangedWhileWaiting_ShouldCheckConflictBeforeNoOp(bool dropOwnedAbsent, bool changeIndex)
+    public async Task ExecuteAsync_ConditionalIndexChangedWhileWaiting_ShouldChangeNothing(bool dropOwnedAbsent, bool changeIndex)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -85,19 +85,19 @@ public sealed class DocumentIndexConcurrencyTests
 
         // Act
         await transaction.CommitAsync(timeout.Token);
-        var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending.WaitAsync(timeout.Token));
+        var result = await pending.WaitAsync(timeout.Token);
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04102");
-        failure.Message.ShouldStartWith(changeIndex ? "The indexes of collection 'items' changed" : "The documents of collection 'items' changed", Case.Sensitive);
+        result.Status.ShouldBe(DatabaseResultStatus.Success);
         session.CurrentTransaction.ShouldBeNull();
-        (await session.ExecuteAsync(statement, cancellationToken: timeout.Token)).Status.ShouldBe(DatabaseResultStatus.Success);
+        database.Catalog.GetIndexes(collection.Id, database.LatestSnapshot(context)).Select(index => index.Name)
+            .OrderBy(name => name).ShouldBe(changeIndex ? ["concurrent", "ix"] : ["ix"]);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Index statements: Should name the collection that was replaced while they waited")]
-    [InlineData("CREATE INDEX ix ON items (a)")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - Index statements: Should change the collection that replaced theirs while they waited")]
+    [InlineData("CREATE INDEX ix ON items (a)", "ix")]
     [InlineData("DROP INDEX IF EXISTS ix ON items")]
-    public async Task ExecuteAsync_CollectionReplacedWhileWaiting_ShouldNameTheCollectionAsync(string statement)
+    public async Task ExecuteAsync_CollectionReplacedWhileWaiting_ShouldChangeTheNewCollectionAsync(string statement, params string[] expected)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -114,11 +114,15 @@ public sealed class DocumentIndexConcurrencyTests
 
         // Act
         await transaction.CommitAsync(timeout.Token);
-        var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending.WaitAsync(timeout.Token));
+        await pending.WaitAsync(timeout.Token);
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04102");
-        failure.Message.ShouldStartWith("Collection 'items' changed after this transaction's snapshot", Case.Sensitive);
+        await database.RunAsync(session, operation =>
+        {
+            var collection = database.Catalog.FindCollection("items", operation.Context.Snapshot).ShouldNotBeNull();
+            database.Catalog.GetIndexes(collection.Id, operation.Context.Snapshot).Select(index => index.Name).ShouldBe(expected);
+            return new ValueTask<bool>(true);
+        }, timeout.Token);
     }
 
     private static async Task ChangeIndexOrDocumentAsync(DocumentDatabase database, DocumentDatabaseSession writer,
@@ -128,7 +132,7 @@ public sealed class DocumentIndexConcurrencyTests
         {
             await database.RunAsync(writer, async operation =>
             {
-                await database.LockWriterAsync(operation.Context, cancellationToken);
+                await operation.LockWriterAsync(cancellationToken);
                 await database.Catalog.CreateIndexAsync(collectionId, "concurrent", "b", operation.Context, cancellationToken);
                 return true;
             }, cancellationToken);

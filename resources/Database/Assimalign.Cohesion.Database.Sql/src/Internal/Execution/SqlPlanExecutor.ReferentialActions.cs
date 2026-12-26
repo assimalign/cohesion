@@ -115,6 +115,7 @@ internal sealed partial class SqlPlanExecutor
         internal bool TryGet((ulong ObjectId, ulong Location) key, out SqlConstraintUpdate row) => _rows.TryGetValue(key, out row!);
         internal IEnumerable<SqlConstraintUpdate> Values => _rows.Values;
         internal bool ContainsKey((ulong ObjectId, ulong Location) key) => _rows.ContainsKey(key);
+        internal bool Holds(SqlCatalogTable table) => this is SqlMergeConstraintUpdates merge ? merge.HoldsMutable(table) : _tables!.ContainsKey(table.ObjectId);
 
         internal IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> Find(
             SqlBoundConstraintKey projection, object?[] keys, SqlStatementMetrics metrics, CancellationToken cancellationToken)
@@ -174,6 +175,8 @@ internal sealed partial class SqlPlanExecutor
         }
 
         internal SqlDmlMemory Memory { get; }
+
+        internal bool HoldsMutable(SqlCatalogTable table) => _tables.ContainsKey(table.ObjectId);
 
         internal IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> FindMutable(
             SqlBoundConstraintKey projection, object?[] keys, SqlStatementMetrics metrics, CancellationToken cancellationToken)

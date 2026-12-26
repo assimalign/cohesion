@@ -8,8 +8,6 @@ using System.Threading;
 
 using Assimalign.Cohesion.FileSystem;
 
-// Deviates from the repo RootNamespace rule: JournalFormat codec and analysis are compiled
-// into Storage and each engine without exposing a public implementation bridge.
 namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 internal static class StorageRecoveryJournal
@@ -19,23 +17,6 @@ internal static class StorageRecoveryJournal
     internal const int RecoveryMaximumFrameLength = ushort.MaxValue;
     internal static bool IsPageRecord(JournalRecordType type)
         => type is JournalRecordType.FullPageImage or JournalRecordType.PageDelta or JournalRecordType.CommittedPageImage;
-
-    // A mismatched frame delegates to the full probe, preserving header/format refusal order.
-    internal static bool RequiresRecovery(StorageStream journal, long dataLength, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        // Stop before reading past the first conclusive image. Without one, the same scan
-        // completes the plan, including committed extensions beyond the original file.
-        using var reader = new FrameReader(journal, readAhead: false);
-        var analysis = Analyze(reader, cancellationToken, probeLength: dataLength);
-        if (analysis is null) { return true; }
-        foreach (var (pageId, plan) in analysis.Pages)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (plan.Committed || (pageId + 1) * Units.Page.Size <= dataLength) { return true; }
-        }
-        return false;
-    }
 
     // The caller checks the verified frame version before decoding the fixed header.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -51,7 +32,7 @@ internal static class StorageRecoveryJournal
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     internal static StorageRecoveryAnalysis? Analyze(FrameReader reader, CancellationToken cancellationToken,
-        long? probeLength = null, Action<JournalRecord>? firstRecord = null, StagePage? stage = null)
+        Action<JournalRecord>? firstRecord = null, StagePage? stage = null)
     {
         long lastLsn = 0;
         long maxSequence = 0;
@@ -80,9 +61,6 @@ internal static class StorageRecoveryJournal
             else if (IsPageRecord(record.Type) && (long)record.PageId > 0)
             {
                 long pageId = (long)record.PageId;
-                if (probeLength is long length && record.Type == JournalRecordType.FullPageImage
-                    && pageId < length / Units.Page.Size) { return null; }
-
                 stage?.Invoke(record);
                 bool image = record.Type == JournalRecordType.FullPageImage;
                 ref var plan = ref image
@@ -142,17 +120,15 @@ internal static class StorageRecoveryJournal
     internal sealed class FrameReader : IDisposable
     {
         private readonly IFileSystemFileHandle _handle;
-        private readonly bool _readAhead;
         private byte[] _chunk;
         private long _chunkOffset;
         private int _chunkCount;
         private long _length;
         private bool _verified;
 
-        internal FrameReader(IFileSystemFileHandle handle, long? verifiedLength = null, bool readAhead = true)
+        internal FrameReader(IFileSystemFileHandle handle, long? verifiedLength = null)
         {
             _handle = handle;
-            _readAhead = readAhead;
             _length = verifiedLength is long prefix ? Math.Min(prefix, handle.Length) : handle.Length;
             _verified = verifiedLength.HasValue;
             _chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(readChunkSize, Math.Max(_length, framePrefixSize)));
@@ -205,7 +181,7 @@ internal static class StorageRecoveryJournal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private bool EnsureAvailable(long position, int count)
             => position + count <= _chunkOffset + _chunkCount
-                || Fill(_handle, ref _chunk, ref _chunkOffset, ref _chunkCount, position, count, _length, _readAhead);
+                || Fill(_handle, ref _chunk, ref _chunkOffset, ref _chunkCount, position, count, _length);
 
         public void Dispose() => ArrayPool<byte>.Shared.Return(_chunk);
     }
@@ -269,5 +245,4 @@ internal static class StorageRecoveryJournal
     /// Journal frame magic value ('WAL2').
     /// </summary>
     internal const int magicValue = 0x324C4157;
-
 }

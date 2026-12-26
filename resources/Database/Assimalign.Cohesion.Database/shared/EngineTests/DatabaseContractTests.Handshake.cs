@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.Tracing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Claims;
@@ -185,6 +186,36 @@ public sealed partial class DatabaseContractTests
         response.Message.ShouldBe("Authentication failed for principal 'tester'.");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database] - A connection that was accepted before its engine failed as a whole is refused at its login")]
+    public async Task Handshake_EngineFailedAfterTheAccept_ShouldBeRefusedAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        FailingWorker? worker = null;
+        var builder = CreateBuilder();
+        builder.AddWorker(owner => worker = new FailingWorker(owner.Name + "/failing"));
+        await using var engine = await builder.BuildAsync(timeout.Token);
+        await engine.CreateDatabaseAsync("Sales", timeout.Token);
+        await using var listener = new InMemoryConnectionListener();
+        await using var server = CreateServer(engine, listener);
+        await server.StartAsync(timeout.Token);
+        await using var peer = new Peer(await listener.CreateFactory().ConnectAsync(listener.EndPoint, timeout.Token));
+        while (server.Sessions.Count == 0) { await Task.Delay(10, timeout.Token); }
+
+        // Act
+        worker.ShouldNotBeNull().IsFailing = true;
+        while (!engine.HasEngineWideFailure) { await Task.Delay(10, timeout.Token); }
+        await TestWire.SendAsync(peer.Channel, ProtocolMessageType.Startup,
+            new ProtocolStartupMessage(ProtocolVersion.Current, "Sales", "tester").Encode(), timeout.Token);
+        var refusal = await TestWire.ReadAsync(peer.Channel, ProtocolMessageType.Error, timeout.Token);
+
+        // Assert
+        var error = ProtocolErrorMessage.Decode(refusal.Payload.Span);
+        error.Code.ShouldBe(ProtocolErrorCode.Unavailable);
+        error.Message.ShouldBe(string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.EngineUnavailable, EngineState.Faulted));
+        (await peer.Channel.Reader.ReadFrameAsync(timeout.Token)).ShouldBeNull();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - A shared cause and overlapping file details leave the engine's words and positions intact")]
     public void PrepareRefusal_OverlappingDetails_ShouldRemoveLongestFirst()
     {
@@ -272,6 +303,24 @@ public sealed partial class DatabaseContractTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await server.StartAsync(timeout.Token);
         return await TestWire.ReadRefusalAsync(listener, "Sales", expected, timeout.Token);
+    }
+
+    // Its passes fail before they reach a database, so the engine fails as a whole.
+    private sealed class FailingWorker : DatabaseEngineWorker
+    {
+        private volatile bool _isFailing;
+
+        internal FailingWorker(string name)
+            : base(name, DatabaseEngineWorkerKind.IndexMaintenance, TimeSpan.FromMilliseconds(10))
+        {
+        }
+
+        internal bool IsFailing { set => _isFailing = value; }
+
+        protected override void RunIterationCore(CancellationToken cancellationToken)
+        {
+            if (_isFailing) { throw new InvalidOperationException("The pass failed."); }
+        }
     }
 
     private sealed class RefusingAuthenticator : DatabaseAuthenticator

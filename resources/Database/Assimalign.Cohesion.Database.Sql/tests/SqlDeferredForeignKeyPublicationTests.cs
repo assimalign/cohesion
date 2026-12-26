@@ -41,13 +41,12 @@ public sealed class SqlDeferredForeignKeyPublicationTests
         }
 
         var validate = childTransaction.Context.BeforeCommit;
-        if (setImmediate) { validate.ShouldBeNull(); }
-        else { validate.ShouldNotBeNull(); }
+        validate.ShouldNotBeNull();
         var validated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var publish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         childTransaction.Context.BeforeCommit = async cancellationToken =>
         {
-            if (validate is not null) { await validate(cancellationToken); }
+            await validate(cancellationToken);
             validated.SetResult();
             await publish.Task.WaitAsync(cancellationToken);
         };

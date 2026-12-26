@@ -188,8 +188,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -537,11 +538,24 @@ a different contract from Graph, Documents and Blob, deliberately:
   `DatabaseTransactionAbortedException`, even when the kernel defers the rollback's undo and the
   transaction keeps the locks it was granted. And a request queued just after the end is checked once
   the grant arrives: the executor releases a grant made to an ended transaction and fails the
-  command, as the Graph, Documents and Blob engines do for their writer lock; while the kernel
+  command, as the Graph, Documents and Blob engines do for their writer locks; while the kernel
   still tracks the transaction (its undo deferred), the coordinator's lock manager leaves that
   release to the transaction manager, which makes it once the undo completes. A grant to a
   transaction that is still active is kept when the command then fails, because releasing all of
   the transaction's locks would expose the keys its earlier commands wrote.
+- **A command whose transaction ends returns no result.** A rollback, and the close of the
+  database, take back the entries of the transaction before the kernel transaction leaves
+  `Active`, so a command on another thread finds fewer entries: a scan ends early, and a `GET`
+  finds nothing. At the end of every command in an explicit transaction the session checks that the
+  transaction is usable and the database is open. Both flags are set before the first entry is
+  taken back. If the check fails, the session throws what a command gets that meets the end when it
+  starts, instead of the result or of a failure of the command itself: `CK04006` while the rollback
+  runs, `CK04005` after it, and `CV04101` when the session or the database closes. The replaced
+  failure becomes the inner exception, except a storage or damage failure, which the layers above
+  would find there and report instead. Damage that is real is reported by the next command that
+  reads it. A cancellation, a timeout, an abort by the kernel and an offline storage keep their own
+  errors, also when the close of the database has already ended the command's transaction. An autocommit command needs no check, because its commit fails once the close
+  has begun. `KeyValueResultAfterEndTests` ends the transaction between two entries.
 - **A commit waits for no command.** A commit that starts while a command of the transaction is
   still running is refused with a plain `DatabaseException` ("An operation of the transaction is
   still running; commit after it completes.") and leaves the transaction active,
@@ -627,6 +641,10 @@ plus two references for the split array and bound arguments. A one-character wor
 request, a slot in two lists and an entry in the set of keys. Exceeding 64 MiB gives `CV05005`.
 Argument count has no separate limit. The decoder checks that the frame has room for both lengths
 of every parameter before reserving its dictionary.
+
+The decoded parameter values of a command have a separate allowance of the same size and give the
+same code. They are measured before the command is decoded
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 
 ## Typed execution and the wire command grammar
 
@@ -817,9 +835,11 @@ one whose construction fired the area's recorded server-core extraction trigger
 `KeyValueDatabaseServer` is a sealed leaf of the area root's
 `DatabaseServer` base fronting exactly one `KeyValueDatabaseEngine`
 (`Create(engine, options)`, options in `KeyValueDatabaseServerOptions`), and
-this package carries its **own full copy of the server machinery** — accept
+this package carries its **own copy of the server machinery** — accept
 loop, session state machine and frame pump (`Internal/`), auth/idle/session
-guardrails, two-phase drain. **Per-model duplication is the owner's decision
+guardrails, two-phase drain. The login is
+[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session)
+of the root. **Per-model duplication is the owner's decision
 (2026-07-14), made with this model's extraction evidence in hand:** the
 extraction into a shared `Database.Server` was executed and then reversed on
 review — model independence outweighs the duplication/drift cost, and
@@ -1241,9 +1261,10 @@ is the contract for subsequent models. The instance's thin
 for a missing statement bracket; Indexing's `BTreeRecordVersionIndex` binds the
 primary index to the shared undo ledger without a reverse dependency.
 
-Open attaches the primary tree, analyzes the journal and scrubs records. If the aborted
-set is nonempty, the attached tree purges the same writers. An earlier checkpoint could
-discard evidence needed to classify those writers.
+Open attaches the primary tree and analyzes the journal. If the aborted set is nonempty, it
+scrubs all records and the attached tree purges the same writers. An earlier checkpoint could
+discard evidence needed to classify those writers. If the set is empty, open reads no entry
+record. A damaged data page then fails the reads of its entries with `CK06003`, not the open.
 
 On an established database, the registration, root and statistics have already passed
 validation. `CompleteRecovery` can checkpoint once both purges succeed. Open then enables
@@ -1535,8 +1556,9 @@ statement event.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
 still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the

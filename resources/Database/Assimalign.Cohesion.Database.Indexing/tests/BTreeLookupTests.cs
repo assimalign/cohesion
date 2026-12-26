@@ -62,6 +62,7 @@ public sealed class BTreeLookupTests
         }
         found.ShouldBeGreaterThan(1_000);
         Should.Throw<ArgumentNullException>(() => index.TryFindVisible(null!, default, out _));
+        Should.Throw<ArgumentNullException>(() => index.TryFindVisible(null!, default, out _, out _));
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Lookup: leaves emptied by undo are walked, not read as the end")]
@@ -91,6 +92,145 @@ public sealed class BTreeLookupTests
         location.ShouldBe(1UL);
         miss.ShouldBeFalse();
         none.ShouldBe(0UL);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Lookup: tells whether a snapshot sees another entry of the key")]
+    [InlineData(true, 1)]
+    [InlineData(true, 2)]
+    [InlineData(true, 3)]
+    [InlineData(false, 1)]
+    public async Task TryFindVisible_KeysWithSeveralEntries_ShouldTellAsTheCursorDoes(bool unique, int seed)
+    {
+        // Arrange: rows without an index, which can share a key, and snapshots of any time.
+        const int keys = 12;
+        var random = new Random(seed);
+        await using var harness = new IndexTestHarness();
+        var rows = new List<(int Key, ulong Reference, TransactionSequence Writer, TransactionSequence Deleter)>();
+        var readers = new List<TransactionContext>();
+        ulong next = 1;
+        for (int round = 0; round < 40; round++)
+        {
+            var writer = await harness.BeginAsync();
+            int key = random.Next(keys);
+            for (int i = 0; i < rows.Count; i++)
+            { if (rows[i].Key == key && rows[i].Deleter == TransactionSequence.None && random.Next(2) == 0) { rows[i] = rows[i] with { Deleter = writer.Sequence }; } }
+            rows.Add((key, random.Next(2) == 0 ? next++ : 1_000_000 - next++, writer.Sequence, TransactionSequence.None));
+            await harness.CommitAsync(writer);
+            if (round % 4 == 0) { readers.Add(await harness.BeginAsync()); }
+        }
+        var builder = await harness.BeginAsync();
+        var cleaner = await harness.BeginAsync();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Deleter == TransactionSequence.None && rows.FindIndex(i + 1, row => row.Key == rows[i].Key) >= 0)
+            { rows[i] = rows[i] with { Deleter = cleaner.Sequence }; }
+        }
+        await harness.CommitAsync(cleaner);
+
+        // The index comes with the live rows of distinct keys and the versions before them. Its creator
+        // began before the last deletions, so it still sees what they deleted.
+        var index = await harness.IndexManager.CreateIndexAsync(builder, 1, new IndexDefinition("ix_late", IsUnique: unique));
+        foreach (var row in rows)
+        { await index.InsertVersionAsync(harness.GetStorageTransaction(builder), IndexKey.FromInt64(row.Key), row.Reference, row.Writer, row.Deleter); }
+
+        // Act and assert: other transactions write on, and so do the readers, over what they still see.
+        int several = 0, single = 0;
+        readers.Add(builder);
+        await CheckAsync();
+        readers.Remove(builder);
+        await harness.CommitAsync(builder);
+        for (int round = 0; round < 60; round++)
+        {
+            var writer = round % 3 == 0 ? readers[random.Next(readers.Count)] : await harness.BeginAsync();
+            int key = random.Next(keys);
+            if (rows.FindIndex(row => row.Key == key && row.Deleter == TransactionSequence.None) is >= 0 and var live &&
+                (unique || random.Next(2) == 0))
+            {
+                await index.DeleteAsync(writer, IndexKey.FromInt64(key), rows[live].Reference);
+                rows[live] = rows[live] with { Deleter = writer.Sequence };
+            }
+            if (random.Next(3) != 0)
+            {
+                ulong reference = random.Next(2) == 0 ? next++ : 1_000_000 - next++;
+                await index.InsertAsync(writer, IndexKey.FromInt64(key), reference);
+                rows.Add((key, reference, writer.Sequence, TransactionSequence.None));
+            }
+            await CheckAsync();
+            await harness.CommitAsync(writer);
+            if (readers.Remove(writer) || round % 5 == 0) { readers.Add(await harness.BeginAsync()); }
+            await CheckAsync();
+        }
+        several.ShouldBeGreaterThan(100);
+        single.ShouldBeGreaterThan(1_000);
+
+        async Task CheckAsync()
+        {
+            foreach (var reader in readers)
+            {
+                for (int key = 0; key < keys; key++)
+                {
+                    var encoded = IndexKey.FromInt64(key);
+                    var references = new List<ulong>();
+                    await using (var cursor = index.OpenCursor(reader.Snapshot, new IndexKeyRange(encoded, encoded, true, true)))
+                    { while (await cursor.MoveNextAsync()) { references.Add(cursor.CurrentEntryReference); } }
+
+                    index.TryFindVisible(reader.Snapshot, encoded.Encoded.Span, out ulong found, out bool hasOthers).ShouldBe(references.Count != 0);
+                    index.TryFindVisible(reader.Snapshot, encoded.Encoded.Span, out ulong first).ShouldBe(references.Count != 0);
+                    hasOthers.ShouldBe(references.Count > 1);
+                    found.ShouldBe(references.Count == 0 ? 0 : references[^1]);
+                    first.ShouldBe(found);
+                    if (references.Count > 1) { several++; } else { single += references.Count; }
+                }
+            }
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Lookup: passes over the old versions of a key only where one of them can be visible")]
+    public async Task TryFindVisible_ManyVersionsOfOneKey_ShouldReadFewEntries()
+    {
+        // Arrange: a snapshot from the middle of the versions keeps them from being pruned.
+        await using var harness = new IndexTestHarness();
+        var setup = await harness.BeginAsync();
+        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("ix_hot", IsUnique: true));
+        var key = IndexKey.FromInt64(5);
+        await index.InsertAsync(setup, key, 1);
+        await harness.CommitAsync(setup);
+        TransactionContext? old = null;
+        for (ulong reference = 2; reference <= 1_000; reference++)
+        {
+            var writer = await harness.BeginAsync();
+            await index.DeleteAsync(writer, key, reference - 1);
+            await index.InsertAsync(writer, key, reference);
+            await harness.CommitAsync(writer);
+            if (reference == 500) { old = await harness.BeginAsync(); }
+        }
+        var own = await harness.BeginAsync();
+
+        // Act
+        int newest = Read(own, 1_000);
+        int middle = Read(old!, 500);
+        await index.DeleteAsync(own, key, 1_000);
+        await index.InsertAsync(own, key, 1_001);
+        int written = Read(own, 1_001);
+
+        // Assert: the writer itself could still see a version that another transaction deleted.
+        newest.ShouldBeLessThan(60);
+        middle.ShouldBeGreaterThan(500);
+        written.ShouldBeGreaterThan(500);
+
+        int Read(TransactionContext transaction, ulong expected)
+        {
+            int entries = 0;
+            BTreeIndex.EntryAccessed = () => entries++;
+            try
+            {
+                index.TryFindVisible(transaction.Snapshot, key.Encoded.Span, out ulong reference, out bool hasOthers).ShouldBeTrue();
+                reference.ShouldBe(expected);
+                hasOthers.ShouldBeFalse();
+            }
+            finally { BTreeIndex.EntryAccessed = null; }
+            return entries;
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Estimate: a range of any size stays near its count")]

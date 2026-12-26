@@ -414,8 +414,7 @@ public sealed class GraphCompositeWireTests
                 error.Diagnostics.ShouldContain(item => item.Code == "CG00002");
             }
         }
-        // The server parses on a thread pool thread whose stack is 8 MB on Linux against 1 to 1.5 MB
-        // on Windows. The depth must defeat 8 MB and still fit in the server's parse memory limit
+        // The depth is past the stack of a server thread and within the server's parse memory limit
         // (GraphLabelChainWireTests explains both).
         const int depth = 50_000;
         var deep = "RETURN " + string.Concat(Enumerable.Repeat("0[", depth)) + "0" + new string(']', depth);

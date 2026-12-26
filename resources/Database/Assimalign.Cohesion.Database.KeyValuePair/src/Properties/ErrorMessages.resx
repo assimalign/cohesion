@@ -75,6 +75,7 @@
   <data name="DatabaseServerSessionAbortFailure" xml:space="preserve"><value>The server is shutting down.</value></data>
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
@@ -126,7 +127,7 @@
   <data name="CallFormInvalid" xml:space="preserve"><value>CALL requires a function name followed by zero or more named parameters.</value></data>
   <data name="FunctionNullValueRequired" xml:space="preserve"><value>A NULL function argument cannot be read as a non-nullable primitive.</value></data>
   <data name="SessionOperationActive" xml:space="preserve"><value>Another command or transaction begin is already active on this session.</value></data>
-  <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="RecoveredViewRequired" xml:space="preserve"><value>A format check reads the recovered view of a storage, and this storage can write its files.</value></data>
   <data name="CreationInterrupted" xml:space="preserve"><value>Creation of database '{0}' did not finish. If the next open fails, follow the instructions in its error message.</value></data>
   <data name="RecoveryInterrupted" xml:space="preserve"><value>Database '{0}' could not finish opening during recovery or the checks that follow it.</value></data>
   <data name="RootForeignEntry" xml:space="preserve">
@@ -145,6 +146,7 @@
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
   <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve the files and restore the complete set from backup.</value></data>
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The KeyValuePair engine is {0}.</value></data>
+  <data name="RequestMemoryExceeded" xml:space="preserve"><value>The values of the request need more memory than the limit of {0} bytes.</value></data>
   <data name="ParseMemoryLimit" xml:space="preserve">
     <value>Estimated key-value command parse memory exceeds the limit of {0} bytes.</value>
   </data>

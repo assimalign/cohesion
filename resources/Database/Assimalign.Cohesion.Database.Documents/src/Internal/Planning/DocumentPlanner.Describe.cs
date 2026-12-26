@@ -316,7 +316,8 @@ internal sealed partial class DocumentPlanner
                 DocumentExactSpatialPath exact => GeoReason(exact.Input),
                 DocumentExactDistancePath exact => GeoReason(exact.Input),
                 DocumentDeferredPath deferred => GeoReason(deferred.Input),
-                DocumentSearchPath => "full_text_access",
+                DocumentSearchPath search => search.Inputs.Any(input => input.Mandatory) || GeoReason(search.Input) is not null
+                    ? "full_text_access" : null,
                 DocumentSpatialRangePath or DocumentSpatialNearestPath => "planar_access",
                 DocumentVectorPath => "vector_access",
                 _ => "mandatory_conjunct_or_distance_order_required"
@@ -327,6 +328,9 @@ internal sealed partial class DocumentPlanner
         {
             switch (access)
             {
+                case DocumentOrderingPath { Candidates.Count: 0, Consumed: not null } any:
+                    AddAccess(any.Input, parent);
+                    break;
                 case DocumentOrderingPath ordering:
                     AddAccess(ordering.Consumed?.Path ?? ordering.Input, parent, ordering);
                     foreach (var candidate in ordering.Candidates)
@@ -365,15 +369,21 @@ internal sealed partial class DocumentPlanner
                     AddAccess(exact.Input, parent);
                     break;
                 case DocumentSearchPath search:
+                    bool reads = search.Inputs.All(input => !input.Mandatory);
+                    string? narrowing = search.Input switch
+                    {
+                        DocumentIdentityPath => "ids",
+                        DocumentIndexPath or DocumentIntersectionPath when Expected(search.Input) is not null => "index_with_fewer_entries",
+                        _ => null,
+                    };
                     foreach (var input in search.Inputs)
                     {
                         Add("FullTextSearch", parent, input.Index.Name,
                             $"alias={input.Alias}; analyzer={DocumentTextAnalysis.Analyzer(input.Index.AnalyzerId).Descriptor.Name}; " +
-                            $"candidates={input.Mandatory}; top_k={search.TopK?.ToString() ?? "all"}" + (input.Mandatory ? LimitDetail(search) : ""));
+                            $"candidates={input.Mandatory}; top_k={search.TopK?.ToString() ?? "all"}" + (input.Mandatory ? LimitDetail(search) : "") +
+                            (reads || narrowing is null ? "" : "; narrowed_by=" + narrowing));
                     }
-                    if (search.Inputs.Any(input => input.Mandatory)) { break; }
-                    if (search.IdentityRange is { } ids) { Add("KeyRangeScan", parent, detail: Limits(ids)); }
-                    else { Add("CollectionScan", parent); }
+                    if (reads || narrowing is not null) { AddAccess(search.Input, parent); }
                     break;
                 case DocumentIdentityPath identity:
                     Add("KeyLookup", parent, detail: "ids=" + identity.Ids.Count.ToString(CultureInfo.InvariantCulture) +
@@ -382,7 +392,7 @@ internal sealed partial class DocumentPlanner
                 case DocumentDeferredPath deferred:
                     int deferredId = nodes.Count;
                     Add("DeferredAccess", parent, detail: "subquery_lists=" + deferred.Lists.Count.ToString(CultureInfo.InvariantCulture) +
-                        "; chosen=when_lists_are_read");
+                        "; chosen=" + (deferred.HasOuterValues ? "for_each_outer_document" : "when_lists_are_read"));
                     AddAccess(deferred.Input, deferredId);
                     break;
                 case DocumentScanPath { Estimate: { } counted } limited:
@@ -507,6 +517,7 @@ internal sealed partial class DocumentPlanner
     private static string SelectDetail(DocumentLogicalPlan logical, DocumentAccessPath? access = null)
         => access is DocumentDeferredPath deferred ? SelectDetail(logical, deferred.Input) :
             $"filter={logical.Query.Predicate is not null}; grouped={logical.IsGrouped}; order_keys={logical.Query.OrderBy.Count}; limit={logical.Limit?.ToString(CultureInfo.InvariantCulture) ?? "none"}; offset={logical.Offset.ToString(CultureInfo.InvariantCulture)}" +
+            (logical.AsksForAnyRow ? "; row=any" : "") +
             (logical.Query.OrderBy.Count == 0 ? "" : "; ordering=" + OrderingDetail(logical) +
                 (logical.OrdersByIdentity ? "; sort=elided"
                     : access is DocumentOrderingPath { Consumed: not null } ? "; consumed=True; sort=elided"

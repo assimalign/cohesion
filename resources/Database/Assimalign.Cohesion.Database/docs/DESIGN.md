@@ -223,9 +223,8 @@ column names, types, order, nullability and SQL's measured SELECT/TableScan coun
 Each `CohesionSharedSource` declaration names its owner and required `Module`. Database's engine
 helpers live in `shared/Engine/`, with the model projects selecting `Module="Engine"`. Other
 Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's
-`JournalFormat` modules. `JournalFormat` owns the journal frame codec and analysis as well as the
-header slot layout and verifier. SQL's conservative pre-scan stops at the first in-file full image
-before delegating to a recovered probe.
+`JournalFormat` modules. `JournalFormat` owns the journal's CRC-32C and the header slot layout and
+verifier. Only Storage decodes a journal.
 The move preserves helper contents and their internal, assembly-local type identities. Test-only
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
@@ -234,8 +233,9 @@ preserving declaration metadata and evaluation order when groups split during in
 
 `shared/Engine/DatabaseStatementCache.cs` keeps what a model knows about the statements of one open
 database. A model derives its entry from `DatabaseStatementEntry`, which has the text and a weight.
-SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Documents
-keeps parsed statements under the text alone.
+SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Graph
+keeps plans too and adds the parameter kinds and the version of its catalog. Documents keeps parsed
+statements under the text alone.
 
 The hash of the text selects one of eight buckets. A bucket is an immutable array, so a reader takes
 no lock. A writer builds a new array and publishes it with one compare-exchange. A writer that loses
@@ -546,6 +546,14 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     handshakes go on. The drop's token is not observed while its core waits.
   - **Engine-initiated closes are unchanged**: a drop, an offline reopen and the engine's disposal
     remove the database first, so its forget finds nothing to do.
+  - **A client's session ends with its database.** A server session holds the closed instance and
+    can never serve the reopened one. At the next request, or in the middle of a running one, the
+    client gets `Unavailable` with `CK07006` and the connection closes. The server writes no
+    error event, only `SessionClosed` with the reason `DatabaseClosed`. A client that connects
+    again gets the reopened database, or `DatabaseNotFound` after a drop. A failure that already
+    has a code, such as a commit of an aborted transaction, is answered as before. The engines
+    raise `ObjectDisposedException` in process, and the filter asks for a closed database too, so
+    a disposed object of the server itself stays a fault.
 
   In-memory databases reopen with their data too (#1272): `shared/Engine/DatabaseMemoryFiles` keeps each
   in-memory file set's streams until it is dropped or the engine is disposed (the disposal
@@ -553,8 +561,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   an open copies the closed streams' bytes into new streams outside its lock, each allocated once
   at its final size (a `MemoryStream` keeps its buffer after it closes), and runs the same
   recovery a file reopen runs; it refuses a file set whose storage still has a stream open.
-  SQL runs format preflight on a read-only view of those same streams when required (#1744), and
-  every other model checks the recovered pages in the open itself (#2277). The root suite pins the
+  Every model checks the recovered pages in the open itself (#1744, #2277). The root suite pins the
   base's part with a test leaf (`TestEngine`) whose close a gate holds: an open, a canceled open,
   a drop and the engine's disposal during a holder's close, the refusal of a leaf that never
   forgets, and a second disposal that waits.
@@ -668,7 +675,6 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
 An engine holds the data file, journal and backup until the database closes or the process exits.
 An open by another engine or process fails immediately with `CK06008`, even during a declared build.
 Two engines can open different databases under one root. An explicit create of a complete database gives `CK03001`.
-Read-only opens for recovery checks can coexist. They exclude writers and writers exclude them.
 
 On Windows the engine uses `FileShare.Read`. Others can read the files if they share write access.
 On Unix the engine requests an exclusive `flock` with `FileShare.None`. A .NET reader of even one file
@@ -1203,7 +1209,7 @@ ordinary storage transaction contention is retried as busy.
   storage I/O (fsync, page writes, checkpoint), which has no async fast path.
 - **Server *contracts* live here — and they are the only area-wide server
   requirement; servers are per-model, each model package carrying its own copy
-  of the server machinery** (owner decision 2026-07-14, settled on review of
+  of the server machinery except the login** (owner decision 2026-07-14, settled on review of
   the second model server's extraction evidence). A server fronts exactly
   **one** engine — `DatabaseServer.Engine` is singular — so
   model-specific wire behavior has a home. Each model ships its own
@@ -1212,7 +1218,8 @@ ordinary storage transaction contention is retried as busy.
   phase 6 of the concrete-types plan) in its model package (`SqlDatabaseServer` in `Database.Sql`,
   `KeyValueDatabaseServer` in `Database.KeyValuePair`), with the machinery
   (accept loop, session state machine and frame pump, guardrails, two-phase
-  drain) internal to that package. The placement history is deliberate
+  drain) internal to that package. The login is
+  [shared source](#the-login-of-a-server-session). The placement history is deliberate
   evidence discipline: the shared base that briefly existed at n=1 was folded
   into `Database.Sql` with an extraction trigger recorded; the second model
   server fired it and the proven core was extracted into a shared
@@ -1418,8 +1425,9 @@ uses elapsed time, so there is no fixed count of passes before slots become avai
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves on the pump. They allocate nothing and dispatch no lane.
-The purge worker revisits a database with an open row round after 25 ms. A failed continuation
-owes a full pass after the worker backoff.
+The purge worker revisits a database after 25 ms while a row round is open or, after its first full
+pass, while pages are left to search for old deletions. A failed continuation owes a full pass after
+the worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -1685,10 +1693,9 @@ The root test project owns the stateless ModelArchitecture helper, linked into t
 
 The guard checks owner.ContainingAssembly against per-layer external allowlists seeded with git show from the retired satellite csprojs at a64426436. Storage permits Database.Storage, Transactions and Indexing; Catalog also permits the Database root and Types. The BCL allowance is the exact assembly-name set in the compiler's Microsoft.NETCore.App reference-pack inputs, never a System.* wildcard. Graph Storage additionally permits Types for index-key encoding, already in its old Indexing reference closure. Protocol assemblies remain disallowed in both constrained layers; the current Protocol imports in Documents Catalog resolve no used types. Current model symbol checks validate these limits; engine code is unrestricted. The seed Storage projects referenced shared Storage (all five), Transactions (Blob/Documents/Graph) and Indexing (Graph); Catalog referenced the root and model/shared Storage, plus Transactions (Blob/Documents/Graph), Types (Sql/KeyValuePair/Documents/Graph) and Indexing (Sql/KeyValuePair/Documents). The layer-wide sets preserve this kernel vocabulary without admitting the root's other transitive dependencies.
 
-The guard checks the linked `Database.Storage/shared/JournalFormat/Crc32C.cs` file as
-Storage, including its own dependencies. Journal recovery code in the same module uses
-FileSystem and stays in the engine layer. A negative probe verifies that a call from the
-checksum file into journal recovery fails the check.
+The guard checks the shared modules of Indexing, Transactions and Storage's `JournalFormat` as
+Storage, including their own dependencies. A negative probe for each verifies that a call from
+the module into the engine layer fails the check.
 
 Engine-owned strategies and catalog-aware persistence composition live under Internal/Engine/Storage. Every TransactionRecordSpace implementation and physical location-packing helper belongs to Storage, including nested adapters; the test enforces adapter and strategy placement. Resource accessors and assembly metadata are common infrastructure. Negative probes cover aliases, generic arguments, inheritance, member calls, a disallowed external assembly with a System namespace in both constrained layers, unrestricted engine usage, and misplaced adapters/strategies. This is test-only support and adds no model dependency to the shipped root assembly.
 
@@ -1757,6 +1764,33 @@ read `DatabaseServer.EndPoint` to find the port assigned to a TCP listener confi
 with port zero. The setter rejects null and a second assignment. The address remains
 available after the server stops.
 
+## The login of a server session
+
+`shared/Engine/DatabaseModelServerSession.cs` holds the handshake of all five servers. Each model
+compiles the same file and derives its server session from the class in it.
+
+- **The login is a chain of steps:** the startup frame, the open of the database, the
+  authentication, the admission. A step that ends the login has told the peer and the log why, and
+  the later ones do not run.
+- **Only the admission decides about an authenticated caller:** whether its database can be used,
+  which role it has there, and with which engine session it goes on. From the earlier steps a peer
+  learns only whether a database exists.
+- **A database that closes during its login** is refused by the admission with `Unavailable` and
+  `CK07006`, the answer of a session that lives when its database closes. The engine no longer
+  has the instance that the login found. That tells this case apart from a fault of the server.
+- **One deadline covers the steps.** It is `AuthenticationTimeout`, and a slow open gives it once
+  more ([below](#the-open-of-a-database-at-login)). A peer that is late is dropped without an error
+  frame.
+- **The model supplies what differs:** how it reads and writes a frame, its events, the texts of its
+  refusals, its principals and its engine session. Blob also refuses a database that one of its
+  workers fails on, after the role is known.
+- **Why once.** The order of these steps decides what a stranger can learn. With five copies, a
+  change to the order had to be right five times. The request loops of the models differ and stay
+  in the models.
+
+The contract test `DatabaseContractTests.HandshakeRecord.cs` holds every byte and every event of
+nineteen logins and compares the five servers with it.
+
 ## The open of a database at login
 
 A login names a database, and the server opens it when the engine does not have it open. That open
@@ -1809,6 +1843,35 @@ protocol, storage format, event or counter changes.
 The TCP address setup was compared with PostgreSQL src/backend/libpq/pqcomm.c:442-470
 (AI_PASSIVE and pg_getaddrinfo_all) in the local clone. Cohesion deliberately keeps its existing
 literal-only bind policy instead of copying hostname resolution. No reference-engine code is copied.
+
+## Memory of request values
+
+A frame holds at most 16 MiB, but the values in it can need far more once they are decoded: an
+array of NULL cells takes one bit for a cell on the wire and up to 24 bytes in memory. A server
+therefore estimates the decoded size from the lengths, counts and tokens of a request, and
+refuses the request over its limit before it decodes a value.
+
+| Model | What is measured | Limit | Code |
+| --- | --- | --- | --- |
+| SQL | parameters of Execute | `StatementMemoryBudget` | `CS05067` |
+| Graph | parameters of Execute and QueryPaths | `QueryMemoryBudget` | `CG05020` |
+| Documents | parameters of Execute, content of Put | `StatementMemoryBudget` | `CD05018` |
+| Key-Value | parameters of Execute | 64 MiB, as for its text | `CV05005` |
+
+- The limit is never below 1 MiB, so that a small budget still lets a statement start.
+- The connection stays usable. An explicit transaction is treated like after any other statement
+  that fails on memory: it stays active in SQL and is aborted in the other models that have one.
+- The allowance is separate from those for parsing and for execution.
+- The estimate counts the names, the decoded values and their containers. It leaves out the encoded
+  bytes, which the frame bounds, and short-lived copies of the JSON parser. With those copies, the
+  largest accepted Documents parameters take about 240 MiB for a moment under the default limit of
+  64 MiB.
+- A request smaller than 1/256 of the limit cannot exceed it and is not measured.
+- `shared/Engine/DatabaseRequestMemory` measures the framing and the scalar encoding that SQL, Graph
+  and Key-Value have in common. SQL adds the objects in which a statement holds the cells of an
+  array. Graph adds its lists, maps and points. Documents counts JSON tokens and, for a stored
+  document, the names that the check for repeated names holds at once. Blob requests carry no
+  values.
 
 ## Principals and roles
 

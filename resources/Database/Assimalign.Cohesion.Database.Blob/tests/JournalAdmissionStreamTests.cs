@@ -21,16 +21,16 @@ public sealed class JournalAdmissionStreamTests
     [InlineData(2)]
     public async Task CompleteAsync_PausedChunkAdmission_ShouldHonorUploadLifetimeCancellation(int completion)
     {
-        // Arrange: a short buffered upload has not yet opened its final physical bracket.
+        // Arrange: a short buffered upload has not yet opened its only physical bracket.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var lifetime = new CancellationTokenSource();
         await using var engine = BlobDatabaseEngine.Create("stream-pause", new()
         { CheckpointJournalSize = 0, CheckpointInterval = TimeSpan.FromHours(1), MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("paused", guard.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(database.DataStorage);
-        var context = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, guard.Token);
-        await using var stream = database.DataStorage.OpenWrite(database.Coordinator, context,
-            _ => ValueTask.CompletedTask, _ => ValueTask.CompletedTask, lifetime.Token);
+        await using var session = await database.CreateSessionAsync(guard.Token);
+        var container = await session.CreateContainerAsync("files", guard.Token);
+        var stream = await container.OpenWriteAsync("short", cancellationToken: lifetime.Token);
         await stream.WriteAsync("{}"u8.ToArray(), guard.Token);
         using var outside = database.DataStorage.BeginTransaction("OutsideTest");
         gate.JournalSizeLimit = 2; database.DataStorage.CheckpointJournalSize = 1;
@@ -56,7 +56,7 @@ public sealed class JournalAdmissionStreamTests
         {
             lifetime.Cancel(); outside.Rollback(); gate.JournalSizeLimit = 0;
             try { await finishing.WaitAsync(TimeSpan.FromSeconds(30)); } catch (OperationCanceledException) { }
-            await database.Coordinator.RollbackAsync(context);
         }
+        await Should.ThrowAsync<DatabaseException>(async () => await container.OpenReadAsync("short", guard.Token));
     }
 }

@@ -137,7 +137,8 @@ refuse access. The cached name keeps diagnostics independent of the returned ren
 kinds and preserves the code. `MalformedResult` identifies a completed response
 that does not match the typed operation's values; no unread frames remain.
 Framing/decoder failure or cancellation during an exchange invalidates the shared
-connection. Disposing a healthy typed connection returns its session to the pool;
+connection. A result row whose bytes cannot be decoded is such a failure and is reported as
+`ProtocolViolation`. Disposing a healthy typed connection returns its session to the pool;
 disposing the client disposes that pool.
 
 A failed dial reaches `ConnectAsync` as the core's `DatabaseClientException` with

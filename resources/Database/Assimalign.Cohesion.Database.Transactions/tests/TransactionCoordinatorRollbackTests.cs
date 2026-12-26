@@ -910,12 +910,14 @@ public partial class TransactionCoordinatorRollbackTests
     /// request queued behind the holder waited until the reopen. Both journal failures a commit
     /// can meet take that path: the durable flush (#1243), and the drain of the append buffer
     /// that runs ahead of it (#1252), which reports the same
-    /// <see cref="StorageOfflineCause.JournalFlush"/> and names the write in its message.
+    /// <see cref="StorageOfflineCause.JournalFlush"/> and names the write in its message. It does the same to a
+    /// request that still looks for its grant and does not sleep yet.
     /// </summary>
     [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator offline: the offline hook ends every lock wait, and later waits fail at once")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AbandonLockWaits_StorageGoesOffline_ShouldEndEveryWaitWithTheOfflineError(bool drainFails)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AbandonLockWaits_StorageGoesOffline_ShouldEndEveryWaitWithTheOfflineError(bool drainFails, bool looks)
     {
         // Arrange: a holder of the row, a request queued behind it, and a transaction that will
         // ask later.
@@ -926,7 +928,12 @@ public partial class TransactionCoordinatorRollbackTests
         await coordinator.LockManager.AcquireAsync(holder.Sequence, _row, LockMode.Exclusive);
         var queued = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         var late = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        var waiting = coordinator.LockManager.AcquireAsync(queued.Sequence, _row, LockMode.Exclusive).AsTask();
+        var locks = coordinator.LockManager;
+        locks.LookTime = looks ? TimeSpan.FromHours(1) : TimeSpan.Zero;
+        locks.MaxLooking = 1;
+        var request = Task.Factory.StartNew(() => locks.AcquireAsync(queued.Sequence, _row, LockMode.Exclusive).AsTask(), TaskCreationOptions.LongRunning);
+        SpinWait.SpinUntil(() => looks ? locks.LookingCount == 1 : request.IsCompleted, _timeout).ShouldBeTrue();
+        var waiting = request.Unwrap();
         bool queuedWhileOnline = !waiting.IsCompleted;
 
         // Act: a commit's drain of the append buffer, or its durable flush after the drain, fails,

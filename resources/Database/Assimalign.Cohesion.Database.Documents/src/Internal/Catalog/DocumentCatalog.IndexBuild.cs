@@ -76,7 +76,7 @@ internal sealed partial class DocumentCatalog
             {
                 extraction.Charge(128L + document.Name.Length * 2L);
                 HashSet<IndexKey> keys;
-                try { keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge); }
+                try { keys = KeysFor(document, metadata, cancellationToken, extraction.Charge); }
                 catch (Exception error) when (metadata.IsUnique && error is
                     DocumentConstraintViolationException { Path: not null } or DocumentCatalogException { Code: "CD02026" })
                 {

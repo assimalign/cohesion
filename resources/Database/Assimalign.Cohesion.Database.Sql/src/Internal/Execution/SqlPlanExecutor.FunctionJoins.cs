@@ -53,12 +53,12 @@ internal sealed partial class SqlPlanExecutor
 
             using var hash = step.Hash is { } keys ? new SqlHashJoinTable(keys, statement.Metrics,
                 _definitions.StatementMemoryBudget, trackUnmatched: step.Kind == SqlJoinType.FullOuter, evaluator: evaluator) : null;
-            if (hash is not null)
-            {
-                await foreach (var right in Read(node.Right!, prefix).ConfigureAwait(false)) { hash.Add(right, token); }
-            }
+            bool built = hash is null;
+            if (step.Kind == SqlJoinType.FullOuter) { await BuildAsync().ConfigureAwait(false); }
             await foreach (var left in Read(node.Left!, prefix).ConfigureAwait(false))
             {
+                // Without a left row there is no pair, and a key that can fail is not evaluated.
+                if (!built) { await BuildAsync().ConfigureAwait(false); }
                 SqlSelectMemory retained = default;
                 try
                 {
@@ -98,6 +98,12 @@ internal sealed partial class SqlPlanExecutor
             }
             if (step.Kind == SqlJoinType.FullOuter)
             { foreach (var row in hash!.Unmatched(token)) { yield return row; } }
+
+            async ValueTask BuildAsync()
+            {
+                built = true;
+                await foreach (var right in Read(node.Right!, prefix).ConfigureAwait(false)) { hash!.Add(right, token); }
+            }
 
             async ValueTask<bool> MatchesAsync(object?[] pair)
             {

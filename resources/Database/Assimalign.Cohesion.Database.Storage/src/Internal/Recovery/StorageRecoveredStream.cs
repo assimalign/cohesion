@@ -184,8 +184,8 @@ internal sealed class StorageRecoveredStream : Stream
     }
 
     public override void Flush() => ObjectDisposedException.ThrowIf(_disposed, this);
-    public override void SetLength(long value) => throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly);
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly);
+    public override void SetLength(long value) => throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly);
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly);
     protected override void Dispose(bool disposing)
     {
         if (disposing && !_disposed) { _disposed = true; _records.Clear(); _records.TrimExcess(); _offsets = []; _headers = []; _indexCapacity = 0; _journal = null; _source.Dispose(); }

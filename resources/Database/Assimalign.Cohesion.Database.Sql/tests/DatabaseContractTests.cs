@@ -80,7 +80,7 @@ public sealed partial class DatabaseContractTests
     {
         public override SqlStorage CreateStorage(string databaseName) => throw new NotSupportedException();
         public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
-            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume, cancellationToken));
+            => OpenFiles((data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume, cancellationToken));
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => true;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];

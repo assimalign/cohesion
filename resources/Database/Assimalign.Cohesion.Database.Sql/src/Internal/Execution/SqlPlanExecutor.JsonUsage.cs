@@ -115,7 +115,9 @@ internal sealed partial class SqlPlanExecutor
                         JsonExpressions(action.InsertValues, token) || JsonQueries(action.Queries, token))) { return true; }
                 }
                 return (JsonExpression(merge.Condition, token) || JsonProjections(merge.Returning, token));
-            case SqlCreateTableAsPlan { Source: { } source }:
+            case SqlCreateTableAsPlan { Source: { } source } create:
+                for (int index = 0; index < create.Columns.Count; index++)
+                { if (JsonColumn(create.Columns[index], token)) { return true; } }
                 return PlanUsesJson(source, token);
             case SqlCreateIndexPlan { PartialIndex: { } index } create:
                 return JsonFunctionKeys(index.PredicateFunctionCalls, token) || JsonExpression(_definitions.GetIndexPredicate(create.Table, index, token), token);

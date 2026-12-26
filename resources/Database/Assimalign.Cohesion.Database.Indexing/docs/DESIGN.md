@@ -1429,7 +1429,12 @@ applies throughout enumeration, alongside each MoveNextAsync token. Moves comple
 and copy one visible entry in the first batch, then at most 64 per batch, or examine 256
 entries per latch hold. The one-entry probe bounds Graph incident-type discovery without a
 public batch-size API; continuing scans grow to the normal batch size. Invisible entries
-count toward that work bound. Both directions descend to their starting bound, then follow
+count toward that work bound. A move that filled its batch looks at the next entry on the leaf.
+When that entry lies past the range, or the leaf is the last one, the cursor is complete, so a
+lookup with one result takes one descent. It takes a second one when the result is the last entry of
+a leaf that has a neighbor, because the look ahead does not leave the leaf. The room for a batch
+grows with its entries, from one to eight to 64, so a lookup does not pay for a scan's batch.
+Both directions descend to their starting bound, then follow
 NextLeaf or PrevLeaf; a reverse scan never collects the forward range. Each move returns with
 all page handles and the tree latch released.
 For b batches and tree height h, a full scan costs O(b h + visited leaf pages), including
@@ -1914,7 +1919,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | SQL checks the kind-8 marker for the current format 53 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 53 and the tree roots in the recovered view, before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
@@ -1926,13 +1931,12 @@ headers before roots; Graph checks entity/registration and root formats before c
 Graph carries CK06101 in `DatabaseException.Diagnostics`. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 
-When replay can change pages, engines use Storage's recovered read-only view for format
-checks (#1744). It applies the same commit selection, page-image decoder and LSN-chain checks
-as physical recovery. Metadata, registrations and roots pass before replay writes anything.
-SQL borrows its three streams for a probe that acceptance discards. The other models check the
-pages inside the open that then writes them (#2277). Refusal preserves every file, including a
-dirty journal. Torn pages are reconstructed before checking the tree format. Each engine has
-process-exit refusal and current-format recovery tests.
+Engines use Storage's recovered view for format checks (#1744). It applies the same commit
+selection, page-image decoder and LSN-chain checks as physical recovery. Metadata, registrations and
+roots pass before replay writes anything, and the open that has checked the pages then writes them
+(#2277). Refusal preserves every file, including a dirty journal. Torn pages are reconstructed
+before checking the tree format. Each engine has process-exit refusal and current-format recovery
+tests.
 
 **The fence against older engines is the model markers.** An engine before #1194
 reads neither the page stamp nor the format-2 layout, so it can be stopped only by
@@ -2597,6 +2601,25 @@ takes one descent and reads the entries of the key from the last to the first. I
 opens no cursor, so it allocates its page handles only. A cursor over the same key allocates its
 bounds, a batch and an enumeration state, and finds the same entry. When undo has emptied the leaf
 of the descent, or the entries of the key start on the leaf before, the walk goes on to the left.
+One hold of the latch covers all entries of the key and takes no cancellation token: a key has as
+many as its versions that wait for pruning, and each costs a comparison of its key and its stamps.
+
+The overload with `out bool hasOthers` also tells whether the snapshot sees a second entry of the
+key. A unique index has one live entry of a key, but that does not limit what a snapshot sees:
+
+- A snapshot can be older than the index. The build compares the live rows only, and it also enters
+  the versions that older snapshots still see. Two of those versions can share a key.
+- A transaction with a fixed snapshot can insert a key that another transaction deleted after the
+  snapshot was taken. It then sees the deleted row and its own.
+
+A caller that wants every row of the key needs the answer; with `false`, one entry is all there is.
+The lookup reads the entries before the one it found only where a second one is possible. It stops
+at once when the index is unique, the entry has no deleter, the entry is not the snapshot owner's
+own write, and the snapshot sees the transaction that created the index. The writer of such an entry
+held the lock of the key, so whoever deleted the other entries had ended before, and a snapshot that
+sees the writer sees those deletions as well. A key with thousands of versions therefore costs one
+entry for a new snapshot. The index object keeps the sequence of its creator for this test. An index
+of an earlier run has none, because every snapshot is younger than it.
 
 `BTreeIndex.EstimateRange(IndexKeyRange)` answers how large a range is when `CountRange` would read
 too many leaves. Both bounds have a path from the root. The nodes on the paths tell how many

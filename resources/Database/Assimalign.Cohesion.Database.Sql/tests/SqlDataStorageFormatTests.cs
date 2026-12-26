@@ -508,7 +508,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         // Act
         await using (var engine = SqlDatabaseEngine.Create("format-reopening", new SqlDatabaseEngineOptions
         {
-            StorageStrategy = new ReopeningStorageStrategy(new FileSystemSqlStorageStrategy(_rootPath)),
+            StorageStrategy = new ReopeningStorageStrategy(_rootPath),
         }))
         {
             var refusal = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync(testDatabase));
@@ -702,13 +702,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     private static void AssertSameBytes(byte[] after, byte[] before, string what)
         => after.AsSpan().SequenceEqual(before).ShouldBeTrue($"The {what} was modified by the refused open.");
 
-    private SqlStorage OpenRawStorage()
-    {
-        string path = Path.Combine(_rootPath, testDatabase, "sql");
-        return SqlStorage.Open(StorageStream.FromFile(path + ".dat", FileMode.Open, FileShare.Read),
-            StorageStream.FromFile(path + ".log", FileMode.Open, FileShare.Read),
-            StorageStream.FromFile(path + ".bak", FileMode.Open, FileShare.Read), checkpointOnOpen: false);
-    }
+    private SqlStorage OpenRawStorage() => SqlTestCatalog.OpenStorage(Path.Combine(_rootPath, testDatabase));
 
     private static async Task<int[]> IdsAsync(SqlDatabaseSession session, string sql, object parameter)
     {

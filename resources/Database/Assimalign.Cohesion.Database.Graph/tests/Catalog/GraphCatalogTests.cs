@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
@@ -343,6 +344,71 @@ public sealed class GraphCatalogTests
         var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         Should.Throw<GraphCatalogException>(() => database.Catalog.FindLabel("Person", reader.Snapshot));
         await database.Coordinator.RollbackAsync(reader);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - Catalog version: Should wait for every transaction that changes the catalog (#1538)")]
+    public async Task FindVersion_TwoOpenChanges_ShouldBeAbsentUntilBothEndAsync()
+    {
+        // Arrange
+        await using var database = new TestDatabase();
+        var first = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var second = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        long? empty = await FindVersionAsync(database);
+
+        // Act
+        await database.Catalog.SaveLabelAsync(new GraphLabelMetadata(Guid.NewGuid(), "Person"), first);
+        await database.Catalog.SaveLabelAsync(new GraphLabelMetadata(Guid.NewGuid(), "Animal"), second);
+        await database.Coordinator.CommitAsync(second);
+        long? open = await FindVersionAsync(database);
+        await database.Coordinator.CommitAsync(first);
+        long? ended = await FindVersionAsync(database);
+
+        // Assert
+        empty.ShouldNotBeNull();
+        open.ShouldBeNull();
+        ended.ShouldNotBeNull().ShouldBeGreaterThan(empty.Value);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - Catalog version: Should change when the purge forgets a property name (#1538)")]
+    public async Task FindVersion_PurgedPropertyName_ShouldChangeAsync()
+    {
+        // Arrange
+        await using var database = new TestDatabase();
+        var person = new GraphLabelMetadata(Guid.NewGuid(), "Person");
+        var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await database.Catalog.SaveLabelAsync(person, writer);
+        await database.Catalog.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(person.Id, "name"), writer);
+        await database.Coordinator.CommitAsync(writer);
+        var dropper = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await database.Catalog.DeleteLabelAsync(person.Id, dropper);
+        await database.Coordinator.CommitAsync(dropper);
+
+        // Act
+        long? before = await FindVersionAsync(database);
+        bool known = await HasPropertyKeyAsync();
+        database.Coordinator.RunVersionPurgePass(CancellationToken.None);
+        long? after = await FindVersionAsync(database);
+
+        // Assert
+        known.ShouldBeTrue();
+        (await HasPropertyKeyAsync()).ShouldBeFalse();
+        after.ShouldNotBeNull().ShouldBeGreaterThan(before.ShouldNotBeNull());
+
+        async Task<bool> HasPropertyKeyAsync()
+        {
+            var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+            bool result = database.Catalog.HasPropertyKey("name", reader.Snapshot);
+            await database.Coordinator.RollbackAsync(reader);
+            return result;
+        }
+    }
+
+    private static async Task<long?> FindVersionAsync(TestDatabase database)
+    {
+        var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        long? version = database.Catalog.FindVersion(reader.Snapshot);
+        await database.Coordinator.RollbackAsync(reader);
+        return version;
     }
 
     private static MemoryStream Copy(MemoryStream source)

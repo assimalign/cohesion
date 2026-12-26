@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -228,7 +227,8 @@ public sealed class StorageReviewTests
             storage.Insert(seed, 7, new byte[7000]);
             seed.Commit();
         }
-        Reserved(storage.FreeSpaceMap).Add((long)target.PageId);
+        Allocated(storage.FreeSpaceMap)[(long)target.PageId >> 6] &= ~(1UL << (int)(long)target.PageId);
+        storage.FreeSpaceMap.IsAllocated(target.PageId).ShouldBeFalse();
         try
         {
             using var insert = storage.BeginTransaction();
@@ -248,8 +248,8 @@ public sealed class StorageReviewTests
         transaction.Commit();
     }
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_reserved")]
-    private static extern ref HashSet<long> Reserved(StorageFreeSpaceMap map);
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_allocated")]
+    private static extern ref ulong[] Allocated(StorageFreeSpaceMap map);
 
     [Theory(DisplayName = "Cohesion Test [Storage] - Reopen: full candidates do not acquire write pre-images")]
     [InlineData(8)]

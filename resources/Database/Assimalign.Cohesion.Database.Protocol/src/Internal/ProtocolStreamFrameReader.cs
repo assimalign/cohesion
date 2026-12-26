@@ -10,19 +10,31 @@ namespace Assimalign.Cohesion.Database.Protocol.Internal;
 /// <summary>
 /// Reads frames from a stream: 5-byte header first, then exactly the declared
 /// payload. The payload bound is enforced from the header before any payload
-/// allocation — an untrusted length prefix can never drive memory use.
+/// allocation, and a payload longer than <see cref="firstPayloadPart"/> gets its memory as its
+/// bytes arrive, so an untrusted length prefix can never drive memory use.
 /// </summary>
 /// <remarks>
+/// <para>
 /// This is the reader that touches the transport, so it is the one that writes each frame it read
 /// to the <c>Assimalign.Cohesion.Database.Protocol</c> event source (<c>FrameRead</c>, under the
 /// <c>Frames</c> keyword): every other reader decorates one of these through its public member, so
 /// each wire frame is reported once. The core is already asynchronous, so the trace adds one
 /// enabled check per frame and nothing else while no listener takes it.
+/// </para>
+/// <para>
+/// A peer may announce 16 MiB in five bytes and then send nothing, also before it has logged in.
+/// The buffer therefore starts at 64 KiB and grows to four times the bytes that arrived. Most
+/// frames fit the first part and are read into one buffer of their own length. A frame of 16 MiB
+/// costs four copies of 5.3 MiB together.
+/// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("ProtocolStreamFrameReader")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Protocol.Internal.ProtocolStreamFrameReader.DebugView))]
 internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
 {
+    private const int firstPayloadPart = 64 * 1024;
+    private const int payloadGrowth = 4;
+
     private readonly Stream _stream;
     private readonly bool _leaveOpen;
     private readonly byte[] _header = new byte[ProtocolFrameHeader.Size];
@@ -59,7 +71,7 @@ internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ReturnPayload();
-        int headerRead = await ReadUpToAsync(_header, ProtocolFrameHeader.Size, cancellationToken).ConfigureAwait(false);
+        int headerRead = await ReadUpToAsync(_header, cancellationToken).ConfigureAwait(false);
 
         if (headerRead == 0)
         {
@@ -85,14 +97,27 @@ internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
         }
 
         int length = (int)header.PayloadLength;
-        byte[] payload = borrow ? _borrowedPayload = ProtocolBufferPool.Rent(length) : new byte[length];
+        int capacity = Math.Min(length, firstPayloadPart);
+        int received = 0;
         try
         {
-            int payloadRead = await ReadUpToAsync(payload, length, cancellationToken).ConfigureAwait(false);
-
-            if (payloadRead < length)
+            byte[] payload = CreatePayload(capacity, isPooled: borrow || capacity < length);
+            while (true)
             {
-                throw new ProtocolException(ErrorMessages.StreamFrameReaderReadAsyncProtocol3);
+                received += await ReadUpToAsync(payload.AsMemory(received, capacity - received), cancellationToken).ConfigureAwait(false);
+
+                if (received < capacity)
+                {
+                    throw new ProtocolException(ErrorMessages.StreamFrameReaderReadAsyncProtocol3);
+                }
+
+                if (received == length)
+                {
+                    break;
+                }
+
+                capacity = Math.Min(length, capacity * payloadGrowth);
+                payload = GrowPayload(payload, received, capacity, isPooled: borrow || capacity < length);
             }
 
             ProtocolEventSource.Log.FrameRead(header.Type, length);
@@ -103,6 +128,22 @@ internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
             ReturnPayload();
             throw;
         }
+    }
+
+    // A frame that the caller keeps ends in an array of its own. Every other buffer is pooled and
+    // recorded in the field, so it goes back once whatever ends the read.
+    private byte[] CreatePayload(int capacity, bool isPooled)
+    {
+        return isPooled ? _borrowedPayload = ProtocolBufferPool.Rent(capacity) : new byte[capacity];
+    }
+
+    private byte[] GrowPayload(byte[] payload, int received, int capacity, bool isPooled)
+    {
+        byte[] larger = isPooled ? ProtocolBufferPool.Rent(capacity) : new byte[capacity];
+        payload.AsSpan(0, received).CopyTo(larger);
+        ReturnPayload();
+        _borrowedPayload = isPooled ? larger : null;
+        return larger;
     }
 
     /// <inheritdoc />
@@ -128,13 +169,13 @@ internal sealed class ProtocolStreamFrameReader : ProtocolFrameReader
         }
     }
 
-    private async ValueTask<int> ReadUpToAsync(byte[] buffer, int count, CancellationToken cancellationToken)
+    private async ValueTask<int> ReadUpToAsync(Memory<byte> buffer, CancellationToken cancellationToken)
     {
         int total = 0;
 
-        while (total < count)
+        while (total < buffer.Length)
         {
-            int read = await _stream.ReadAsync(buffer.AsMemory(total, count - total), cancellationToken).ConfigureAwait(false);
+            int read = await _stream.ReadAsync(buffer[total..], cancellationToken).ConfigureAwait(false);
 
             if (read == 0)
             {

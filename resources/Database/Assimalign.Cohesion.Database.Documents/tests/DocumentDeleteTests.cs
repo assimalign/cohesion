@@ -150,10 +150,10 @@ public sealed class DocumentDeleteTests
         (await IdsAsync(observer, "WHERE amount >= 4")).ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - DELETE: a later matched-key conflict rolls back every earlier deletion")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - DELETE: a later matched-key conflict takes back every earlier deletion, and a single statement begins again")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Execute_ConcurrentMatchedWrite_ShouldAbortWholeStatementOrTransactionAsync(bool explicitTransaction)
+    public async Task Execute_ConcurrentMatchedWrite_ShouldAbortTheTransactionOrBeginAgainAsync(bool explicitTransaction)
     {
         // Arrange: the blocker holds the writer lock until DELETE has materialized its candidates.
         await using var engine = DocumentDatabaseEngine.Create("delete", new());
@@ -172,15 +172,19 @@ public sealed class DocumentDeleteTests
 
         // Act: a deletes first; b's latest version then conflicts with DELETE's snapshot.
         await blocking.CommitAsync(timeout.Token);
+        if (transaction is null)
+        {
+            (await pending).AffectedCount.ShouldBe(3);
+            (await IdsAsync(session)).ShouldBe(["d", "object"]);
+            (await IdsAsync(session, "WHERE amount >= 2")).ShouldBeEmpty();
+            return;
+        }
         await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending);
 
         // Assert
-        if (transaction is not null)
-        {
-            transaction.State.ShouldBe(TransactionState.Faulted);
-            await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT * FROM items", cancellationToken: timeout.Token));
-            await transaction.RollbackAsync(timeout.Token);
-        }
+        transaction.State.ShouldBe(TransactionState.Faulted);
+        await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("SELECT * FROM items", cancellationToken: timeout.Token));
+        await transaction.RollbackAsync(timeout.Token);
         (await IdsAsync(session)).ShouldBe(["a", "b", "c", "d", "object"]);
         (await IdsAsync(session, "WHERE amount >= 2")).ShouldBe(["a", "b", "c"]);
     }

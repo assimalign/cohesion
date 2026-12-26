@@ -69,6 +69,7 @@
   <data name="ParameterUnbound" xml:space="preserve"><value>Parameter '{0}' is not bound.</value></data>
   <data name="ParameterScalarRequired" xml:space="preserve"><value>A parameter requires a supported finite graph scalar value.</value></data>
   <data name="LiteralScalarRequired" xml:space="preserve"><value>A literal expression requires a supported finite graph scalar value.</value></data>
+  <data name="RequestMemoryExceeded" xml:space="preserve"><value>The values of the request need more memory than the limit of {0} bytes.</value></data>
   <data name="ReturnShapeInvalid" xml:space="preserve"><value>RETURN requires a valid set quantifier and either items or named bindings for *.</value></data>
   <data name="ProjectionExpressionRequired" xml:space="preserve"><value>A projection requires an expression.</value></data>
   <data name="PatternOrReturnRequired" xml:space="preserve"><value>A graph statement requires a pattern or RETURN items.</value></data>
@@ -251,6 +252,7 @@
   <data name="SessionWritePathsAsyncGraphPlanning" xml:space="preserve"><value>A path request did not produce a graph path result.</value></data>
   <data name="ServerSessionWriteResultAsyncDatabase" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="StoreCreateRelationshipAsyncFailure" xml:space="preserve"><value>A relationship requires two visible existing endpoints.</value></data>
@@ -350,7 +352,7 @@
   <data name="StatementKeyMissing" xml:space="preserve">
     <value>An internal statement lookup could not find its expected key.</value>
   </data>
-  <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="RecoveredViewRequired" xml:space="preserve"><value>A format check reads the recovered view of a storage, and this storage can write its files.</value></data>
   <data name="GraphTypeLabelOverlap" xml:space="preserve"><value>Label '{0}' is both an identifying and an implied label.</value></data>
   <data name="RootForeignEntry" xml:space="preserve">
     <value>Engine root directory '{0}' has mode {1} and holds the foreign entry '{2}'. The engine will not change the mode of a directory holding it. Use 0700 or 0750, with no group write and no access to others. If the directory belongs to this engine, run chmod 700 "{0}", or point RootPath at a new subdirectory, which the engine creates with mode 0700.</value>

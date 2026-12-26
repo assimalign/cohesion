@@ -59,15 +59,26 @@ internal sealed partial class DocumentPlanner
             { topK = (int)(limit + logical.Offset); }
         }
 
-        var access = new DocumentSearchPath(inputs, scores, rankOrdered, topK, memory.Bytes) { IdentityRange = IdentityRange(predicate, source) };
         DocumentStatementPlan result = input switch
         {
-            DocumentPlan stored => stored with { Access = access },
-            DocumentUpdatePlan update => update with { Access = access },
-            DocumentDeletePlan delete => delete with { Access = access },
+            DocumentPlan stored => stored with { Access = Search(stored.Access) },
+            DocumentUpdatePlan update => update with { Access = Search(update.Access) },
+            DocumentDeletePlan delete => delete with { Access = Search(delete.Access) },
             _ => throw new DocumentPlanningException("CD01059", ErrorMessages.SearchReceiver, statement.Location),
         };
         return join is null ? result : join with { Input = result };
+
+        DocumentSearchPath Search(DocumentAccessPath chosen)
+        {
+            var access = WithoutOrder(chosen);
+            if (access is DocumentIndexPath index)
+            {
+                // An index leaves out hits of a mandatory search where it has fewer entries.
+                if (inputs.Any(search => search.Mandatory)) { access = Estimated(index); }
+                else if (input is DocumentPlan stored) { access = WithoutBroadRange(stored.Logical, index); }
+            }
+            return new(access, inputs, scores, rankOrdered, topK, memory.Bytes) { IdentityRange = access.IdentityRange };
+        }
 
         void Visit(OqlExpression? node, bool filter = false, bool mandatory = false, bool allowScore = false,
             DocumentBindingScope? locals = null)
@@ -124,6 +135,18 @@ internal sealed partial class DocumentPlanner
             { Visit(child, filter, mandatory && node is OqlBinaryExpression { Operator: "AND" }, allowScore, locals); }
         }
     }
+
+    // The access that finds the documents of the condition, whatever the order of the rows asks for.
+    internal static DocumentAccessPath WithoutOrder(DocumentAccessPath access) => access switch
+    {
+        DocumentOrderingPath ordering => WithoutOrder(ordering.Input),
+        DocumentDeferredPath deferred => WithoutOrder(deferred.Input),
+        DocumentExactSpatialPath exact => WithoutOrder(exact.Input),
+        DocumentExactDistancePath exact => WithoutOrder(exact.Input),
+        DocumentSpatialNearestPath nearest => nearest.Input,
+        DocumentVectorPath vector => vector.Input,
+        _ => access,
+    };
 
     private DocumentSearchInput BindSearchInput(OqlCallExpression call, string alias, bool joined, DocumentCollectionMetadata collection,
         string? path, bool mandatory, DocumentAggregateMemory memory)

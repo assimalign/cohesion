@@ -42,7 +42,7 @@ public sealed class ChunkDecodeLocationTests
         {
             var failure = await Should.ThrowAsync<StorageCorruptionException>(async () =>
             {
-                if (tombstone) { await storage.TombstoneContentAsync(coordinator, reader, content); }
+                if (tombstone) { await storage.TombstoneAsync(coordinator, reader, content); }
                 else { using var stream = storage.OpenRead(content); stream.ReadByte(); }
             });
             failure.PageId.ShouldBe(location.PageId);

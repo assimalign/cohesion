@@ -118,7 +118,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
         {
             DatabaseRootDirectory.Prepare(_rootPath, GraphDatabaseEventSource.Log.RootPermissionsTightened);
         }
-        TempSpace = DatabaseTempSpace.Create(_rootPath, DataFileSet, options.BufferPoolCapacity + JournalSizeLimit,
+        TempSpace = DatabaseTempSpace.Create(_rootPath, DataFileSet, options.BufferPoolCapacity, JournalSizeLimit,
             () => GetInstanceSnapshot().Length);
 
         // Attach the built-in workers last, after every field they observe is initialized: the
@@ -759,7 +759,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             }
             else
             {
-                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly: false, out data, out journal, out backup);
+                DatabaseFiles.Open(name, directory, DataFileSet, create, out data, out journal, out backup);
             }
 
             return create

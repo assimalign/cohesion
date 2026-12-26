@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -34,35 +35,21 @@ internal sealed partial class DocumentCatalog
     // and headers. Forward and reciprocal selection reuse the same rows.
     private static long VectorWorkspace(int dimension) => 96 * 1024L + 34 * sizeof(float) * dimension;
 
-    private object ReadVector(DocumentCatalogEntry document, DocumentIndexMetadata index,
-        IndexBuildBudget memory, CancellationToken token)
+    // The vector of an image, or that it has none. The first reservation pays for the image, the second
+    // one for what the vector needs.
+    private static object ReadVector(DocumentImage image, DocumentIndexMetadata index, Action<long>? reserveImage,
+        Action<long> reserve, CancellationToken token)
     {
-        using var extraction = memory.Reserve();
-        extraction.Charge(256L + document.Length + 8L * index.Dimension);
-        var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
+        reserve(256L + 8L * index.Dimension + DocumentIndexKeys.PathBytes(index.Path.Length));
         try
         {
-            var content = _storage.ReadContent(reference);
-            DocumentIndexKeys.ReserveDom(content, index.Path.Length, token, extraction.Charge);
-            using var json = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
-            var value = DocumentIndexKeys.NavigateStored(json.RootElement, DocumentIndexKeys.ParsePath(index.Path));
+            var value = DocumentIndexKeys.NavigateStored(image.Read(reserveImage, token), DocumentIndexKeys.ParsePath(index.Path));
             return DocumentVectorValue.Read(value, index.Similarity, token, index.Dimension) ?? _nullDistance;
         }
         catch (JsonException error)
         {
             throw DocumentStorage.InvalidContent(error.Message);
         }
-    }
-
-    private IndexChange PrepareVectorChange(DocumentIndexMetadata metadata, DocumentCatalogEntry? document, DocumentCatalogEntry? priorDocument,
-        ulong priorLocation, IndexBuildBudget memory, CancellationToken token)
-    {
-        // Reserve retained inputs and receipts across all indexes before
-        // extracting either version. Only one insertion runs at a time.
-        memory.Charge(1024L + metadata.Dimension * 8L);
-        return new IndexChange(metadata,
-            priorDocument is { } before ? ReadVector(before, metadata, memory, token) : null,
-            document is { } after ? ReadVector(after, metadata, memory, token) : null, priorLocation, false);
     }
 
     private async ValueTask ApplyVectorChangeAsync(DocumentIndexMetadata metadata, object value, ulong reference, bool insert,
@@ -128,7 +115,13 @@ internal sealed partial class DocumentCatalog
             {
                 using var source = memory.Reserve();
                 source.Charge(256L + 2L * document.Name.Length);
-                yield return (version.Location, ReadVector(document, metadata, memory, token));
+                object vector;
+                using (var extraction = memory.Reserve())
+                using (var image = OpenImage(document))
+                {
+                    vector = ReadVector(image, metadata, extraction.Charge, extraction.Charge, token);
+                }
+                yield return (version.Location, vector);
             }
         }
 

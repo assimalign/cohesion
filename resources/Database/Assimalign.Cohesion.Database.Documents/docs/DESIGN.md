@@ -192,8 +192,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -507,8 +508,8 @@ latest state under that lock. Committed contexts are excluded from the in-flight
 while the coordinator still tracks them: the manager marks them committed before releasing
 the writer lock, and the coordinator untracks them afterward. A deterministic commit-event
 gate pins that handoff for both UNIQUE arbitration and stale-document conflicts (#1135).
-An intervening change raises
-`DatabaseTransactionAbortedException`. A commit or rollback the transaction kernel
+An intervening change is a
+[write conflict](#write-conflicts-1470). A commit or rollback the transaction kernel
 refuses or aborts crosses the model boundary the same way (see "Failed statements in
 explicit transactions" below for the end contract). An operation that ends up granted
 the writer lock after its transaction ended gives the grant back through the
@@ -607,6 +608,19 @@ with its own code, `CD04101`:
    before it undoes the transaction (Transactions [DESIGN.md](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#ending-a-transaction-under-a-running-statement)),
    so the running statement fails with `DatabaseTransactionAbortedException` and writes nothing
    that outlives the rollback. A statement still waiting for the writer lock fails at once.
+   A statement that only reads needs a check of its own. The rollback, and the close of the
+   database, take the documents back before the kernel transaction leaves `Active`, so the
+   statement finds fewer documents, or a part of one. The operation checks when it completes that
+   its transaction has not begun to end, and otherwise fails with `CK04002`, as it does when it
+   notices the end earlier. A closed session gives `CK07004` and a closed database
+   `ObjectDisposedException`. The same error replaces a failure of the statement itself, such as
+   `CD06104`, which may only describe what was taken back. That failure becomes the inner
+   exception of a coded error, except a storage or damage failure, which the layers above would
+   find there and report instead. Damage that is real is reported by the next statement that reads
+   it. A cancellation, a timeout, an abort by the kernel and an offline storage keep their own
+   errors, also when the close of the database has already ended the statement's transaction. `EnsureActive`, which runs for every document, still only looks at the state
+   of the kernel transaction and takes no lock.
+   `DocumentResultAfterEndTests` ends the transaction between two documents.
 4. `CommitAsync` fails with `CD04101`, commits nothing, and ends the transaction (`RolledBack`).
    It keeps that answer after the transaction has ended some other way (disposed, or rolled back
    by the caller), so a commit never reports anything but `CD04101` for a transaction a
@@ -742,7 +756,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, the document that indexes read during a write, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
 | `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
 | `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
@@ -891,7 +905,8 @@ CREATE/DROP INDEX cannot retain stale access.
 Captured outer paths are constant within one inner grouping invocation; grouping validation
 permits them in projection, HAVING and ordering while preserving local grouping restrictions.
 Scalar/array access constraints and ordered-index presence/domain proofs exclude resolved outer
-bindings. An outer path cannot constrain or prove ordering of the inner stored document.
+bindings: a path of an outer document is never the path of a key of the inner one. Its value limits
+what a run reads, see [Values of an outer document](#values-of-an-outer-document).
 DocumentSourceName supplies one explicit or implicit alias to evaluation, captures, metadata,
 DML targets/values, grouping, DISTINCT, ordered-index proofs, index bounds and EXPLAIN (#1767).
 Own and captured paths normalize identically: items.g in FROM items reads g. A self-named field
@@ -908,6 +923,11 @@ under inner aggregates and in FROM. Only group keys, group bindings and the encl
 row inputs remain visible; hidden source paths use the direct-reference CD05001 refusal. GROUP AS
 captures in that aggregate's row input retain CD01031. The visitor matches complete group keys
 before their components and preserves inner source, comprehension and projection-alias shadowing.
+A path that goes on behind a key is visible too, because the value of the key determines it. The
+grouping records the first such key and the first step behind it, and the evaluator applies the
+other steps to the value that the group keeps, so no row is needed for it. Only a subquery reads the
+part from the first row of the group, as it reads the key itself. An order key that is such a part
+gets a buffer of its own, because the group and its key are released after their turn.
 Repeated subquery group keys also compare their free receiver bindings across enclosing scopes;
 identical text cannot prove a key after a captured UNNEST/comprehension binding is shadowed.
 This follows the SQL++ rule that grouping hides original objects
@@ -1025,7 +1045,8 @@ This is a deliberate SQL++ deviation. Outer projection aliases are in ORDER BY's
 inner declarations shadow them. Qualified stars outside joined SELECT projections retain their
 CK00001 refusal.
 FROM references to explicit outer aliases use per-row expression scans. Unqualified fields
-otherwise bind to the inner source, as in Couchbase. EXISTS uses
+otherwise bind to the inner source, as in Couchbase. EXISTS
+[ends its subquery with the first row](#exists-ends-with-the-first-row). It uses
 Couchbase coll_exists.go:40-53; the array
 contract follows subqueries.adoc:26-68 at the pinned versions linked in the language DIALECT.
 PostgreSQL src/backend/optimizer/plan/subselect.c:392-410 informed the separate subplan ownership
@@ -1203,10 +1224,10 @@ match ANY. See the [dialect](../../Assimalign.Cohesion.Database.Documents.Langua
 Planner scope frames are keyed by expression and enclosing frame for both quantifiers and
 comprehensions. Group-key equivalence compares the input in the outer scope and mapping/WHEN
 in corresponding inner scopes, preventing a shadowed variable from matching an outer group key.
-Metadata and input/function walkers traverse all children; aggregates inside comprehensions retain
-the quantifier prohibition. Closed locally bound expressions qualify as VALUES constants; functions
-keep their existing nonconstant rule. CD01027 refuses an empty direct-AST variable. No interface,
-assembly reference, storage or wire contract is added.
+Metadata and input/function walkers traverse all children; comprehensions inherit aggregate
+permission, as quantifiers do. Closed locally bound expressions qualify as VALUES constants;
+functions keep their existing nonconstant rule. CD01027 refuses an empty direct-AST variable. No
+interface, assembly reference, storage or wire contract is added.
 
 Seek-bound evaluation is speculative for every constant expression, including closed comprehensions
 and quantifiers. An OQL evaluation failure discards that bound; the full residual predicate retains
@@ -1522,8 +1543,11 @@ structurally equal objects regardless of member order. MIN and MAX need no set.
 ARRAY_AGG returns independently owned JSON through the ordinary constructor writer; no input-order
 promise is made. Equal native aggregates of a select share one state. Each appearance of a
 registered aggregate in projection/HAVING/ORDER BY remains independent, as #1711 states. Quantified
-predicates inherit aggregate permission and carry the enclosing group through collection and
-SATISFIES evaluation; aggregate arguments still disable nested aggregates.
+predicates and comprehensions inherit aggregate permission and carry the enclosing group through
+their evaluation; aggregate arguments still disable nested aggregates. A group folds its rows before
+an element of the quantifier has a value, so an aggregate whose argument reads the variable of a
+quantifier or comprehension around it is refused with CD05001. Without the check the name would
+read the field of the document that has the same name.
 EXPLAIN names aggregate kinds/quantifiers on Group without calling an accumulator or reading data.
 PostgreSQL src/backend/executor/nodeAgg.c:888-906 also removes DISTINCT duplicates before the
 transition function; src/backend/utils/adt/float.c:2937-2955 explains why stable online moments
@@ -1878,7 +1902,8 @@ include every new node and every branch, even when runtime evaluation skips it.
 Positive BETWEEN on an indexed path with constant bounds supplies inclusive lower and
 upper seeks; the full predicate remains a residual filter. A positive IN seeks an index or
 names documents when no document changes its list
-([Lists and document ids](#lists-and-document-ids-2321-2322)). LIKE may scan. No catalog
+([Lists and document ids](#lists-and-document-ids-2321-2322)). A positive LIKE seeks the texts that
+begin as its pattern does ([Ranges of ids](#reading-in-portions-and-ranges-of-ids-2323)). No catalog
 format, persisted query encoding, public interface or wire shape changes.
 
 ### Collection DDL (#1130)
@@ -1910,8 +1935,9 @@ for #1102. PostgreSQL's duplicate-relation refusal supplies the 42P07 precedent
 (`src/backend/catalog/heap.c:1194-1198`, `src/backend/utils/errcodes.txt:383`).
 
 Under the database writer lock, snapshot conflicts are checked before either conditional no-op.
-An autocommit statement captures its snapshot before waiting for that lock: a collection created
-or replaced by the preceding writer therefore raises CD04102 even with IF [NOT] EXISTS.
+An autocommit statement captures its snapshot before waiting for that lock. If the preceding writer
+created or replaced the collection, the statement begins again and judges IF [NOT] EXISTS on the new
+state ([A statement begins again](#a-statement-begins-again)).
 The C# collection APIs remain transactional: CREATE is visible to subsequent operations of its
 transaction; rollback removes it. DROP removes documents and indexes together with the collection;
 rollback restores all three, including physical index selection. OQL collection DDL inside any
@@ -1976,8 +2002,8 @@ the content is byte-identical or UNSET removes nothing. Each receives a strictly
 unmatched documents retain theirs. AffectedCount is the number matched, including zero.
 `WHERE META(d).version = $v` supplies the version precondition and a stale value matches zero.
 WriteAsync takes the writer lock, runs EnsureCurrent and replaces old/new index keys in the
-same logical transaction as content and metadata. An intervening committed writer takes the
-existing DatabaseTransactionAbortedException conflict path. Any failure rolls back the automatic
+same logical transaction as content and metadata. An intervening committed writer is a
+[write conflict](#write-conflicts-1470). Any failure rolls back the automatic
 statement, or aborts the whole explicit transaction under #1225. Own writes remain visible to
 later statements of that transaction and invisible to other sessions until commit.
 
@@ -2049,11 +2075,11 @@ flowchart TD
     Apply --> Result["Return the affected count and requested images"]
 ```
 
-ReadCommitted pins its horizon for the statement. Under Snapshot and ReadCommitted, a commit
-to a staged destination after the statement snapshot aborts MERGE with CD04102, including a
-concurrent insert of a key staged for INSERT. CD03012 applies only when an explicit ANSI
-insert key names a document already present in the statement snapshot. Re-executing after a retryable
-conflict opens a new operation and lookup cache. Eviction within a statement re-probes its original snapshot.
+ReadCommitted pins its horizon for the statement. A commit to a staged destination after the
+statement snapshot, including a concurrent insert of a key staged for INSERT, is a write conflict:
+MERGE aborts with CD04102 in a Snapshot transaction and otherwise begins again with new decisions.
+CD03012 applies only when an explicit ANSI insert key names a document already present in the
+statement snapshot. A second run opens a new lookup cache. Eviction within a run re-probes its snapshot.
 Only a selected INSERT can create an absent document.
 
 MERGE action WHERE predicates are residual filters after key matching. Reused UPDATE target
@@ -2085,7 +2111,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `KeyJoin`, `LeftKeyJoin`, `KeyNest`, `LeftKeyNest` | Key-equality source lookup, including left and nested-image variants |
 | `Merge` | MERGE statement. The ON KEY form reaches its target through KeyLookup, the ANSI form through KeyJoin |
 | `KeyLookup` | Documents read by id: the target of a MERGE source key, or the documents that a condition on `META().id` names (`ids=n` in Detail) |
-| `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
+| `DeferredAccess` | An access that is chosen while the statement runs. Detail counts the IN lists that subqueries supply, and says whether the choice is made once (`chosen=when_lists_are_read`) or for each run of the subquery (`chosen=for_each_outer_document`). The child is the access chosen without these values |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
 | `CollectionScan` | Candidate retrieval from the named collection. Detail ends with `content=not_read`, here and for KeyLookup and KeyRangeScan, when [the catalog alone answers the select](#selects-that-the-catalog-answers) |
 | `KeyRangeScan` | The documents of the named collection whose ids lie in a range. Detail names the limits of the range |
@@ -2310,7 +2336,9 @@ The statement grant admits JSON construction, the parsed tree and topology
 scratch before parsing, plus the covering, cell and prefix cursor buffers,
 deduplication set, ranking queues and retained results. Build and maintenance
 lease content, JSON metadata and extraction scratch per version and account
-for the retained postings separately. Exhaustion raises CD05018. A malformed
+for the retained postings separately. Exhaustion raises CD05018, with two exceptions. A statement
+without room for the workspace of a candidate range reads the collection, and a nearest search
+[gives way](#nearest-pages) to the exact order. A malformed
 query raises CD02034. Traversal and spatial operations poll cancellation.
 
 ### Planar indexes
@@ -2364,7 +2392,8 @@ The envelope endpoints can be clipped to the grid for candidate selection,
 including a buffered point for circles. The full shape remains unchanged.
 `PlanarRangeScan` reads disjoint inclusive ancestor and descendant ranges
 at one snapshot. The normal WHERE stage rechecks the original predicate in
-document identity order. This applies to UPDATE and DELETE membership too.
+document identity order. This applies to UPDATE and DELETE membership too,
+and to every select of a statement.
 
 `PlanarNearest` serves a single ascending distance key through 4,096 rows
 including OFFSET. The range callback checks visibility and the entire WHERE
@@ -2387,9 +2416,42 @@ needs the content during this scan.
 The executor reloads only the winners for projection, ordering and
 paging. The range buffers, both queues, identities, candidate DOM and retained
 winners use the statement budget. Cursors and geometry operations poll cancellation.
-Candidate counter exhaustion reopens the complete input at the same snapshot.
+Candidate counter exhaustion, or a statement without the memory or the work for the
+search, reads the [access without the distance](#nearest-pages) at the same snapshot.
 Larger windows and unsupported ordering use exact evaluation. EXPLAIN records
 the access and fallback reason.
+
+#### Nearest pages
+
+`PlanarNearest`, `GeoNearest` and `HnswScan` serve a page of any select: the statement's own,
+a derived table, a subquery, an operand of a set operation and the source of a write. The
+distance has to name a path of the collection that the select reads. A path of an outer
+document is not one, even where the collection has an index of that name. The predicate and
+the projection may hold subqueries.
+
+Each of the three keeps the access that the planner chose for the predicate alone, and it
+decides twice about it:
+
+- **Before the search.** A page reads documents by their distance until LIMIT plus OFFSET of
+  them match, which takes `documents / matching` reads for a row on average. Where an index or
+  the ids name fewer documents than that, the executor reads and sorts those. EXPLAIN gives the
+  reason `few_documents`. A list from a subquery takes part once its values are known.
+- **After the search.** The executor reads the documents through that access where the search
+  ends before the page is full, and where it fails. The rows of the search are dropped, and its
+  work does not count.
+
+A search ends when it has read as many documents as the other access is expected to read, or
+as the collection holds where that is not known. Matching documents can lie far from the point,
+and a page then costs at most twice as much as without the search. A search fails when it needs
+more memory or work than the statement has left, or when the predicate is an error for a
+document that is near. The read without the distance decides about that error: it is raised only
+where that read reaches the document too.
+
+The number of documents in a spatial range is not known before they are read. In a predicate
+that also has a list of ids or an indexed condition, these go first when they name at most the
+square root of the number of documents, and EXPLAIN gives the reason `few_documents`. The range
+goes first otherwise, and a range of ids limits it. A list from a subquery decides once its
+values are known.
 
 ### Vector indexes
 
@@ -2462,12 +2524,16 @@ before the incremental scan advances its distance boundary. The executor reserve
 64 bytes per visit for up to 20,000 lifetime visits, plus query and row workspace.
 It checks the full predicate on each visible candidate before counting it toward
 demand. If a visit limit, late discovery or natural exhaustion leaves a short page,
-the executor releases the candidate workspace and evaluates the entire query exactly
-at the same snapshot. This also supplies any required NULLS LAST tail.
+the executor releases the candidate workspace and evaluates the query exactly at the
+same snapshot, through the [access without the graph](#nearest-pages). The same follows
+where the statement has no room for the search. This also supplies any required NULLS LAST
+tail.
 
 Default ascending order scans the filtered companion entries first and retains the
 whole NULL tie for secondary sort keys. The executor also reads the boundary ties
-of the graph. Each matching document goes to the ordinary projection, sort and paging
+that the graph delivers. A tie that the graph finds after it has gone on to the next document
+is left out, so among many equal distances the page can hold others than an exact read. Each
+matching document goes to the ordinary projection, sort and paging
 stages before the next one is read, and these put rows with equal keys in the order of
 their ids. Distances are recomputed on the stored vectors.
 Only membership among finite-distance candidates can be approximate.
@@ -2543,8 +2609,25 @@ selection skips FTS, vector, planar and geospatial definitions. EXPLAIN emits `F
 An execution stores visible hit sets by call identity and resolves scores by source binding.
 A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
 smallest such set, then evaluate the original predicate. Without a mandatory conjunct,
-evaluate membership over the visible source so OR, NOT, outer rows and nonmatching documents
-remain correct. UPDATE and DELETE materialize the same snapshot's targets before mutation.
+evaluate membership over the documents that the other conditions leave, so OR, NOT, outer rows and
+nonmatching documents remain correct. UPDATE and DELETE materialize the same snapshot's targets
+before mutation.
+
+`DocumentSearchPath.Input` is the access that the planner chose without the searches: an index, an
+intersection, named documents, a range of ids, or the collection. It supplies the documents when no
+search is mandatory, so `d.a = 5 AND (SEARCH(d, 'red') OR d.b = 1)` reads the documents of the index
+on `a`. The hits are loaded first all the same, because the condition and SEARCH_SCORE look them up
+by the id. A short page in the order of the ids reads the collection instead of a range with more
+than 512 entries, by the rule for [LIKE](#reading-in-portions-and-ranges-of-ids-2323).
+
+Beside a mandatory search the hits supply the documents, and Input only leaves some of them out.
+Named ids always do. An index or an intersection does where the planner expects fewer entries than
+there are hits, so it counts the entries of a single index too when a search is mandatory. The
+executor stops to read such a list when it has more entries than hits, or when it needs more than
+half of the memory that is left, and reads all hits then. A document without the words is never
+read, so a condition that would fail on it does not. EXPLAIN shows `narrowed_by=ids` or
+`narrowed_by=index_with_fewer_entries` on the search, with Input below it.
+
 Query structures, posting workspaces, retained hits and result buffers use the statement
 grant. A bound stop gives CD05018 instead of returning a partial answer. An overbroad
 prefix gives CD02030.
@@ -2655,8 +2738,8 @@ for composite key collation, NULL/MISSING rules, uniqueness arbitration, visibil
 not document paths and never select a content index. An equality or an IN on META(alias).id names
 the documents to read ([Lists and document ids](#lists-and-document-ids-2321-2322)). An inequality
 or BETWEEN on it limits the ids that are read ([Ranges of
-ids](#reading-in-portions-and-ranges-of-ids-2323)). Other metadata conditions stay residual filters
-over the access that another conjunct chose, or over a scan.
+ids](#reading-in-portions-and-ranges-of-ids-2323)), and so does LIKE. Other metadata conditions stay
+residual filters over the access that another conjunct chose, or over a scan.
 
 ## RETURNING results (#1727)
 
@@ -2682,6 +2765,10 @@ DocumentQueryResult stores an affected count (default -1 for reads) with the own
 SELECT's result construction also supplies RETURNING's fixed names, empty-input static types,
 Int64/Decimal promotion and bare MISSING-to-null normalization. Lone star retains original image
 bytes. EXPLAIN emits Returning or ReturningValue child nodes without evaluating projections.
+
+The parameters of one wire request, and the content of one Put, have an allowance of
+`StatementMemoryBudget`, checked before the JSON is parsed and separate from the statement's own
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 
 Documents previously had no statement memory budget. The new positive StatementMemoryBudget
 engine option defaults to SQL's existing 64 MiB convention and is snapshotted at construction.
@@ -2725,8 +2812,8 @@ UPDATE WHERE META(d).version = $v. RETURNING follows the affected-image contract
 
 UPSERT calls the same WriteAsync primitive as INSERT, UPDATE and PutAsync, with insert-only
 checking disabled. It writes the new content first, tombstones the old content, then saves
-the catalog entry with old/new index-key maintenance, all in one logical transaction. Current-state checks reject
-an intervening committed writer with DatabaseTransactionAbortedException. Schema ownership
+the catalog entry with old/new index-key maintenance, all in one logical transaction. An intervening
+committed writer is a [write conflict](#write-conflicts-1470). Schema ownership
 permits content writes; virtual system collections are read-only and missing destinations
 are never created. EXPLAIN describes Upsert/UpsertSelect without mutation. Completion reports
 the written-document count and optional RETURNING frames. The process-exit fixture and its raw
@@ -2749,7 +2836,7 @@ prevents mutations of index entries from changing the candidate set (Halloween s
 DELETE and the public collection DeleteAsync share one internal delete primitive beside
 INSERT's write primitive: writer lock, collection/index snapshot checks, current-document
 conflict check, content tombstone and catalog/index removal. All use the statement's single
-TransactionContext. A later conflict rolls back earlier deletions, and an automatic failure
+TransactionContext. A later conflict takes back earlier deletions, and an automatic failure
 deletes nothing. Failure inside an explicit transaction aborts all its work under #1225.
 Rollback restores documents and index visibility; an older snapshot still sees committed
 deleted documents. Re-inserting a deleted id receives a strictly higher version.
@@ -2806,8 +2893,8 @@ unbound parameter or a lossy JSON number.
 Duplicate-key messages deliberately name the key because document
 identity is an explicit caller-supplied address, matching the CRUD expected-version diagnostic;
 this differs from SQL constraint diagnostics that omit key values. A same-key insert committed
-after the snapshot instead raises DatabaseTransactionAbortedException: current-state conflict
-checks precede duplicate detection. Successful inserts allocate strictly increasing versions;
+after the snapshot is a write conflict first, because current-state conflict checks precede
+duplicate detection. A statement that begins again then reports the duplicate. Successful inserts allocate strictly increasing versions;
 rollback may leave sequence gaps. A successful command reports its inserted-document count.
 Without RETURNING, the existing wire Complete carries that affected count with zero Document frames; duplicates
 are ExecutionFailure and preserve the wire session. No protocol or catalog format changes occur.
@@ -4079,7 +4166,10 @@ snapshots. Recreating the name allocates a new physical generation. Dropped and 
 
 Recovery order is physical storage redo, coordinator `AnalyzeAndScrub` over stamped records,
 catalog open (including physical registrations), `RecoverIndexesAsync` using the same abandoned
-writer set, and finally coordinator `CompleteRecovery`. Root registrations survive logical scrub
+writer set, and finally coordinator `CompleteRecovery`. The first two passes read every record only
+when a writer has to be undone. A data page that is damaged while the database is closed then stops
+the open. Without such a writer the open succeeds and the reads of that page fail with `CK06003`.
+Root registrations survive logical scrub
 so every tree can be scrubbed before the journal's proof is checkpointed away. No query-time
 repair or lazy index rebuild is used. Tests exercise split roots, committed and abandoned updates,
 logical rollback, snapshot-pinned versions, mixed shapes, and a serialized restart image.
@@ -4173,9 +4263,9 @@ content but compare equally in OQL and indexes. Signed zero compares equal to ze
 infinity are not JSON and are rejected. Timestamps and binary content have no implicit type;
 applications may encode them as ordinary strings or arrays.
 
-Validation occurs before any chunk write in `WriteContentAsync`. A malformed write creates no
-chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON bytes before
-reading property names for duplicate detection. Every backslash in parsed JSON belongs to
+`WriteContentAsync` takes a `DocumentImage`, whose content has passed the validation. A malformed
+write creates no chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON
+bytes before reading property names for duplicate detection. Every backslash in parsed JSON belongs to
 a string or name, so this check needs no decoded string allocation. `OpenWrite` takes the
 validated bytes and streams them to the chunk chain.
 `ReadContent` verifies the length, chain topology and complete checksum. It relies on the
@@ -4534,8 +4624,9 @@ An error in another condition is therefore raised only where one of these docume
 | A longer list | The entries of 16 values, spread evenly over the list, are counted and scaled to all values (`estimate_kind=sampled`) | Entries plus values |
 | Document ids | The number of ids | The number of ids |
 
-The probe of a list divides its 512 entries among the counted values and allows each of them at
-least eight pages. A sampled count proves nothing, so a longer list never joins an intersection.
+The probe of a list examines 512 entries. Each value of a short list may use what the ones before it
+left, a sample divides them evenly, and each value has at least eight pages. A sampled count proves
+nothing, so a longer list never joins an intersection.
 One id, or none, is used without a probe, because no index reads less. Several ids are used when
 they are not more than the cost of the best index. AND takes the shorter of two lists of ids. A
 value that is no string names no document. A list without a value that can match reads no document
@@ -4554,7 +4645,7 @@ condition.
 These conditions choose neither access:
 
 - a list with an array or object on an indexed path, because these have no complete index key
-- a list that depends on the document
+- a list that depends on the document that the condition tests
 - NOT IN, and a condition below OR or NOT
 - a list, value or id that calls a function
 
@@ -4593,8 +4684,8 @@ is read. Each one takes 224 bytes and its id during the search, and 80 bytes and
 finished list, which is handed over in blocks of 64. The memory of a block is free once its
 documents are read. A list that needs more than half of the memory the statement has left is given
 up, and the collection is read instead, by UPDATE and DELETE as well. An intersection leaves out an
-input that is too long. There are two exceptions. A full-text search keeps all of its hits, and a
-spatial index needs a workspace of 64 KiB.
+input that is too long. A spatial index needs a workspace of 64 KiB, and it is given up without
+one. A full-text search is the exception: it keeps all of its hits.
 
 **Ranges of ids.** `META(alias).id` compared with a text by `<`, `<=`, `>`, `>=` or BETWEEN limits
 the ids that are read. The text is a value that no document changes, as for a list of ids. AND
@@ -4607,6 +4698,33 @@ for up to 16 blocks of the directory (`estimate_kind=exact_ids`). For more it is
 average length of a block (`approximate_ids`). The complete predicate filters the documents of the
 range, so an error in another condition is raised only where one of them reaches it.
 
+**LIKE as a range.** Every text that matches `'ab%c'` begins with `ab`. `DocumentPlanner.LikeRange`
+reads the pattern up to its first `%` or `_` and makes a range of this text: from `ab` on, and
+before `ac`. A pattern without a wildcard names one text, and the condition is an equality. The
+range is used wherever a comparison with a text is: for `META(alias).id`, for a path that is the key
+of an index, behind the equal keys of an index with several paths, and for the elements of an array
+index. The condition itself filters the documents of the range, because `'ab%c'` does not match all
+of them.
+
+A beginning says little about how many texts have it, and `'a%'` can match the whole collection. A
+probe counts up to 512 entries. Beyond them a range that only LIKE limits is the last choice:
+
+- Any other index and any range of ids go first.
+- A page in the order of the ids, for `LIKE 'a%' LIMIT 10`, reads the collection until the page is
+  full. That takes `documents / entries` reads for a row on average. The index is used when its
+  entries are fewer than all these reads.
+
+The pattern and the escape are values that no document changes. An invalid one makes no range, so
+the error is raised only where a document reaches the condition. NOT LIKE, a pattern that begins
+with a wildcard and a pattern from the document stay filters.
+
+An index and the ids are in the order of UTF-16 units. The range ends before the first text that
+follows every text with this beginning, which is the beginning with its last scalar replaced by the
+next one in that order. The last scalar of two units is followed by U+E000, and U+D7FF by the first
+scalar of two units. U+FFFF has no next scalar. It is left out, and the one before it is replaced.
+Without one the range has no end. The replacement character U+FFFD ends the text, because it matches
+a broken surrogate as well, which stands elsewhere in the order.
+
 **Cost.** Documents are read in the order of their ids. A small one takes about 3 microseconds while
 its page is in the page cache. With random ids, neighbors in this order lie on different pages, so a
 collection larger than BufferPoolCapacity can need a page read for every document. A scan of
@@ -4615,9 +4733,109 @@ cache that holds the collection. With ids that grow with time it took 2.4 s with
 
 These parts are not there:
 
-- a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
-  function or a subquery
+- a range from a condition below OR or NOT, or with a limit that calls a function or a subquery
 - a sort or a grouping that moves rows to temporary files
+
+### Values of an outer document
+
+`(SELECT RAW o.total FROM orders AS o WHERE o.user = META(u).id)` runs once for each user `u`.
+During one run every value of `u` is as fixed as a parameter. The access is therefore chosen for
+each run, by the rules above and with the values of the documents around the subquery. The value
+can come from a source, UNNEST or GROUP BY of any enclosing select and from the variable of an
+enclosing comprehension or quantifier. It limits ids, ranges of ids, keys of an index and elements
+of an array index, by the same conditions as a constant.
+
+Planning knows the shape of such a condition and no value. `DocumentPlanner.HasOuterValues` looks
+for an id, or for a key that an index can seek, that is compared with an outer value. All keys of
+the index before it need an equality or a list. The plan then holds DeferredAccess above the access
+chosen without the value, unless that one is known to read fewer than 16 documents. The plan never
+holds a value of a run. When a run begins, `DocumentNestedExecutionContext.ChooseAccessAsync` gives
+the evaluator of this run to a planner of its own, and this planner treats an outer value as a
+constant (`IsKnown`). The access that it chooses serves this run only. Lists that subqueries supply
+are read once for the statement, and each run uses them again.
+
+An access with the value replaces the one without it only where it reads less. A document that an
+index or an id names costs two to three times as much as the next one of the collection. The value
+is therefore of no use when it finds more than a third of the documents. A page in the order of the
+ids is full after `documents / entries` documents for a row on average, and the value has to find
+fewer than that takes. A run counts the entries of an index only up to this number. An index whose
+order gives the page is used in any case.
+
+| Outer value | What the run reads |
+| --- | --- |
+| NULL or MISSING, no array for IN, no text for LIKE | Nothing. The comparison is TRUE for no document |
+| A value other than a text, compared with an id | Nothing for `=` and IN. The access without the value for a range |
+| An array or object, compared with an indexed path | The access without the value, as for a constant |
+| A value that many documents have | The access without the value |
+| Two different values for one path | Nothing. No document has both |
+| A list with more values than there are documents, or without room for its table | The access without the list |
+| An expression that ends with an error | The access without the value |
+
+The complete predicate filters what a run finds. An error in it is raised only where a document
+that the run reads reaches it. An index or an id that keeps a document out also keeps out its
+error, as for a constant. Which documents a run reads depends on the indexes and on the value, so an
+error can appear or disappear with them, and a query must not count on it. The name of a source,
+UNNEST or quantifier of the subquery hides an outer name, and the value of the hidden one limits
+nothing.
+
+The choice costs 5 to 10 microseconds for each run. The documents that a run reads count against
+StatementWorkBudget through the evaluation of its predicate. The entries of an index do not, read
+or counted, as in every other statement. The table of a list is there for the choice only. The
+values that the run looks for stay charged until its end.
+
+These conditions stay filters:
+
+- a condition below OR or NOT, and NOT IN
+- a value that calls a function or a subquery, also by `||`
+- a point or a vector of an outer document in a spatial condition or in the order of a page
+- every condition of a subquery with SEARCH, whose text comes from the full-text index
+
+### EXISTS ends with the first row
+
+`EXISTS (SELECT ...)` asks only whether the array of the subquery has an element. The plan of the
+select below EXISTS therefore has a LIMIT of 1 (`DocumentPlanner.PlanLogical`), and the subquery
+ends with its first row. A LIMIT 0 and an OFFSET of its own keep their meaning. With an OFFSET
+the first match in the table below is the first one after it. A row counts also
+when its projection is MISSING, because the array has null for it. The plan is that of this one
+expression. The same subquery elsewhere in the statement returns all of its rows.
+
+Any row will do, unless the select groups its input or has a window
+(`DocumentLogicalPlan.AsksForAnyRow`). Planning checks its ORDER BY and then leaves it out. A sort
+key with an error or a function call has no effect, and no index is chosen for its order. A group, a
+window and a set operation compute their rows completely, sort keys included.
+
+| Subquery | What EXISTS reads |
+| --- | --- |
+| No condition | One document |
+| A condition that no index serves | The collection up to the first match |
+| An index | One entry after the other, each with its document, up to the first match |
+| An index with an IN list, a second index, a range of ids, an OFFSET, UNNEST or a join | All entries, then documents up to the first match |
+| An index over a range of array elements, or a spatial index | The same |
+| SEARCH | All hits of the text, then documents up to the first match |
+| A source in FROM that is a subquery itself | The inner rows up to the first match, if the inner select passes its rows on as it reads them |
+| GROUP BY, an aggregate or a window | All matching documents. One row of the result is built |
+| UNION, INTERSECT, EXCEPT | Both operands completely |
+
+An index without a list is read through the cursor that also supplies an order. A document can stand
+several times in a range over an array index, once for each element in it. Its ids are listed first
+there, so that no document is tested twice, and for an OFFSET, which counts each document once. With
+a range of ids the list is given up when the range has fewer documents than the index has entries.
+
+When many documents match, the first entry of the index is usually the answer. The order of the ids
+says nothing about the first match, so the rule for a page in this order is left out. The bad case
+is an index range with most of the documents while another condition rejects all of them. An entry
+with its document costs more than a document of a plain read, and such a run takes up to twice as
+long as reading the collection.
+
+With a value of an outer document each run ends by itself. It reads one key and one document, or the
+collection up to its first match when no index serves the comparison. An outer document without a
+match costs a complete read in the second case.
+
+An error is raised only where a row that was read reaches it. A document behind the first match, a
+projection of a later row and the sort key of a select where any row will do raise none. EXPLAIN
+shows `limit=1` and `row=any` for the select, and no order.
+
+`EXISTS` over an array, a path or a parameter tests its value and has no plan of its own.
 
 ### One parse for each document (#1528)
 
@@ -4639,12 +4857,31 @@ returned. `SELECT *` returns the bytes as they were read. These still copy whole
 DELETE and MERGE give RETURNING the document that they have read. UPDATE, INSERT, UPSERT and MERGE
 parse a new image for it.
 
-Three access paths can read a document a second time. A nearest search in a spatial index reads the
-documents of its page again. A vector page that finds too few vectors, and an ordered index range
-that finds too many equal keys, give up, and the statement starts again without them.
+Three access paths of a SELECT can read a document a second time. A nearest search in a spatial
+index reads the documents of its page again. A vector page that finds too few vectors, and an
+ordered index range that finds too many equal keys, give up, and the statement starts again
+without them.
 
-**Index maintenance is not part of this.** A write reads and parses the old and the new image of a
-document again for each index of its collection (`DocumentCatalog.PrepareIndexChanges`).
+**All indexes of a collection share one parse of each image.** An image is the content of one
+version of a document (`DocumentImage`). The write takes the entries of all indexes from the same
+`JsonDocument` (`DocumentCatalog.PrepareIndexChanges`):
+
+| Image | Where it comes from |
+| --- | --- |
+| The new one | The write holds its bytes. `PutAsync` parses them to validate them, and the indexes use that parse. A statement validates all its documents before its first write, so it parses each once more for the indexes |
+| The one that is replaced or deleted | It is read from the storage and parsed once. A statement has read it before for its condition. Without an index nobody reads it again |
+
+The write reads one image after the other, and each goes back to its pool before the first index
+changes. So a write holds one parsed document at a time. The memory of its statement pays for its
+bytes and its JSON (CD05018), in addition to the contents that the statement holds. The tokens are
+counted for that only when a document of this length could be too large (`DocumentImage.MayExceed`).
+A document costs the same as the new and as the old image, so what fits into a write also fits when
+it is replaced or deleted. `PutAsync`, `DeleteAsync` and DROP COLLECTION have no such limit, unless
+the collection has a vector or a spatial index.
+
+The new image comes first. An index that refuses it reports that, even when the old image is
+damaged or does not fit in the memory. When a value of a UNIQUE index exists already, the message
+shows it, and the write reads the new document back for that.
 
 **Damage.** The checksum finds content that has changed since it was written. Content with the right
 checksum is wrong only when the engine wrote it wrong. A statement that needs the JSON reports
@@ -4815,9 +5052,10 @@ standard .NET argument guards retain their own contracts.
 
 ## Write conflicts (#1470)
 
-A write that finds a change another transaction committed after the write's own snapshot is refused
-with `DatabaseTransactionAbortedException` and `CD04102`. The message names what changed, so a
-caller that retries knows what it competes for:
+A write that finds a change another transaction committed after the write's own snapshot is a write
+conflict. A statement outside an explicit transaction, or in one at READ COMMITTED, begins again
+(below). In a transaction at SNAPSHOT it is refused with `DatabaseTransactionAbortedException` and
+`CD04102`. The message names what changed, so a caller that retries knows what it competes for:
 
 | Changed after the snapshot | Refused with `CD04102` |
 | --- | --- |
@@ -4830,6 +5068,50 @@ The four throws are internal static extension members of the exception, whose de
 Database. Documents owns the messages and the failure conditions; a separate public
 exception/helper is unnecessary. The database, the collection and the plan executor share the
 members. Local validation predicates remain with the objects whose validity they check.
+
+### A statement begins again
+
+One transaction writes at a time in a database, so a statement often waits for the writer lock with
+a snapshot that is older than what the writer before it commits. It used to be refused then, and
+its caller had to send it again. The engine does that itself now, and the caller sees what the
+statement would have done a moment later.
+
+```mermaid
+sequenceDiagram
+    participant S as Statement
+    participant L as Writer lock
+    S->>S: Take a snapshot, read, choose the documents
+    S->>L: Wait
+    L-->>S: Granted
+    S->>S: The snapshot misses the last writer: mark the start
+    S->>S: Write, find a changed document
+    S->>S: Take the writes back to the mark
+    S->>S: Take a new snapshot and run again under the lock
+```
+
+- **Once is enough.** The statement keeps the lock, so nothing it reads the second time can
+  change. The lock is older than the mark, and a rollback to a savepoint only returns locks taken
+  after it.
+- **Which statements.** An autocommit statement or API call, `CREATE` and `DROP` of a collection or
+  an index included, and a statement at READ COMMITTED, where each statement reads a new state
+  anyway. A transaction at SNAPSHOT has shown its caller the old state, so there the conflict stays
+  an error.
+- **Nothing has left the statement.** `DocumentOperation.CompleteAsync` runs before a result reaches
+  the session, and no row or count goes out before that. Every other failure ends the statement as
+  before, an abort by the kernel (`CD04101`) included.
+- **What it costs.** `DocumentDatabase` remembers the last writer. A statement whose snapshot sees it
+  sees every writer before it too, and pays one comparison. Only one that misses it makes the mark,
+  a savepoint of the kernel in memory, before its first write.
+- **Limits.** One cancellation and one timeout cover both runs. The memory budget starts again. A
+  function of the application can run twice for a document. Versions can have gaps, because the first
+  run took one for each document that it wrote.
+- **Other errors can take the place of the conflict**, because the second run judges the new state: a key
+  that another transaction inserted is a duplicate (`CD03012`), an expected version no longer matches
+  (`CD04103`), a collection exists (`CD03010`), and a handle of a replaced collection is stale
+  (`CD09001`).
+
+`DocumentBeginAgainTests` commits the change of another session from a function that the statement
+calls before it writes, and lets 8 clients add 1 to one counter without a lost update.
 
 
 ## Shared validation message completion (#1470)
@@ -4870,13 +5152,13 @@ retains the original abort cause.
 | --- | --- |
 | `CD01002` | Absent collection, including direct GetCollectionAsync |
 | `CD01009` | Duplicate wire parameter names; the existing normalized-key collision identity |
-| `CD04102` | Write conflict: the message names the document, the collection, its indexes or its documents ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
+| `CD04102` | Write conflict in a transaction at SNAPSHOT: the message names the document, the collection, its indexes or its documents ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
 | `CD04103` | Expected document version does not match |
 | `CD05016` | Document result exceeds the committed frame or bounded JSON scratch limit |
 | `CD07001` | Collection and session are not bound to the same database and session |
 | `CD09001` | Collection handle no longer identifies the snapshot-visible collection |
 | `CK04001` | Unsupported transaction isolation |
-| `CK04002` | Statement/operation transaction is no longer active |
+| `CK04002` | The transaction of the statement or operation has ended, or its rollback has begun |
 | `CK07003` | Another statement/operation already holds the session |
 | `CK02001` | Result field does not support the requested byte accessor |
 | `CK02002` | Required result field is NULL |

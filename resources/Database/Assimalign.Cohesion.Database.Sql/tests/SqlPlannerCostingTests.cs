@@ -148,7 +148,7 @@ public sealed class SqlPlannerCostingTests
             var costed = executor.Cost(plan, context, CancellationToken.None).ShouldBeOfType<SqlJoinPlan>();
             var optimized = await Should.ThrowAsync<DatabaseTypeException>(() => executor.ExecuteAsync(costed, context, CancellationToken.None));
             optimized.Message.ShouldBe(nested.Message);
-            costed.Steps[0].Hash.ShouldBeNull();
+            costed.Steps[0].Hash.ShouldNotBeNull(); // the executor sets it aside once it has seen the text
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

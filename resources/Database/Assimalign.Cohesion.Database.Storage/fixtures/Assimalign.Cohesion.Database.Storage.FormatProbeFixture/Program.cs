@@ -49,7 +49,8 @@ internal static class Program
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
     [return: UnsafeAccessorType(sqlStorageType)]
     private static extern object OpenSql([UnsafeAccessorType(sqlStorageType)] object? type,
-        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability, CancellationToken cancellationToken);
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability,
+        CancellationToken cancellationToken, [UnsafeAccessorType($"System.Action`1[[{sqlStorageType}]]")] object? validate);
 
     private const string keyValueStorageType = "Assimalign.Cohesion.Database.KeyValuePair.Internal.KeyValueStorage, Assimalign.Cohesion.Database.KeyValuePair";
 
@@ -340,7 +341,7 @@ internal static class Program
                 "Graph" => OpenGraph(null, data, journal, backup, false, null, null),
                 "Documents" => OpenDocument(null, data, journal, backup, false, null, null),
                 "Blob" => OpenBlob(null, data, journal, backup, false, null, null),
-                "Sql" => OpenSql(null, data, journal, backup, false, null, CancellationToken.None),
+                "Sql" => OpenSql(null, data, journal, backup, false, null, CancellationToken.None, null),
                 "KeyValuePair" => OpenKeyValue(null, data, journal, backup, false, null, CancellationToken.None, null),
                 _ => throw new ArgumentOutOfRangeException(nameof(model)),
             });

@@ -4,8 +4,8 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-// Deviates from the repo RootNamespace rule: JournalFormat codec and analysis are compiled
-// into Storage and each engine without exposing a public implementation bridge.
+// Deviates from the repo RootNamespace rule: Storage and each engine compile the same
+// checksum without exposing a public implementation bridge.
 namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 /// <summary>

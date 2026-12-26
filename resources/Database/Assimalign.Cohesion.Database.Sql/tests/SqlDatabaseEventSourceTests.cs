@@ -59,6 +59,13 @@ public sealed partial class SqlDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(SqlDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Each way a handshake ends sends its bytes and writes its events")]
+    public Task Handshake_EachEnd_ShouldHaveItsRecord()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertHandshakeRecordAsync(SqlDatabaseEventSource.Log, SqlDatabaseEventSource.Log.ResetThrottlesForTest, "SQL");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {
@@ -77,6 +84,13 @@ public sealed partial class SqlDatabaseEventSourceTests
             timestamp => source.SessionProtocolViolation(session, "violation", timestamp));
         EventThrottleAssertions.Verify(source, 11, EventLevel.Warning, () => source.TotalStatementComplexityRefusals,
             timestamp => source.StatementTooComplex(database, 64, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(SqlDatabaseEventSource.Log, 5, 7);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Each unexpected session fault remains visible")]

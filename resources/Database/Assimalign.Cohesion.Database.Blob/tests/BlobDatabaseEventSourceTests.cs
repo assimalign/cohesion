@@ -54,6 +54,14 @@ public sealed class BlobDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(BlobDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each way a handshake ends sends its bytes and writes its events")]
+    public Task Handshake_EachEnd_ShouldHaveItsRecord()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertHandshakeRecordAsync(BlobDatabaseEventSource.Log, BlobDatabaseEventSource.Log.ResetThrottlesForTest, "Blob",
+            engineEvent: "  ! EngineRefused contracts | Handshake | Disposed | 0\n");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {
@@ -77,6 +85,13 @@ public sealed class BlobDatabaseEventSourceTests
             timestamp => source.EngineRefused(engine, "Exchange", EngineState.Disposed, timestamp));
         EventThrottleAssertions.Verify(source, 13, EventLevel.Error, () => source.TotalFailedTransfers,
             timestamp => source.TransferFailed(session, "files", ProtocolErrorCode.ExecutionFailure, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(BlobDatabaseEventSource.Log, 5, 7);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each unexpected session fault remains visible")]
