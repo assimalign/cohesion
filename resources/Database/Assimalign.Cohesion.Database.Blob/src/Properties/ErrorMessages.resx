@@ -52,7 +52,6 @@
   <data name="BlobCatalogSaveContainerAsyncArgument" xml:space="preserve"><value>A container must have a nonempty identity.</value></data>
   <data name="BlobCatalogSaveContainerAsyncArgument2" xml:space="preserve"><value>A schema-owned container must name its owning schema.</value></data>
   <data name="BlobCatalogSaveBlobAsyncArgument" xml:space="preserve"><value>Blob metadata requires a container identity and a head for nonempty content.</value></data>
-  <data name="BlobCatalogEnsureActiveFailure" xml:space="preserve"><value>Catalog mutations require an active transaction.</value></data>
   <data name="BlobDatabaseServerSessionAbortFailure" xml:space="preserve"><value>The server is shutting down.</value></data>
   <data name="ServerSessionUploadAsyncProtocol" xml:space="preserve"><value>A Blob upload must begin with TransferStart.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>

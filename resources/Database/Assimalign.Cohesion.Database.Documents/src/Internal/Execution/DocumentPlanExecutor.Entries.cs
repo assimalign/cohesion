@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -132,7 +131,7 @@ internal static partial class DocumentPlanExecutor
     }
 
     // Reads the documents one after the other. Each is lent until the next one is asked for.
-    private static IEnumerable<DocumentEvaluationContext> ReadDocuments(DocumentDatabase database, DocumentOperation operation,
+    private static IEnumerable<DocumentEvaluationContext> ReadDocuments(DocumentOperation operation,
         IEnumerable<DocumentCatalogEntry> entries, bool keepsBytes, DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
     {
         using var lent = evaluator.Memory.Reserve();
@@ -142,10 +141,8 @@ internal static partial class DocumentPlanExecutor
             operation.EnsureActive();
             lent.Rewind(0);
             lent.Charge(128L + entry.Length);
-            operation.Session.LastQueryDocumentsRead++;
-            var document = database.ReadDocument(entry);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-            yield return new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, keepsBytes ? document.Content : default);
+            using var json = operation.ReadDocument(entry, out var content);
+            yield return new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, keepsBytes ? content : default);
         }
     }
 }

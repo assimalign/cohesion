@@ -32,9 +32,7 @@ internal static partial class DocumentPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            operation.Session.LastQueryDocumentsRead++;
-            var document = database.ReadDocument(entry);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
+            using var json = operation.ReadDocument(entry, out _);
             var context = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version);
             if (!(nested is null ? evaluator.Matches(plan.Statement.Predicate, context) : await evaluator.MatchesAsync(plan.Statement.Predicate, context, null, nested).ConfigureAwait(false))) { continue; }
             long before = nested is null ? 0 : evaluator.Memory.Bytes - nested.RetainedBytes;
@@ -52,7 +50,7 @@ internal static partial class DocumentPlanExecutor
             }
             finally { if (nested is not null) { evaluator.Memory.Release(evaluator.Memory.Bytes - nested.RetainedBytes - before); } }
             pendingMemory.Charge(160L + entry.Id.Length * 2L + content.Length);
-            pending.Add((document.Id, content));
+            pending.Add((new DocumentId(entry.Id), content));
         }
         var versions = await StageNestedReturningAsync(database, operation, returning, plan.Returning, pending, pendingMemory, nested, cancellationToken).ConfigureAwait(false);
         var collection = new DocumentCollection(database, plan.Collection, operation.Session);
@@ -85,15 +83,14 @@ internal static partial class DocumentPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            operation.Session.LastQueryDocumentsRead++;
-            var document = database.ReadDocument(entry);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-            if (nested is null ? evaluator.Matches(plan.Statement.Predicate, new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version)) :
-                await evaluator.MatchesAsync(plan.Statement.Predicate, new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version), null, nested).ConfigureAwait(false))
+            using var json = operation.ReadDocument(entry, out var content);
+            var context = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, content);
+            if (nested is null ? evaluator.Matches(plan.Statement.Predicate, context) :
+                await evaluator.MatchesAsync(plan.Statement.Predicate, context, null, nested).ConfigureAwait(false))
             {
-                if (returning is not null) { await returning.AddAsync(document, nested).ConfigureAwait(false); }
+                if (returning is not null) { await returning.AddAsync(context, nested).ConfigureAwait(false); }
                 pendingMemory.Charge(96L + entry.Id.Length * 2L);
-                pending.Add(document.Id);
+                pending.Add(new DocumentId(entry.Id));
             }
         }
         var collection = new DocumentCollection(database, plan.Collection, operation.Session);

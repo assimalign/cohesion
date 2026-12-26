@@ -23,13 +23,14 @@ internal static partial class DocumentPlanExecutor
         var evaluator = SourceEvaluator(database, operation, logical, parameters, cancellationToken, nested, writeVerb);
         if (plan is DocumentPlan { Access: DocumentOrderingPath { Consumed: { } consumed } } ordered)
         {
-            using var page = new SelectedRows(logical, evaluator, nested, isOrdered: true, keepsRows: false, cancellationToken);
+            using var page = new SelectedRows(logical, evaluator, nested, isOrdered: true, keepsRows: false, ordersById: false, cancellationToken);
             if (await TryReadOrderedAsync(database, operation, ordered, consumed, evaluator, nested, page, cancellationToken).ConfigureAwait(false))
             { return await page.CompleteAsync().ConfigureAwait(false); }
         }
 
         bool keepsRows = logical.IsGrouped || DocumentPlanner.HasWindows(query);
-        using var rows = new SelectedRows(logical, evaluator, nested, DeliversOrder(plan, logical), keepsRows, cancellationToken);
+        using var rows = new SelectedRows(logical, evaluator, nested, DeliversOrder(plan, logical), keepsRows,
+            ordersById: plan is DocumentPlan { Access: DocumentVectorPath }, cancellationToken);
         // The nearest documents and the vector graph can stop before the page is full. The whole input is read then.
         if (nested is null && plan is DocumentPlan { Access: DocumentSpatialNearestPath nearest } spatial &&
             await TrySpatialPageAsync(database, operation, spatial, nearest, evaluator, rows, cancellationToken).ConfigureAwait(false))

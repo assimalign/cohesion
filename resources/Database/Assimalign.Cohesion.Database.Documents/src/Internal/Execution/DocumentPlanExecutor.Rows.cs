@@ -187,6 +187,7 @@ internal static partial class DocumentPlanExecutor
         private readonly bool _bindsAliases;
         private readonly bool _projectsFirst;
         private readonly bool _projectsLast;
+        private readonly bool _ordersById;
         private readonly long _needed;
         private long _skipped;
 
@@ -203,9 +204,10 @@ internal static partial class DocumentPlanExecutor
         /// <param name="nested">The nested statement context, or null for a plain select.</param>
         /// <param name="isOrdered">Whether the rows arrive in the order of the select.</param>
         /// <param name="keepsRows">Whether the caller keeps its rows. Otherwise each is lent until the next one.</param>
+        /// <param name="ordersById">Whether rows with equal keys can arrive in another order than that of their ids.</param>
         /// <param name="cancellationToken">The statement cancellation token.</param>
         public SelectedRows(DocumentLogicalPlan logical, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested,
-            bool isOrdered, bool keepsRows, CancellationToken cancellationToken)
+            bool isOrdered, bool keepsRows, bool ordersById, CancellationToken cancellationToken)
         {
             var query = logical.Query;
             _logical = logical;
@@ -213,6 +215,7 @@ internal static partial class DocumentPlanExecutor
             _nested = nested;
             _cancellationToken = cancellationToken;
             _keepsRows = keepsRows;
+            _ordersById = ordersById;
             _retained = evaluator.Memory.Reserve();
             if (query.IsDistinct) { _seen = new SortedSet<object?[]>(TupleComparer.Instance); }
             if (!isOrdered)
@@ -289,6 +292,18 @@ internal static partial class DocumentPlanExecutor
             return result;
         }
 
+        /// <summary>
+        /// Forgets the rows of an access path that cannot deliver the page.
+        /// </summary>
+        public void Clear()
+        {
+            _ordered?.Clear();
+            _rows.Clear();
+            _seen?.Clear();
+            (_shared, _kept, _borrowed, _skipped) = (null, default, default, 0);
+            _retained.Rewind(0);
+        }
+
         public void Dispose() => _retained.Dispose();
 
         private async ValueTask AddProjectedAsync(DocumentEvaluationContext row, DocumentGroup? group)
@@ -303,7 +318,8 @@ internal static partial class DocumentPlanExecutor
             long before = _retained.Bytes;
             var values = _projectsFirst ? await ProjectAsync(_logical, row, group, _evaluator, _nested, _retained).ConfigureAwait(false) : null;
             var keys = await GetKeysAsync(row, group, values).ConfigureAwait(false);
-            if (!_ordered!.Admits(keys)) { _retained.Rewind(before); return; }
+            string? id = _ordersById ? row.Id : null;
+            if (!_ordered!.Admits(keys, id)) { _retained.Rewind(before); return; }
             EvaluatedRow? projected = null;
             if (!_projectsLast)
             {
@@ -328,7 +344,7 @@ internal static partial class DocumentPlanExecutor
                 if (keys[index] is JsonElement json) { keys[index] = json.Clone(); }
             }
             var source = _projectsLast ? new StagedRow(shared is null ? row : _kept, group) : default;
-            _ordered.Add(new OrderedRow(projected, source, shared, bytes + _retained.Bytes - before), keys);
+            _ordered.Add(new OrderedRow(projected, source, shared, bytes + _retained.Bytes - before), keys, id);
         }
 
         // Copies a row that waits for its projection. It adds its share to the rows of the same source.

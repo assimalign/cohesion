@@ -325,9 +325,7 @@ in the ledger and CK04009 fences writes and commit until rollback-to or whole ro
 it. The statement reports CK04009 with an AggregateException containing the original statement
 failure followed by the compensation failure, preserving both exception objects. A commit already
 draining that statement rechecks the fence without another ordinary-path
-latch acquisition and returns its end claim to the still-active writer. Created-version undo
-reuses the confirmed stamp-read bytes for catalog unlink on partial and full rollback; it never
-copies a second SQL row or document/blob chunk just to invoke an unused observer.
+latch acquisition and returns its end claim to the still-active writer.
 Returning the claim is serialized with manager disposal; if disposal has already begun, the
 draining commit owns whole rollback instead, so disposal cannot lose an active writer. That commit
 reports TransactionAbortedException after the writer becomes Faulted; CK04009 is reserved for the
@@ -732,7 +730,7 @@ locks are held until then (the factory's remarks say so).
 The cost of that rule is an availability one, and it is a deliberate departure from the
 literal wording of #1226's first acceptance criterion ("always releases the context's
 locks"): while an undo keeps failing, every writer that conflicts with the rolled-back
-one waits. Graph, Documents and Blob take one database writer lock, so there that is every
+one waits. Graph and Documents take one database writer lock, so there that is every
 writer. The alternative, releasing first, trades the wait for reading rolled-back writes as
 committed, which no engine may do.
 
@@ -815,8 +813,8 @@ which covers any grant the transaction received after it ended. The lock manager
 coordinator hands to engine code (`TransactionCoordinator.LockManager`) therefore
 ignores `ReleaseAll` for a transaction the manager still tracks. Engine code calls it
 when an operation of a transaction that ended while the operation waited receives its
-grant late (the Graph, Documents and Blob writer-lock helpers, the graph store, and the
-KeyValuePair key-lock acquisition do; "Ending a transaction under a running statement",
+grant late (the Graph and Documents writer-lock helpers, the graph store, and the
+Blob and KeyValuePair lock acquisitions do; "Ending a transaction under a running statement",
 rule 3). Before that rule, such a call released a deferred writer's database writer
 lock before its undo ran, and the next writer's latest-state snapshot, built from the
 open contexts, read the rolled-back versions as committed. For a transaction the
@@ -1116,8 +1114,8 @@ else. The kernel's other waits keep to that:
   only for those readers.
 - **Page write locks** never wait: a page another storage transaction has write-locked fails
   the write (`StorageTransactionException`).
-- **The database writer lock** of the Graph, Documents and Blob engines is `LockResource.Database()`
-  in this table, so its waits are in the graph.
+- **The database writer lock** of the Graph and Documents engines is `LockResource.Database()`
+  in this table, so its waits are in the graph. So are the locks that Blob takes on names.
 - An end's drain of its own statement apply, the journal flush of a commit and a rollback's wait
   for the apply gate are bounded, because nothing they wait for waits for a lock.
 
@@ -1430,15 +1428,17 @@ The kernel now closes a context to statements when its end begins, with three ru
    already admitted to exit, before the commit record, the undo or the abort record. The
    wait is bounded: nothing awaited inside the gate may actually wait. The undo therefore
    reads a ledger no bracket can still add to, and the commit record follows every bracket
-   stamped with the sequence. A rolled-back writer whose undo is deferred stays in the
+   stamped with the sequence. The `committed` step of an apply is part of it: a model changes
+   there what it keeps in memory beside the storage, and the undo finds that change. A
+   rolled-back writer whose undo is deferred stays in the
    active table, but its claim keeps refusing its applies.
 3. **The end fails the owner's queued lock requests.** The manager sets the ended state, then
    calls `ReleaseAll`, which fails the owner's pending requests as well as releasing its grants,
    so a statement parked on a lock fails at once. A rollback whose undo is deferred fails the
    pending requests the same way but keeps the grants until the undo completes. A request
    queued just after that point is granted later; the engines check the context after every
-   grant they wait for and give back a grant made to an ended transaction (Graph, Documents
-   and Blob for the database writer lock, KeyValuePair for key locks), through the
+   grant they wait for and give back a grant made to an ended transaction (Graph and
+   Documents for the database writer lock, Blob and KeyValuePair for their own locks), through the
    coordinator's lock-manager view, which leaves the release to the manager while the manager
    still tracks the transaction. Setting the state before the release is what makes that check
    sufficient: a grant made after the release always observes the end.
@@ -1659,7 +1659,7 @@ arrive out of order. Counters are maintained without listeners.
 Four-writer load asserts zero pauses during free run. Three repeated blocked episodes record
 each writer's waits and total pause time per checkpoint; enabled peaks stay at or below J with
 no further writes after all four park, and disabled peaks pass J with a progress ceiling.
-Graph, Documents and Blob serialize writers through a retained database grant; their probes
+Graph and Documents serialize writers through a retained database grant; their probes
 cancel only after each recorded wait, finish cleanup and hold that writer outside the engine
 until recovery so
 all four can reach admission. Other models retain their paused kernel waiters.
@@ -2139,6 +2139,64 @@ class there, so the test checks the bound only in an optimized build; CI tests R
 arms the `LockWaitBlocked` timer only while a listener takes the source's warnings.
 Only a listener taking event 18 enables visit timing. `versionsWaiting` counts queued row
 versions, including pinned ones and arrivals for the next round.
+
+## Version directory of a catalog
+
+`shared/RecordDirectory/` is source that a model compiles into its own assembly (module
+`RecordDirectory`). Blob and Documents build their catalogs on it. A `RecordDirectory<TRecord>`
+keeps every stored version of the named records of one kind in memory, so a lookup and a listing
+read no page. `TRecord` is what the model wants to know of a version without its record. The names
+lie under a parent id: the blobs of a container, the documents of a collection.
+
+**One history per name.** A `RecordHistory` links the versions of a name in the order in which they
+were written. A `RecordVersion` holds the place of its record, its writer, its deleter and the
+`TRecord`. A lookup starts at the newest version. The first version whose writer the snapshot sees
+decides. When the snapshot sees its deleter too, the name is absent, and no older version counts.
+This is the rule of one visible version per chain that PostgreSQL's heap-only tuples follow
+(src/backend/access/heap/README.HOT:171-176, 187-192).
+
+**What the model has to guarantee.** One transaction at a time changes the records of a name: a
+writer holds the model's lock from its first change to its end. That lock covers the name in Blob
+and the whole database in Documents. The versions of one writer therefore lie side by side, and a
+history is in the order of the commits, even when a ReadCommitted writer began before the versions
+it replaces (#1281). When a writer replaces its own version, nobody can
+see the old one, and it leaves the history at once. It stays while the writer has a savepoint,
+because the writer can go back to it. `TransactionRecordSpace.OnUndoScopesChangedCore` tells the
+model which writers have one.
+
+**The directory follows the storage.** A change enters it at the point where no snapshot can tell
+the difference:
+
+| Change | When the directory changes |
+| --- | --- |
+| Save | After the bracket has committed, inside the apply: the previous version gets its deleter, and the new version is added |
+| Delete | After the bracket has committed, inside the apply: the version gets its deleter |
+| Undo to a savepoint or of a whole transaction | Before each record: a version leaves, or its deletion is taken back |
+| Purge | Before each record: the version leaves |
+| Open | After recovery: all versions without a deleter are added |
+
+A save and a delete are entered before their transaction can end. A transaction can end on another
+thread as soon as its apply is over: its session closes, or its caller rolls it back. An undo that
+runs before the change is entered finds nothing to take back, and the change then stays with the
+sequence of an ended writer, which every later snapshot reads as committed. The `committed` step of
+`TransactionCoordinator.ApplyStatementAsync` is the place for it. It runs when the bracket can no
+longer fail and before the apply lets an end proceed. A snapshot that sees the transaction was
+taken later and finds the change; for every other snapshot it makes no difference. When the
+bracket of an undo or a purge fails, the directory is ahead of the storage until the retry. No
+snapshot sees that either: what the purge deletes is deleted for all of them, and a transaction
+whose undo has failed stays in flight for all others and runs no statement itself (CK04009). A name
+without versions leaves the directory, and so does a parent without names. The model's record space
+sees each change of an undo and of the purge in `UpdateCore` and `DeleteCore` and reports it.
+
+**Locks.** A lookup takes no lock. It finds the name in a table whose readers never wait and follows
+the links of the history. A change of the directory and a listing's copy of the next 256 names take
+one lock for that step alone. Nothing else is taken under it, and it is never held across a page
+read, the decoding of a record, a sort or an await. A name that a snapshot sees cannot leave during
+its listing, and a name written after the snapshot is left out.
+
+**Order.** The names under one parent also lie in ordinal order, in blocks of at most 256. A listing
+and a prefix scan therefore need no sort, and a new name moves a part of one block. Names that grow
+with time fill one block after the other.
 
 ## Non-goals
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,7 +24,14 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     public TransactionRecordSpace Records { get; }
 
     internal Action<TransactionSequence, bool>? UndoScopesChanged { get; set; }
-    internal Action<PageId, int, ReadOnlyMemory<byte>>? CreatedVersionUndone { get; set; }
+
+    // Called with the place and the bytes of a catalog record before the purge or an undo deletes it
+    // (true), and before an undo takes its deletion back (false).
+    internal Action<PageId, int, ReadOnlyMemory<byte>, bool>? VersionChanging { get; set; }
+
+    // Called before a download reads the next chunk. Tests end the transaction or run the purge here.
+    internal Action? ContentReading { get; set; }
+
     internal void RegisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).RegisterWriteStream(context);
     internal void UnregisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).UnregisterWriteStream(context);
 
@@ -70,12 +78,12 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     public static (PageId PageId, int SlotIndex) UnpackLocation(ulong location)
         => ((PageId)(long)(location >> 16), (int)(location & 0xffff));
 
-    // The stream retains cancellation for its lifetime and holds one chunk buffer.
+    // The stream retains cancellation for its lifetime. Between two writes it holds one chunk buffer.
     // On disposal complete publishes the metadata and commits an automatic transaction.
     // On failure abort receives the same error the stream throws, so an explicit
     // transaction can report what caused its abort.
     public Stream OpenWrite(TransactionCoordinator coordinator, TransactionContext context,
-        Func<BlobContentReference, ValueTask> complete, Func<Exception, ValueTask> abort, CancellationToken cancellationToken = default)
+        Func<BlobContentReference, Func<StorageTransaction, ulong>?, ValueTask> complete, Func<Exception, ValueTask> abort, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(context);
@@ -90,33 +98,62 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
         => new BlobReadStream(this, content, onDispose);
 
     /// <summary>
-    /// Tombstones a chain one chunk per physical bracket, preserving snapshot readers until version purge.
+    /// Tombstones the chunks of a content and keeps them for the readers of older snapshots until the version purge.
     /// </summary>
-    public async ValueTask TombstoneContentAsync(TransactionCoordinator coordinator, TransactionContext context,
+    /// <returns>
+    /// The tombstones of the last chunks, or null when there are none. The caller runs them in the bracket that
+    /// changes the catalog, so the end of a small blob is one change of the storage.
+    /// </returns>
+    public async ValueTask<Action<StorageTransaction>?> TombstoneContentAsync(TransactionCoordinator coordinator, TransactionContext context,
         BlobContentReference content, CancellationToken cancellationToken = default)
     {
         ulong location = content.Head;
         long remaining = content.Length;
+        List<(PageId Page, int Slot, ReadOnlyMemory<byte> Bytes)>? chunks = null;
         while (location != 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (page, slot) = UnpackLocation(location);
-            var bytes = ReadEntry(page, slot);
-            var chunk = BlobChunkCodec.Decode(bytes, remaining, page, slot);
-            await coordinator.ApplyStatementAsync(context, bracket =>
+            if (chunks?.Count == ChunksPerBracket)
             {
-                UpdateEntry(bracket, page, slot, RecordVersionStamp.WithDeleter(bytes.Span, context.Sequence));
-                coordinator.VersionStore.RecordTombstoned(context.Sequence, page, slot);
-                return true;
-            }, cancellationToken).ConfigureAwait(false);
-            remaining -= chunk.Payload.Length;
-            location = chunk.Next;
+                await coordinator.ApplyStatementAsync(context, bracket => { Tombstone(bracket); return true; }, cancellationToken).ConfigureAwait(false);
+                chunks.Clear();
+            }
+            var (page, slot) = UnpackLocation(location);
+            try
+            {
+                var bytes = ReadEntry(page, slot);
+                var chunk = BlobChunkCodec.Decode(bytes, remaining, page, slot);
+                (chunks ??= []).Add((page, slot, bytes));
+                remaining -= chunk.Payload.Length;
+                location = chunk.Next;
+            }
+            catch (Exception error) when (context.State != TransactionState.Active)
+            {
+                // The transaction has ended on another thread, and the purge may have taken the chunk since.
+                throw new TransactionAbortedException(ErrorMessages.OperationTransactionInactive, error);
+            }
         }
         if (remaining != 0)
         {
             throw new StorageCorruptionException(ErrorMessages.StorageTombstoneContentAsyncFailure);
         }
+        return chunks is null ? null : Tombstone;
+
+        void Tombstone(StorageTransaction bracket)
+        {
+            foreach (var (page, slot, bytes) in chunks!)
+            {
+                UpdateEntry(bracket, page, slot, RecordVersionStamp.WithDeleter(bytes.Span, context.Sequence));
+                coordinator.VersionStore.RecordTombstoned(context.Sequence, page, slot);
+            }
+        }
     }
+
+    /// <summary>
+    /// The most chunks that one bracket stores or tombstones. Every bracket enters the coordinator's apply gate once,
+    /// so more chunks mean fewer turns at the gate, and a longer turn that the other writers wait for.
+    /// </summary>
+    internal const int ChunksPerBracket = 16;
 
     /// <summary>
     /// The owner of every content chunk page. Bit 63 keeps chunk pages out of the owner-zero

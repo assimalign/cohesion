@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -65,6 +66,31 @@ internal sealed class DocumentOperation
         => _statementMemory ??= new DocumentAggregateMemory(_database.Engine.EngineOptions.StatementMemoryBudget, cancellationToken);
 
     internal DateTimeOffset TransactionStart { get; }
+
+    // Reads a document of the statement and parses it. One parse serves its condition, its projection
+    // and its sort keys, which borrow the content until the caller disposes the document.
+    internal JsonDocument ReadDocument(DocumentCatalogEntry entry, out ReadOnlyMemory<byte> content,
+        Action<long>? reserve = null, CancellationToken cancellationToken = default)
+    {
+        _session.LastQueryDocumentsRead++;
+        content = _database.DataStorage.ReadContent(DocumentDatabase.Content(entry));
+        return ParseContent(content, reserve, cancellationToken);
+    }
+
+    // The reservation, when there is one, pays for the parsed document before it exists.
+    internal JsonDocument ParseContent(ReadOnlyMemory<byte> content, Action<long>? reserve = null, CancellationToken cancellationToken = default)
+    {
+        _session.LastQueryDocumentsParsed++;
+        try
+        {
+            if (reserve is not null) { DocumentIndexKeys.ReserveDom(content, 0, cancellationToken, reserve); }
+            return JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
+        }
+        catch (JsonException error)
+        {
+            throw DocumentStorage.InvalidContent(error.Message);
+        }
+    }
 
     internal TransactionContext Context { get; private set; }
 

@@ -12,8 +12,8 @@ namespace Assimalign.Cohesion.Database.Blob.Tests;
 
 public sealed class BlobContainerStatisticsTests
 {
-    [Fact(DisplayName = "Cohesion Test [Blob] - Container statistics: Current reads visit a bounded number of retained versions")]
-    public async Task GetContainerStatisticsAsync_RetainedHistory_ShouldReadVisibleCatalogVersions()
+    [Fact(DisplayName = "Cohesion Test [Blob] - Container statistics: Each snapshot counts the versions that it sees")]
+    public async Task GetContainerStatisticsAsync_RetainedHistory_ShouldFollowEachSnapshot()
     {
         CancellationToken token = TestTimeout.Token(30);
         await using var engine = BlobDatabaseEngine.Create("statistics", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
@@ -32,10 +32,8 @@ public sealed class BlobContainerStatisticsTests
             await SaveEmptyBlobAsync(writer, id, "z", DateTimeOffset.UnixEpoch.AddSeconds(version), token);
         }
 
-        long before = database.Catalog.RecordReadCount;
         var current = await writer.GetContainerStatisticsAsync("files", token);
         (current.BlobCount, current.TotalBytes, current.LastModified).ShouldBe((2L, 0L, (DateTimeOffset?)latest));
-        (database.Catalog.RecordReadCount - before).ShouldBeLessThanOrEqualTo(9L);
         (await container.DeleteAsync("a", token)).ShouldBeTrue();
 
         var pinned = await reader.GetContainerStatisticsAsync("files", token);
@@ -46,12 +44,12 @@ public sealed class BlobContainerStatisticsTests
             .ShouldBe((1L, 0L, (DateTimeOffset?)DateTimeOffset.UnixEpoch.AddSeconds(32)));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Blob] - Container statistics: Cancellation interrupts the catalog scan")]
-    public async Task GetContainerStatisticsAsync_CanceledDuringCatalogRead_ShouldStopTheScan()
+    [Fact(DisplayName = "Cohesion Test [Blob] - Container statistics: The catalog answers from memory and reads no page")]
+    public async Task GetContainerStatisticsAsync_PagesOutOfMemory_ShouldReadNoPage()
     {
+        // Arrange: the blobs fill many metadata pages, and the pool keeps one of them.
         const int blobCount = 64;
         CancellationToken token = TestTimeout.Token(30);
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         await using var engine = BlobDatabaseEngine.Create("statistics", new()
         {
@@ -70,31 +68,45 @@ public sealed class BlobContainerStatisticsTests
         }
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
         database.DataStorage.BufferPoolCapacity = 1;
-        database.Catalog.FindContainer("files", transaction.Context.Snapshot).ShouldNotBeNull();
+        int reads = 0;
+        strategy.BeforeDataRead = () => reads++;
 
-        long before = database.Catalog.RecordReadCount;
-        long canceledAt = 0;
-        strategy.BeforeDataRead = () =>
-        {
-            if (!cancellation.IsCancellationRequested)
-            {
-                canceledAt = database.Catalog.RecordReadCount;
-                cancellation.Cancel();
-            }
-        };
-        try
-        {
-            await Should.ThrowAsync<OperationCanceledException>(() => session.GetContainerStatisticsAsync("files", cancellation.Token).AsTask());
-            canceledAt.ShouldBeGreaterThan(before + 2);
-            database.Catalog.RecordReadCount.ShouldBe(canceledAt);
-        }
-        finally
-        {
-            strategy.BeforeDataRead = null;
-        }
+        // Act
+        long counted = (await session.GetContainerStatisticsAsync("files", token)).BlobCount;
 
+        // Assert
+        counted.ShouldBe(blobCount);
+        reads.ShouldBe(0);
+        strategy.BeforeDataRead = null;
         await transaction.RollbackAsync(token);
-        (await session.GetContainerStatisticsAsync("files", token)).BlobCount.ShouldBe(blobCount);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Blob] - Container statistics: Cancellation interrupts the catalog scan")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(600)]
+    public async Task GetContainerStatistics_Canceled_ShouldStopTheScan(int blobCount)
+    {
+        // Arrange
+        CancellationToken token = TestTimeout.Token(30);
+        await using var engine = BlobDatabaseEngine.Create("statistics", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
+        var database = await engine.CreateDatabaseAsync("app", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, token);
+        Guid id = Guid.NewGuid();
+        for (int index = 0; index < blobCount; index++)
+        {
+            await SaveEmptyBlobAsync(session, id, $"{index:D4}", DateTimeOffset.UnixEpoch, token);
+        }
+        var snapshot = transaction.Context.Snapshot;
+        database.Catalog.GetContainerStatistics(id, snapshot, token).BlobCount.ShouldBe(blobCount);
+
+        // Act
+        Action count = () => database.Catalog.GetContainerStatistics(id, snapshot, new CancellationToken(canceled: true));
+
+        // Assert
+        Should.Throw<OperationCanceledException>(count);
+        await transaction.RollbackAsync(token);
     }
 
     [Fact(DisplayName = "Cohesion Test [Blob] - Container statistics: Missing containers use the ordinary container diagnostic")]
@@ -113,7 +125,7 @@ public sealed class BlobContainerStatisticsTests
     private static ValueTask<bool> SaveEmptyBlobAsync(BlobDatabaseSession session, Guid id, string name, DateTimeOffset time, CancellationToken token)
         => session.Database.RunAsync(session, async operation =>
         {
-            await session.Database.LockWriterAsync(operation.Context, token);
+            await session.Database.LockDatabaseAsync(operation.Context, token);
             await session.Database.Catalog.SaveBlobAsync(new BlobCatalogEntry(id, name, 0, null, 1, time, time, 0, 0), operation.Context, token);
             return true;
         }, token);

@@ -109,7 +109,6 @@ public abstract class TransactionRecordSpace
 
     internal void UndoScopesChanged(TransactionSequence writer, bool active, RecordSpaceVersionStore ledger) => OnUndoScopesChangedCore(writer, active, ledger);
     internal void TransactionEnded(TransactionContext context) => OnTransactionEndedCore(context);
-    internal void CreatedVersionUndone(PageId page, int slot, ReadOnlyMemory<byte> record) => OnCreatedVersionUndoneCore(page, slot, record);
 
     /// <summary>Observes marker creation/release for marker-only model ledgers.</summary>
     /// <param name="writer">The scope's root writer.</param><param name="active">Whether a marker remains.</param><param name="ledger">The shared ordered ledger.</param>
@@ -119,9 +118,6 @@ public abstract class TransactionRecordSpace
     /// <param name="context">The ended transaction.</param>
     /// <remarks>Cleanup is idempotent and must not throw; disposal can repeat an earlier end notification.</remarks>
     protected internal virtual void OnTransactionEndedCore(TransactionContext context) { }
-    /// <summary>Removes a created version's model directory reference during partial or full undo.</summary>
-    /// <param name="page">The version's page.</param><param name="slot">The version's slot.</param><param name="record">The version before deletion.</param>
-    protected internal virtual void OnCreatedVersionUndoneCore(PageId page, int slot, ReadOnlyMemory<byte> record) { }
 
     /// <summary>
     /// Reads a complete stamped record at the given physical location.

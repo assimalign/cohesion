@@ -426,6 +426,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
         return _database.RunAsync(this, operation =>
         {
             LastQueryDocumentsRead = 0;
+            LastQueryDocumentsParsed = 0;
             LastQueryKeyLookups = 0;
             LastQuerySubqueriesExecuted = 0;
             LastQueryIndexEntriesRead = 0;
@@ -462,6 +463,9 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
 
     /// <summary>JSON documents read by the last admitted OQL statement, before its residual filter.</summary>
     internal long LastQueryDocumentsRead { get; set; }
+
+    // How often the last OQL statement parsed stored content, or content it wrote and returns.
+    internal long LastQueryDocumentsParsed { get; set; }
     internal long LastQueryKeyLookups { get; set; }
 
     internal long LastQuerySubqueriesExecuted { get; set; }

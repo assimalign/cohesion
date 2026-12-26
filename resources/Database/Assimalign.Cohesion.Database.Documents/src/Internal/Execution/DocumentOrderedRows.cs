@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 /// The rows of an ORDER BY: all of them, or only as many as the page can still need.
 /// </summary>
 /// <remarks>
-/// Rows with equal keys keep the order in which they arrived.
+/// Rows with equal keys keep the order in which they arrived, or have the order of their ids when they are added with one.
 /// </remarks>
 /// <typeparam name="TRow">A row without its keys.</typeparam>
 [DebuggerDisplay("Count = {Count}")]
@@ -47,9 +47,9 @@ internal sealed class DocumentOrderedRows<TRow>
     /// <summary>
     /// Gets whether a row with these keys belongs to the rows to keep, as far as they are known.
     /// </summary>
-    public bool Admits(object?[] keys)
+    public bool Admits(object?[] keys, string? id = null)
         => _page is null || _page.Count < _capacity ||
-            _page.TryPeek(out _, out var last) && Compare(new Position(keys, _arrived), last) < 0;
+            _page.TryPeek(out _, out var last) && Compare(new Position(keys, id, _arrived), last) < 0;
 
     /// <summary>
     /// Removes the last row when there is no room for another one.
@@ -60,11 +60,17 @@ internal sealed class DocumentOrderedRows<TRow>
         return _page is not null && _page.Count >= _capacity && _page.TryDequeue(out row, out _);
     }
 
-    public void Add(TRow row, object?[] keys)
+    public void Add(TRow row, object?[] keys, string? id = null)
     {
-        var position = new Position(keys, _arrived++);
+        var position = new Position(keys, id, _arrived++);
         if (_page is null) { _rows.Add((row, position)); }
         else { _page.Enqueue(row, position); }
+    }
+
+    public void Clear()
+    {
+        _rows.Clear();
+        _page?.Clear();
     }
 
     /// <summary>
@@ -98,10 +104,11 @@ internal sealed class DocumentOrderedRows<TRow>
             int comparison = DocumentExpressionEvaluator.CompareOrdered(left.Keys[index], right.Keys[index], _ordering[index]);
             if (comparison != 0) { return comparison; }
         }
-        return left.Arrival.CompareTo(right.Arrival);
+        int order = string.CompareOrdinal(left.Id, right.Id);
+        return order != 0 ? order : left.Arrival.CompareTo(right.Arrival);
     }
 
-    private readonly record struct Position(object?[] Keys, long Arrival);
+    private readonly record struct Position(object?[] Keys, string? Id, long Arrival);
 
     private sealed class DebugView
     {
