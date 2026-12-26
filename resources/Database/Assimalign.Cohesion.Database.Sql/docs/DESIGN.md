@@ -3795,6 +3795,8 @@ for an index. #1629's exact DP search may replace eligible three-to-eight relati
 graphs with a certified plan after costing left-deep and bushy candidates (see the costing section below). Fallback
 later steps seek into the added input, and LEFT always preserves its left side. Each LEFT
 step tests its own residual before deciding whether to extend an unmatched row with NULL.
+The first pair also swaps where restrictions stay at their written level: in an assigned or
+inserted value, in a MERGE action and beside a recursive query.
 Proven non-throwing single-binding WHERE conjuncts also filter inputs before pair allocation and
 choose equality/range access through the SELECT selector (#1521). WHERE restrictions on a
 LEFT step's nullable binding remain above the join; right-only ON restrictions may filter
