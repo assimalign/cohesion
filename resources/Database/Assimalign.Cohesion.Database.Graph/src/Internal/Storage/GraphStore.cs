@@ -36,6 +36,7 @@ internal sealed partial class GraphStore
     {
         _storage = storage;
         _coordinator = coordinator;
+        _directoryUndo = new DirectoryUndo(this);
         _mutationGateFactory = CreateMutationGate;
         IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
             (owner, name) => _indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
@@ -95,53 +96,6 @@ internal sealed partial class GraphStore
             else { writers.Remove(writer.Value); }
             Volatile.Write(ref _scopeWriters, writers.Count == 0 ? null : writers);
         }
-    }
-
-    private RecordVersionIndex CaptureDirectoryUndo(GraphRecord record)
-    {
-        byte kind = record.Kind;
-        ulong id = record.Id;
-        var key = (kind, id);
-        bool existed = _records.TryGetValue(key, out var before);
-        bool definition = _definitionIds.Contains(id);
-        var labels = record.Node?.Labels.Select(label => (Name: label,
-            Tokens: _labelTokens.TryGetValue(label, out var tokens) ? new HashSet<Guid>(tokens) : null)).ToArray();
-        string? type = record.Relationship?.Type;
-        var typeTokens = type is not null && _relationshipTypeTokens.TryGetValue(type, out var known) ? new HashSet<Guid>(known) : null;
-        return new DirectoryUndo(() =>
-        {
-            lock (_sync)
-            {
-                if (existed) { _records[key] = before; } else { _records.Remove(key); }
-                if (kind == 3 && !definition) { _definitionIds.Remove(id); }
-                if (labels is not null)
-                {
-                    foreach (var label in labels)
-                    {
-                        if (label.Tokens is null) { _labelTokens.Remove(label.Name); }
-                        else { _labelTokens[label.Name] = new HashSet<Guid>(label.Tokens); }
-                    }
-                }
-                if (type is not null)
-                {
-                    if (typeTokens is null) { _relationshipTypeTokens.Remove(type); }
-                    else { _relationshipTypeTokens[type] = new HashSet<Guid>(typeTokens); }
-                }
-            }
-        });
-    }
-
-    [System.Diagnostics.DebuggerDisplay("DirectoryUndo")]
-    [System.Diagnostics.DebuggerTypeProxy(typeof(DirectoryUndo.DebugView))]
-    private sealed class DirectoryUndo : RecordVersionIndex
-    {
-        private readonly Action _restore;
-        internal DirectoryUndo(Action restore) { _restore = restore; }
-        protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken)
-        { _restore(); return default; }
-        protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken) => default;
-        protected override void OnStatementRolledBackCore() => _restore();
-        private sealed class DebugView { public DebugView(DirectoryUndo value) { _ = value; } }
     }
 
     // The coordinator must be bound to the same file set as the graph directories and registered trees.
@@ -550,18 +504,20 @@ internal sealed partial class GraphStore
     {
         var writers = Volatile.Read(ref _scopeWriters);
         if (writers is null || !writers.TryGetValue(writer.Value, out var ledger)) { return false; }
-        Add(record, location, writer, ledger: ledger);
+        byte[] change;
+        lock (_sync) { change = CaptureDirectoryChange(record); }
+        // Refusal must precede any directory mutation. The ledger can write a temporary file here,
+        // and readers of the directories do not wait for it. Only the database's one writer changes them.
+        ledger.RecordIndexEntryCreated(writer, _directoryUndo, change, location);
+        Add(record, location, writer);
         return true;
     }
 
-    private void Add(GraphRecord record, ulong location, TransactionSequence writer, bool prune = true, RecordSpaceVersionStore? ledger = null)
+    private void Add(GraphRecord record, ulong location, TransactionSequence writer, bool prune = true)
     {
         var (page, slot) = GraphStorage.UnpackLocation(location);
         lock (_sync)
         {
-            bool marked = ledger is not null;
-            // Refusal must precede any directory mutation.
-            if (marked) { ledger!.RecordIndexEntryCreated(writer, CaptureDirectoryUndo(record), ReadOnlyMemory<byte>.Empty, 0); }
             RememberLabels(record);
             RememberRelationshipType(record);
             var next = new Reference(page, slot, writer, record.Revision);
@@ -569,7 +525,7 @@ internal sealed partial class GraphStore
             { versions = new VersionChain { Head = next }; }
             else
             {
-                if (prune && !marked) { Sweep(ref versions, record.Kind, record.Id); }
+                if (prune) { Sweep(ref versions, record.Kind, record.Id); }
                 versions.Older = new History(versions.Head, versions.Older);
                 versions.Head = next;
             }

@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -27,7 +26,7 @@ public sealed class UndoLedgerTests
         await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
         var pool = new CountingPool();
         var store = coordinator.VersionStore;
-        store.LedgerPool = pool;
+        store.LedgerBudget.Pool = pool;
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
         var sequence = writer.Sequence;
         var index = new Probe();
@@ -83,7 +82,7 @@ public sealed class UndoLedgerTests
 
         // Act
         var error = Should.Throw<ArgumentOutOfRangeException>(() => new TransactionCoordinator(
-            storage, storage.Log, storage.Records, static (_, _) => new ValueTask<long>(0), limit));
+            storage, storage.Log, storage.Records, null, undoLedgerLimit: limit));
 
         // Assert
         error.ParamName.ShouldBe("undoLedgerLimit");
@@ -95,7 +94,7 @@ public sealed class UndoLedgerTests
         // Arrange
         using var storage = new UndoTestStorage();
         await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records,
-            static (_, _) => new ValueTask<long>(0), UndoLedger.ChunkSize);
+            null, undoLedgerLimit: UndoLedger.ChunkSize);
         var store = coordinator.VersionStore;
         var first = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
         var second = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
@@ -129,33 +128,33 @@ public sealed class UndoLedgerTests
     public void Append_CrossChunkFields_ShouldRoundTripInBothDirections()
     {
         // Arrange
-        using var ledger = new UndoLedger(UndoLedger.DefaultLimit, ArrayPool<byte>.Shared);
+        using var ledger = new UndoLedger(new UndoLedgerBudget());
         var adapter = new Probe(1);
         const ulong reference = 0x8877665544332211UL;
         var source = Enumerable.Range(0, 2 * UndoLedger.ChunkSize).Select(i => (byte)i).ToArray();
         var expected = source.ToArray();
         ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, reference, adapter, new byte[UndoLedger.ChunkSize - 20]));
-        int boundary = ledger.Position;
+        var boundary = ledger.End;
 
         // Act
         ledger.Append(new(UndoLedger.Kind.IndexEntryTombstoned, reference, new Probe(1), source));
         Array.Clear(source);
-        int row = ledger.Position;
+        var row = ledger.End;
         ledger.Append(new(UndoLedger.Kind.Tombstoned, reference));
         ledger.Append(new(UndoLedger.Kind.Created, reference + 1));
 
         // Assert
         ledger.AdapterCount.ShouldBe(1);
-        ledger.Next(0).ShouldBe(boundary);
+        ledger.Next(0).ShouldBe(boundary.Position);
         ledger.Previous(row).ShouldBe(boundary);
-        var entry = ledger.Read(boundary);
+        var entry = ledger.Read(boundary.Position);
         entry.Kind.ShouldBe(UndoLedger.Kind.IndexEntryTombstoned);
         entry.Index.ShouldBeSameAs(adapter);
         entry.Location.ShouldBe(reference);
         entry.Key.ToArray().ShouldBe(expected);
-        ledger.Read(row).ShouldBe(new UndoLedger.Entry(UndoLedger.Kind.Tombstoned, reference));
-        ledger.Read(ledger.Previous(ledger.Position)).ShouldBe(new UndoLedger.Entry(UndoLedger.Kind.Created, reference + 1));
-        ledger.Truncate(0);
+        ledger.Read(row.Position).ShouldBe(new UndoLedger.Entry(UndoLedger.Kind.Tombstoned, reference));
+        ledger.Read(ledger.Previous(ledger.End).Position).ShouldBe(new UndoLedger.Entry(UndoLedger.Kind.Created, reference + 1));
+        ledger.Truncate(default);
         ledger.AdapterCount.ShouldBe(0);
         ledger.Bytes.ShouldBe(0L);
     }
@@ -169,18 +168,19 @@ public sealed class UndoLedgerTests
         // Arrange
         for (int split = 0; split <= 17; split++)
         {
-            using var ledger = new UndoLedger(UndoLedger.DefaultLimit, ArrayPool<byte>.Shared);
+            using var ledger = new UndoLedger(new UndoLedgerBudget());
             var adapter = new Probe();
             var low = new UndoLedger.Entry(UndoLedger.Kind.Created, ulong.MaxValue, OwnerId: long.MaxValue);
             var high = new UndoLedger.Entry(UndoLedger.Kind.Tombstoned, 1UL << 63, OwnerId: ulong.MaxValue);
             ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 7, adapter, new byte[UndoLedger.ChunkSize - 18 - split]));
-            int row = ledger.Position;
+            var mark = ledger.End;
+            long row = mark.Position;
 
             // Act
             ledger.Append(low);
             ledger.Append(high);
             ledger.Append(new(UndoLedger.Kind.Memory, 0, adapter));
-            ledger.Truncate(row);
+            ledger.Truncate(mark);
             ledger.Append(high);
             ledger.Append(low);
             ledger.Append(new(UndoLedger.Kind.Memory, 0, adapter));
@@ -190,10 +190,10 @@ public sealed class UndoLedgerTests
             ledger.Next(0).ShouldBe(row);
             ledger.Next(row).ShouldBe(row + 17);
             ledger.Next(row + 17).ShouldBe(row + 34);
-            ledger.Previous(ledger.Position).ShouldBe(row + 34);
-            ledger.Previous(row + 34).ShouldBe(row + 17);
-            ledger.Previous(row + 17).ShouldBe(row);
-            ledger.Previous(row).ShouldBe(0);
+            ledger.Previous(ledger.End).ShouldBe(new UndoLedger.Mark(row + 34, 3));
+            ledger.Previous(new(row + 34, 3)).ShouldBe(new UndoLedger.Mark(row + 17, 2));
+            ledger.Previous(new(row + 17, 2)).ShouldBe(mark);
+            ledger.Previous(mark).ShouldBe(default);
             ledger.Read(row).ShouldBe(high);
             ledger.Read(row + 17).ShouldBe(low);
             ledger.Read(row + 34).Index.ShouldBeSameAs(adapter);
@@ -204,13 +204,13 @@ public sealed class UndoLedgerTests
     public void Append_MixedAdapters_ShouldRetainOnlyLiveSideSlots()
     {
         // Arrange
-        using var ledger = new UndoLedger(UndoLedger.DefaultLimit, ArrayPool<byte>.Shared);
+        using var ledger = new UndoLedger(new UndoLedgerBudget());
         var first = new Probe(1000);
         ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 0, first));
         ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 0, new Probe()));
         ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 0, new Probe(1000)));
         ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 0, new Probe(1000)));
-        int prefix = ledger.Position;
+        var prefix = ledger.End;
 
         // Act
         var probes = Enumerable.Range(1, 256).Select(id => new Probe(id)).ToArray();
@@ -222,7 +222,7 @@ public sealed class UndoLedgerTests
         // Assert
         ledger.AdapterCount.ShouldBe(255);
         ledger.SideCount.ShouldBe(4);
-        var last = ledger.Read(ledger.Previous(ledger.Position));
+        var last = ledger.Read(ledger.Previous(ledger.End).Position);
         last.Index.ShouldBeSameAs(probes[^1]);
         last.Key.ToArray().ShouldBe(new byte[] { 5 });
         ledger.Truncate(prefix);
@@ -231,12 +231,43 @@ public sealed class UndoLedgerTests
         ledger.Bytes.ShouldBe((long)UndoLedger.ChunkSize + 2 * UndoLedger.SideCharge);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Restoring memory runs unique callbacks from the newest and each shared adapter once")]
+    public void RestoreMemory_MixedAdapters_ShouldRunOnlyTheSuffix()
+    {
+        // Arrange
+        using var ledger = new UndoLedger(new UndoLedgerBudget());
+        var order = new List<string>();
+        var before = new Probe(1, () => order.Add("before"));
+        var both = new Probe(2, () => order.Add("both"));
+        ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 1, before, new byte[] { 1 }));
+        ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 2, both, new byte[] { 2 }));
+        ledger.Append(new(UndoLedger.Kind.Memory, 0, new Probe(0, () => order.Add("kept"))));
+        var mark = ledger.End;
+        ledger.Append(new(UndoLedger.Kind.Memory, 0, new Probe(0, () => order.Add("first"))));
+        ledger.Append(new(UndoLedger.Kind.IndexEntryTombstoned, 2, both, new byte[] { 2 }));
+        ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 3, both, new byte[] { 3 }));
+        ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 0, new Probe(0, () => order.Add("second"))));
+
+        // Act
+        ledger.RestoreMemory(mark, new TransactionSequence(1));
+        ledger.Truncate(mark);
+        ledger.RestoreMemory(mark, new TransactionSequence(1));
+
+        // Assert
+        order.ShouldBe(["second", "first", "both"]);
+        ledger.End.ShouldBe(mark);
+        ledger.SideCount.ShouldBe(1);
+        ledger.FirstTombstone.ShouldBe(long.MaxValue);
+        ledger.RestoreMemory(default, new TransactionSequence(1));
+        order.ShouldBe(["second", "first", "both", "kept", "both", "before"]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - A refusal during rental leaves no partial record or pending charge")]
     public void Append_OversizedRental_ShouldReturnEveryUnpublishedChunk()
     {
         // Arrange
         var pool = new CountingPool();
-        using var ledger = new UndoLedger(2 * UndoLedger.ChunkSize, pool);
+        using var ledger = new UndoLedger(new UndoLedgerBudget(total: 2 * UndoLedger.ChunkSize) { Pool = pool });
 
         // Act
         var failure = Should.Throw<TransactionUndoLimitException>(() => ledger.Append(new UndoLedger.Entry(
@@ -245,7 +276,7 @@ public sealed class UndoLedgerTests
         // Assert
         failure.Limit.ShouldBe(2L * UndoLedger.ChunkSize);
         failure.ChargedBytes.ShouldBe((long)CountingPool.Capacity);
-        pool.Returned.ShouldBe(2);
+        pool.Returned.ShouldBe(1);
         pool.Live.ShouldBe(0);
         ledger.Bytes.ShouldBe(0L);
         ledger.Position.ShouldBe(0);
@@ -255,39 +286,17 @@ public sealed class UndoLedgerTests
         ledger.Bytes.ShouldBe((long)CountingPool.Capacity);
     }
 
-    private sealed class CountingPool : ArrayPool<byte>
-    {
-        internal const int Capacity = UndoLedger.ChunkSize + 17;
-        private readonly HashSet<byte[]> _live = [];
-        internal int Live => _live.Count;
-        internal int Returned { get; private set; }
-
-        public override byte[] Rent(int minimumLength)
-        {
-            minimumLength.ShouldBe(UndoLedger.ChunkSize);
-            var chunk = new byte[Capacity];
-            _live.Add(chunk);
-            return chunk;
-        }
-
-        public override void Return(byte[] array, bool clearArray = false)
-        {
-            _live.Remove(array).ShouldBeTrue();
-            clearArray.ShouldBeTrue();
-            Returned++;
-        }
-    }
-
     private sealed class Probe : RecordVersionIndex
     {
         private readonly int _id;
-        internal Probe(int id = 0) => _id = id;
+        private readonly Action? _restore;
+        internal Probe(int id = 0, Action? restore = null) { _id = id; _restore = restore; }
         internal List<ulong> Erased { get; } = [];
         internal int Restored { get; private set; }
         public override bool Equals(object? obj) => ReferenceEquals(this, obj) || _id != 0 && obj is Probe other && _id == other._id;
         public override int GetHashCode() => _id;
 
-        protected internal override void OnStatementRolledBackCore() => Restored++;
+        protected internal override void OnStatementRolledBackCore() { Restored++; _restore?.Invoke(); }
 
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key,
             ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken)

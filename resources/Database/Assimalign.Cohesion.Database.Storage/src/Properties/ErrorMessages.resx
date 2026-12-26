@@ -16,7 +16,7 @@
   <data name="TempEngineQuota" xml:space="preserve"><value>Temporary storage growth exceeds the engine physical-byte quota.</value></data>
   <data name="TempStatementQuota" xml:space="preserve"><value>Temporary storage growth exceeds the statement physical-byte quota.</value></data>
   <data name="TempFreeSpace" xml:space="preserve"><value>Temporary storage growth would cross the engine free-space reserve.</value></data>
-  <data name="TempUnavailable" xml:space="preserve"><value>Temporary space is unavailable. Choose a different TempDirectory for each spilling engine.</value></data>
+  <data name="TempUnavailable" xml:space="preserve"><value>Temporary space is unavailable. Each spilling engine needs a temporary directory of its own.</value></data>
   <data name="TempDirectoryUnsafe" xml:space="preserve"><value>The temporary directory or lease is a link, or the directory permits group or other writes.</value></data>
   <data name="TempRunSealed" xml:space="preserve"><value>A sealed temporary run cannot be appended.</value></data>
   <data name="TempCleanupFailed" xml:space="preserve"><value>One or more temporary resources could not be closed.</value></data>

@@ -459,9 +459,11 @@ statement rolled the explicit transaction back underneath its caller so that lat
 silently autocommitted and `RollbackAsync` threw. For failed commands it does not, and it keeps
 a different contract from Graph, Documents and Blob, deliberately:
 
-- **CV05004** reports a write that would exceed the shared 64 MiB transaction
-  undo ledger limit. The command's bracket rolls back and its undo suffix is
-  discarded. This includes the before-image of any statistics delta. Earlier
+- **CV05004** reports a write whose undo found no room in the
+  [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+  A file engine moves undo past 64 MiB to `RootPath/.cohesion-temp/keyvalue`, so the code
+  means that the temporary space is full or unavailable. The command's bracket rolls back and
+  its undo suffix is discarded. This includes the before-image of any statistics delta. Earlier
   commands remain intact and the session can continue, commit or roll back.
 - **A command is statement-atomic.** Its writes (the old version's tombstone, the new record,
   both primary-index entries) share one physical bracket that the coordinator rolls back
@@ -746,8 +748,9 @@ idempotent. After the kernel's normal scrub a point read of the fixed slot seeds
 the committed totals. The counter needs no entry or index traversal at open.
 
 **Visibility.** A writer accumulates two signed deltas. Explicit transactions
-record their previous deltas in the undo ledger, so failed statements and
-savepoint rollback restore the prior pair. Whole rollback publishes nothing.
+record their previous deltas in the undo ledger, 16 bytes for each changed command, so
+savepoint rollback restores the prior pair. The writer also keeps the last pair in memory,
+so a failed statement restores it without reading the ledger. Whole rollback publishes nothing.
 Commit registers the pair before it enters the coordinator. When the manager
 removes the sequence from its active set a new snapshot can see the entries,
 even if the committing caller has yet to resume. Until the pair transfers to

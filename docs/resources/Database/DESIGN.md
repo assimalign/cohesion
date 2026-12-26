@@ -271,7 +271,7 @@ use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
 recognized by name in every model. Sql also recognizes its configured temp directory and
 ancestors under the root, using Path.GetRelativePath's platform comparison; the other four
-models have no configurable temp directory.
+models have no configurable temp directory and use the folder of their model below `.cohesion-temp`.
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
 A foreign entry refuses construction with DatabaseException and structured CK06007. The message

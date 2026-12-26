@@ -959,9 +959,10 @@ cross-model matrix and the existing reader, lock, cancellation and lifecycle sui
 ## Anonymous savepoint adapters (#1726, XT-3)
 
 Catalog undo removes the exact undone metadata reference, including definition,
-child-name and schema-name directory routes. GraphStore journals before-images of the affected
-entity chain, definition membership, label/type tokens and advisory counts only for marked
-writers. Restore is idempotent across failed undo brackets and whole-transaction abort, and
+child-name and schema-name directory routes. GraphStore records what a publication adds
+to its directories, only for marked writers: the version by its location, a new definition id,
+and the label or type tokens the directories did not know. Undo removes the same again. It is
+idempotent across failed undo brackets and whole-transaction abort, and
 never materializes the full graph. IndexUndo equality/hash use the immutable store identity and
 physical index generation. Shared record/index undo restores postings and constraints with
 these directories before marker-scoped locks are released.
@@ -1728,10 +1729,14 @@ Graph validates the finished ON CREATE row before publication.
 
 ### Failed statements in explicit transactions (#1188)
 
-A failed statement aborts the whole explicit transaction. This includes a write
-that would exceed the 64 MiB undo ledger limit. Graph reports CG05020 with the
+A failed statement aborts the whole explicit transaction. This includes a write whose undo
+found no room in the [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+A file engine moves undo past 64 MiB to `RootPath/.cohesion-temp/graph`, so Graph reports CG05020
+when the temporary space is full or unavailable. The message has the reason and the
 charged byte count and advises committing in smaller transactions. An auto-commit
-failure leaves no writes. Only a live undo marker needs directory before-images.
+failure leaves no writes. Only a live undo marker needs directory before-images. One is a
+record of 10 bytes in the ledger: the kind and the id of the version, with the names of labels
+or of a relationship type only when the change is the first to use them.
 Graph writes can span separate physical brackets. The owner retained this full-abort rule with named savepoints
 (#1726, 2026-10-25): ROLLBACK TO does not recover ordinary failed statements. The session
 continues to follow the existing Neo4j-style failure contract:

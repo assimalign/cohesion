@@ -211,6 +211,7 @@ public sealed class BlobEngineDeclarationTests : IDisposable
             MaintenanceInterval = TimeSpan.FromMinutes(4),
             DeferredUndoRetryDelay = TimeSpan.FromMilliseconds(250),
             UndoLedgerLimit = 32768,
+            UndoMemoryLimit = 48 * 1024,
             TimeProvider = clock,
         };
 
@@ -234,6 +235,7 @@ public sealed class BlobEngineDeclarationTests : IDisposable
         copy.MaintenanceInterval.ShouldBe(options.MaintenanceInterval);
         copy.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
         copy.UndoLedgerLimit.ShouldBe(options.UndoLedgerLimit);
+        copy.UndoMemoryLimit.ShouldBe(options.UndoMemoryLimit);
         copy.TimeProvider.ShouldBeSameAs(clock);
         copy.RootPath.ShouldNotBeNull();
         copy.RootPath.ShouldBe(options.RootPath);
@@ -244,7 +246,7 @@ public sealed class BlobEngineDeclarationTests : IDisposable
         typeof(BlobDatabaseEngineOptions).GetProperties().Length.ShouldBe(12);
         typeof(BlobDatabaseEngineOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(16);
+            .Length.ShouldBe(17);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Declarations: AddServer with options creates a blob server over the engine, and a server it cannot create fails the build")]
