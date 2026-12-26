@@ -16,10 +16,26 @@ internal sealed partial class GraphPlanner
         => argument is not (GqlLiteralExpression or GqlParameterExpression) ||
             GraphExpressionEvaluator.ParameterOrLiteral(argument, _parameters) is GraphPoint or null;
 
-    private GraphAnchor PointAnchor(GraphAnchor scan, GraphPathShape shape, GqlExpression predicate,
+    // A label and a type often have nearly as many entries, and a large count is an estimate. A scan
+    // without a point index must not win by such a difference over one that has one. The limit bounds
+    // the loss for a region that holds every point: the start then costs at most twice the estimate.
+    private GraphAnchor PointAnchor(GraphAnchor scan, List<GraphAnchor> scans, GraphPathShape shape, GqlExpression predicate,
         IReadOnlySet<string> inputs, IReadOnlySet<string> bound, CancellationToken token)
     {
-        // Preserve the scan position, estimate and ties selected by ChooseAnchor.
+        var chosen = PointSeek(scan, shape, predicate, inputs, bound, token);
+        if (chosen.Value is GraphPointAnchor) { return chosen; }
+        foreach (var other in scans.Where(other => other.EstimatedRows - scan.EstimatedRows <= scan.EstimatedRows).OrderBy(other => other.EstimatedRows))
+        {
+            var seek = PointSeek(other, shape, predicate, inputs, bound, token);
+            if (seek.Value is GraphPointAnchor) { return seek; }
+        }
+        return scan;
+    }
+
+    private GraphAnchor PointSeek(GraphAnchor scan, GraphPathShape shape, GqlExpression predicate,
+        IReadOnlySet<string> inputs, IReadOnlySet<string> bound, CancellationToken token)
+    {
+        // Preserve the position and estimate of the scan.
         if (scan.RelationshipTypes is { Count: 1 } types &&
             shape.Segments[scan.NodeIndex].Body.Edge?.Variable is { } edge &&
             _database.Catalog.FindRelationshipType(types[0], _snapshot) is { } type)

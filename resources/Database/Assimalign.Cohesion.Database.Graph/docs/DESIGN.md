@@ -110,10 +110,16 @@ label and type scans by the existing estimates, with exact seeks winning ties
 and a row-dependent MERGE seek retaining its priority. A usable trigram can
 replace the winning label scan. A point seek then replaces a remaining
 single label or type scan at that position with the same estimate, provided
-the pattern requires that owner. Consider positive top-level AND conjuncts
-in source order and choose the ordinally first point index on a matching
-property. No intersection or scoring is involved. The bounds must be available
-before the path is expanded. Execution evaluates them for each input binding.
+the pattern requires that owner. When the winning scan has no usable point
+index, the planner tries the other single label and type scans of the path,
+cheapest first, up to twice the estimate of the winner. A label and a type
+often have nearly as many entries, so a small difference must not hide the
+index. The limit bounds what the start of the path loses when a region holds
+every point. A winning union of labels keeps its place. Consider positive
+top-level AND conjuncts in source order and choose the ordinally first point
+index on a matching property. No intersection or scoring is involved. The
+bounds must be available before the path is expanded. Execution evaluates
+them for each input binding.
 
 * Equality seeks the single `CellAt` leaf, with identity bounds zero through
   UInt64.MaxValue. Signed zero and horizontal duplicates remain candidates.
