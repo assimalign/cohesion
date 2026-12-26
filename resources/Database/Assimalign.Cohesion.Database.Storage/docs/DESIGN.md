@@ -1258,6 +1258,24 @@ A free/reuse rewrite cannot publish torn geometry or a partly overwritten payloa
 reclamation still returns false and stable corruption still throws. This extends #1371's
 rollback-only confirmation to every in-place writer (D1).
 
+#### The allocation check of a page read
+
+`StorageFreeSpaceMap.IsAllocated` runs before every page read by id, so a B-tree descent makes it
+once per level. It takes no lock. The map keeps one bit per page id, set while the page is
+allocated, in an array of 64-bit words. Allocation, release, publication and the open scan change a
+bit while they hold the map's lock. A reader loads the array reference and one word.
+
+- **What an answer means.** It held at one moment during the call, as it does with a lock: a page
+  can be freed, or freed and taken again, before the caller pins it. The checks after the pin (the
+  table above) therefore stay as they are. A writer asks with the page's free generation, under the
+  lock, and asks again when it registers its write.
+- **Growth.** The map copies the words into an array twice as long and publishes that one. A reader
+  that still holds the shorter array gets the answer of the moment it was replaced, and `false` for
+  an id past its end.
+- **A reserved page** (`Reserve` until `Publish`) has no bit and is not on the free list. That is
+  what makes it reserved. No separate set records it.
+- **Memory.** One bit per page: 16 KiB of words for a 1 GiB file of 8 KiB pages.
+
 `StoragePageManager.GetPageOwner` reads the header tag while the caller holds a data
 page's allocation stable. A resident read pins the frame without a handle or a free-space
 map lookup. After eviction, `GetPage` checks allocation before loading any bytes. Both
@@ -3061,7 +3079,8 @@ for #1157 failed on three further defects, each independent of the ALTER crash:
 - *The free-space map was unsynchronized.* Allocation, commit-time frees and scans'
   allocation checks run on different threads; an unsynchronized allocator can hand one
   page to two transactions, and a `HashSet` read during a write can throw or answer
-  wrongly. Every member now takes the map's lock.
+  wrongly. Every change takes the map's lock. The allocation check that each page read makes
+  takes none ("The allocation check of a page read", above).
 - *Extending the data stream raced page I/O.* Two allocations extending the stream at
   once could set the shorter length last and cut the other page off. Worse, extension
   ran outside both the pool lock and the gate that serializes the stream's page reads
