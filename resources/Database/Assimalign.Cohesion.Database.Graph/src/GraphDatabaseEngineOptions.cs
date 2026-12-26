@@ -28,6 +28,8 @@ public sealed class GraphDatabaseEngineOptions
     /// Gets or sets the execution memory limit per statement. The default is 256 MiB.
     /// GQL parsing, including start-up scripts, has a separate allowance of one quarter of
     /// this budget, with a floor of 1 MiB. Exceeding the parse limit gives <c>CG05034</c>.
+    /// The parameter values of one wire request have a separate allowance of the whole budget, with
+    /// the same floor. A request over it is refused with <c>CG05020</c> before they are decoded.
     /// </summary>
     /// <remarks>
     /// Positive. The default admits 100,000 one-property rows for SET, FOR/INSERT,

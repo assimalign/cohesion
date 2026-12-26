@@ -144,6 +144,7 @@
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
   <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve the files and restore the complete set from backup.</value></data>
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The KeyValuePair engine is {0}.</value></data>
+  <data name="RequestMemoryExceeded" xml:space="preserve"><value>The values of the request need more memory than the limit of {0} bytes.</value></data>
   <data name="ParseMemoryLimit" xml:space="preserve">
     <value>Estimated key-value command parse memory exceeds the limit of {0} bytes.</value>
   </data>

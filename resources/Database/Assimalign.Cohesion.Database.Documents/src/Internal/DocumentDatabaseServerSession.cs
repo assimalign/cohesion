@@ -479,6 +479,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             ThrowIfNotPermitted(DatabaseRole.Owner);
             if (execute is not null)
             {
+                ThrowIfTooLarge(DocumentRequestMemory.Parameters, execute.Parameters.Span);
                 var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, _engine.ParserOptions).Parse(execute.Statement);
                 using var parametersJson = JsonDocument.Parse(execute.Parameters, new JsonDocumentOptions { MaxDepth = 256 });
                 var result = await _databaseSession!.ExecuteStatementAsync(() =>
@@ -535,6 +536,17 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             await WriteFrameAsync((ProtocolMessageType)DocumentProtocolMessageType.Failure,
                 CreateFailure(code, exception.Message, diagnostics).Encode(), cancellationToken).ConfigureAwait(false);
             return;
+        }
+    }
+
+    // The JSON is still text here. Its elements are counted before any of them is built.
+    private void ThrowIfTooLarge(Func<ReadOnlySpan<byte>, long> measure, ReadOnlySpan<byte> json)
+    {
+        long limit = DatabaseRequestMemory.Limit(_engine.EngineOptions.StatementMemoryBudget);
+        if (DatabaseRequestMemory.MayExceed(json.Length, limit) && measure(json) > limit)
+        {
+            throw new DocumentPlanningException("CD05018", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.RequestMemoryExceeded, limit));
         }
     }
 
@@ -620,6 +632,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             case DocumentProtocolOperation.Delete:
                 if (command.Operation == DocumentProtocolOperation.Put)
                 {
+                    ThrowIfTooLarge(DocumentRequestMemory.Content, command.Content.Span);
                     // A response too large for the frame must never be discovered after a write.
                     _ = ResultFrame(DocumentProtocolMessageType.StoredDocument,
                         new DocumentProtocolStoredDocumentMessage(new Document(command.Id, new DocumentVersion(0), command.Content)).Encode());

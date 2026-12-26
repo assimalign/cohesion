@@ -697,7 +697,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
 | `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
 | `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
@@ -2588,6 +2588,10 @@ DocumentQueryResult stores an affected count (default -1 for reads) with the own
 SELECT's result construction also supplies RETURNING's fixed names, empty-input static types,
 Int64/Decimal promotion and bare MISSING-to-null normalization. Lone star retains original image
 bytes. EXPLAIN emits Returning or ReturningValue child nodes without evaluating projections.
+
+The parameters of one wire request, and the content of one Put, have an allowance of
+`StatementMemoryBudget`, checked before the JSON is parsed and separate from the statement's own
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 
 Documents previously had no statement memory budget. The new positive StatementMemoryBudget
 engine option defaults to SQL's existing 64 MiB convention and is snapshotted at construction.

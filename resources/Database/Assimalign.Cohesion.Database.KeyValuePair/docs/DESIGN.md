@@ -619,6 +619,10 @@ request, a slot in two lists and an entry in the set of keys. Exceeding 64 MiB g
 Argument count has no separate limit. The decoder checks that the frame has room for both lengths
 of every parameter before reserving its dictionary.
 
+The decoded parameter values of a command have a separate allowance of the same size and give the
+same code. They are measured before the command is decoded
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
+
 ## Typed execution and the wire command grammar
 
 Keys and values are binary. Scalar functions accept `byte[]` and compatible
