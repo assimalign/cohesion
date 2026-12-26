@@ -1533,8 +1533,15 @@ internal sealed partial class SqlPlanExecutor
                 else
                 {
                     await liveIndex.Index.InsertAsync(statement.Transaction, key, entryReference,
-                        BuildIndexPayload(table, liveIndex.Metadata, values), cancellationToken).ConfigureAwait(false);
+                        BuildIndexPayload(table, liveIndex.Metadata, values), statement.HeldSnapshot, cancellationToken).ConfigureAwait(false);
                 }
+            }
+            // The key is free, but the transaction still reads the row that held it: first-updater-wins, as for an
+            // update of that row.
+            catch (IndexUniqueViolationException conflict) when (conflict.Deleter != TransactionSequence.None)
+            {
+                throw new TransactionAbortedException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    _errorExecutorEnsureLatestVersionFailure, table.Schema, table.Name, conflict.Deleter));
             }
             catch (IndexUniqueViolationException)
             {

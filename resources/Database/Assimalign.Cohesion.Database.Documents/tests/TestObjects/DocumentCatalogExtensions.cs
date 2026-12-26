@@ -16,11 +16,11 @@ internal static class DocumentCatalogExtensions
 {
     extension(DocumentCatalog catalog)
     {
-        internal async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context,
+        internal async ValueTask<string?> SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context,
             CancellationToken cancellationToken = default)
         {
             using var image = catalog.OpenImage(document);
-            await catalog.SaveDocumentAsync(document, image, context, cancellationToken, long.MaxValue);
+            return await catalog.SaveDocumentAsync(document, image, context, cancellationToken, long.MaxValue);
         }
 
         internal ValueTask DeleteDocumentAsync(Guid collectionId, string name, TransactionContext context,

@@ -1409,6 +1409,15 @@ configuration. SET acquires no data locks and creates no further pins. Default B
 DISCARD ALL and pooled reuse retain Snapshot. Typed isolation APIs still accept Snapshot and
 ReadCommitted and refuse Serializable.
 
+At REPEATABLE READ a write of a unique key is refused with CS04005, to be retried, when another
+transaction has freed that key since the snapshot: the snapshot still shows the old row. PostgreSQL
+inserts and then shows both rows. READ COMMITTED and single statements take the key.
+
+A statement at REPEATABLE READ that deletes or changes a parent key is refused with CS04005 in the
+same way when the snapshot still shows a child that another transaction has deleted or moved to
+another parent. PostgreSQL takes the parent away and then shows the child without it. A deferred
+foreign key looks only at the state at COMMIT.
+
 Reference behavior: PostgreSQL `src/backend/commands/variable.c:576-604` (early changes and
 subtransactions) and `src/backend/utils/time/snapmgr.c:293-337` (first-query snapshot).
 The conformance corpora are SqlIsolationParserTests, SqlIsolationSyntaxTests and

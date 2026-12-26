@@ -141,7 +141,7 @@ internal sealed partial class SqlPlanExecutor
                     memory?.Reserve(128);
                     // Materialize and dispose every storage cursor before lock waits.
                     var matches = CollectConstraintMatches(FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken,
-                        deletions, inputRows, IncomingSnapshot(reference, statement)), statement);
+                        deletions, inputRows, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement)), statement);
                     foreach (var match in matches)
                     {
                         cancellationToken.ThrowIfCancellationRequested();

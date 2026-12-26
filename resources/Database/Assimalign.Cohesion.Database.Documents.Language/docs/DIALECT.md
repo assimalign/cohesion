@@ -1826,7 +1826,9 @@ Leading MISSING omits the entry unless the leading scalar key has INCLUDE MISSIN
 strings, arrays, objects; full predicates always filter seek candidates. UNIQUE keys containing
 any NULL or MISSING do not conflict (PostgreSQL NULLS DISTINCT, diverging from Cohesion SQL).
 Duplicate valued scalar keys fail CD03020 (23505), naming index and collection without key data;
-array/object UNIQUE components fail CD02021 naming index and path. Constraints are immediate
+array/object UNIQUE components fail CD02021 naming index and path. A valued key that another
+transaction freed after the snapshot of a SNAPSHOT transaction gives CD04102, because that snapshot
+still shows the document that had it. Constraints are immediate
 per row, so key swaps may fail. A failed explicit transaction requires RollbackAsync before reuse.
 The wire uses ExecutionFailure (6) without a protocol change and keeps the connection usable.
 The path-count cap reports CD00009 at the 33rd key (CD03022 for a directly constructed AST). Duplicate/empty keys, expressions, wildcards, ASC/DESC, partial

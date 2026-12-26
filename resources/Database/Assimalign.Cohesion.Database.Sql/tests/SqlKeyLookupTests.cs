@@ -155,12 +155,12 @@ public sealed class SqlKeyLookupTests
         old.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("seek:uq");
     }
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should return the row a snapshot sees beside its own new row of the key")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should return one row of a key that is free while an old snapshot still sees its row")]
     [InlineData(1)]
     [InlineData(40)]
-    public async Task ExecuteAsync_KeyInsertedAgainInAnOldSnapshot_ShouldFindBothRows(int freed)
+    public async Task ExecuteAsync_KeyInsertedAgainInAnOldSnapshot_ShouldFindOneRow(int freed)
     {
-        // Arrange: the places of the rows before key 41 are free, so the new row stands before or after the old one.
+        // Arrange: the places of the rows before key 41 are free, so the refused row stood before or after the old one.
         await using var engine = CreateEngine();
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
@@ -173,16 +173,18 @@ public sealed class SqlKeyLookupTests
         await session.ExecuteAsync("DELETE FROM t WHERE id = 41");
 
         // Act
-        await old.ExecuteAsync("INSERT INTO t VALUES (41, 1)");
+        var conflict = await Record.ExceptionAsync(() => old.ExecuteAsync("INSERT INTO t VALUES (41, 1)").AsTask());
         var sought = await SqlPartialIndexTests.Rows(old, "SELECT id, val FROM t WHERE id = 41 ORDER BY val");
         var scanned = await SqlPartialIndexTests.Rows(old, "SELECT id, val FROM t WHERE id + 0 = 41 ORDER BY val");
-        await old.ExecuteAsync("COMMIT");
+        await old.ExecuteAsync("ROLLBACK");
+        await old.ExecuteAsync("INSERT INTO t VALUES (41, 2)");
         var after = await SqlPartialIndexTests.Rows(session, "SELECT id, val FROM t WHERE id = 41");
 
         // Assert
+        conflict.ShouldBeAssignableTo<DatabaseException>().Diagnostics.Single().Code.ShouldBe("CS04005");
         sought.ShouldBe(scanned);
-        sought.Select(static row => row[1]).ShouldBe([0, 1]);
-        after.ShouldHaveSingleItem()[1].ShouldBe(1);
+        sought.ShouldHaveSingleItem()[1].ShouldBe(0);
+        after.ShouldHaveSingleItem()[1].ShouldBe(2);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Key lookup: Should check a foreign key by one entry whatever the shape of the parent's key")]

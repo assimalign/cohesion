@@ -84,6 +84,13 @@ internal readonly struct SqlStatementContext
     internal TransactionSnapshot Snapshot { get; }
 
     /// <summary>
+    /// Gets the snapshot that later statements of the transaction read through too, or null if they take a
+    /// newer one or there are none.
+    /// </summary>
+    internal TransactionSnapshot? HeldSnapshot
+        => Metrics.IsInTransaction && Transaction.IsolationLevel != IsolationLevel.ReadCommitted ? Snapshot : null;
+
+    /// <summary>
     /// Gets the statement's execution observability (access path, records
     /// examined) — the session exposes the last statement's instance to tests.
     /// </summary>

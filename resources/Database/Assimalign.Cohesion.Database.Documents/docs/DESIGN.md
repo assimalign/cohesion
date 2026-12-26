@@ -5060,6 +5060,11 @@ conflict. A statement outside an explicit transaction, or in one at READ COMMITT
 | The collection: created, dropped or given another owner | Every write into it, CREATE and DROP COLLECTION, CREATE and DROP INDEX |
 | An index of the collection: created or dropped | Every write into the collection, DROP COLLECTION, CREATE and DROP INDEX |
 | Any document of the collection | DROP COLLECTION, CREATE and DROP INDEX |
+| A document that had a UNIQUE value: deleted, or given another value | Every write of another document with that value |
+
+The last row is there because the snapshot still shows the old document: the transaction would read
+two documents with one unique value. A UNIQUE value that a document has in the latest state is a
+duplicate (`CD03020`), whatever the snapshot shows.
 
 The four throws are internal static extension members of the exception, whose defining assembly is
 Database. Documents owns the messages and the failure conditions; a separate public
@@ -5106,6 +5111,8 @@ sequenceDiagram
   that another transaction inserted is a duplicate (`CD03012`), an expected version no longer matches
   (`CD04103`), a collection exists (`CD03010`), and a handle of a replaced collection is stale
   (`CD09001`).
+- **A UNIQUE value that became free** is taken by the second run, because its snapshot no longer
+  shows the document that had it.
 
 `DocumentBeginAgainTests` commits the change of another session from a function that the statement
 calls before it writes, and lets 8 clients add 1 to one counter without a lost update.

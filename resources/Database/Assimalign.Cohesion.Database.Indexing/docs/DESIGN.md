@@ -1387,6 +1387,15 @@ writer-stamp tiebreakers are separate. Both insertion paths accept 1,024 bytes a
   key lock (hashed key) in the shared lock manager; once held, a live entry
   (deleter stamp zero) can only be committed or our own — uncommitted others are
   excluded by the lock, and aborted writers' entries were physically reverted.
+- **A key can be free while a snapshot still shows it.** Another transaction deleted the entry after
+  a transaction took its snapshot. An insert is correct in the latest state then, but a transaction
+  that goes on reading through that snapshot would see two entries of one unique key. Such a caller
+  passes its snapshot as `heldSnapshot`. The check then refuses the insert with
+  `IndexUniqueViolationException` and names the transaction that deleted the entry in `Deleter`. It
+  looks at the whole run of the key first, so a live entry is the plain violation (`Deleter` is
+  `None`). The check walks the run in any case, and only a deleted entry costs one more comparison.
+  Pruning keeps every entry that a snapshot in use shows, so the entry is there. A caller whose next
+  statement reads through a new snapshot passes none.
 - **Concurrency (MVP): a tree-level reader/writer latch.** Writers exclusive;
   cursors copy bounded batches under the read latch, so no
   latch is held across awaits and readers never see a torn structure. The latch is
@@ -2344,7 +2353,8 @@ The index maps keys to entry references the owning storage layer understands (pa
 directly, not the area's `DatabaseException` — this package is a child root the
 area root rolls up (2026-07-13 inversion), so it must stay independently
 consumable. `IndexUniqueViolationException : IndexException` is the typed
-unique-violation surface. `IndexFormatException : IndexException` is the typed
+unique-violation surface; its `Deleter` tells a taken key from one that is free but still in the
+caller's snapshot. `IndexFormatException : IndexException` is the typed
 page-format refusal at attach (`CK06101`, with the index, its object, its root
 page and the format found). `IndexCorruptionException : IndexException` is the
 typed damage surface (`CK06102`, with the index, the page and the format the page
@@ -2557,7 +2567,8 @@ key. A unique index has one live entry of a key, but that does not limit what a 
 - A snapshot can be older than the index. The build compares the live rows only, and it also enters
   the versions that older snapshots still see. Two of those versions can share a key.
 - A transaction with a fixed snapshot can insert a key that another transaction deleted after the
-  snapshot was taken. It then sees the deleted row and its own.
+  snapshot was taken, when it passes no `heldSnapshot`. It then sees the deleted row and its own.
+  SQL and Documents pass it, so there the insert is refused.
 
 A caller that wants every row of the key needs the answer; with `false`, one entry is all there is.
 The lookup reads the entries before the one it found only where a second one is possible. It stops
