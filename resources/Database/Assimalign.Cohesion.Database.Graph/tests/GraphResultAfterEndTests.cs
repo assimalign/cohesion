@@ -178,7 +178,7 @@ public sealed class GraphResultAfterEndTests
         var failure = await Record.ExceptionAsync(async () => await session.ExecuteAsync("MATCH (n:P) RETURN stop(n.k) AS k", cancellationToken: caller.Token));
 
         // Assert
-        failure.ShouldBeAssignableTo<OperationCanceledException>();
+        failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
     }
 
     private static async Task<long> CountAsync(GraphDatabaseSession session, string gql, bool scalar, CancellationToken cancellationToken)

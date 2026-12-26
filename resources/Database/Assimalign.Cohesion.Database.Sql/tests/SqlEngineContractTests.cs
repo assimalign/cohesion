@@ -275,8 +275,10 @@ public sealed class SqlEngineContractTests
         var passes = engine.Workers.Select(worker => worker.RunIteration(TestTimeout.Token())).ToArray();
         bool foundWhileClosing = engine.TryGetDatabase("held", out _);
         var create = await Should.ThrowAsync<DatabaseException>(async () => await engine.CreateDatabaseAsync("held", TestTimeout.Token()));
+        // An open that does not wait for the close hands out the closing instance: it has ended when
+        // the check below reads it, or the instance it returns at the end is the closing one (#2273).
         var open = engine.OpenDatabaseAsync("held", TestTimeout.Token(30)).AsTask();
-        bool openWaited = !await CompletesWithin(open, TimeSpan.FromMilliseconds(200));
+        bool openWaited = !open.IsCompleted;
         faults.ReleaseDataFlushes();
         await close.WaitAsync(TestTimeout.Token(30));
         var reopened = await open.WaitAsync(TestTimeout.Token(30));
@@ -317,8 +319,15 @@ public sealed class SqlEngineContractTests
         // Act: the holder's close stalls in its shutdown checkpoint, and a drop starts.
         var close = DedicatedTestTask.Run(async () => await database.DisposeAsync());
         bool stalled = await Eventually(() => faults.StalledDataFlushes == 1);
-        var drop = DedicatedTestTask.Run(async () => await engine.DropDatabaseAsync("held", TestTimeout.Token(30)));
-        bool dropWaited = !await CompletesWithin(drop, TimeSpan.FromMilliseconds(200));
+        // The check waits until the drop let the database go and its thread blocks, which is the
+        // drop waiting for the close, or until it ends (#2273).
+        Thread? dropThread = null;
+        var drop = DedicatedTestTask.Run(async () =>
+        {
+            Volatile.Write(ref dropThread, Thread.CurrentThread);
+            await engine.DropDatabaseAsync("held", TestTimeout.Token(30));
+        });
+        bool dropWaited = !await EndsOrBlocks(drop, () => Volatile.Read(ref dropThread), () => Array.IndexOf(engine.GetInstanceSnapshot(), database) < 0);
         bool filesWhileClosing = SqlTestCatalog.Exists(strategy, "held");
         faults.ReleaseDataFlushes();
         await close.WaitAsync(TestTimeout.Token(30));
@@ -387,8 +396,19 @@ public sealed class SqlEngineContractTests
         return true;
     }
 
-    private static async Task<bool> CompletesWithin(Task task, TimeSpan wait)
-        => await Task.WhenAny(task, Task.Delay(wait)) == task;
+    // Waits until a call another thread runs ends, or reaches the point the condition names and
+    // its thread blocks, which is the call waiting; returns whether it ended.
+    private static async Task<bool> EndsOrBlocks(Task call, Func<Thread?> thread, Func<bool> reached)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (!call.IsCompleted
+            && !(reached() && thread() is { } running && (running.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1), timeout.Token);
+        }
+
+        return call.IsCompleted;
+    }
 
     // Lets a held close end when a test leaves its scope, a failed assertion included. Declared
     // after the engine, it runs before the engine's disposal, which waits for that close.

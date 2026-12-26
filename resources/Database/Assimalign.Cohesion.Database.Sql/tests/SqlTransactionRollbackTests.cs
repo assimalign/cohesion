@@ -151,10 +151,20 @@ public sealed class SqlTransactionRollbackTests
 
         int deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
 
-        // DROP TABLE needs the table's exclusive lock, which the writer's intent lock blocks.
+        // DROP TABLE needs the table's exclusive lock, which the writer's intent lock blocks. The
+        // check waits until the DROP queues for a lock, or ends (#2273): a DROP that queued cannot
+        // end before the purge pass.
         ulong owner = database.Catalog.Tables.Single().ObjectId;
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var waits = new LockWaitListener(database.Name)
+        {
+            Observed = written =>
+            {
+                if (written.EventName == "LockWaitStart") { queued.TrySetResult(); }
+            },
+        };
         var drop = other.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token).AsTask();
-        await Task.WhenAny(drop, Task.Delay(TimeSpan.FromMilliseconds(250)));
+        await Task.WhenAny(drop, queued.Task).WaitAsync(timeout.Token);
         bool droppedBeforeTheUndo = drop.IsCompleted;
         var rowsBeforeTheUndo = await Rows(session, "SELECT id FROM t");
         database.Coordinator.Checkpoint();

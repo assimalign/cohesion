@@ -360,7 +360,7 @@ public sealed class GraphDatabaseBuilderTests : IDisposable
         {
             var error = await Should.ThrowAsync<DatabaseException>(async () => await builder.BuildAsync(TestTimeout.Token()));
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
-            error.InnerException.ShouldBeAssignableTo<DatabaseException>();
+            error.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<DatabaseException>();
         }
         else
         {

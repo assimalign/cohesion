@@ -92,11 +92,18 @@ public class DatabaseInstanceTests
         var first = database.DisposeAsync().AsTask();
         await database.Closing.WaitAsync(_timeout);
 
-        // Act
+        // Act: the asynchronous call returns at once, with the close's task or a completed one. The
+        // blocking call is waited for until it ends or its thread blocks, which is the call waiting
+        // for the close (#2273).
         var second = database.DisposeAsync().AsTask();
-        var blocking = DedicatedTestTask.Run(database.Dispose);
-        bool secondWaited = !await CompletesWithin(second, TimeSpan.FromMilliseconds(200));
-        bool blockingWaited = !await CompletesWithin(blocking, TimeSpan.FromMilliseconds(50));
+        bool secondWaited = !second.IsCompleted;
+        Thread? blockingThread = null;
+        var blocking = DedicatedTestTask.Run(() =>
+        {
+            Volatile.Write(ref blockingThread, Thread.CurrentThread);
+            database.Dispose();
+        });
+        bool blockingWaited = !await EndsOrBlocks(blocking, () => Volatile.Read(ref blockingThread));
         gate.SetResult();
         await Task.WhenAll(first, second, blocking).WaitAsync(_timeout);
 
@@ -134,8 +141,18 @@ public class DatabaseInstanceTests
 
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(30);
 
-    private static async Task<bool> CompletesWithin(Task task, TimeSpan wait)
-        => await Task.WhenAny(task, Task.Delay(wait)) == task;
+    // Waits until a call another thread runs ends or its thread blocks, which is the call
+    // waiting; returns whether it ended.
+    private static async Task<bool> EndsOrBlocks(Task call, Func<Thread?> thread)
+    {
+        using var timeout = new CancellationTokenSource(_timeout);
+        while (!call.IsCompleted && !(thread() is { } running && (running.ThreadState & ThreadState.WaitSleepJoin) != 0))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1), timeout.Token);
+        }
+
+        return call.IsCompleted;
+    }
 
     // A database whose close fails, for the close's notification to its engine.
     private sealed class FailingTestDatabase : DatabaseInstance

@@ -41,7 +41,7 @@ public sealed class DocumentUnicodeTests
 
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
-        error.InnerException.ShouldBeAssignableTo<JsonException>();
+        error.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<JsonException>();
         (await items.GetAsync(session, "one", token)).ShouldBeNull();
         await items.PutAsync(session, "one", valid, cancellationToken: token);
         (await items.GetAsync(session, "one", token)).ShouldNotBeNull().Content.ToArray().ShouldBe(valid);

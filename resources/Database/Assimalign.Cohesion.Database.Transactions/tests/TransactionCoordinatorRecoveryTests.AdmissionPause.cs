@@ -503,7 +503,7 @@ public partial class TransactionCoordinatorRecoveryTests
             try { await waiting; } catch (TransactionAdmissionCanceledException exception) { refused = exception; }
             refused.ShouldNotBeNull();
             refused.CancellationToken.ShouldBe(canceled.Token);
-            refused.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+            refused.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         }
         else if (exit == 1)
         {

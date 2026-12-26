@@ -564,7 +564,7 @@ public sealed class KeyValueTransactionFailureTests
                 error.ShouldBeOfType<DatabaseParseException>();
                 break;
             case "canceled":
-                error.ShouldBeAssignableTo<OperationCanceledException>();
+                error.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(failure));
