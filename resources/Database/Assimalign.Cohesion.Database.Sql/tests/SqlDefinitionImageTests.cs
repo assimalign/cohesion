@@ -168,22 +168,26 @@ public sealed class SqlDefinitionImageTests
         database.Definitions.ForStatement().RetiredImage.ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A staged function refuses the next statement after its base retires")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A staged function refuses the next statement after a change without the lease retires its base")]
     public async Task ExecuteAsync_StagedReplacementRetired_ShouldReportCommitConflict()
     {
-        // Arrange
+        // Arrange: other SQL DDL waits for the staged transaction, so the catalog changes below
+        // are written directly, without the definition lease.
         await using var engine = SqlDatabaseEngine.Create("staged-image", new());
         var database = await engine.CreateDatabaseAsync("db");
         await using var writer = await database.CreateSessionAsync();
         await using var reader = await database.CreateSessionAsync();
         await SeedAsync(writer);
+        await writer.ExecuteAsync("CREATE FUNCTION spare() RETURNS INT RETURN 1");
         await using var transaction = await reader.BeginTransactionAsync();
         await reader.ExecuteAsync(replace);
-        await writer.ExecuteAsync("CREATE TABLE unrelated(n INT)");
+        await database.Catalog.CreateSchemaAsync(new SqlCatalogNamespace("unrelated"), CancellationToken.None);
         (await RowsAsync(reader, call)).ShouldBe([[8]]);
 
         // Act
-        await writer.ExecuteAsync(rename);
+        var spare = database.Catalog.Functions.Single(function => string.Equals(function.Name, "spare", StringComparison.OrdinalIgnoreCase));
+        await database.Catalog.ReplaceFunctionAsync(spare, SqlFunctionPublicationTests.WithBody(spare, "2"), null,
+            static () => { }, CancellationToken.None);
         var failure = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(reader, call));
 
         // Assert

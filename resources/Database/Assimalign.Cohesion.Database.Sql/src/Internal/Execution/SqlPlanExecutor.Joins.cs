@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,7 +35,7 @@ internal sealed partial class SqlPlanExecutor
                 { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
             }
-            foreach (var table in plan.Bindings.Select(binding => binding.Source.Table).OfType<SqlCatalogTable>().DistinctBy(table => table.ObjectId).OrderBy(table => table.ObjectId))
+            foreach (var table in TablesInLockOrder(plan.Bindings))
             {
                 await statement.Coordinator.LockManager.AcquireAsync(statement.Transaction.Sequence,
                     LockResource.Object(table.ObjectId), LockMode.IntentShared, cancellationToken).ConfigureAwait(false);
@@ -45,7 +44,7 @@ internal sealed partial class SqlPlanExecutor
                 if (_isDml || !_catalog.IsTruncatedTable(table)) { EnsureCurrentDefinition(table); }
             }
             // Require binding's image even when an empty outer input would skip virtual enumeration.
-            if (plan.Bindings.Any(binding => binding.Source.View is not null))
+            if (plan.Bindings.Exists(binding => binding.Source.View is not null))
             {
                 _ = statement.RequireCatalogSnapshot();
             }
@@ -92,7 +91,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 return MaterializeStagedSort(spooled, plan.Projections, plan.OrderBy, plan.Limit, plan.Offset, plan.IsDistinct,
                     evaluator, plan.OrderByProjections, cancellationToken,
-                    plan.OrderBy is not SqlDistinctOnOrdering && plan.OrderByProjections is not { Count: > 0 } && plan.Projections.Any(p => ContainsVolatileCall(p.Value)));
+                    plan.OrderBy is not SqlDistinctOnOrdering && plan.OrderByProjections is not { Count: > 0 } && plan.Projections.Exists(p => ContainsVolatileCall(p.Value)));
             }
             if (_subqueryValues is { HasCorrelatedQueries: true })
             {
@@ -155,7 +154,7 @@ internal sealed partial class SqlPlanExecutor
                 if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
             }
-            foreach (var table in plan.Bindings.Select(binding => binding.Source.Table).OfType<SqlCatalogTable>().DistinctBy(table => table.ObjectId).OrderBy(table => table.ObjectId))
+            foreach (var table in TablesInLockOrder(plan.Bindings))
             {
                 var resource = LockResource.Object(table.ObjectId);
                 await (plan is SqlLockJoinPlan
@@ -167,7 +166,7 @@ internal sealed partial class SqlPlanExecutor
                 if (_isDml || !_catalog.IsTruncatedTable(table)) { EnsureCurrentDefinition(table); }
             }
             // Require binding's image even when an empty outer input would skip virtual enumeration.
-            if (plan.Bindings.Any(binding => binding.Source.View is not null))
+            if (plan.Bindings.Exists(binding => binding.Source.View is not null))
             {
                 _ = statement.RequireCatalogSnapshot();
             }
@@ -334,9 +333,8 @@ internal sealed partial class SqlPlanExecutor
                         else
                         {
                             var values = JoinProbeValues(access, outer);
-                            candidates = values is null ? [] : FilterInput(SeekRows(inner.Source.Table!,
-                                new SqlIndexSeekPath(access.Index, values, null, null), indexes[level]!, statement, cancellationToken)
-                                .Select(row => row.Values), innerBinding);
+                            candidates = values is null ? [] : FilterInput(RowValues(SeekRows(inner.Source.Table!,
+                                new SqlIndexSeekPath(access.Index, values, null, null), indexes[level]!, statement, cancellationToken)), innerBinding);
                         }
                         cursors[level] = candidates.GetEnumerator();
                         matched[level] = false;
@@ -391,9 +389,9 @@ internal sealed partial class SqlPlanExecutor
                 return ReadMarkedRows(source.Table!, plan.Inputs[binding].Access, statement, cancellationToken);
             }
             var rows = inputIndexes[binding] is { } tree && plan.Inputs[binding].Access is SqlIndexSeekPath seek
-                ? SeekRows(source.Table!, seek, tree, statement, cancellationToken).Select(row => row.Values)
+                ? RowValues(SeekRows(source.Table!, seek, tree, statement, cancellationToken))
                 : plan.Inputs[binding].Access is SqlSpatialPath spatial
-                    ? SpatialRows(source.Table!, spatial, statement, cancellationToken).Select(row => row.Values)
+                    ? RowValues(SpatialRows(source.Table!, spatial, statement, cancellationToken))
                     : ReadRelation(source, statement, cancellationToken, derivedRows);
             return FilterInput(rows, binding);
         }
@@ -424,7 +422,7 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows)
         => source switch
         {
-            { Table: { } table } => Scan(table, statement, cancellationToken).Select(row => row.Values),
+            { Table: { } table } => RowValues(Scan(table, statement, cancellationToken)),
             { View: { } view } => ReadSystemRelation(view, statement, cancellationToken),
             { Derived: { Query: SqlRowScanPlan { StreamsRows: true } scan } function }
                 => ScanFunction(scan, derivedRows![function][0], _subqueryValues, statement, cancellationToken),
@@ -442,7 +440,7 @@ internal sealed partial class SqlPlanExecutor
         var values = new object?[access.OuterOrdinals.Count];
         for (int i = 0; i < values.Length; i++)
         {
-            object? original = outer[access.OuterOrdinals[i]];
+            object? original = SqlLargeValue.Read(outer[access.OuterOrdinals[i]]);
             if (original is null)
             {
                 return null;

@@ -1,0 +1,70 @@
+using System;
+
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Units;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.Sql.Internal;
+
+/// <summary>
+/// Writes to a table's storage that need the row's encoded form.
+/// </summary>
+internal static class SqlStorageExtensions
+{
+    extension(SqlStorage storage)
+    {
+        /// <summary>
+        /// Stores one encoded row version. The values the codec moved out of the row are written first,
+        /// the row last: undo runs backwards, so a row is gone before the values it points to.
+        /// </summary>
+        /// <param name="transaction">The statement's storage bracket.</param>
+        /// <param name="tableObjectId">The table the row belongs to.</param>
+        /// <param name="image">The encoded version (<see cref="SqlRowCodec.Encode"/>).</param>
+        /// <param name="versions">
+        /// The ledger that undoes the write, or null for a builder whose owner is not published yet and
+        /// is freed whole when the build is abandoned.
+        /// </param>
+        /// <returns>The row's location.</returns>
+        internal (PageId PageId, int SlotIndex) InsertVersion(StorageTransaction transaction, ulong tableObjectId, byte[] image,
+            RecordSpaceVersionStore? versions)
+        {
+            var writer = RecordVersionStamp.ReadStamps(image).Writer;
+            ReadOnlySpan<byte> record = image;
+            if (image.Length > SlottedPage.MaxRecordSize)
+            {
+                var staged = new SqlStagedRow(image);
+                record = staged.Record;
+                for (int index = 0; index < staged.Count; index++)
+                {
+                    staged.SetLocation(index, storage.InsertLargeValue(transaction, tableObjectId, staged.GetValue(index), staged.GetChecksum(index), writer, versions));
+                }
+            }
+            var location = storage.InsertRow(transaction, tableObjectId, record);
+            versions?.RecordCreated(writer, location.PageId, location.SlotIndex);
+            return location;
+        }
+
+        /// <summary>
+        /// Stamps the deleter on the values of a row version that is deleted or replaced. A value the
+        /// new version still points to stays: the versions of a row share it until one of them replaces it.
+        /// </summary>
+        /// <param name="transaction">The statement's storage bracket.</param>
+        /// <param name="tableObjectId">The table the row belongs to.</param>
+        /// <param name="record">The stored version that ends.</param>
+        /// <param name="replacement">The encoded version that takes its place, or null for a delete.</param>
+        /// <param name="deleter">The deleting transaction.</param>
+        /// <param name="versions">The ledger that undoes the stamps.</param>
+        internal void TombstoneLargeValues(StorageTransaction transaction, ulong tableObjectId, ReadOnlySpan<byte> record, byte[]? replacement,
+            TransactionSequence deleter, RecordSpaceVersionStore versions)
+        {
+            // Constant time for a table whose rows all fit.
+            if (!storage.HasOwnerPages(SqlStorage.LargeValueOwner(tableObjectId)) || SqlRowCodec.ReadPointers(record) is not { } pointers) { return; }
+            var kept = replacement is null ? null : SqlRowCodec.ReadPointers(SqlStagedRow.GetRecord(replacement));
+            foreach (var pointer in pointers)
+            {
+                if (kept?.Exists(candidate => candidate.Location == pointer.Location) == true) { continue; }
+                storage.TombstoneLargeValue(transaction, tableObjectId, pointer.Location, pointer.Length, pointer.Checksum, deleter, versions);
+            }
+        }
+    }
+}

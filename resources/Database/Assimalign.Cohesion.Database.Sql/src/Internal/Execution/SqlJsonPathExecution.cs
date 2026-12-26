@@ -63,6 +63,9 @@ internal sealed class SqlJsonPathExecution : IDisposable
         => _statements.GetValue(metrics, key => new SqlJsonPathExecution(key, budget, token));
     internal static long VisitsFor(SqlStatementMetrics metrics)
         => _statements.TryGetValue(metrics, out var work) ? work._visits : 0;
+    // The work of an abandoned attempt does not count for the statement.
+    internal static void RestoreVisits(SqlStatementMetrics metrics, long visits)
+    { if (_statements.TryGetValue(metrics, out var work)) { work._visits = visits; } }
     internal static SqlJsonPathExecution ForExpression(CancellationToken token)
         => _planningMetrics is { } metrics ? ForStatement(metrics, _planningBudget, _planningToken)
             : Current ?? new SqlJsonPathExecution(cancellationToken: token);

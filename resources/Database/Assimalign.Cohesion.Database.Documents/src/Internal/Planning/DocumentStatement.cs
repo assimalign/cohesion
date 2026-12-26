@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Documents.Language;
@@ -45,8 +44,6 @@ internal sealed record DocumentStatement : DatabaseStatementEntry
         long weight = GC.GetAllocatedBytesForCurrentThread() - start + sizeof(char) * (long)text.Length;
         return new DocumentStatement(text, (int)Math.Min(weight, int.MaxValue), syntax);
     }
-
-    public bool HasErrors() => Syntax.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
     /// <summary>
     /// Keeps the logical plans of the first planning that succeeds.

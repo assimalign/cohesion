@@ -17,9 +17,9 @@ public sealed class OqlWindowPrescanTests
 
 #if !DEBUG
     [Theory(DisplayName = "Cohesion Test [OQL] - OVER alias: Should keep the exact allocation size for window-free fields")]
-    [InlineData("first", 2984)]
-    [InlineData("last", 2976)]
-    [InlineData("nulls", 2984)]
+    [InlineData("first", 2856)]
+    [InlineData("last", 2848)]
+    [InlineData("nulls", 2856)]
     public void Parse_FieldBeforeOverAlias_ShouldKeepExactAllocationBytes(string field, long expected)
     {
         // Arrange

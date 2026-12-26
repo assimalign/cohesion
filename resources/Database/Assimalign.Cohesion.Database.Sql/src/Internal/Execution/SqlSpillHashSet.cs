@@ -154,7 +154,7 @@ internal sealed partial class SqlSpillHashSet : IDisposable, IComparer<(uint Has
             Reserve(length - _buffer.Length);
             _buffer = new byte[length];
         }
-        if (!SqlTempRowCodec.TryWrite(row, _buffer, out length)) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+        if (!SqlTempRowCodec.TryWrite(row, _metrics, _buffer, out length)) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         long position = _values.Position;
         if (_order is null)
         {
@@ -440,7 +440,7 @@ internal sealed partial class SqlSpillHashSet : IDisposable, IComparer<(uint Has
         }
         _valueReader.Seek(position);
         if (!_valueReader.TryRead(_buffer, out int size, _token) ||
-            !SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, size), out var candidate)) { throw Damage(); }
+            !SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, size), _metrics.LargeValueSources, out var candidate)) { throw Damage(); }
         return candidate;
     }
 

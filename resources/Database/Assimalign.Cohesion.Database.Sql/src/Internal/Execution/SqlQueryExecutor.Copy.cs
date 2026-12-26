@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -31,9 +30,10 @@ internal sealed partial class SqlQueryExecutor
         // PostgreSQL CopyGetAttnums omits generated attributes only in the
         // implicit list. Keep them in the lookup for the explicit-list diagnostic.
         var columns = copy.Columns.Count == 0
-            ? source.Table.Columns.Where(column => column.Generation is null).Select(column => column.Name).ToArray()
-            : copy.Columns.ToArray();
-        var available = source.Table.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
+            ? source.Table.Columns.FindAll(column => column.Generation is null).MapToArray(column => column.Name)
+            : copy.Columns.CopyToArray();
+        var available = new Dictionary<string, SqlCatalogColumn>(source.Table.Columns.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var column in source.Table.Columns) { available.Add(column.Name, column); }
         var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < columns.Length; i++)
         {
@@ -69,19 +69,19 @@ internal sealed partial class SqlQueryExecutor
     internal static SqlProjection[] BindCopyCasts(IReadOnlyList<SqlCatalogColumn> source, IReadOnlyList<string> columns,
         IReadOnlyList<string> labels, Collation collation, SqlFunctionEnvironment functions, CancellationToken cancellationToken)
     {
-        var syntax = (SqlSelectExpression)SqlQueryRequest.FromSql("SELECT " + string.Join(", ", columns.Select(column =>
+        var syntax = (SqlSelectExpression)SqlQueryRequest.FromSql("SELECT " + string.Join(", ", columns.MapToArray(column =>
             "CAST(" + CopyIdentifier(column) + " AS TEXT)"))).Statement.SqlExpression;
         var binder = new SqlExpressionEvaluator(source, null, defaultCollation: collation,
             functions: functions, cancellationToken: cancellationToken);
-        return columns.Select((column, i) => new SqlProjection(labels[i], null, syntax.Columns[i].Expression, DatabaseType.String)
-            { Value = binder.Bind(syntax.Columns[i].Expression) }).ToArray();
+        return columns.MapToArray((column, i) => new SqlProjection(labels[i], null, syntax.Columns[i].Expression, DatabaseType.String)
+            { Value = binder.Bind(syntax.Columns[i].Expression) });
     }
 
     private async Task<DatabaseResult> ExecuteCopyQueryAsync(SqlPlanExecutor executor, SqlPlan plan, SqlCopyToExpression copy,
         SqlProjection[] casts, Stream destination, SqlStatementContext statement, SqlDatabaseSession session,
         CancellationToken cancellationToken)
     {
-        var names = casts.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(casts.MapToArray(p => p.Name), StringComparer.OrdinalIgnoreCase);
         foreach (string name in copy.Options.ForceQuote)
         {
             if (!names.Remove(name)) { throw new SqlExecutionException("CS01071", ErrorMessages.CopyColumnInvalid); }

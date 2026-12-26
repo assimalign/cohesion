@@ -101,7 +101,7 @@ internal sealed class SqlJoinInnerSpool : IDisposable
         var buffer = new byte[_run.MaximumRecordLength];
         while (ReadNext(reader, buffer, token, out int size))
         {
-            if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), out var row))
+            if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), _metrics.LargeValueSources, out var row))
             { Refuse(new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged)); }
             SqlRowCollector.ObserveBuffer?.Invoke("inner-decoded", row);
             yield return row;

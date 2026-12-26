@@ -59,8 +59,8 @@ internal sealed class SqlStatementMetrics
     internal bool IsPlanned { get; set; }
 
     /// <summary>
-    /// Gets or sets the number of stored records the statement examined: units
-    /// decoded by a scan, or entries fetched by an index seek.
+    /// Gets or sets the number of stored records the statement examined: the versions
+    /// a scan met, hidden ones included, or the entries an index seek fetched.
     /// </summary>
     internal long RecordsExamined { get; set; }
 
@@ -149,6 +149,9 @@ internal sealed class SqlStatementMetrics
         return state;
     }
 
+    // The columns that temporary rows point into. A statement without such a row has none.
+    internal SqlLargeValueSources? LargeValueSources => Spill?.LargeValues;
+
     // Keep wire-only state in the shared statement object, rather than every context copy.
     internal SqlResultPreparation? ResultPreparation { get; set; }
 
@@ -177,7 +180,10 @@ internal sealed class SqlStatementMetrics
         }
     }
 
-    /// <summary>All row reads during joined DML, including stamp checks and tombstone pre-images.</summary>
+    /// <summary>
+    /// All row reads during joined DML, including stamp checks and tombstone pre-images. A version
+    /// its stamps hide is passed over and counts in <see cref="RecordsExamined"/> alone.
+    /// </summary>
     internal long RowReads => (_accessPath as JoinedDmlWork)?.RowReads ?? 0;
 
     internal void RecordRowRead()

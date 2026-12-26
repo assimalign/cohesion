@@ -10,9 +10,14 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal static class SqlSpatialIndex
 {
-    // Stored keys in format 51. Changing the budget or covering requires a rebuild.
+    // Stored keys. Changing the budget or covering requires a rebuild.
     internal const int CoveringLimit = 10;
     internal static readonly IndexKey Overflow = IndexKey.FromUInt64(0);
+
+    // Every row has a posting, so a distance order can also find the rows without a distance.
+    // The greatest cell id starts with face 5. No cell range reaches these keys.
+    internal static readonly IndexKey Null = IndexKey.FromUInt64(ulong.MaxValue);
+    internal static readonly IndexKey Empty = IndexKey.FromUInt64(ulong.MaxValue - 1);
 
     internal static SqlCatalogSpatial Declare(SqlCatalogColumn column, SqlSpatialExtent? extent)
     {
@@ -37,7 +42,8 @@ internal static class SqlSpatialIndex
 
     internal static PostingTerm[] Terms(SpatialCellIndex grid, object? value, CancellationToken token)
     {
-        if (value is null || SqlSpatial.Shape(value).IsEmpty) { return []; }
+        if (value is null) { return [new(Null, default)]; }
+        if (SqlSpatial.Shape(value).IsEmpty) { return [new(Empty, default)]; }
 
         bool overflow = false;
         SpatialCell[] cells;
@@ -92,8 +98,8 @@ internal static class SqlSpatialIndex
         return Math.Abs(value) >= distance ? value - sum + distance > 0 : distance - sum + value > 0;
     }
 
-    // Types admits depth 32, 65,536 positions and 4,096 parts. Half the
-    // aggregate limits easily accommodates any 8,092-byte SQL row.
+    // Types admits depth 32, 65,536 positions and 4,096 parts, and a wrapped
+    // shape counts twice. A larger shape takes the whole extent as its cover.
     internal static bool CanWrap(DatabaseGeometry shape, CancellationToken token)
     {
         int positions = 0, parts = 0;

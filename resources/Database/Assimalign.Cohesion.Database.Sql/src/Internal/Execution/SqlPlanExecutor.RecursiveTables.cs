@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -194,7 +193,8 @@ internal sealed partial class SqlPlanExecutor
             // Stop suspended operators before releasing any working/shared rows.
             try
             {
-                foreach (var table in Tables.Values.Reverse()) { await table.CloseAsync().ConfigureAwait(false); }
+                var tables = new List<RecursiveTable>(Tables.Values);
+                for (int i = tables.Count - 1; i >= 0; i--) { await tables[i].CloseAsync().ConfigureAwait(false); }
             }
             finally
             {
@@ -239,7 +239,7 @@ internal sealed partial class SqlPlanExecutor
             if (readers > 0) { _readers = []; }
             Rows = new(memory);
             if (relation.Query is SqlRecursiveUnionPlan { IsAll: false } plan)
-            { Seen = new(memory, new GroupKeyComparer(plan.Projections.Select(p => p.Collation.Resolve(frame)).ToArray())); }
+            { Seen = new(memory, new GroupKeyComparer(plan.Projections.MapToArray(p => p.Collation.Resolve(frame)))); }
         }
         internal RecursiveRows Rows { get; }
         internal RecursiveDistinct? Seen { get; }

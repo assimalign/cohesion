@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -182,7 +181,7 @@ internal sealed partial class SqlPlanExecutor
         }
         // Source intents were prepared before wrappers and target write intents.
         // All scans/cursors drain before row-lock waits and the physical apply gate.
-        if (plan.Bindings.Any(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
+        if (plan.Bindings.Exists(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
 
         var input = plan.Inputs[source.TargetBinding];
         var targetFilter = ExecutionEvaluator(null, cancellationToken);
@@ -210,7 +209,7 @@ internal sealed partial class SqlPlanExecutor
         // The extra slot retains the original target array by reference through join clones,
         // independent of equal user values, self joins, hidden USING inputs or loop direction.
         await foreach (var row in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken,
-            derivedRows, (source.TargetBinding, identities.Keys.ToArray())).ConfigureAwait(false))
+            derivedRows, (source.TargetBinding, [.. identities.Keys])).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             await PrepareSubqueriesAsync(plan.Where, row, statement, cancellationToken).ConfigureAwait(false);
@@ -256,8 +255,8 @@ internal sealed partial class SqlPlanExecutor
                     statement.Metrics.RecordsExamined++;
                     var (pageId, slotIndex) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
                     if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record)) { continue; }
-                    var values = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out var deleter);
-                    if (!snapshot.IsVisible(writer) || deleter != TransactionSequence.None && snapshot.IsVisible(deleter)) { continue; }
+                    if (!MustDecode(record.Span, table, snapshot)) { continue; }
+                    var values = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out _);
                     yield return ((pageId, slotIndex), values, writer);
                 }
             }
@@ -266,9 +265,8 @@ internal sealed partial class SqlPlanExecutor
         }
 
         statement.Metrics.AccessPath = "scan";
-        foreach (var row in ScanVersions(table, cancellationToken, statement.Metrics))
+        foreach (var row in ScanVersions(table, cancellationToken, statement.Metrics, snapshot))
         {
-            if (!snapshot.IsVisible(row.Writer) || row.Deleter != TransactionSequence.None && snapshot.IsVisible(row.Deleter)) { continue; }
             yield return (row.Location, row.Values, row.Writer);
         }
     }
@@ -298,7 +296,7 @@ internal sealed partial class SqlPlanExecutor
     private List<((PageId PageId, int SlotIndex) Location, object?[] Values)> CollectConstraintMatches(
         IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> rows, SqlStatementContext statement)
     {
-        if (statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is not { } memory) { return rows.ToList(); }
+        if (statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is not { } memory) { return [.. rows]; }
         var matches = new List<((PageId PageId, int SlotIndex) Location, object?[] Values)>();
         foreach (var row in rows)
         {

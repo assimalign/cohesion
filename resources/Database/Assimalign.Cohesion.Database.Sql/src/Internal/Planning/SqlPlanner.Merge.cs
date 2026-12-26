@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -35,7 +34,7 @@ internal sealed partial class SqlPlanner
             // PostgreSQL parse_merge.c:52-99: unmatched actions cannot name the absent side.
             var scope = clause.MatchKind switch
             {
-                SqlMergeMatchKind.NotMatchedByTarget => evaluator.ForRelations(associations.Bindings.Skip(1).ToArray()),
+                SqlMergeMatchKind.NotMatchedByTarget => evaluator.ForRelations(BindingRange(associations.Bindings, 1, associations.Bindings.Count - 1)),
                 SqlMergeMatchKind.NotMatchedBySource => evaluator.ForRelations([associations.Bindings[0]]),
                 _ => evaluator,
             };
@@ -109,8 +108,8 @@ internal sealed partial class SqlPlanner
         ValidateMergeValue(merge.Condition, evaluator, "MERGE ON");
         var on = evaluator.BindPredicate(merge.Condition);
         // PostgreSQL prepjointree.c:232-246 ignores DO NOTHING when choosing preserved sides.
-        bool byTarget = actions.Any(action => action.MatchKind == SqlMergeMatchKind.NotMatchedByTarget && action.Action != SqlMergeAction.DoNothing);
-        bool bySource = actions.Any(action => action.MatchKind == SqlMergeMatchKind.NotMatchedBySource && action.Action != SqlMergeAction.DoNothing);
+        bool byTarget = actions.Exists(action => action.MatchKind == SqlMergeMatchKind.NotMatchedByTarget && action.Action != SqlMergeAction.DoNothing);
+        bool bySource = actions.Exists(action => action.MatchKind == SqlMergeMatchKind.NotMatchedBySource && action.Action != SqlMergeAction.DoNothing);
         var kind = bySource ? byTarget ? SqlJoinType.FullOuter : SqlJoinType.LeftOuter
             : byTarget ? SqlJoinType.RightOuter : SqlJoinType.Inner;
         var root = associations.Tree!;
@@ -127,31 +126,26 @@ internal sealed partial class SqlPlanner
             }
             step = step with { Hash = keys };
         }
-        var columns = associations.Columns.Select((column, ordinal) =>
-            (ordinal < table.Columns.Count ? byTarget : bySource) ? NullableColumn(column) : column).ToArray();
+        var columns = associations.Columns.MapToArray((column, ordinal) =>
+            (ordinal < table.Columns.Count ? byTarget : bySource) ? NullableColumn(column) : column);
         // USING outputs carry metadata separately from physical slots. An absent source
         // nullifies those merged outputs too, even if both original key inputs were NOT NULL.
-        var bindings = associations.Bindings.Select((binding, index) => bySource && index > 0 &&
+        var bindings = associations.Bindings.MapToArray((binding, index) => bySource && index > 0 &&
             binding.UsingColumns is { Count: > 0 } merged ? binding with
             {
-                UsingColumns = merged.ToDictionary(pair => pair.Key,
-                    pair => pair.Value with { Column = NullableColumn(pair.Value.Column) }),
-            } : binding).ToArray();
+                UsingColumns = NullableMerged(merged),
+            } : binding);
         associations = associations with
         {
             Bindings = bindings,
             Columns = columns,
-            Projections = associations.Projections.Select((projection, ordinal) =>
-                projection with { IsNullable = columns[ordinal].IsNullable }).ToArray(),
-            Steps = associations.Steps.Select(existing => ReferenceEquals(existing, root.Step) ? step : existing).ToArray(),
+            Projections = associations.Projections.MapToArray((projection, ordinal) =>
+                projection with { IsNullable = columns[ordinal].IsNullable }),
+            Steps = associations.Steps.MapToArray(existing => ReferenceEquals(existing, root.Step) ? step : existing),
             Tree = kind == SqlJoinType.RightOuter ? new(-1, root.Right, root.Left, step) : root with { Step = step },
         };
         var input = source with { Associations = PushJoinPredicates(associations) };
         return WrapSubqueries(new SqlMergePlan(table, input, actions, on, BindMergeReturning(merge, input), columns.Length), queries);
-
-        static SqlCatalogColumn NullableColumn(SqlCatalogColumn column) => column.IsNullable ? column
-            : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
-                column.Collation, column.DomainName, column.DefaultFunctionCalls) { Generation = column.Generation, Spatial = column.Spatial };
 
         void ValidateIdentity(int ordinal, SqlExpression expression, bool update)
         {
@@ -176,6 +170,17 @@ internal sealed partial class SqlPlanner
 
     private bool FoldQueryConstants => _queryScopes?.DeferQueryEvaluation != true;
 
+    private static SqlCatalogColumn NullableColumn(SqlCatalogColumn column) => column.IsNullable ? column
+        : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
+            column.Collation, column.DomainName, column.DefaultFunctionCalls) { Generation = column.Generation, Spatial = column.Spatial };
+
+    private static Dictionary<int, SqlUsingColumn> NullableMerged(Dictionary<int, SqlUsingColumn> merged)
+    {
+        var nullable = new Dictionary<int, SqlUsingColumn>(merged.Count);
+        foreach (var (ordinal, column) in merged) { nullable.Add(ordinal, column with { Column = NullableColumn(column.Column) }); }
+        return nullable;
+    }
+
     private IReadOnlyList<SqlSubqueryBinding> BindActionQueries(IEnumerable<SqlExpression> expressions,
         SqlTableReference? target, SqlExpressionEvaluator evaluator, bool scalarValues = false, int? scopeId = null)
     {
@@ -186,10 +191,10 @@ internal sealed partial class SqlPlanner
         CachedScopelessEvaluator = null;
         try
         {
-            var nodes = expressions.SelectMany(WalkSubqueries);
+            var nodes = WalkSubqueries(expressions);
             // MERGE has its own lazy action frame. SET and VALUES use the statement frame
             // and defer each scalar until execution reaches that expression.
-            return BindSubqueries(scalarValues ? nodes.OfType<SqlSubqueryExpression>() : nodes, dml: target,
+            return BindSubqueries(scalarValues ? ScalarSubqueries(nodes) : nodes, dml: target,
                 scope: new SqlCorrelationScope(scopeId ?? NextCorrelationScope(), evaluator, OuterScope),
                 deferValues: scalarValues);
         }
@@ -221,7 +226,7 @@ internal sealed partial class SqlPlanner
         var associations = source.Associations;
         // Every changed row has an old or new target for RETURNING, including INSERT.
         // Only the association frame before action selection can lack the target.
-        var columns = associations.Columns.ToArray();
+        var columns = associations.Columns.CopyToArray();
         var targetColumns = associations.Bindings[source.TargetBinding].Source.Columns;
         for (int i = 0; i < targetColumns.Count; i++) { columns[i] = targetColumns[i]; }
         var scope = DmlEvaluator(columns, associations.Bindings, merge.Table, foldConstants: false)

@@ -108,8 +108,8 @@ public sealed class SqlKeyAndRowSizeLimitTests
         (await ReadAsync(session, "SELECT v FROM t", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(value);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - ON DELETE SET NULL: oversized materialized rows preserve parent and child (#1266)")]
-    public async Task ExecuteAsync_SetNullWithOversizedReplacement_ShouldRefuseBeforeDeletingParent()
+    [Fact(DisplayName = "Cohesion Test [Sql] - ON DELETE SET NULL: a replacement over the page limit is stored with a value outside the row (#1266, #2156)")]
+    public async Task ExecuteAsync_SetNullWithReplacementOverThePageLimit_ShouldStoreIt()
     {
         // Arrange: a missing-tail default makes the logical child larger than its stored record.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -119,24 +119,20 @@ public sealed class SqlKeyAndRowSizeLimitTests
         await session.ExecuteAsync("CREATE TABLE p (id INT PRIMARY KEY)", cancellationToken: timeout.Token);
         await session.ExecuteAsync("CREATE TABLE c (id INT PRIMARY KEY, pid INT REFERENCES p(id) ON DELETE SET NULL, v TEXT)", cancellationToken: timeout.Token);
         await session.ExecuteAsync("INSERT INTO p VALUES (1)", cancellationToken: timeout.Token);
-        await session.ExecuteAsync("INSERT INTO c VALUES (1, 1, @v)", Parameters(new string('x', 7300)), timeout.Token);
-        await session.ExecuteAsync($"ALTER TABLE c ADD COLUMN tail TEXT DEFAULT '{new string('y', 900)}'", cancellationToken: timeout.Token);
+        string value = new('x', 7300), tail = new('y', 900);
+        await session.ExecuteAsync("INSERT INTO c VALUES (1, 1, @v)", Parameters(value), timeout.Token);
+        await session.ExecuteAsync($"ALTER TABLE c ADD COLUMN tail TEXT DEFAULT '{tail}'", cancellationToken: timeout.Token);
         await using var transaction = await session.BeginTransactionAsync(timeout.Token);
 
         // Act
-        var failure = await Should.ThrowAsync<SqlEvaluationException>(async () =>
-            await session.ExecuteAsync("DELETE FROM p WHERE id = 1", cancellationToken: timeout.Token));
-
-        // Assert: the old logical row remains readable and can be updated to a fitting row.
-        failure.Code.ShouldBe("CS05042");
-        transaction.State.ShouldBe(TransactionState.Active);
-        (await ReadAsync(session, "SELECT id FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
-        (await ReadAsync(session, "SELECT pid, LENGTH(v), LENGTH(tail) FROM c", timeout.Token)).ShouldHaveSingleItem()
-            .ShouldBe(new object?[] { 1, 7300, 900 });
-        await session.ExecuteAsync("UPDATE c SET v = 'ok'", cancellationToken: timeout.Token);
         await session.ExecuteAsync("DELETE FROM p WHERE id = 1", cancellationToken: timeout.Token);
-        await transaction.CommitAsync(timeout.Token);
-        (await ReadAsync(session, "SELECT pid FROM c", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBeNull();
+
+        // Assert
+        (await ReadAsync(session, "SELECT id FROM p", timeout.Token)).ShouldBeEmpty();
+        (await ReadAsync(session, "SELECT pid, v, tail FROM c", timeout.Token)).ShouldHaveSingleItem().ShouldBe(new object?[] { null, value, tail });
+        await transaction.RollbackAsync(timeout.Token);
+        (await ReadAsync(session, "SELECT pid, v, tail FROM c", timeout.Token)).ShouldHaveSingleItem().ShouldBe(new object?[] { 1, value, tail });
+        (await ReadAsync(session, "SELECT id FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
     }
 
     private static Dictionary<string, object?> Parameters(string value) => new() { ["v"] = value };

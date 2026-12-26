@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -247,9 +246,14 @@ internal sealed partial class SqlPlanner
     }
 
     private static IEnumerable<SqlExpression> SubqueryRoots(SqlSelectExpression select)
-        => select.DistinctOn.Count > 0 ? OrdinarySubqueryRoots(select).Concat(select.DistinctOn).Concat(WindowDefinitionRoots(select))
-            : select.Windows.Count == 0 ? OrdinarySubqueryRoots(select)
-            : OrdinarySubqueryRoots(select).Concat(WindowDefinitionRoots(select));
+        => select.DistinctOn.Count == 0 && select.Windows.Count == 0 ? OrdinarySubqueryRoots(select) : AllSubqueryRoots(select);
+
+    private static IEnumerable<SqlExpression> AllSubqueryRoots(SqlSelectExpression select)
+    {
+        foreach (var root in OrdinarySubqueryRoots(select)) { yield return root; }
+        foreach (var key in select.DistinctOn) { yield return key; }
+        foreach (var root in WindowDefinitionRoots(select)) { yield return root; }
+    }
 
     private static IEnumerable<SqlExpression> WindowDefinitionRoots(SqlSelectExpression select)
     {
@@ -300,6 +304,27 @@ internal sealed partial class SqlPlanner
         if (select.Offset is not null)
         {
             yield return select.Offset;
+        }
+    }
+
+    private static IEnumerable<SqlExpression> CellsOf(IReadOnlyList<IReadOnlyList<SqlExpression>> rows)
+    {
+        for (int i = 0; i < rows.Count; i++)
+        {
+            for (int j = 0; j < rows[i].Count; j++) { yield return rows[i][j]; }
+        }
+    }
+
+    private static IEnumerable<SqlExpression> ScalarSubqueries(IEnumerable<SqlExpression> nodes)
+    {
+        foreach (var node in nodes) { if (node is SqlSubqueryExpression) { yield return node; } }
+    }
+
+    private static IEnumerable<SqlExpression> WalkSubqueries(IEnumerable<SqlExpression> roots)
+    {
+        foreach (var root in roots)
+        {
+            foreach (var node in WalkSubqueries(root)) { yield return node; }
         }
     }
 

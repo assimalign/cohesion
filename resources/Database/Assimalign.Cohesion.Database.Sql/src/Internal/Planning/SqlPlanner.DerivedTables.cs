@@ -1,7 +1,5 @@
-using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -12,7 +10,17 @@ internal sealed partial class SqlPlanner
 {
     private SqlQueryScopeState? _queryScopes;
 
-    private bool InDerivedBody => _queryScopes?.Scopes.Any(scope => scope.Derived is not null) ?? false;
+    private bool InDerivedScope(SqlRelationReference? derived)
+    {
+        if (_queryScopes is null) { return false; }
+        foreach (var scope in _queryScopes.Scopes)
+        {
+            if (derived is null ? scope.Derived is not null : ReferenceEquals(scope.Derived, derived)) { return true; }
+        }
+        return false;
+    }
+
+    private bool InDerivedBody => InDerivedScope(null);
 
     private SqlProjectionMetadata? CaptureProjectionMetadata(SqlCollationCandidate candidate, SqlCatalogColumn? source = null,
         SqlExpression? expression = null, SqlExpressionEvaluator? evaluator = null)
@@ -59,6 +67,7 @@ internal sealed partial class SqlPlanner
         {
             var child = PlanQuery(derived.Query);
             var source = BindDerivedOutput(child, derived.Alias!, derived.Columns, derived.Query, dependencies.Count > 0);
+            KeepLargeValues(child);
             if (lateral is not null && dependencies.Remove(lateral.Id))
             {
                 source = new SqlRelationSource(lateral.Bind(source.Derived!));
@@ -190,7 +199,7 @@ internal sealed partial class SqlPlanner
                     (star.SchemaName is null || ResolveRelation(relation, select).Derived is not { IsCommonTable: true }))
             {
                 string name = relation.Alias ?? ResolveRelation(relation, select).Name;
-                return (name, !select.From.Any(item => CrossesOuterJoin(item, relation, derived)));
+                return (name, !select.From.Exists(item => CrossesOuterJoin(item, relation, derived)));
             }
         }
         return null;
@@ -202,19 +211,28 @@ internal sealed partial class SqlPlanner
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         if (item.Table is SqlJoinedTableReference first && CrossesOuterJoin(first.Item, source, body)) { return true; }
-        bool left = RelationLeaves(item.Table).Contains(source);
+        bool left = HoldsRelation(item.Table, source);
         foreach (var join in item.Joins)
         {
-            if (left && join.JoinType is SqlJoinType.RightOuter or SqlJoinType.FullOuter && RelationLeaves(join.Table).Contains(body)) { return true; }
+            if (left && join.JoinType is SqlJoinType.RightOuter or SqlJoinType.FullOuter && HoldsRelation(join.Table, body)) { return true; }
             if (join.Table is SqlJoinedTableReference right && CrossesOuterJoin(right.Item, source, body)) { return true; }
-            left |= RelationLeaves(join.Table).Contains(source);
+            left |= HoldsRelation(join.Table, source);
+        }
+        return false;
+    }
+
+    private static bool HoldsRelation(SqlRelationReference reference, SqlRelationReference relation)
+    {
+        foreach (var leaf in RelationLeaves(reference))
+        {
+            if (leaf.Equals(relation)) { return true; }
         }
         return false;
     }
 
     private bool ReferenceBindsTo(SqlRelationReference reference, SqlColumnReferenceExpression column, SqlSelectExpression owner)
     {
-        if ((_queryScopes?.Scopes.Any(scope => ReferenceEquals(scope.Derived, reference)) ?? false) || !SqlExpressionEvaluator.MatchesQualifier(reference, column))
+        if (InDerivedScope(reference) || !SqlExpressionEvaluator.MatchesQualifier(reference, column))
         {
             return false;
         }
@@ -236,17 +254,45 @@ internal sealed partial class SqlPlanner
     private static (IReadOnlyList<SqlProjection> Projections, IReadOnlyList<SqlCatalogColumn> Columns,
         IReadOnlyList<SqlRelationBinding>? Bindings) QueryOutput(SqlPlan plan)
     {
-        while (true)
-        {
-            if (plan is SqlSubqueryPlan wrapper) { plan = wrapper.Input; }
-            else if (plan is SqlCorrelatedSubqueryPlan correlated) { plan = correlated.Input; }
-            else if (plan is SqlWithPlan with) { plan = with.Input; }
-            else { break; }
-        }
-        if (plan is not SqlRelationPlan relation)
+        if (RowSource(plan) is not SqlRelationPlan relation)
         {
             throw new SqlPlanningException("CS05013", ErrorMessages.QuerySourceRequired);
         }
         return (relation.OutputProjections, relation.OutputColumns, relation.OutputBindings);
+    }
+
+    /// <summary>
+    /// Lets the rows of a derived table, a view or a CTE keep the markers of values stored outside
+    /// their rows, so that a column the enclosing query never uses is never read. The plan is new
+    /// and has no other holder yet, so its projections are marked in place.
+    /// </summary>
+    /// <param name="body">The plan of the relation's body.</param>
+    private static void KeepLargeValues(SqlPlan body)
+    {
+        var projections = RowSource(body) switch
+        {
+            SqlSelectPlan select => select.Projections,
+            SqlJoinPlan join => join.Projections,
+            _ => [],
+        };
+        for (int index = 0; index < projections.Count; index++)
+        {
+            projections[index].KeepsLargeValue = projections[index].ColumnOrdinal is not null;
+        }
+    }
+
+    // The plan that makes a body's rows, below the wrappers that prepare its subqueries and CTEs.
+    private static SqlPlan RowSource(SqlPlan plan)
+    {
+        while (true)
+        {
+            switch (plan)
+            {
+                case SqlSubqueryPlan wrapper: plan = wrapper.Input; break;
+                case SqlCorrelatedSubqueryPlan correlated: plan = correlated.Input; break;
+                case SqlWithPlan with: plan = with.Input; break;
+                default: return plan;
+            }
+        }
     }
 }

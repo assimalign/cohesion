@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -244,7 +243,7 @@ internal sealed partial class SqlPlanner
         if (expression is SqlWindowExpression window)
         {
             if (!allowWindows) { throw new SqlPlanningException("CS05076", ErrorMessages.WindowPlacement, expression.Location); }
-            if (Children(window).Any(ContainsWindow)) { throw new SqlPlanningException("CS05077", ErrorMessages.WindowNested, expression.Location); }
+            if (AnyChild(window, ContainsWindow)) { throw new SqlPlanningException("CS05077", ErrorMessages.WindowNested, expression.Location); }
             if (window.Function.Filter is { } filter && IsAggregate(window.Function))
             {
                 // Only FILTER excludes grouped inputs. Child queries resolve their own call levels.
@@ -402,7 +401,7 @@ internal sealed partial class SqlPlanner
         { throw new SqlPlanningException("CS01094", ErrorMessages.TableFunctionScalar, call.Location); }
         if (IsGrouping(call))
         {
-            if (call.Arguments.Count is < 1 or > 31 || System.Linq.Enumerable.Any(call.Arguments, argument => argument is SqlStarExpression))
+            if (call.Arguments.Count is < 1 or > 31 || call.Arguments.Exists(argument => argument is SqlStarExpression))
             { throw new SqlPlanningException("CS01063", ErrorMessages.GroupingArity, call.Location); }
             ValidateCallModifiers(call, catalog);
             return;

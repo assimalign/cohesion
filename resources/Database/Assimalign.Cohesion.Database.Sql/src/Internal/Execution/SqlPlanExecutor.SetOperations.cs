@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,7 +21,7 @@ internal sealed partial class SqlPlanExecutor
             using var recursiveScratch = RecursiveState is null ? null : new SqlWindowMemory(statement.Metrics,
                 _definitions.StatementMemoryBudget, statementBudgetOnly: true);
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
-            var comparer = new GroupKeyComparer(plan.Projections.Select(projection => projection.Collation.Resolve(_subqueryValues)).ToArray());
+            var comparer = new GroupKeyComparer(plan.Projections.MapToArray(projection => projection.Collation.Resolve(_subqueryValues)));
             var rows = new List<object?[]>();
             if (plan.Operator == SqlSetOperator.Union)
             {

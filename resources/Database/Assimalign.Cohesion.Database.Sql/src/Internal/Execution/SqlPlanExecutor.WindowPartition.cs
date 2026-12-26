@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -69,7 +68,7 @@ internal sealed partial class SqlPlanExecutor
             // the row slices. Charge the slice arrays and an overlapping peer anchor
             // or extremum while a third value is read.
             AdditionalScratch = 48L + 16L * (_lastRecord.Length - _rowStart);
-            if (group.Functions.Any(function => function.Frame?.Syntax.Mode == SqlWindowFrameMode.Groups ||
+            if (group.Functions.Exists(function => function.Frame?.Syntax.Mode == SqlWindowFrameMode.Groups ||
                 function.Name is "MIN" or "MAX"))
             { AdditionalScratch += partition.MaximumDecodedBytes; }
             _cachedResults = new object?[group.Functions.Count];
@@ -356,7 +355,8 @@ internal sealed partial class SqlPlanExecutor
                     {
                         foreach (var argument in _aggregate.Arguments)
                         { await _executor.PrepareSubqueriesAsync(argument, row, _statement, _disk._token).ConfigureAwait(false); }
-                        value = _aggregate.Arguments.Length == 0 ? SqlMovingWindowState.CountedRow : _evaluator.Evaluate(_aggregate.Arguments[0], row);
+                        value = _aggregate.Arguments.Length == 0 || IsCountedLargeValue(_aggregate, row)
+                            ? SqlMovingWindowState.CountedRow : _evaluator.Evaluate(_aggregate.Arguments[0], row);
                     }
                 }
                 _arguments?.Set(at, value);

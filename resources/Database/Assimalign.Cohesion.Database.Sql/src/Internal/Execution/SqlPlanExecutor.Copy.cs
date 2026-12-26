@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,7 +8,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -65,7 +63,8 @@ internal sealed partial class SqlPlanExecutor
         var evaluator = ExecutionEvaluator(null, cancellationToken);
         // The name list binds to the first matching ordinal (PostgreSQL CopyGetAttnums).
         var names = new HashSet<string>(options.ForceQuote, StringComparer.OrdinalIgnoreCase);
-        var forced = projections.Select(projection => options.ForceQuoteAll || names.Remove(projection.Name)).ToArray();
+        var forced = projections.MapToArray(projection => options.ForceQuoteAll || names.Remove(projection.Name));
+        const int largeText = 16 * 1024;
         var row = new StringBuilder();
         // Do not dispose a StreamWriter with pending data after cancellation or failure: its
         // Dispose would write again without the operation token. The encoder owns no resource.
@@ -77,8 +76,8 @@ internal sealed partial class SqlPlanExecutor
         {
             try
             {
-                // A stored row is bounded by the engine's record limit; casts can produce longer
-                // text, so encode it into fixed chunks, including split surrogate pairs.
+                // A row can be longer than the buffer, so encode it into fixed chunks,
+                // including split surrogate pairs.
                 foreach (var chunk in row.GetChunks())
                 {
                     int offset = 0;
@@ -103,7 +102,9 @@ internal sealed partial class SqlPlanExecutor
                 encoder.Convert(ReadOnlySpan<char>.Empty, bytes.AsSpan(buffered), true, out _, out int tail, out _);
                 buffered += tail;
                 if (buffered == bytes.Length) { await DeliverAsync(buffered).ConfigureAwait(false); buffered = 0; }
-                row.Clear();
+                // A cleared builder would keep the room of a large value.
+                if (row.Length > largeText) { row = new StringBuilder(); }
+                else { row.Clear(); }
             }
             catch (EncoderFallbackException exception) { throw SqlResultPreparation.TranslateFailure(exception); }
         }
@@ -137,6 +138,8 @@ internal sealed partial class SqlPlanExecutor
                 if (i > 0) { row.Append(options.Delimiter); }
                 var text = (string?)evaluator.Evaluate(projections[i].Value!, values.Current);
                 SqlCopyEncoder.Append(row, text, options, forced[i], projections.Count == 1);
+                // The large values of one row never wait for each other.
+                if (row.Length > largeText) { await WriteAsync().ConfigureAwait(false); }
             }
             row.Append('\n');
             await WriteAsync().ConfigureAwait(false);
@@ -157,18 +160,13 @@ internal sealed partial class SqlPlanExecutor
         // Share SELECT's owner-scoped access path. Membership is checked while the iterator
         // copies the row, so neither unrelated rows/indexes nor a later page-header lookup
         // can race an already retired owner's reclamation.
-        using var iterator = _storage.GetUnitIterator(plan.Table.ObjectId);
+        using var iterator = OpenVisibleVersions(plan.Table, statement.Snapshot, metrics: null, cancellationToken);
         CopyIteratorOpened?.Invoke(iterator);
         while (iterator.MoveNext())
         {
             cancellationToken.ThrowIfCancellationRequested();
             var unit = iterator.Current;
             CopyUnitRead?.Invoke(unit);
-            if (unit.Data.Length < SqlRowCodec.StampHeaderSize)
-            { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.CopyRowMalformed); }
-            var (writer, deleter) = SqlRowCodec.ReadStamps(unit.Data.Span);
-            if (!statement.Snapshot.IsVisible(writer) || deleter != TransactionSequence.None && statement.Snapshot.IsVisible(deleter))
-            { continue; }
             statement.Metrics.RecordsExamined++;
             yield return DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, plan.Table, defaults, out _, out _);
         }

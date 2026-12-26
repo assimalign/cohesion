@@ -395,11 +395,12 @@ public sealed class SqlCatalogBarrierTests
     }
 
     /// <summary>
-    /// A pause after the definition lease is granted keeps competing metadata out until publication.
+    /// A pause after the definition lease is granted keeps competing metadata waiting until
+    /// publication, and the waiting statements then run against the published catalog.
     /// </summary>
     /// <returns>The asynchronous test.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sql] - Definition admission excludes other metadata while a catalog write waits")]
-    public async Task ExecuteAsync_DefinitionPausedAfterLease_ShouldKeepMetadataExclusiveAsync()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Definition lease keeps other metadata waiting while a catalog write waits")]
+    public async Task ExecuteAsync_DefinitionPausedAfterLease_ShouldKeepMetadataWaitingAsync()
     {
         // Arrange
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -407,37 +408,51 @@ public sealed class SqlCatalogBarrierTests
         await using var engine = CreateEngine();
         var database = await engine.CreateDatabaseAsync("db", token);
         await using var writer = await database.CreateSessionAsync(token);
-        await using var other = await database.CreateSessionAsync(token);
+        await using var schemaSession = await database.CreateSessionAsync(token);
+        await using var tableSession = await database.CreateSessionAsync(token);
         await writer.ExecuteAsync("CREATE TABLE seed(id INT)", cancellationToken: token);
         var storage = SqlTestCatalog.Storage(database);
         var gate = TransactionCheckpointInterlock.ForStorage(storage);
         using var holder = storage.BeginTransaction("HoldDefinitionCheckpoint");
         using var events = RecordAdmission();
-        SqlDatabaseSession.DefinitionLeaseEntered = () =>
+        int paused = 0;
+        SqlDdlInterlock.DefinitionLeaseGranted = (locks, mode) =>
         {
-            gate.JournalSizeLimit = 2;
-            gate.ObserveAdmissionPause().ShouldBeTrue();
+            if (ReferenceEquals(locks, database.Coordinator.LockManager) && mode == LockMode.Exclusive &&
+                Interlocked.Exchange(ref paused, 1) == 0)
+            {
+                gate.JournalSizeLimit = 2;
+                gate.ObserveAdmissionPause().ShouldBeTrue();
+            }
         };
+        int Waits() => events.Events.Count(item => item.EventId == 25 && Equals(item.Payload![0], storage.Name.ToString()));
         try
         {
-            // Act
+            // Act: the other statements wait for admission, ahead of the definition lease.
             var creating = writer.ExecuteAsync("CREATE VIEW v AS SELECT id FROM seed", cancellationToken: token).AsTask();
             await WaitForCatalogAdmissionAsync(events, database, creating, token);
+            var schema = schemaSession.ExecuteAsync("CREATE SCHEMA waiting", cancellationToken: token).AsTask();
+            while (Waits() < 2) { schema.IsCompleted.ShouldBeFalse(); await Task.Delay(1, token); }
+            var table = tableSession.ExecuteAsync("CREATE TABLE waiting(id INT)", cancellationToken: token).AsTask();
+            while (Waits() < 3) { table.IsCompleted.ShouldBeFalse(); await Task.Delay(1, token); }
 
             // Assert
-            foreach (var sql in new[] { "CREATE SCHEMA blocked", "CREATE TABLE blocked(id INT)" })
-            {
-                var refusal = await Should.ThrowAsync<DatabaseObjectLockedException>(() =>
-                    other.ExecuteAsync(sql, cancellationToken: token).AsTask().WaitAsync(token));
-                refusal.Operation.ShouldBe("SQL definition DDL");
-                refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK03003");
-            }
             creating.IsCompleted.ShouldBeFalse();
+            schema.IsCompleted.ShouldBeFalse();
+            table.IsCompleted.ShouldBeFalse();
             Resume(gate, holder, token);
             (await creating.WaitAsync(token)).Diagnostics.ShouldBeEmpty();
-            database.Catalog.CaptureSnapshot().Views.ShouldHaveSingleItem().Name.ShouldBe("v");
+            (await schema.WaitAsync(token)).Diagnostics.ShouldBeEmpty();
+            (await table.WaitAsync(token)).Diagnostics.ShouldBeEmpty();
+            var snapshot = database.Catalog.CaptureSnapshot();
+            snapshot.Views.ShouldHaveSingleItem().Name.ShouldBe("v");
+            snapshot.Tables.Select(created => created.Name).ShouldContain("waiting");
         }
-        finally { SqlDatabaseSession.DefinitionLeaseEntered = null; gate.JournalSizeLimit = 0; }
+        finally
+        {
+            SqlDdlInterlock.DefinitionLeaseGranted = null;
+            gate.JournalSizeLimit = 0;
+        }
     }
 
     /// <summary>

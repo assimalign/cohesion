@@ -49,6 +49,7 @@ internal sealed class SqlBoundTableCache
     internal bool HasQueryFunctions => _state.HasQueryFunctions;
     internal bool CurrentGenerationMatches => _state.IsCurrent;
     internal long StatementMemoryBudget { get => _source?.StatementMemoryBudget ?? field; init; } = 64L * 1024 * 1024;
+    internal SqlDatabaseEngine? Engine { get => _source?.Engine ?? field; init; }
     private readonly SqlCatalog _catalog;
     private readonly SqlFunctionEnvironment _native;
     private readonly object _sync;

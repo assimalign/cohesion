@@ -83,7 +83,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         // Bind canonical CHECK and DEFAULT definitions once at open so a broken
         // definition fails here with the table name. Writes reuse these bindings.
         _definitions = new SqlBoundTableCache(_catalog, new SqlFunctionEnvironment(engine.Functions, name, engine.Types), cancellationToken)
-        { StatementMemoryBudget = engine.EngineOptions.StatementMemoryBudget, ExpressionNestingLimit = engine.EngineOptions.ExpressionNestingLimit };
+        { Engine = engine, StatementMemoryBudget = engine.EngineOptions.StatementMemoryBudget, ExpressionNestingLimit = engine.EngineOptions.ExpressionNestingLimit };
         try
         {
             _definitions.BindCatalog(cancellationToken);
