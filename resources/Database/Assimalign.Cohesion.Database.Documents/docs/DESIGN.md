@@ -86,19 +86,20 @@ because it records no admission waits. Production cancellation and writer lockin
 
 ## Refused opens preserve every file (#1744)
 
+The strategy opens the three files once. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277): Storage
+plans the recovery, shows the recovered pages, and calls `DocumentDatabase.EnsureFormats` before it
+writes any of them. One storage serves the check and the database, so the journal is replayed once.
+A torn page is rebuilt from the journal before the check reads it. An open that has started ignores
+its cancellation token: a handshake that runs out of time must not send the next client back to the
+start of a long recovery.
+
+A refused open releases the three files and changes none of them, committed and uncommitted crash
+records included. It reports a recovery that started and did not succeed, and counts no open. The
+Storage DESIGN records the replay rules, the retained-byte bound and the inventory of the checks.
+
 DocumentCatalog.EnsureIndexFormat reads metadata kind/version headers, physical registrations and
-every registered B-tree root. The engine performs this preflight through Storage's recovered
-read-only view before acquiring writable file handles.
-A refusal preserves the data, journal and backup files byte for byte, including
-committed and uncommitted crash records. Acceptance discards the probe, opens the original files
-and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
-its journal before the gate reads it. No format version or diagnostic identity changes.
-The journal-only pre-scan stops at the first full image of an existing page above zero and delegates to the recovered probe; only the no-image path runs full analysis. When that analysis finds no applicable page records (in the data set), the engine skips the full recovered
-probe. The writable open defers checkpointing, physical recovery has no writes, and all format
-gates precede logical scrub/checkpoint. Otherwise the recovered probe remains read-only, is
-asserted read-only at the strategy boundary, and is disposed before writable handles open.
-The probe reports no Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits PageChecksumFailed (Error): the probe refuses the open, so no writable replay can double-count that corruption. Its frame codec and analysis come from Storage's JournalFormat shared-source module. The Storage DESIGN records the
-source-shared journal analysis, common replay rules, retained-byte bound and gate inventory.
+every registered B-tree root.
 
 ## Named savepoint integration (#1726, XT-4)
 
@@ -2495,8 +2496,8 @@ count positions and compare scores within absolute error `0.000002`.
 Index definition and physical registration records use catalog v8. Other record kinds
 retain their current versions. Startup validates metadata and tree formats before the recovery
 scrub. V1 through v7 index catalogs are refused with a recreate remedy. There is no legacy reader or upgrade.
-The engine-level preflight refusal names the database before constructing its coordinator and leaves
-clean or crashed file sets byte-identical, for both older definition and registration records.
+The refusal names the database, comes before the open creates its coordinator, and leaves clean
+or crashed file sets byte-identical, for both older definition and registration records.
 
 
 `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <index-name> ON <collection> (<path>, ...)` and
@@ -2916,8 +2917,8 @@ checkpoint deferred, scrubs uncommitted record writers and index changes, and th
 completes the recovery checkpoint. Before the scrub it checks every index tree's
 B-tree page format (`DocumentCatalog.EnsureIndexFormat`, #1194): a database whose
 indexes use an earlier page format is refused with "Database 'x' cannot be
-opened. CK06101: …". Clean and crashed databases are left byte-identical: gates precede all writes,
-using Storage's recovered read-only view when replay is needed (#1744). A file set in another storage
+opened. CK06101: …". Clean and crashed databases are left byte-identical: the check reads the
+recovered pages before all writes (#1744). A file set in another storage
 format (#1251) is refused by the storage before its journal is read, and the engine names
 the database: "Database 'x' cannot be opened. CK06001: …", the storage's
 `StorageFormatException` as its inner exception, the files byte-identical
@@ -4041,16 +4042,17 @@ recovery scrub, so `DocumentCatalog.EnsureIndexFormat(storage)` makes the same c
 reading only metadata kind/version headers, the registration records (which carry no MVCC stamps,
 so the scrub does not change them), and each root page. `Open` decodes metadata payloads once,
 after recovery; the fence does not allocate decoded collections, documents or path lists.
-The Documents engine calls it before recovery and refuses a database
-whose indexes use an earlier page format with "Database 'x' cannot be opened. CK06101: …",
-the `IndexFormatException` as its inner exception. Clean and crashed databases are left
-byte-identical: gates precede all writes, using the recovered read-only preflight when replay is needed (#1744). There is no upgrade path (owner decision
-of 2026-10-02; #1152). The fence runs one way only: engines before #1194 check neither the page
-format nor anything this catalog changed, so they cannot detect a database this engine wrote and
-must not open one (owner review of #1194). Catalog format failures, including truncated physical registrations at the pre-scrub fence, reach the caller as
-`DatabaseException` with `CD06105`. The engine reports physical corruption separately. Invalid JSON/numeric-domain input is rejected by the
-validated storage write helper before publication. Public package APIs require no reflection,
-dynamic code generation, or Microsoft.Extensions dependencies.
+The open of the storage calls it before recovery writes a page and refuses a database whose indexes
+use an earlier page format with "Database 'x' cannot be opened. CK06101: …", the
+`IndexFormatException` as its inner exception. Clean and crashed databases are left byte-identical:
+the check reads the recovered pages before all writes (#1744). There is no upgrade path (owner
+decision of 2026-10-02; #1152). The fence runs one way only: engines before #1194 check neither the
+page format nor anything this catalog changed, so they cannot detect a database this engine wrote
+and must not open one (owner review of #1194). Catalog format failures, including truncated
+physical registrations at the pre-scrub fence, reach the caller as `DatabaseException` with
+`CD06105`. The engine reports physical corruption separately. Invalid JSON/numeric-domain input is
+rejected by the validated storage write helper before publication. Public package APIs require no
+reflection, dynamic code generation, or Microsoft.Extensions dependencies.
 
 
 ## Storage component

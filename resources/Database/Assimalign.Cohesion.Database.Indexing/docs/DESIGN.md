@@ -1851,10 +1851,10 @@ each model repeats the open and compares every file byte (#1809, #1644).
 When replay can change pages, engines use Storage's recovered read-only view for format
 checks (#1744). It applies the same commit selection, page-image decoder and LSN-chain checks
 as physical recovery. Metadata, registrations and roots pass before replay writes anything.
-SQL and KeyValuePair each borrow their three streams for the probe. Refusal preserves
-every file, including a dirty journal. Acceptance discards the probe and runs normal recovery. Torn pages are
-reconstructed before checking the tree format. Each engine has process-exit refusal and
-current-format recovery tests.
+SQL borrows its three streams for a probe that acceptance discards. The other models check the
+pages inside the open that then writes them (#2277). Refusal preserves every file, including a
+dirty journal. Torn pages are reconstructed before checking the tree format. Each engine has
+process-exit refusal and current-format recovery tests.
 
 **The fence against older engines is the model markers.** An engine before #1194
 reads neither the page stamp nor the format-2 layout, so it can be stopped only by

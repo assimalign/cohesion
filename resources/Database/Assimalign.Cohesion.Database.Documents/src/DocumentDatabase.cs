@@ -86,14 +86,6 @@ public sealed class DocumentDatabase : DatabaseInstance
         Coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         Coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
-        // Indexing owns the B-tree page format (#1194) and checks each tree's root
-        // page as it attaches the tree. That happens inside the catalog's open, after
-        // the recovery scrub has written to the database, so the check runs here
-        // first: a database whose indexes this engine cannot read is refused before
-        // anything is written to it.
-        try { EnsureFormats(name, storage); }
-        catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
-
         if (recover)
         {
             var recovery = Coordinator.AnalyzeAndScrub();
@@ -134,6 +126,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         Catalog.ReclamationCheckpointDue = () => engine.CheckpointNeededSignal.IsSet || storage.IsCheckpointDue(engine.EngineOptions.CheckpointInterval);
     }
 
+    // Runs inside the open of the storage, before recovery writes a page.
     internal static void EnsureFormats(DatabaseName name, DocumentStorage storage)
     {
         try

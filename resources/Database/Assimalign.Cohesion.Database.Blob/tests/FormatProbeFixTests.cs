@@ -83,30 +83,11 @@ public sealed class FormatProbeFixTests
             await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
             await engine.DisposeAsync();
 
-            // Assert: a real recovery pair proves the writable open ran before refusal.
+            // Assert: a real recovery pair proves the writable open ran before refusal. A refused open is no open to close.
             ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(1);
             ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(1);
-            ForDatabase(recorder).Count(e => e.EventName == "StorageClosed").ShouldBe(1);
+            ForDatabase(recorder).ShouldNotContain(e => e.EventName == "StorageClosed");
             FormatProbeCrash.AssertUnchanged(root, before);
-        }
-        finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Blob] - Open: a strategy ignoring probe mode fails the invariant (#1744)")]
-    public async Task Open_StrategyIgnoresReadOnly_ShouldFailInvariant()
-    {
-        // Arrange.
-        string root = Path.Combine(Path.GetTempPath(), "cohesion-Blob-invariant-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            await FormatProbeCrash.SeedAsync("Blob", root, legacy: false);
-            await using var engine = BlobDatabaseEngine.Create("probe", new() { RootPath = root, StorageStrategy = new IgnoringProbeStrategy(root) });
-
-            // Act.
-            var failure = await Should.ThrowAsync<InvalidOperationException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
-
-            // Assert.
-            failure.Message.ShouldBe("The storage strategy did not return a recovered read-only probe.");
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
@@ -123,18 +104,5 @@ public sealed class FormatProbeFixTests
         using var backup = new MemoryStream();
         using (var seed = BlobStorage.Create(data, journal, backup, "telemetry-unrelated")) { }
         using var unrelated = BlobStorage.Open(new MemoryStream(data.ToArray()), new MemoryStream(journal.ToArray()), new MemoryStream(backup.ToArray()));
-    }
-
-    private sealed class IgnoringProbeStrategy : BlobStorageStrategy
-    {
-        private readonly string _root;
-        internal IgnoringProbeStrategy(string root) => _root = root;
-        public override BlobStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability) => throw new NotSupportedException();
-        public override BlobStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
-            => BlobStorage.Open(Open("dat"), Open("log"), Open("bak"), checkpointOnOpen: false);
-        private StorageStream Open(string extension) => StorageStream.FromFile(Path.Combine(_root, "probe", "blob." + extension), FileMode.Open, FileShare.Read);
-        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
-        public override bool StorageExists(DatabaseName databaseName) => true;
-        public override IEnumerable<DatabaseName> GetDatabaseNames() => [(DatabaseName)"probe"];
     }
 }

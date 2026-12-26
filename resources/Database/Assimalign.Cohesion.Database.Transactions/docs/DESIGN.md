@@ -1741,9 +1741,9 @@ the anchor authoritative. Storage owns framing, checksum validation and physical
 The dependency still runs from Transactions to Storage, and the scrub policy stays here.
 
 Each engine supplies its deferred journal after index attachment. Documents and Graph also call
-`Analyze` for retirement checks before scrub, either on a read-only recovered probe or
-on the writable instance. Each open supplies its own verified extent. The format check
-and coordinator can share the same snapshot until a write intervenes. No page payload
+`Analyze` for the retirement checks of their format check, before recovery writes a page. Each open
+supplies its own verified extent. The format check and coordinator can share the same snapshot
+until recovery verifies the journal again for its writes. No page payload
 crosses the assembly boundary for classification. After an append, checkpoint or
 unrelated read, Storage scans the current journal with its borrowed reader, including
 buffered appends after draining and only the surviving medium if offline.

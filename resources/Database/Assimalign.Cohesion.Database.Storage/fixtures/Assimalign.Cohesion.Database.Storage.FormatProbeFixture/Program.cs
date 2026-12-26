@@ -25,21 +25,24 @@ internal static class Program
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
     [return: UnsafeAccessorType(graphStorageType)]
     private static extern object OpenGraph([UnsafeAccessorType(graphStorageType)] object? type,
-        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability,
+        [UnsafeAccessorType($"System.Action`1[[{graphStorageType}]]")] object? validate);
 
     private const string documentStorageType = "Assimalign.Cohesion.Database.Documents.Internal.DocumentStorage, Assimalign.Cohesion.Database.Documents";
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
     [return: UnsafeAccessorType(documentStorageType)]
     private static extern object OpenDocument([UnsafeAccessorType(documentStorageType)] object? type,
-        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability,
+        [UnsafeAccessorType($"System.Action`1[[{documentStorageType}]]")] object? validate);
 
     private const string blobStorageType = "Assimalign.Cohesion.Database.Blob.Internal.BlobStorage, Assimalign.Cohesion.Database.Blob";
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "Open")]
     [return: UnsafeAccessorType(blobStorageType)]
     private static extern object OpenBlob([UnsafeAccessorType(blobStorageType)] object? type,
-        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability);
+        StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability,
+        [UnsafeAccessorType($"System.Action`1[[{blobStorageType}]]")] object? validate);
 
     private const string sqlStorageType = "Assimalign.Cohesion.Database.Sql.Internal.SqlStorage, Assimalign.Cohesion.Database.Sql";
 
@@ -334,9 +337,9 @@ internal static class Program
             var backup = Open(set, ".bak");
             return (Storage)(model switch
             {
-                "Graph" => OpenGraph(null, data, journal, backup, false, null),
-                "Documents" => OpenDocument(null, data, journal, backup, false, null),
-                "Blob" => OpenBlob(null, data, journal, backup, false, null),
+                "Graph" => OpenGraph(null, data, journal, backup, false, null, null),
+                "Documents" => OpenDocument(null, data, journal, backup, false, null, null),
+                "Blob" => OpenBlob(null, data, journal, backup, false, null, null),
                 "Sql" => OpenSql(null, data, journal, backup, false, null, CancellationToken.None),
                 "KeyValuePair" => OpenKeyValue(null, data, journal, backup, false, null, CancellationToken.None, null),
                 _ => throw new ArgumentOutOfRangeException(nameof(model)),

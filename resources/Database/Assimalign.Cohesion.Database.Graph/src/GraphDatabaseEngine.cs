@@ -669,14 +669,6 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             GraphStorage? storage = null;
             try
             {
-                if (!create && (_options.StorageStrategy is not null || DatabaseRecoveryPreflight.Required(directory, _memory, name, DataFileSet)))
-                {
-                    using var probe = _options.StorageStrategy is { } probeStrategy
-                        ? probeStrategy.OpenStorage(name, null, readOnly: true)
-                        : OpenStorage(directory, _memory, name, create: false, null, readOnly: true);
-                    DatabaseRecoveryPreflight.AssertRecovered(probe);
-                    GraphDatabase.EnsureFormats(DatabaseFileNames.GetOpenedName(name, probe.Name), probe);
-                }
                 storage = _options.StorageStrategy is { } strategy
                     ? create ? strategy.CreateStorage(name, _options.Durability) : strategy.OpenStorage(name, _options.Durability)
                     : OpenStorage(directory, _memory, name, create, _options.Durability);
@@ -717,7 +709,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
 
     // A database's files: in its directory, or, for an in-memory engine, the memory the engine
     // keeps for it, created empty or opened again with the bytes its last storage left.
-    private static GraphStorage OpenStorage(string? directory, DatabaseMemoryFiles? memory, string name, bool create, StorageCommitDurability? durability, bool readOnly = false)
+    private static GraphStorage OpenStorage(string? directory, DatabaseMemoryFiles? memory, string name, bool create, StorageCommitDurability? durability)
     {
         StorageStream? data = null, journal = null, backup = null;
         try
@@ -726,7 +718,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             {
                 bool found = memory is not null && (create
                     ? memory.TryCreate(name, DataFileSet, out data, out journal, out backup)
-                    : memory.TryOpen(name, DataFileSet, out data, out journal, out backup, readOnly));
+                    : memory.TryOpen(name, DataFileSet, out data, out journal, out backup));
                 if (!found)
                 {
                     throw create
@@ -736,10 +728,12 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             }
             else
             {
-                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly, out data, out journal, out backup);
+                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly: false, out data, out journal, out backup);
             }
 
-            return create ? GraphStorage.Create(data!, journal!, backup!, name, durability) : GraphStorage.Open(data!, journal!, backup!, checkpointOnOpen: false, readOnly ? null : durability);
+            return create
+                ? GraphStorage.Create(data!, journal!, backup!, name, durability)
+                : GraphStorageStrategy.OpenExisting(name, data!, journal!, backup!, durability);
         }
         catch
         {
