@@ -102,7 +102,9 @@ public sealed class SqlDatabaseEngineOptions
     /// Each merge head uses one page plus the largest framed record. A sort can reduce fan-in to two.
     /// Hash joins require at least 262144 bytes. Their merge allowance includes 48 bytes of framing per build row,
     /// and each decoded build record plus 152 bytes of chunk overhead must fit one quarter of the grant.
-    /// CTAS publishes only after all copying succeeds.</remarks>
+    /// CTAS publishes only after all copying succeeds.
+    /// The parameter values of one wire request have a separate allowance of this size, with a floor
+    /// of 1 MiB. A request over it is refused with CS05067 before its values are decoded.</remarks>
     public long StatementMemoryBudget { get; set; } = 64L * 1024 * 1024;
 
     // A grant too small to hold an ordinary statement's tree still has to parse the statement
@@ -140,6 +142,7 @@ public sealed class SqlDatabaseEngineOptions
     /// StatementMemoryBudget, saturating at Int64.MaxValue. Zero refuses growth. Must be nonnegative.
     /// Eligible root SELECT and CTAS source-root sorts, plain fixed-state hash aggregation, unordered hash DISTINCT,
     /// hash joins and retained normalized join buffers spill. Their source, partition, index and sort files share this quota.
+    /// Building a full-text or spatial index over more entries than the memory budget admits also sorts in these files.
     /// Sealing a hash join releases consumed input pages as the packed index grows. Allow up to 48 additional
     /// pages for merge inputs and rounding, plus the chunk directory and any staged inputs of the statement.
     /// </summary>

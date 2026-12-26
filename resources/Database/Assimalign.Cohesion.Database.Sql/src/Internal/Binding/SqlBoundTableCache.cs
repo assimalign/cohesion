@@ -49,6 +49,7 @@ internal sealed class SqlBoundTableCache
     internal bool HasQueryFunctions => _state.HasQueryFunctions;
     internal bool CurrentGenerationMatches => _state.IsCurrent;
     internal long StatementMemoryBudget { get => _source?.StatementMemoryBudget ?? field; init; } = 64L * 1024 * 1024;
+    internal SqlDatabaseEngine? Engine { get => _source?.Engine ?? field; init; }
     private readonly SqlCatalog _catalog;
     private readonly SqlFunctionEnvironment _native;
     private readonly object _sync;
@@ -383,7 +384,7 @@ internal sealed class SqlBoundTableCache
         }
         catch (InsufficientExecutionStackException exception)
         {
-            // Only the open knows that a larger stack is the remedy (#1151).
+            // Only the open knows whose stack was too small (#1151).
             string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogStackInsufficient, exception.Message);
             throw new DatabaseException(message, [new Diagnostic
             {

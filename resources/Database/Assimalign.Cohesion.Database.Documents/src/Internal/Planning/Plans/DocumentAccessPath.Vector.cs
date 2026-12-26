@@ -2,7 +2,10 @@ using Assimalign.Cohesion.Database.Documents.Language;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-internal sealed record DocumentVectorPath(DocumentIndexMetadata Index, OqlExpression Query, int Count, bool Filtered) : DocumentAccessPath
+// Input is the access without the graph. It reads the documents when the graph does not fill the page with
+// MaxDocuments of them.
+internal sealed record DocumentVectorPath(DocumentIndexMetadata Index, OqlExpression Query, int Count, bool Filtered,
+    DocumentAccessPath Input, long MaxDocuments) : DocumentAccessPath
 {
     internal const int MaxVisits = 20_000;
     internal int Breadth => System.Math.Max(Filtered ? 4096 : 200, Count);

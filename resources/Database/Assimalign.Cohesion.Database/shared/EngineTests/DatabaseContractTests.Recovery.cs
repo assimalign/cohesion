@@ -25,7 +25,7 @@ public sealed partial class DatabaseContractTests
         string root = Directory.CreateTempSubdirectory().FullName;
         try
         {
-            string directory = await CaptureUnfinishedAsync(root, CancellationToken.None);
+            string directory = await CaptureUnfinishedAsync(root, [], CancellationToken.None);
             string journal = Path.Combine(directory, DataSet + ".log");
             byte[] evidence = File.ReadAllBytes(journal);
             Exception injected = kind switch
@@ -71,7 +71,8 @@ public sealed partial class DatabaseContractTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    private static async Task<string> CaptureUnfinishedAsync(string root, CancellationToken cancellationToken)
+    private static async Task<string> CaptureUnfinishedAsync(string root, DeclaredPrincipal[] principals,
+        CancellationToken cancellationToken, int writes = 65)
     {
         string source = Path.Combine(root, "source");
         var builder = CreateBuilder();
@@ -79,13 +80,14 @@ public sealed partial class DatabaseContractTests
         builder.Options.CheckpointInterval = TimeSpan.FromHours(1);
         builder.Options.MaintenanceInterval = TimeSpan.FromHours(1);
         builder.Options.PageWriteBackInterval = TimeSpan.FromHours(1);
+        builder.AddDatabase("sales", database => AddPrincipals(database, principals));
         await using var engine = await builder.BuildAsync(cancellationToken);
-        var database = await engine.CreateDatabaseAsync("sales", cancellationToken);
+        var database = await engine.OpenDatabaseAsync("sales", cancellationToken);
         await WriteDataAsync(database);
         await using var session = await database.CreateSessionAsync(cancellationToken);
         await using var transaction = await session.BeginTransactionAsync(cancellationToken);
         // Scrub commits after 64 records. The next write pin sees that commit in the journal.
-        for (int i = 0; i < 65; ++i) { await WriteUnfinishedAsync(database, session, 10 + i); }
+        for (int i = 0; i < writes; ++i) { await WriteUnfinishedAsync(database, session, 10 + i); }
         WriteAheadLog(database.DataStorage).Flush();
 
         string directory = Directory.CreateDirectory(Path.Combine(root, "sales")).FullName;

@@ -72,7 +72,6 @@ internal sealed class SqlStatementMetrics
     private long _indexEntriesOrConstraintVisits;
     private long _baseFetchesOrConstraintProbes;
     private bool _measureSelectReads;
-    internal bool UsedCoveredAccess { get; set; }
     internal void MeasureSelectReads() => _measureSelectReads = true;
     internal long IndexEntriesRead => _measureSelectReads ? _indexEntriesOrConstraintVisits : 0;
     internal long BaseRowsFetched => _measureSelectReads ? _baseFetchesOrConstraintProbes : 0;
@@ -148,6 +147,9 @@ internal sealed class SqlStatementMetrics
         _referencesOrSpill = state;
         return state;
     }
+
+    // The columns that temporary rows point into. A statement without such a row has none.
+    internal SqlLargeValueSources? LargeValueSources => Spill?.LargeValues;
 
     // Keep wire-only state in the shared statement object, rather than every context copy.
     internal SqlResultPreparation? ResultPreparation { get; set; }

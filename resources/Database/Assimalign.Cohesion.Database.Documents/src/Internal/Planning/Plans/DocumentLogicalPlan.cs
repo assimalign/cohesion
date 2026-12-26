@@ -12,4 +12,7 @@ internal sealed record DocumentLogicalPlan(OqlSelectExpression Query, IReadOnlyL
 
     // False when the catalog alone answers the select, so that no document is read.
     internal bool ReadsContent { get; init; } = true;
+
+    // EXISTS asks only whether there is a row. The first one that is found answers that, whatever the order.
+    internal bool AsksForAnyRow { get; init; }
 }

@@ -4,7 +4,10 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal sealed record DocumentSpatialRangePath(DocumentIndexMetadata Index, OqlCallExpression Predicate) : DocumentAccessPath;
 
-internal sealed record DocumentSpatialNearestPath(DocumentIndexMetadata Index, OqlCallExpression Distance, int Count) : DocumentAccessPath
+// Input is the access without the distance. It reads the documents when the search stops before the page is
+// full, which it does when it has read MaxDocuments of them.
+internal sealed record DocumentSpatialNearestPath(DocumentIndexMetadata Index, OqlCallExpression Distance, int Count,
+    DocumentAccessPath Input, long MaxDocuments) : DocumentAccessPath
 {
     internal const int MaxCount = 4096;
 }

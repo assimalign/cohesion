@@ -131,7 +131,7 @@ internal sealed partial class SqlPlanExecutor
                 keyLength += sizeof(long);
                 if (!SqlTempRowCodec.TryGetSpillLength(value, statement.Metrics, budget, out int length)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 if (16L + keyLength + length > capacity) { throw SqlExecutionException.StatementMemoryBudget(budget); }
-                if (!SqlTempRowCodec.TryEncode(value, out var encoded)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
+                if (!SqlTempRowCodec.TryEncode(value, statement.Metrics, out var encoded)) { throw SqlTempRowCodec.EncodingRefusal(budget); }
                 maximumDecoded = Math.Max(maximumDecoded, SqlTempRowCodec.DecodedBytes(value));
                 SqlTempSort.Append(input.Statement, ref sorter, ref bound, keyScratch.AsSpan(0, keyLength), encoded, budget, token);
             }

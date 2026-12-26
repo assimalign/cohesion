@@ -21,7 +21,8 @@ public sealed class GraphTextIndexRecoveryTests
     [InlineData("label")] [InlineData("catalog")] [InlineData("property")] [InlineData("tree")]
     [InlineData("commit-record")] [InlineData("committed")]
     [InlineData("drop-catalog")] [InlineData("drop-tree")] [InlineData("committed-drop")]
-    [InlineData("build-root")] [InlineData("build-chunk")] [InlineData("build-published")]
+    [InlineData("build-root")] [InlineData("build-installed")] [InlineData("build-published")]
+    [InlineData("build-chunk")] [InlineData("build-chunk", false)]
     [InlineData("build-chunk-two")] [InlineData("build-chunk-two", false)]
     [InlineData("update")] [InlineData("committed-update")] [InlineData("delete")]
     [InlineData("retire-registration")] [InlineData("reclaim-pages")] [InlineData("reclaim-registration")] [InlineData("reclaimed")]
@@ -41,10 +42,7 @@ public sealed class GraphTextIndexRecoveryTests
         await using var session = await database.CreateSessionAsync(token);
         await session.ExecuteAsync("INSERT (:N {k:1,p:'oldabc'}),(:N {k:2,p:'abcXbcd'})", cancellationToken: token);
         bool twoChunks = boundary == "build-chunk-two";
-        if (twoChunks)
-        {
-            await session.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(3, 128)) + "] INSERT (:N {k:k,p:'unrelated'})", cancellationToken: token);
-        }
+        if (boundary.StartsWith("build-chunk", StringComparison.Ordinal)) { await GraphIndexBuildData.InsertAsync(session, text, token); }
         var initialOwners = GraphIndexReclamationReviewTests.IndexOwners(database).Keys.ToArray();
         var initialPages = initialOwners.ToDictionary(id => id, id => database.DataStorage.GetOwnerIndexPages(id).ToArray());
         var initialRegistrations = GraphTextIndexTests.Registrations(database).Select(entry => entry.Id).ToArray();

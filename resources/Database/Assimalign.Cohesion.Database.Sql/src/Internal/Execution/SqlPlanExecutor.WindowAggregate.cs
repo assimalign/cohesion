@@ -456,7 +456,8 @@ internal sealed partial class SqlPlanExecutor
                             {
                                 foreach (var argument in aggregate.Arguments)
                                 { await PrepareSubqueriesAsync(argument, inputRow, statement, cancellationToken).ConfigureAwait(false); }
-                                object? value = aggregate.Arguments.Length == 0 ? SqlMovingWindowState.CountedRow : evaluator.Evaluate(aggregate.Arguments[0], inputRow);
+                                object? value = aggregate.Arguments.Length == 0 || IsCountedLargeValue(aggregate, inputRow)
+                                    ? SqlMovingWindowState.CountedRow : evaluator.Evaluate(aggregate.Arguments[0], inputRow);
                                 if (value is not null) { memory.RetainValue(value); }
                                 cached[index][at] = value;
                             }

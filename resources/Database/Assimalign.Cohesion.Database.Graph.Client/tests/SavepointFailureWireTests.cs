@@ -397,7 +397,7 @@ public sealed class SavepointFailureWireTests
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Disposed database outranks an existing undo fence over both transports (#1726)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExecuteAsync_DisposedFencedDatabase_ShouldKeepCodedReady(bool tcp)
+    public async Task ExecuteAsync_DisposedFencedDatabase_ShouldReportClosedDatabase(bool tcp)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -424,22 +424,24 @@ public sealed class SavepointFailureWireTests
         wire.LastCode.ShouldBe("CK04009");
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
 
-        // Act / Assert: the fence exists before disposal and two complete exchanges keep it.
+        // Act: the closed database must escape the recoverable CK04009 fence, which keeps the session.
         Interlocked.Exchange(ref Disposed(database), 1).ShouldBe(0);
         try
         {
-            for (int attempt = 0; attempt < 2; attempt++)
-            {
-                (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse();
-                wire.LastCode.ShouldBe("CG09019");
-                session.State.ShouldBe(SessionState.Open);
-                TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
-                session.CurrentTransaction.ShouldNotBeNull().State.ShouldBe(TransactionState.Faulted);
-            }
+            await channel.Writer.WriteFrameAsync(new((ProtocolMessageType)GraphProtocolMessageType.Execute,
+                GraphProtocolExecuteMessage.Create("ROLLBACK TO retained").Encode()), token);
+            await channel.Writer.FlushAsync(token);
+            var diagnostics = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+            var error = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+
+            // Assert
+            diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CK07006");
+            error.Type.ShouldBe(ProtocolMessageType.Error);
+            ProtocolErrorMessage.Decode(error.Payload.Span).Code.ShouldBe(ProtocolErrorCode.Unavailable);
+            (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();
         }
         finally { Volatile.Write(ref Disposed(database), 0); }
-        (await wire.ExecuteAsync("ROLLBACK", ProtocolTransactionStatus.Idle)).ShouldBeTrue();
-        session.State.ShouldBe(SessionState.Open);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Corruption during undo aborts the writer over both transports (#1726)")]

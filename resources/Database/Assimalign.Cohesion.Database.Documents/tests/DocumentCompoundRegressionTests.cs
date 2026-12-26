@@ -193,14 +193,14 @@ public sealed class DocumentCompoundRegressionTests
         (await ValuesAsync(session, "SELECT RAW n FROM [0] AS seed UNNEST (SELECT RAW x FROM [1,2,3] AS x EXCEPT SELECT RAW 2 FROM [0] AS y) AS n")).ShouldBe(new[] { "1", "3" });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Multisets: repeated right keys and ALL decrements use one comparison walk")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - Multisets: repeated right keys and ALL decrements use one comparison")]
     [InlineData("INTERSECT ALL", 1024)]
     [InlineData("EXCEPT ALL", 0)]
     public async Task ExecuteAsync_ExistingRightKeys_ShouldUseOneProbeAsync(string operation, int expected)
     {
-        // Arrange: new keys still perform lookup then insertion; repeats and decrements do not.
+        // Arrange: a new key needs no comparison; a repeat and a decrement need one.
         var builder = DocumentDatabaseEngine.CreateBuilder("compound-count-work");
-        builder.Options.StatementWorkBudget = 90_000;
+        builder.Options.StatementWorkBudget = 16_000;
         await using var engine = builder.Build();
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);

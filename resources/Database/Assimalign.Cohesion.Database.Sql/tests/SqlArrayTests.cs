@@ -355,8 +355,8 @@ public sealed class SqlArrayTests
         foreach (var (sql, element, input) in _columns)
         {
             var array = SqlArray.Create(new DatabaseTypeInfo(element), input);
-            SqlTempRowCodec.TryEncode([array, null, 42], out byte[] bytes).ShouldBeTrue(sql);
-            SqlTempRowCodec.TryDecode(bytes, out var row).ShouldBeTrue(sql);
+            SqlTempRowCodec.TryEncode([array, null, 42], new SqlStatementMetrics(), out byte[] bytes).ShouldBeTrue(sql);
+            SqlTempRowCodec.TryDecode(bytes, null, out var row).ShouldBeTrue(sql);
             var copy = row[0].ShouldBeOfType<SqlArray>();
             copy.Element.Type.ShouldBe(element);
             copy.Compare(array, Collation.Binary).ShouldBe(0, sql);
@@ -376,9 +376,13 @@ public sealed class SqlArrayTests
         var overflow = await Should.ThrowAsync<DatabaseException>(async () =>
             await session.ExecuteAsync("SELECT @v", new Dictionary<string, object?> { ["v"] = new int?[65536] }));
         overflow.Diagnostics.ShouldContain(d => d.Code == "CK02007");
+        await ExecuteAsync(session, "CREATE TABLE wide(v BIGINT[])");
+        await session.ExecuteAsync("INSERT INTO wide VALUES(@v)", new Dictionary<string, object?> { ["v"] = Enumerable.Repeat(long.MaxValue, 1200).ToArray() });
+        (await RowsAsync(session, "SELECT CARDINALITY(v) FROM wide")).ShouldHaveSingleItem()[0].ShouldBe(1200);
+        // Storing a value takes three times its encoded bytes from the same budget.
         var row = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("INSERT INTO bounded VALUES(@v)", new Dictionary<string, object?> { ["v"] = new int[2020] }));
-        row.Diagnostics.ShouldContain(d => d.Code == "CS05042");
+            await session.ExecuteAsync("INSERT INTO bounded VALUES(@v)", new Dictionary<string, object?> { ["v"] = new int[8000] }));
+        row.Diagnostics.ShouldContain(d => d.Code == "CS05067");
         await ExecuteAsync(session, "CREATE TABLE texts(v TEXT)");
         await session.ExecuteAsync("INSERT INTO texts VALUES(@v)", new Dictionary<string, object?> { ["v"] = new string('a', 4096) });
         var retained = await Should.ThrowAsync<DatabaseException>(async () =>

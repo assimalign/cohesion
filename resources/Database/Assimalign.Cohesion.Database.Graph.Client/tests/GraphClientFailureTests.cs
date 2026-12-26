@@ -156,6 +156,35 @@ public sealed class GraphClientFailureTests
         await server.WaitAsync(timeout.Token);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - A scalar value whose bytes cannot be decoded is a protocol violation")]
+    [InlineData((int)DatabaseType.String, 0, 255, 0, 0)]
+    [InlineData((int)DatabaseType.Date, 255, 255, 255, 255)]
+    [InlineData((int)DatabaseType.DateTime, 255, 255, 255, 255, 255, 255, 255, 255, 0)]
+    public async Task QueryAsync_UndecodableScalar_ShouldReportProtocolViolationAndDiscard(params int[] row)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var listener = new InMemoryConnectionListener();
+        await using var client = CreateClient(listener);
+        Task server = ServeAsync(listener, async channel =>
+        {
+            (await ReadAsync(channel, timeout.Token)).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.Execute);
+            await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ResultHeader,
+                new GraphProtocolResultHeaderMessage([("x", (byte)row[0])]).Encode(), timeout.Token);
+            await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ResultRow,
+                row.Select(value => (byte)value).ToArray(), timeout.Token);
+        }, timeout.Token);
+        await using var connection = await client.ConnectAsync(timeout.Token);
+
+        // Act
+        var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN 1", cancellationToken: timeout.Token));
+
+        // Assert
+        error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        connection.IsOpen.ShouldBeFalse();
+        await server.WaitAsync(timeout.Token);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph.Client] - An empty Ready is refused at connection time")]
     public async Task ConnectAsync_EmptyReady_ShouldRefuseBeforeExchange()
     {

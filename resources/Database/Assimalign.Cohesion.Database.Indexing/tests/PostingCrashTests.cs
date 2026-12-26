@@ -32,6 +32,13 @@ public sealed class PostingCrashTests
     public Task Recovery_PruneAtEveryWrite_ShouldRecountAndFinish(int sectors)
         => ExerciseAsync(PostingCrashWorkload.Operation.Prune, sectors);
 
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Postings: giving back the pages of emptied terms survives every torn write (#1626)")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(16)]
+    public Task Recovery_EmptyTermsAtEveryWrite_ShouldFinishAndReturnEveryPage(int sectors)
+        => ExerciseAsync(PostingCrashWorkload.Operation.Empty, sectors);
+
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Postings: retirement receipt and owner reclamation survive every torn write (#1626)")]
     [InlineData(0)]
     [InlineData(1)]

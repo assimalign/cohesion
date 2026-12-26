@@ -355,7 +355,8 @@ internal sealed partial class SqlPlanExecutor
                     {
                         foreach (var argument in _aggregate.Arguments)
                         { await _executor.PrepareSubqueriesAsync(argument, row, _statement, _disk._token).ConfigureAwait(false); }
-                        value = _aggregate.Arguments.Length == 0 ? SqlMovingWindowState.CountedRow : _evaluator.Evaluate(_aggregate.Arguments[0], row);
+                        value = _aggregate.Arguments.Length == 0 || IsCountedLargeValue(_aggregate, row)
+                            ? SqlMovingWindowState.CountedRow : _evaluator.Evaluate(_aggregate.Arguments[0], row);
                     }
                 }
                 _arguments?.Set(at, value);

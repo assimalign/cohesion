@@ -55,7 +55,7 @@ public sealed class PostingDirectoryTests
         {
             using (var handle = harness.Storage.OpenPageForWrite(corrupt, registrations[1].RootPageId))
             {
-                handle.Page.AsBodySpan()[4] = 2;
+                handle.Page.AsBodySpan()[4] = 3;
                 handle.MarkDirty();
             }
             corrupt.Commit();
@@ -72,8 +72,8 @@ public sealed class PostingDirectoryTests
         var failure = Should.Throw<IndexFormatException>(() => PostingIndexManager.Create(shared, registrations));
 
         // Assert: the second attempt can attach the first registration to the same directory.
-        failure.FoundVersion.ShouldBe(2);
-        failure.SupportedVersion.ShouldBe(1);
+        failure.FoundVersion.ShouldBe(3);
+        failure.SupportedVersion.ShouldBe(2);
         harness.Storage.Journal.Length.ShouldBe(log);
         var retry = PostingIndexManager.Create(shared, [registrations[0]]);
         retry.TryGetIndex(PostingTestModel.Owner, PostingTestModel.Name, out _).ShouldBeTrue();
@@ -137,15 +137,16 @@ public sealed class PostingDirectoryTests
     {
         // Arrange: at most fifteen 520-byte payloads fit one 8-KiB posting leaf.
         const int count = 1200;
+        const int retained = 1100;
         await using var harness = new IndexTestHarness();
         var (manager, index) = await PostingTestModel.CreateAsync(harness);
         var key = PostingTestModel.Term(2, new byte[520]);
-        var keep = PostingTestModel.Term(4);
+        var keep = PostingTestModel.Term(4, new byte[520]);
         using (var build = harness.Storage.BeginTransaction())
         {
             var snapshot = PostingTestModel.View(10);
             for (ulong i = 1; i <= count; i++) { await index.InsertAsync(build, snapshot, i, 8, [key]); }
-            for (ulong i = 1; i <= 90; i++) { await index.InsertAsync(build, snapshot, 2000 + i, 5, [keep]); }
+            for (ulong i = 1; i <= retained; i++) { await index.InsertAsync(build, snapshot, 2000 + i, 5, [keep]); }
             build.Commit();
         }
         using (var tombstones = harness.Storage.BeginTransaction())
@@ -162,7 +163,7 @@ public sealed class PostingDirectoryTests
         index.GetCounters(key.Term).PostingCount.ShouldBeGreaterThan(0);
         for (int pass = 0; pass < 16; pass++) { await harness.IndexManager.PruneAsync(new(21)); }
         index.GetCounters(key.Term).PostingCount.ShouldBe(0);
-        index.GetCounters(keep.Term).EntryCount.ShouldBe(90);
+        index.GetCounters(keep.Term).EntryCount.ShouldBe(retained);
         long beforeCleanPass = harness.Storage.Journal.Length;
         (await harness.IndexManager.PruneAsync(new(21))).ShouldBe(0L);
         harness.Storage.Journal.Length.ShouldBe(beforeCleanPass);
@@ -179,7 +180,7 @@ public sealed class PostingDirectoryTests
         manager.ExportRegistrations().ShouldBeEmpty();
 
         // Assert
-        for (ulong i = 2; i <= 90; i++)
+        for (ulong i = 2; i <= retained; i++)
         {
             (await cursor.MoveNextAsync()).ShouldBeTrue();
             cursor.CurrentEntryReference.ShouldBe(2000 + i);

@@ -81,10 +81,11 @@ public sealed class FormatProbeRecoveryTests
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe", CancellationToken.None));
             await engine.DisposeAsync();
 
-            // Assert: a real recovery pair proves the writable open ran before refusal.
+            // Assert: the refusal is a recovery that did not succeed, and no open that could close.
             ForDatabase(recorder).Count(e => e.EventName == "RecoveryStart").ShouldBe(1);
-            ForDatabase(recorder).Count(e => e.EventName == "RecoveryStop").ShouldBe(1);
-            ForDatabase(recorder).Count(e => e.EventName == "StorageClosed").ShouldBe(1);
+            var stop = ForDatabase(recorder).Where(e => e.EventName == "RecoveryStop").ShouldHaveSingleItem();
+            stop.Payload![stop.PayloadNames!.IndexOf("status")].ShouldBe("Error");
+            ForDatabase(recorder).ShouldNotContain(e => e.EventName == "StorageClosed");
             if (mode == "clean-index") { failure.Message.ShouldContain("CK06101", Case.Sensitive); }
             else { failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06041"); }
             ForDatabase(recorder).Where(e => e.EventId is 10 or 12).ShouldBeEmpty();
@@ -93,8 +94,8 @@ public sealed class FormatProbeRecoveryTests
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Validate: a writable recovery view fails the invariant (#1744)")]
-    public async Task Validate_WritableStorage_ShouldFailInvariant()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Check: a storage whose pages are not a recovered view fails the invariant (#1744)")]
+    public async Task Check_WritableStorage_ShouldFailInvariant()
     {
         // Arrange.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-Sql-invariant-" + Guid.NewGuid().ToString("N"));
@@ -105,10 +106,10 @@ public sealed class FormatProbeRecoveryTests
             using var writable = strategy.OpenStorage("probe");
 
             // Act.
-            var failure = Should.Throw<InvalidOperationException>(() => SqlCreation.Validate("probe", writable, writable.Data, false));
+            var failure = Should.Throw<InvalidOperationException>(() => SqlCreation.Check("probe", writable, writable.Data, false));
 
             // Assert.
-            failure.Message.ShouldBe("The storage strategy did not return a recovered read-only probe.");
+            failure.Message.ShouldBe("A format check reads the recovered view of a storage, and this storage can write its files.");
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }

@@ -294,7 +294,7 @@ internal sealed partial class SqlPlanExecutor
             _metrics!.ReservePlainSelectMemory(scratch, _definitions.StatementMemoryBudget);
             try
             {
-                if (!SqlTempRowCodec.TryEncode(values, out var bytes)) { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
+                if (!SqlTempRowCodec.TryEncode(values, _metrics, out var bytes)) { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
                 output ??= spill.Statement.CreateRun(token);
                 output.Append(bytes, token); maximumDecoded = Math.Max(maximumDecoded, decoded);
             }
@@ -315,7 +315,7 @@ internal sealed partial class SqlPlanExecutor
         }
         var result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns,
             spill.Statement, output, offset, plan.Limit?.Count ?? -1, spill.Owner, _definitions.StatementMemoryBudget - _metrics!.HashMemoryBytes, maximumDecoded,
-            ownsStatement: !spill.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult);
+            _metrics.LargeValueSources, ownsStatement: !spill.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult);
         result.CaptureMetrics(_metrics); SqlHashSpillMetrics.Refresh(_metrics, spill.Statement); spill.Transfer();
         return result;
     }
@@ -611,7 +611,7 @@ internal sealed partial class SqlPlanExecutor
 
         private byte[] Encode(object?[] row)
         {
-            if (!SqlTempRowCodec.TryGetSpillLength(row, _executor._metrics!, _budget, out int size) || size + 24L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes))
+            if (!SqlTempRowCodec.TryGetSpillLength(row, _executor._metrics!, _budget, out int size) || size + 24L > _bound || !SqlTempRowCodec.TryEncode(row, _executor._metrics!, out var bytes))
             { throw SqlExecutionException.StatementMemoryBudget(_budget); }
             return bytes;
         }
@@ -624,7 +624,7 @@ internal sealed partial class SqlPlanExecutor
             var buffer = new byte[run.MaximumRecordLength];
             while (reader.TryRead(buffer, out int size, token))
             {
-                if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), out var row) || !MatchesRecord(row, ordinal, input))
+                if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), _executor._metrics!.LargeValueSources, out var row) || !MatchesRecord(row, ordinal, input))
                 { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
                 yield return row;
             }
@@ -687,7 +687,7 @@ internal sealed partial class SqlPlanExecutor
             var output = Complete(token);
             var columns = ((DatabaseResultSet)MaterializeProjected(projections, [])).Columns;
             var result = new SqlSpilledResultSet(columns, _statement, output, offset?.Count ?? 0, limit?.Count ?? -1, Owner,
-                _budget - _executor._metrics!.HashMemoryBytes, MaximumDecodedBytes, ownsStatement: !_sharedStatement, stageResult: _executor._metrics.IsStageResult, internalResult: _executor._metrics.IsInternalResult);
+                _budget - _executor._metrics!.HashMemoryBytes, MaximumDecodedBytes, _executor._metrics.LargeValueSources, ownsStatement: !_sharedStatement, stageResult: _executor._metrics.IsStageResult, internalResult: _executor._metrics.IsInternalResult);
             result.CaptureMetrics(_executor._metrics);
             _disposed = true;
             return result;

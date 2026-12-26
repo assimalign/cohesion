@@ -83,6 +83,7 @@ public sealed class StorageRecoveredViewTests
     {
         // Arrange: include repeated images, deltas, committed images, reused sequences,
         // backwards LSNs, a protected anchor and pages whose on-disk bytes are torn.
+        int headers = 0;
         for (int seed = 0; seed < 32; seed++)
         {
             byte[] journalBytes = RecoveryJournalScenario.Create(seed, replayMode);
@@ -111,9 +112,17 @@ public sealed class StorageRecoveredViewTests
                 probe.Position = page * Page.Size;
                 probe.ReadExactly(actual);
                 actual.ShouldBe(expected, $"seed {seed}, page {page}");
+                if (probe.TryReadHeader(page, actual))
+                {
+                    // The header alone comes without its checksum.
+                    expected.AsSpan(Page.ChecksumFieldOffset, sizeof(uint)).Clear();
+                    actual[..Page.HeaderSize].ShouldBe(expected[..Page.HeaderSize], $"seed {seed}, header {page}");
+                    headers++;
+                }
             }
             probe.RetainedPageBytes.ShouldBe(Page.Size);
         }
+        headers.ShouldBeGreaterThan(32);
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - Probe: torn current pages open, reject writes and retain one scratch page (#1744)")]
@@ -180,7 +189,7 @@ public sealed class StorageRecoveredViewTests
         long records = (long)pageCount * (deltasPerPage + 1);
         _output.WriteLine($"{records} records, {pageCount} pages, {probe.RetainedIndexBytes} retained index bytes.");
         probe.IndexedRecordCount.ShouldBe(records);
-        probe.RetainedIndexBytes.ShouldBeLessThanOrEqualTo(8 * records + 56L * pageCount + 256);
+        probe.RetainedIndexBytes.ShouldBeLessThanOrEqualTo(8 * records + (72L + Page.HeaderSize) * pageCount + 256);
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - Probe: page replay reads sequential chunks and reuses record buffers (#1744)")]

@@ -255,8 +255,8 @@ public sealed class PostingQueryTests
         var limited = index.FindTopK(reader, query, int.MaxValue, 100, 1024);
         limited.StoppedAtBound.ShouldBeTrue();
 
-        // Pruned terms retain physical dictionary keys. Walking a long empty prefix
-        // must still consume seeks even though the expansion has no populated terms.
+        // A prune removes the terms that no document contains any more, so an empty prefix
+        // costs one seek.
         var remove = await harness.BeginAsync();
         for (int i = 0; i < 12; i++)
         {
@@ -269,6 +269,21 @@ public sealed class PostingQueryTests
             await harness.IndexManager.PruneAsync(new(ulong.MaxValue), CancellationToken.None);
         }
         index.CompletedPrunePasses.ShouldBeGreaterThan(previousPass);
+        (await Count(visits: 1)).ShouldBe(0);
+
+        // Terms of a rolled back writer stay until the next prune. Walking them must consume
+        // seeks even though the expansion has no populated terms.
+        var undone = await harness.BeginAsync();
+        var receipts = new List<PostingUndo>();
+        for (int i = 0; i < 12; i++)
+        {
+            var lexeme = TextLexeme.Create("term" + i, [TextPosition.Create(3, TextWeight.A)]);
+            receipts.Add(await index.InsertAsync(undone, (ulong)i, 1, [PostingTerm.Encode(lexeme)], CancellationToken.None));
+        }
+        await harness.LogicalRollbackAsync(undone, async bracket =>
+        {
+            foreach (var receipt in receipts) { await index.UndoAsync(bracket, receipt); }
+        });
         (await Count()).ShouldBe(0);
         (await Should.ThrowAsync<IndexException>(() => Count(terms: 1, visits: 4))).Message.ShouldContain("CK06103");
     }

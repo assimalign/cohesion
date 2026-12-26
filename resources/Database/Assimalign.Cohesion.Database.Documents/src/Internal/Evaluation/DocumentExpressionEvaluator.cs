@@ -506,6 +506,9 @@ internal sealed partial class DocumentExpressionEvaluator
         return ReadJson(json);
     }
 
+    // The value that a comparison and a hash of a value see.
+    internal static object? ReadValue(object? value) => value is JsonElement json ? ReadJson(json) : Normalize(value);
+
     // Stored values are validated on write; input JSON is validated before planning.
     // Navigating a row must not rewalk an entire array for every expanded element.
     private static object? ReadJson(JsonElement json) => json.ValueKind switch
@@ -625,7 +628,7 @@ internal sealed partial class DocumentExpressionEvaluator
     };
 
     private void AddAggregate(DocumentAggregateFunction function, DocumentAggregateAccumulator accumulator,
-        SortedSet<object?>? seen, object?[] values, DocumentAggregateMemory? memory)
+        HashSet<object?>? seen, object?[] values, DocumentAggregateMemory? memory)
     {
         if (seen is not null && !AddDistinct(function, seen, ref values[0], memory)) { return; }
         var context = new DocumentFunctionContext(_databaseName, _cancellationToken, _transactionStart);
@@ -635,21 +638,24 @@ internal sealed partial class DocumentExpressionEvaluator
 
     // Whether a DISTINCT aggregate takes the value now, because it has not seen it yet. A lent value is a part
     // of a document that is gone with the next row, so the set gets a copy.
-    private bool AddDistinct(DocumentAggregateFunction function, SortedSet<object?> seen, ref object? value,
+    private bool AddDistinct(DocumentAggregateFunction function, HashSet<object?> seen, ref object? value,
         DocumentAggregateMemory? memory, bool isLent = false)
     {
         // Custom aggregates retain their declared unknown policy.
         if (function.NullBehavior == DocumentNullBehavior.PropagateMissingOrNull && value is null or DocumentMissing ||
             function is DocumentBuiltinAggregateFunction native && !native.Takes(value)) { return false; }
         if (value is not (null or DocumentMissing) && !function.AcceptsArgument(0, FunctionKind(value))) { return false; }
+        if (value is not JsonElement json)
+        {
+            if (!seen.Add(value)) { return false; }
+            memory?.Retain(value);
+            return true;
+        }
         if (seen.Contains(value)) { return false; }
         memory?.Retain(value);
-        if (isLent && value is JsonElement json) { value = DocumentJsonValue.Own(json); }
+        if (isLent) { value = DocumentJsonValue.Own(json); }
         return seen.Add(value);
     }
-
-    private Comparer<object?> ValueOrder()
-        => Comparer<object?>.Create((left, right) => Compare(left, right, _cancellationToken));
 
     private DocumentAggregateAccumulator CreateAggregate(DocumentAggregateFunction function, string name,
         DocumentAggregateMemory memory, bool distinct, bool chargeState = true, bool chargeArray = true)
@@ -673,8 +679,8 @@ internal sealed partial class DocumentExpressionEvaluator
     internal static int Compare(object? left, object? right, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        left = left is JsonElement leftJson ? ReadJson(leftJson) : Normalize(left);
-        right = right is JsonElement rightJson ? ReadJson(rightJson) : Normalize(right);
+        left = ReadValue(left);
+        right = ReadValue(right);
         int kindOrder = Kind(left).CompareTo(Kind(right));
         if (kindOrder != 0) { return kindOrder; }
         return (left, right) switch

@@ -21,28 +21,27 @@ internal static class DocumentIndexKeys
     // retain DatabaseKeyWriter's self-delimiting representation; no tag is 0xFF.
     // Ordinary maintenance keeps its existing allocation path. Build extraction
     // additionally admits workspace and checks raw lengths before materializing keys.
-    internal static HashSet<IndexKey> Read(ReadOnlyMemory<byte> content, DocumentIndexMetadata metadata,
+    internal static HashSet<IndexKey> Read(JsonElement root, DocumentIndexMetadata metadata,
         out bool distinct, System.Threading.CancellationToken cancellationToken = default, Action<long>? reserve = null,
-        Action<object>? parsed = null, Func<DocumentPlanarOptions, DatabaseCoordinate, ulong>? cellAt = null,
+        Func<DocumentPlanarOptions, DatabaseCoordinate, ulong>? cellAt = null,
         Func<JsonElement, Action<long>, System.Threading.CancellationToken, HashSet<IndexKey>>? geoKeys = null, string? documentId = null)
-        => reserve is null ? ReadStored(content, metadata, out distinct, cancellationToken, parsed: parsed)
-            : ReadBuild(content, metadata, out distinct, cancellationToken, reserve, parsed, cellAt, geoKeys, documentId);
-    private static HashSet<IndexKey> ReadBuild(ReadOnlyMemory<byte> content, DocumentIndexMetadata metadata,
+        => reserve is null ? ReadStored(root, metadata, out distinct, cancellationToken)
+            : ReadBuild(root, metadata, out distinct, cancellationToken, reserve, cellAt, geoKeys, documentId);
+
+    private static HashSet<IndexKey> ReadBuild(JsonElement root, DocumentIndexMetadata metadata,
         out bool distinct, System.Threading.CancellationToken cancellationToken, Action<long> reserve,
-        Action<object>? parsed, Func<DocumentPlanarOptions, DatabaseCoordinate, ulong>? cellAt,
+        Func<DocumentPlanarOptions, DatabaseCoordinate, ulong>? cellAt,
         Func<JsonElement, Action<long>, System.Threading.CancellationToken, HashSet<IndexKey>>? geoKeys, string? documentId)
     {
         cancellationToken.ThrowIfCancellationRequested();
         long pathCharacters = 0;
         foreach (var key in metadata.Keys)
         { pathCharacters += key.Path.Length + (key.ArraySource?.Length ?? 0) + PredicatePathCharacters(key.When); }
-        ReserveDom(content, pathCharacters, cancellationToken, reserve);
-        using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
-        parsed?.Invoke(document);
+        reserve(PathBytes(pathCharacters));
         if (metadata.Spatial is not null)
         {
             distinct = false;
-            var value = NavigateStored(document.RootElement, ParsePath(metadata.Path));
+            var value = NavigateStored(root, ParsePath(metadata.Path));
             HashSet<IndexKey> keys;
             if (metadata.Planar is { } planar)
             {
@@ -97,7 +96,7 @@ internal static class DocumentIndexKeys
             cancellationToken.ThrowIfCancellationRequested();
             var key = metadata.Keys[i];
             if (key.ArraySource is not null) { arrayIndex = i; continue; }
-            var value = Navigate(document.RootElement, Path(key.Path));
+            var value = Navigate(root, Path(key.Path));
             if (i == 0 && value.ValueKind == JsonValueKind.Undefined && !metadata.IncludeMissing)
             { distinct = false; return result; }
             components[i] = Component(value, value.ValueKind, metadata, key.Path, ref unknown,
@@ -108,7 +107,7 @@ internal static class DocumentIndexKeys
         else
         {
             var key = metadata.Keys[arrayIndex];
-            var source = Navigate(document.RootElement, Path(key.ArraySource!));
+            var source = Navigate(root, Path(key.ArraySource!));
             if (source.ValueKind == JsonValueKind.Undefined) { Add(default); }
             else if (source.ValueKind != JsonValueKind.Array)
             {
@@ -260,12 +259,10 @@ internal static class DocumentIndexKeys
         return value;
     }
 
-    private static HashSet<IndexKey> ReadStored(ReadOnlyMemory<byte> content, DocumentIndexMetadata metadata,
-        out bool distinct, System.Threading.CancellationToken cancellationToken = default, Action<object>? parsed = null)
+    private static HashSet<IndexKey> ReadStored(JsonElement root, DocumentIndexMetadata metadata,
+        out bool distinct, System.Threading.CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
-        parsed?.Invoke(document);
         var result = new HashSet<IndexKey>();
         var paths = new Dictionary<string, List<object>>(StringComparer.Ordinal);
         List<object> Path(string path)
@@ -282,7 +279,7 @@ internal static class DocumentIndexKeys
             cancellationToken.ThrowIfCancellationRequested();
             var key = metadata.Keys[i];
             if (key.ArraySource is not null) { arrayIndex = i; continue; }
-            var value = NavigateStored(document.RootElement, Path(key.Path));
+            var value = NavigateStored(root, Path(key.Path));
             if (i == 0 && value.ValueKind == JsonValueKind.Undefined && !metadata.IncludeMissing)
             { distinct = false; return result; }
             components[i] = ComponentStored(value, value.ValueKind, metadata, key.Path, ref unknown);
@@ -291,7 +288,7 @@ internal static class DocumentIndexKeys
         else
         {
             var key = metadata.Keys[arrayIndex];
-            var source = NavigateStored(document.RootElement, Path(key.ArraySource!));
+            var source = NavigateStored(root, Path(key.ArraySource!));
             if (source.ValueKind == JsonValueKind.Undefined) { Add(default); }
             else if (source.ValueKind != JsonValueKind.Array)
             {
@@ -351,46 +348,8 @@ internal static class DocumentIndexKeys
         }
     }
 
-    internal static void ReserveDom(ReadOnlyMemory<byte> content, long pathCharacters,
-        System.Threading.CancellationToken cancellationToken, Action<long> reserve)
-    {
-        // Count without allocating. DOM metadata has 12-byte token rows and
-        // pooled arrays grow by powers of two; include the old growth buffer.
-        // Large unindexed strings must not be charged as millions of tokens.
-        long tokens = 0;
-        int depth = 0;
-        var reader = new Utf8JsonReader(content.Span, new JsonReaderOptions { MaxDepth = 128 });
-        while (reader.Read())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            tokens++;
-            if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
-            { depth = Math.Max(depth, reader.CurrentDepth + 1); }
-        }
-        long initial = content.Length + 12L;
-        if (initial is > 1024 * 1024 and <= 4 * 1024 * 1024) { initial = 1024 * 1024; }
-        long metadataBytes = (long)System.Numerics.BitOperations.RoundUpToPowerOf2((ulong)Math.Max(16L, initial));
-        long metadataLive = metadataBytes;
-        long rows = tokens * 12L;
-        while (metadataBytes < rows)
-        {
-            long grown = metadataBytes * 2;
-            // Returned growth buffers can remain resident in ArrayPool while
-            // parsing continues. Include those buffers in a cold-pool bound.
-            metadataLive += grown;
-            metadataBytes = grown;
-        }
-        if (rows <= metadataBytes / 2)
-        {
-            long trimmed = (long)System.Numerics.BitOperations.RoundUpToPowerOf2((ulong)Math.Max(16L, rows));
-            metadataLive += trimmed;
-        }
-        // JsonDocument starts with 64 eight-byte stack rows even for a shallow
-        // document; include the old buffer while a deeper stack grows.
-        long stackBytes = (long)System.Numerics.BitOperations.RoundUpToPowerOf2((ulong)Math.Max(512, depth * 8));
-        long stackPeak = stackBytes == 512 ? stackBytes : stackBytes + stackBytes / 2;
-        reserve(320L + metadataLive + stackPeak + pathCharacters * 80L);
-    }
+    // The parsed segments of paths with this many characters.
+    internal static long PathBytes(long characters) => characters * 80L;
 
     internal static JsonElement NavigateStored(JsonElement value, List<object> parts)
     {

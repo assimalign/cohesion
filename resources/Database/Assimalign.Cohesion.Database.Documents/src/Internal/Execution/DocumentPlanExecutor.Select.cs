@@ -31,13 +31,12 @@ internal static partial class DocumentPlanExecutor
         bool keepsRows = logical.IsGrouped || DocumentPlanner.HasWindows(query);
         using var rows = new SelectedRows(logical, evaluator, nested, DeliversOrder(plan, logical), keepsRows,
             ordersById: plan is DocumentPlan { Access: DocumentVectorPath }, cancellationToken);
-        // The nearest documents and the vector graph can stop before the page is full. The whole input is read then.
-        if (nested is null && plan is DocumentPlan { Access: DocumentSpatialNearestPath nearest } spatial &&
-            await TrySpatialPageAsync(database, operation, spatial, nearest, evaluator, rows, cancellationToken).ConfigureAwait(false))
-        { return await rows.CompleteAsync().ConfigureAwait(false); }
-        if (nested is null && plan is DocumentPlan { Access: DocumentVectorPath vector } graph &&
-            await TryVectorPageAsync(database, operation, graph, vector, evaluator, rows, cancellationToken).ConfigureAwait(false))
-        { return await rows.CompleteAsync().ConfigureAwait(false); }
+        if (plan is DocumentPlan { Access: DocumentSpatialNearestPath or DocumentVectorPath } nearest)
+        {
+            if (await TryNearestPageAsync(database, operation, nearest, evaluator, nested, rows, cancellationToken).ConfigureAwait(false))
+            { return await rows.CompleteAsync().ConfigureAwait(false); }
+            plan = nearest with { Access = DocumentPlanner.WithoutOrder(nearest.Access) };
+        }
         if (DocumentPlanner.HasWindows(query))
         { return await CompleteWindowsAsync(database, operation, plan, evaluator, parameters, nested!, rows, cancellationToken).ConfigureAwait(false); }
         if (logical.IsGrouped)
@@ -48,6 +47,33 @@ internal static partial class DocumentPlanExecutor
             if (rows.IsComplete) { break; }
         }
         return await rows.CompleteAsync().ConfigureAwait(false);
+    }
+
+    // Adds the documents that a nearest search or the vector graph finds. False when they do not fill the
+    // page, and when the search fails: it needs more than the statement has left, or it tests the condition
+    // on a document for which that is an error. The rows are read without the distance then, which decides
+    // about the error, and the work of the attempt does not count.
+    private static async ValueTask<bool> TryNearestPageAsync(DocumentDatabase database, DocumentOperation operation,
+        DocumentPlan plan, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested, SelectedRows rows,
+        CancellationToken cancellationToken)
+    {
+        long work = nested?.Work ?? 0;
+        int restarts = evaluator.Memory.WindowRestartVisits;
+        try
+        {
+            if (await (plan.Access is DocumentVectorPath vector
+                ? TryVectorPageAsync(database, operation, plan, vector, evaluator, nested, rows, cancellationToken)
+                : TrySpatialPageAsync(database, operation, plan, (DocumentSpatialNearestPath)plan.Access, evaluator, nested, rows, cancellationToken)).ConfigureAwait(false))
+            { return true; }
+        }
+        catch (DocumentPlanningException)
+        {
+            // The search only saves time.
+        }
+        rows.Clear();
+        evaluator.Memory.WindowRestartVisits = restarts;
+        if (nested is not null) { nested.Work = work; }
+        return false;
     }
 
     // Documents arrive in the order of their ids, and a ranked search delivers its own order.

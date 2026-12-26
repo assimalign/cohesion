@@ -398,6 +398,19 @@ public sealed class TransactionContext
     /// </remarks>
     public TransactionContext PinStatementSnapshot() => new(this, Snapshot, IsolationLevel, isStatementView: true);
 
+    /// <summary>
+    /// Pins what is committed by now for a statement that begins again after a write conflict, whatever the
+    /// isolation level. Otherwise the view is the one of <see cref="PinStatementSnapshot"/>.
+    /// </summary>
+    /// <returns>The statement view.</returns>
+    /// <remarks>
+    /// The begin snapshot of a snapshot or serializable transaction stays its horizon, so nothing the newer view can
+    /// see is pruned. A read-committed transaction has no such horizon: its statement keeps a snapshot pin
+    /// (<see cref="TransactionCoordinator.BeginSnapshotPinAsync"/>) until it ends. Where the snapshot is fixed at
+    /// begin, take this view only while no result of an earlier read of the transaction has left the engine.
+    /// </remarks>
+    public TransactionContext PinCommittedSnapshot() => new(this, CaptureCommittedSnapshot(), IsolationLevel, isStatementView: true);
+
     // The manager holds its registration lock before this lifecycle latch, as for ClaimEnd.
     // Replacement preserves the original begin snapshot and shares end/apply state with every
     // earlier handle. Neither lock spans storage, an engine lock wait, or a coordinator lock.

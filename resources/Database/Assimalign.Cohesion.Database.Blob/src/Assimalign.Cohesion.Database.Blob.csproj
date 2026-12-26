@@ -13,6 +13,7 @@
 	<ItemGroup>
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="Engine" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Security" Module="CallerClaims" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottle" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Core" Module="ComponentIntegration" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Storage" Module="JournalFormat" />

@@ -153,9 +153,9 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         }
     }
 
-    private static object?[] Decode(ReadOnlySpan<byte> encoded)
+    private object?[] Decode(ReadOnlySpan<byte> encoded)
     {
-        if (!SqlTempRowCodec.TryDecode(encoded, out var row))
+        if (!SqlTempRowCodec.TryDecode(encoded, _metrics.LargeValueSources, out var row))
         { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
         SqlRowCollector.ObserveBuffer?.Invoke("window-decoded", row);
         return row;

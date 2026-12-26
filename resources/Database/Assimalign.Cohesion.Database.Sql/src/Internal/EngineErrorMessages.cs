@@ -9,15 +9,17 @@ internal static class EngineErrorMessages
 {
     internal static string DatabaseCreationFailed => ModelErrorMessages.DatabaseCreationFailed;
     internal static string DatabaseOpenFailed => ModelErrorMessages.DatabaseOpenFailed;
+    internal static string DatabaseStillOpening => ModelErrorMessages.DatabaseStillOpening;
     internal static string StorageFormatRefused => ModelErrorMessages.EngineRefuseStorageFormatFailure;
     internal static string DatabaseFilesBusy => ModelErrorMessages.DatabaseFilesBusy;
     internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;
     internal static string DatabaseFilesInspectionFailed => ModelErrorMessages.DatabaseFilesInspectionFailed;
     internal static string DatabaseFilesWithoutData => ModelErrorMessages.DatabaseFilesWithoutData;
+    internal static string SessionDatabaseClosed => ModelErrorMessages.SessionDatabaseClosed;
     internal static string RootForeignEntry => ModelErrorMessages.RootForeignEntry;
     internal static string RootInspectionFailed => ModelErrorMessages.RootInspectionFailed;
     internal static string RootModeChangeFailed => ModelErrorMessages.RootModeChangeFailed;
-    internal static string RecoveryProbeRequired => ModelErrorMessages.RecoveryProbeRequired;
+    internal static string RecoveredViewRequired => ModelErrorMessages.RecoveredViewRequired;
     internal static string BuilderStateEnsureMutableFailure => ModelErrorMessages.BuilderStateEnsureMutableFailure;
     internal static string DatabaseDeclarationsDeclareFailure => ModelErrorMessages.DatabaseDeclarationsDeclareFailure;
     internal static string DatabaseDeclarationsRefuseDropFailure => ModelErrorMessages.DatabaseDeclarationsRefuseDropFailure;
@@ -37,4 +39,16 @@ internal static class EngineErrorMessages
     internal static string BufferPoolCapacityRequirement => ModelErrorMessages.BufferPoolCapacityRequirement;
     internal static string JournalCheckpointMinimum => ModelErrorMessages.JournalCheckpointMinimum;
     internal static string FileNamesOrphanDirectory => ModelErrorMessages.FileNamesOrphanDirectory;
+    internal static string PrincipalAlreadyDeclared => ModelErrorMessages.PrincipalAlreadyDeclared;
+    internal static string PrincipalOriginAlreadyDeclared => ModelErrorMessages.PrincipalOriginAlreadyDeclared;
+    internal static string PrincipalWithoutOrigin => ModelErrorMessages.PrincipalWithoutOrigin;
+    internal static string PrincipalRecordInvalid => ModelErrorMessages.PrincipalRecordInvalid;
+    internal static string CallerWithoutPrincipal => ModelErrorMessages.CallerWithoutPrincipal;
+    internal static string CallerWithoutPrincipalDetail => ModelErrorMessages.CallerWithoutPrincipalDetail;
+    internal static string StartupExpected => ModelErrorMessages.StartupFrameExpected;
+    internal static string ProtocolVersionUnsupported => ModelErrorMessages.ProtocolVersionUnsupported;
+    internal static string EngineUnavailable => ModelErrorMessages.DatabaseServerEngineUnavailable;
+    internal static string DatabaseNotFound => ModelErrorMessages.HandshakeDatabaseMissing;
+    internal static string AuthenticationResponseExpected => ModelErrorMessages.AuthenticationResponseExpected;
+    internal static string AuthenticationFailed => ModelErrorMessages.PrincipalAuthenticationFailed;
 }

@@ -52,6 +52,12 @@ internal sealed partial class QuerySelect
     public partial bool TryStartFrom(string list, string value);
 
     /// <summary>
+    /// Remembers the sources and the conditions until now. A query for something that belongs to the rows repeats them to find
+    /// these rows, and leaves out what is added later. Another call changes nothing.
+    /// </summary>
+    public partial void KeepRows();
+
+    /// <summary>
     /// Finds a value in the groups of another query.
     /// </summary>
     /// <param name="groups">The other query. Its first columns are the ones to find a group by.</param>

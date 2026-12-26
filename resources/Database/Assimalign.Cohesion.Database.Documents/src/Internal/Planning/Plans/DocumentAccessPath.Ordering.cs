@@ -2,7 +2,8 @@ using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-// Input preserves the ordinary access choice for fallback/intersection execution.
+// Input preserves the ordinary access choice for fallback/intersection execution. Without a candidate the
+// index supplies no order: its entries are read one after the other until EXISTS has a row.
 internal sealed record DocumentOrderingPath(DocumentAccessPath Input,
     IReadOnlyList<DocumentOrderedIndexCandidate> Candidates, DocumentOrderedIndexCandidate? Consumed) : DocumentAccessPath;
 

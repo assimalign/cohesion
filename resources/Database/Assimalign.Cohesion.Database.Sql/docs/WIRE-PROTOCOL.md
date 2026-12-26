@@ -23,6 +23,9 @@ rows, and completion. Other statements return completion without rows.
 A statement failure sends Error in place of completion. Ready follows completion,
 ParseFailure or ExecutionFailure and carries transaction status and retained state.
 Malformed payloads, unknown messages and bad ordering close the session.
+The decoded parameter values of one statement may take as much memory as `StatementMemoryBudget`
+(64 MiB by default). An array counts with the copy of its cells that the statement makes. More gives
+ExecutionFailure with `CS05067` before a value is decoded.
 Writing statements encode and size-check the header and every row before their commit or
 explicit-transaction statement completion. DML enumeration and disposal finish inside its undo
 bracket; DDL and transaction control prepare their fixed completion before execution/commit.

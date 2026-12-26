@@ -103,10 +103,13 @@ namespace Assimalign.Cohesion.Database;
 /// The hosting layer composes every model through this base (concrete-types plan, phase 6, #1262).
 /// </para>
 /// <para>
-/// The base calls the synchronous part of every create, open and drop core under one engine-wide
-/// reentrant completion lock; lifecycle cores run one at a time per engine. A core must not block
-/// on another thread that calls back into this engine's lifecycle methods. Deferred completion
-/// continuations yield before taking the gate, so none runs inline under a leaf's lock.
+/// <b>One operation per name.</b> The base runs one create, open or drop core of a database name
+/// at a time, and the cores of different names side by side, so a long recovery of one database
+/// delays no other one. A create and a drop run on their caller's thread. An open runs on a thread
+/// of its own, and all callers that want the database meanwhile share it; each of them waits with
+/// its own token. As many opens run at once as the machine has processors, at least two, and the
+/// others wait in the order in which they came. The disposal refuses new operations, cancels the
+/// opens that run, and waits for every operation before it stops the workers.
 /// </para>
 /// </remarks>
 // Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
@@ -115,7 +118,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// <summary>Gets the immutable snapshot of the last failed opens of stored databases.</summary>
     /// <remarks>
     /// Contains names refused by the open core, excluding absence, name-validation errors, engine
-    /// disposal and failures while the caller token is cancelled. Successful open, create or drop and
+    /// disposal and failures of an open that was cancelled. Successful open, create or drop and
     /// a missing-database result clear the name. Reading takes no lock, performs no I/O, and returns empty after disposal.
     /// </remarks>
     public IReadOnlyList<DatabaseOpenFailure> FailedOpens => IsDisposed ? Array.Empty<DatabaseOpenFailure>() : Volatile.Read(ref _failedOpens);
@@ -171,8 +174,8 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
         database.AttachJournalAdmission(admission);
         admission.JournalSizeLimit = journalSizeLimit;
         bool closing;
-        // Model construction may hold its registry lock. Root _sync protects only
-        // membership; it never spans gate notifications, model work or joins.
+        // Root _sync protects only membership. It never spans gate notifications, model work or
+        // joins.
         lock (_sync)
         {
             closing = IsDisposed || database.IsClosing;
@@ -216,12 +219,14 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     private readonly int _workerFailureMinimumPasses;
     private readonly TimeProvider _timeProvider;
     private readonly object _sync = new();
-    // Separate from composition/worker state: no health reader or leaf callback takes this gate.
-    // Synchronous open completion and failure publication are one transition. Deferred opens
-    // retain a token so a later success invalidates their failures even if its instance closes.
-    private readonly object _openSync = new();
+
+    // One create, open or drop of a name at a time, and different names side by side. An operation
+    // publishes its outcome in _failedOpens before it gives the name back.
+    private readonly DatabaseOperations _operations;
+
+    // Guards the changes of the snapshot below. Nothing else runs under it.
+    private readonly object _failedOpensSync = new();
     private IReadOnlyList<DatabaseOpenFailure> _failedOpens = Array.Empty<DatabaseOpenFailure>();
-    private List<OpenAttempt>? _pendingOpens;
     private readonly List<DatabaseEngineWorker> _workers = [];
     private readonly List<DatabaseServer> _servers = [];
     // Weak keys also cover a model's construction failure after admission was
@@ -301,6 +306,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
         _workerFailureWindow = workerFailureWindow;
         _workerFailureMinimumPasses = workerFailureMinimumPasses;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _operations = new DatabaseOperations(this, OpenEnteredAsync, DatabaseOperations.DefaultOpenLimit);
         DatabaseEventSource.Log.EngineCreated(this);
     }
 
@@ -580,7 +586,10 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// Creates a new logical database with the specified name.
     /// </summary>
     /// <param name="name">The name of the database to create.</param>
-    /// <param name="cancellationToken">Observed before the database is created.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is created, and while the call waits for another create, open or
+    /// drop of the same name.
+    /// </param>
     /// <returns>The newly created database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
@@ -595,7 +604,10 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// </summary>
     /// <param name="name">The name of the database to create.</param>
     /// <param name="creationState">Opaque model-owned state passed unchanged to the core, or null for the model's defaults.</param>
-    /// <param name="cancellationToken">Observed before the database is created.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is created, and while the call waits for another create, open or
+    /// drop of the same name.
+    /// </param>
     /// <returns>The newly created database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
@@ -630,13 +642,15 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// </summary>
     /// <param name="name">The name of the database to open.</param>
     /// <param name="cancellationToken">
-    /// Observed before the database is opened, and while the open waits for a holder's close of
-    /// the database to end.
+    /// Observed before the database is opened, and while the call waits. When other callers wait
+    /// for the same open, the open goes on without this one. Otherwise the open is cancelled, and
+    /// the call ends when the open has let go of the files. It returns the database when the open
+    /// succeeds in spite of the cancellation.
     /// </param>
     /// <returns>The opened database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the core ran, or while the open waited for a close.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the open ended.</exception>
     /// <exception cref="DatabaseNotFoundException">The database does not exist.</exception>
     /// <exception cref="DatabaseCorruptionException">Storage integrity validation failed (CK06003), naming the database and affected page.</exception>
     /// <remarks>
@@ -644,6 +658,11 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// instance whose close has started, the open waits for that close to end, after which the
     /// engine no longer tracks it (<see cref="ForgetClosedDatabaseCore"/>), and opens the
     /// database again (owner decision 33, #1289). The open never returns a closed instance.
+    /// <para>
+    /// The call returns at once for a database that is open. Otherwise the open runs on a thread of
+    /// its own, beside the opens of other databases, and calls for the same database share it. They
+    /// get the same database, or the same failure, which <see cref="FailedOpens"/> counts once.
+    /// </para>
     /// </remarks>
     public ValueTask<DatabaseInstance> OpenDatabaseAsync(DatabaseName name, CancellationToken cancellationToken = default)
     {
@@ -662,7 +681,10 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// Drops an existing logical database and its storage.
     /// </summary>
     /// <param name="name">The name of the database to drop.</param>
-    /// <param name="cancellationToken">Observed before the database is dropped.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is dropped, and while the call waits for another create, open or
+    /// drop of the same name.
+    /// </param>
     /// <returns>A task that completes once the database is dropped.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
@@ -693,8 +715,10 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// The engine combines open and stored names, ignoring case when removing duplicates. It skips
     /// a name only when the open throws <see cref="DatabaseNotFoundException"/>, as after a drop
     /// or an unfinished creation of a declared database. An unfinished creation of an undeclared
-    /// database ends enumeration with the model's refusal. Other failures also propagate.
-    /// Opening a stored database can run recovery and may wait for another open. Use
+    /// database ends enumeration with the model's refusal, except in the Key-Value model, which skips
+    /// it and names it in <see cref="FailedOpens"/>. Other failures also propagate.
+    /// Opening a stored database can run recovery, and it can wait for a turn among the opens that
+    /// run at once. Use
     /// <see cref="OpenDatabases"/> for a snapshot of open instances without recovery or I/O.
     /// </remarks>
     public IAsyncEnumerable<DatabaseInstance> GetDatabasesAsync(CancellationToken cancellationToken = default)
@@ -799,6 +823,16 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
             // root _sync, then notify with no root/model lock held.
             foreach (var admission in admissions) { admission.JournalSizeLimit = 0; }
 
+            try
+            {
+                // The servers below may wait for a login whose database still opens.
+                _operations.Close();
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                (failures ??= []).Add(failure);
+            }
+
             // Servers release their listeners and sessions before the workers or the storages go.
             for (int index = servers.Length - 1; index >= 0; index--)
             {
@@ -811,6 +845,11 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
                     (failures ??= []).Add(failure);
                 }
             }
+
+            // A create, open or drop that still runs ends before the workers do, because its commits
+            // may wait for them. It either publishes its database, which the leaf closes below, or
+            // closes it itself.
+            await _operations.WhenIdleAsync().ConfigureAwait(false);
 
             try
             {
@@ -1057,10 +1096,9 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// <param name="cancellationToken">Not canceled when the call starts.</param>
     /// <returns>The newly created database.</returns>
     /// <remarks>
-    /// The base calls the synchronous part under one engine-wide reentrant completion lock;
-    /// lifecycle cores run one at a time per engine. A core must not block on another thread
-    /// that calls back into this engine's lifecycle methods. Deferred completion continuations
-    /// yield before taking the gate, so no gate-taking continuation runs inline under a leaf lock.
+    /// Runs on the caller's thread. No other create, open or drop core of this name runs
+    /// meanwhile, but cores of other names may. The core must not create, open or drop this name
+    /// through the engine, because that call would wait for the core itself.
     /// </remarks>
     protected abstract ValueTask<DatabaseInstance> CreateDatabaseCoreAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken);
 
@@ -1069,17 +1107,20 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// <see cref="OpenDatabaseAsync"/> checked.
     /// </summary>
     /// <param name="name">The name of the database; never empty.</param>
-    /// <param name="cancellationToken">Not canceled when the call starts.</param>
+    /// <param name="cancellationToken">
+    /// Canceled when no caller waits for the open any more, or when the engine is disposed.
+    /// </param>
     /// <returns>
     /// The opened database; or the tracked instance a holder is closing, which the leaf returns
     /// as it is, without waiting and without touching the database's files:
     /// <see cref="OpenDatabaseAsync"/> waits for that close to end and calls the core again.
     /// </returns>
     /// <remarks>
-    /// The base calls the synchronous part under one engine-wide reentrant completion lock;
-    /// lifecycle cores run one at a time per engine. A core must not block on another thread
-    /// that calls back into this engine's lifecycle methods. Deferred completion continuations
-    /// yield before taking the gate, so no gate-taking continuation runs inline under a leaf lock.
+    /// Runs on a thread of its own, so it may block on the files. No other create, open or drop
+    /// core of this name runs meanwhile, but cores of other names may. The core must not create,
+    /// open or drop this name through the engine, because that call would wait for the core itself.
+    /// It must not wait for the open of another name either: that open waits for a turn, and
+    /// this core has one.
     /// </remarks>
     protected abstract ValueTask<DatabaseInstance> OpenDatabaseCoreAsync(DatabaseName name, CancellationToken cancellationToken);
 
@@ -1098,13 +1139,8 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// and a newer instance of the same name is never removed.
     /// </para>
     /// <para>
-    /// <b>It must not wait for the leaf's lock while the leaf could hold it waiting for this close.</b>
-    /// The leaf disposes a database it let go while holding its lock, and that disposal waits for a
-    /// close a holder started; the leaf stops tracking such a database before it disposes it. A
-    /// leaf therefore first reads its lock-free published snapshot of the databases it tracks and
-    /// returns at once when the database is not in it, and otherwise takes its lock without
-    /// waiting on it indefinitely (it re-reads the snapshot between attempts), then removes the
-    /// database if it still tracks that instance.
+    /// A leaf never disposes a database under the lock of its registry, because that disposal can
+    /// wait for this very close, which takes the lock here.
     /// </para>
     /// </remarks>
     protected abstract void ForgetClosedDatabaseCore(DatabaseInstance database);
@@ -1144,10 +1180,8 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// <param name="cancellationToken">Not canceled when the call starts.</param>
     /// <returns>A task that completes once the database is dropped.</returns>
     /// <remarks>
-    /// The base calls the synchronous part under one engine-wide reentrant completion lock;
-    /// lifecycle cores run one at a time per engine. A core must not block on another thread
-    /// that calls back into this engine's lifecycle methods. Deferred completion continuations
-    /// yield before taking the gate, so no gate-taking continuation runs inline under a leaf lock.
+    /// Runs as the create core does: on the caller's thread, alone for this name, and side by side
+    /// with the cores of other names.
     /// </remarks>
     protected abstract ValueTask DropDatabaseCoreAsync(DatabaseName name, CancellationToken cancellationToken);
 
@@ -1201,10 +1235,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// disposal started.
     /// </para>
     /// <para>
-    /// The leaf must find the database without waiting for its registry lock, which a create, open
-    /// or drop holds for as long as a recovery runs: the published, lock-free snapshot of its
-    /// databases, as <see cref="ForgetClosedDatabaseCore"/> reads it, so a give-up on one database
-    /// never waits for another's open.
+    /// The leaf finds the database in the published snapshot of its registry, without a lock.
     /// </para>
     /// </remarks>
     protected abstract bool TakeDatabaseOfflineCore(DatabaseName name, StorageOfflineCause cause, string reason, Exception failure);
@@ -1586,10 +1617,12 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
             var closing = database;
             await WaitForCloseAsync(closing.Closure, cancellationToken).ConfigureAwait(false);
             database = await OpenCheckedAsync(name, cancellationToken).ConfigureAwait(false);
-            if (ReferenceEquals(database, closing))
+
+            // The same instance again comes from an open that this call joined and that had opened it
+            // before the close, or from a leaf that still tracks a database whose close ended. Only
+            // the second is a defect, reported rather than retried forever.
+            if (ReferenceEquals(database, closing) && TryGetDatabaseCore(name, out var tracked) && ReferenceEquals(tracked, closing))
             {
-                // The leaf still tracks a database whose close ended: a leaf defect, reported
-                // rather than retried forever.
                 throw RefuseClosedOpen(name, cancellationToken);
             }
         }
@@ -1608,158 +1641,211 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     {
         var error = new InvalidOperationException(
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineOpenUnclosedAsyncFailure, _name, name));
-        if (!ExcludeFailedOpen(error, cancellationToken))
-        { lock (_openSync) { RecordFailedOpen(name, error, cancellationToken); } }
+        RecordFailedOpen(name, error, cancellationToken);
         return error;
     }
 
-    // Translation belongs above every model's cleanup, including failures before publication.
+    // A create runs on its caller's thread. When the name is free, a core that throws at once
+    // throws from the call, and a core that completed at once returns without a wrapper.
     private ValueTask<DatabaseInstance> CreateCheckedAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken)
+        => _operations.TryEnter(name) is { } other
+            ? CreateAfterAsync(other, name, creationState, cancellationToken)
+            : CreateEnteredAsync(name, creationState, cancellationToken);
+
+    private async ValueTask<DatabaseInstance> CreateAfterAsync(Task other, DatabaseName name, object? creationState, CancellationToken cancellationToken)
     {
-        lock (_openSync)
+        await EnterAfterAsync(other, name, cancellationToken).ConfigureAwait(false);
+        return await CreateEnteredAsync(name, creationState, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Waits for the operations that have the name, and takes it.
+    private async Task EnterAfterAsync(Task other, DatabaseName name, CancellationToken cancellationToken)
+    {
+        Task? running = other;
+        while (running is not null)
         {
-            try
-            {
-                // Preserve synchronous core throws and the allocation-free completed path. Only
-                // an incomplete/faulted operation needs an async integrity-translation boundary.
-                var pending = CreateDatabaseCoreAsync(name, creationState, cancellationToken);
-                if (!pending.IsCompletedSuccessfully) { return CompleteCreateCheckedAsync(pending, name); }
-                var database = pending.Result;
-                CompleteSuccessfulOpen(name);
-                database.MarkExposed();
-                return new ValueTask<DatabaseInstance>(database);
-            }
-            catch (Exception error) when (error is not DatabaseCorruptionException && StorageCorruptionException.Find(error) is { } corruption)
-            { throw DatabaseCorruptionException.Create(name, corruption, GetCorruptionDiagnostics(error)); }
-            catch (DatabaseNotFoundException)
-            {
-                CompleteSuccessfulOpen(name);
-                throw;
-            }
+            await running.WaitAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            running = _operations.TryEnter(name);
         }
     }
 
-    private ValueTask<DatabaseInstance> OpenCheckedAsync(DatabaseName name, CancellationToken cancellationToken)
+    // The create has the name. Translation belongs above every model's cleanup, including failures
+    // before publication.
+    private ValueTask<DatabaseInstance> CreateEnteredAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken)
     {
-        lock (_openSync)
-        {
-            try
-            {
-                var pending = OpenIntegrityCheckedAsync(name, cancellationToken);
-                if (pending.IsCompletedSuccessfully)
-                {
-                    var database = pending.Result;
-                    if (!database.IsClosing)
-                    {
-                        CompleteSuccessfulOpen(name);
-                        database.MarkExposed();
-                    }
-                    return new ValueTask<DatabaseInstance>(database);
-                }
-                var attempt = new OpenAttempt(name);
-                (_pendingOpens ??= []).Add(attempt);
-                return CompleteOpenAsync(pending, attempt, cancellationToken);
-            }
-            // Every model validates existence before opening storage; absence has its own kind.
-            // Retain only safe metadata and rethrow the exact translated failure to the caller.
-            catch (Exception error)
-            {
-                RecordFailedOpen(name, error, cancellationToken);
-                throw;
-            }
-        }
-    }
-
-    private ValueTask<DatabaseInstance> OpenIntegrityCheckedAsync(DatabaseName name, CancellationToken cancellationToken)
-    {
+        bool ended = true;
         try
         {
-            var pending = OpenDatabaseCoreAsync(name, cancellationToken);
-            return pending.IsCompletedSuccessfully ? pending : CompleteCheckedAsync(pending, name);
-        }
-        catch (Exception error) when (error is not DatabaseCorruptionException && StorageCorruptionException.Find(error) is { } corruption)
-        { throw DatabaseCorruptionException.Create(name, corruption, GetCorruptionDiagnostics(error)); }
-    }
+            var pending = CreateDatabaseCoreAsync(name, creationState, cancellationToken);
+            if (!pending.IsCompletedSuccessfully)
+            {
+                ended = false;
+                return CompleteCreateAsync(pending, name);
+            }
 
-    private static async ValueTask<DatabaseInstance> CompleteCheckedAsync(ValueTask<DatabaseInstance> pending, DatabaseName name)
-    {
-        try { return await pending.ConfigureAwait(false); }
-        catch (Exception error) when (error is not DatabaseCorruptionException && StorageCorruptionException.Find(error) is { } corruption)
-        { throw DatabaseCorruptionException.Create(name, corruption, GetCorruptionDiagnostics(error)); }
-    }
-
-    private async ValueTask<DatabaseInstance> CompleteCreateCheckedAsync(ValueTask<DatabaseInstance> pending, DatabaseName name)
-    {
-        try
-        {
-            var database = await CompleteCheckedAsync(pending, name).ConfigureAwait(false);
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            lock (_openSync) { CompleteSuccessfulOpen(name); }
+            var database = pending.Result;
+            ClearFailedOpen(name);
             database.MarkExposed();
-            return database;
+            return new ValueTask<DatabaseInstance>(database);
+        }
+        catch (Exception error) when (error is not DatabaseCorruptionException && StorageCorruptionException.Find(error) is { } corruption)
+        {
+            throw DatabaseCorruptionException.Create(name, corruption, GetCorruptionDiagnostics(error));
         }
         catch (DatabaseNotFoundException)
         {
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            lock (_openSync) { CompleteSuccessfulOpen(name); }
+            ClearFailedOpen(name);
             throw;
         }
-        // Error delivery and its traced continuation must also leave a leaf's completion lock.
-        catch (Exception)
+        finally
         {
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            throw;
+            if (ended)
+            {
+                _operations.Exit(name);
+            }
         }
     }
 
-    private async ValueTask<DatabaseInstance> CompleteOpenAsync(ValueTask<DatabaseInstance> pending, OpenAttempt attempt, CancellationToken cancellationToken)
+    private async ValueTask<DatabaseInstance> CompleteCreateAsync(ValueTask<DatabaseInstance> pending, DatabaseName name)
     {
         try
         {
             var database = await pending.ConfigureAwait(false);
-            // A leaf may complete pending under its registry lock with inline continuations.
-            // Leave that thread before taking the engine gate, including bookkeeping.
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            lock (_openSync)
-            {
-                _pendingOpens!.Remove(attempt);
-                if (!database.IsClosing)
-                {
-                    CompleteSuccessfulOpen(attempt.Name);
-                    database.MarkExposed();
-                }
-            }
+            ClearFailedOpen(name);
+            database.MarkExposed();
             return database;
+        }
+        catch (Exception error) when (error is not DatabaseCorruptionException && StorageCorruptionException.Find(error) is { } corruption)
+        {
+            throw DatabaseCorruptionException.Create(name, corruption, GetCorruptionDiagnostics(error));
+        }
+        catch (DatabaseNotFoundException)
+        {
+            ClearFailedOpen(name);
+            throw;
+        }
+        finally
+        {
+            await LeaveLeafAsync();
+            _operations.Exit(name);
+        }
+    }
+
+    // A leaf may complete a core under a lock of its own and run the continuation inline. The
+    // caller must not resume there, whatever the outcome.
+    private static ConfiguredTaskAwaitable LeaveLeafAsync() => Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+    // An open of a database that is open already needs neither the name nor a thread. Anything else
+    // is one open per name, on a thread of its own, which all callers share.
+    private async ValueTask<DatabaseInstance> OpenCheckedAsync(DatabaseName name, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            if (TryGetTracked(name, out var tracked))
+            {
+                return tracked;
+            }
+
+            if (await _operations.OpenAsync(name, cancellationToken).ConfigureAwait(false) is { } opened)
+            {
+                return opened;
+            }
+        }
+    }
+
+    // The database when an open has nothing to do for it: it is online, or a holder closes it and
+    // the caller waits for that. An offline one is replaced by the open. The offline error is read
+    // first: the open that replaces the instance lets it go before it closes it, and an instance
+    // looked up before that would then look online.
+    private bool TryGetTracked(DatabaseName name, [MaybeNullWhen(false)] out DatabaseInstance database)
+    {
+        bool isOffline = GetOfflineErrorCore(name) is not null;
+        if (!TryGetDatabaseCore(name, out database))
+        {
+            return false;
+        }
+
+        if (!database.IsClosing)
+        {
+            if (isOffline)
+            {
+                return false;
+            }
+
+            ClearFailedOpen(name);
+            database.MarkExposed();
+        }
+
+        return true;
+    }
+
+    // The open has the name, and this is its own thread. Its token is cancelled when no caller waits
+    // any more, and by the engine's disposal.
+    private async ValueTask<DatabaseInstance> OpenEnteredAsync(DatabaseName name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var database = await OpenDatabaseCoreAsync(name, cancellationToken).ConfigureAwait(false);
+            if (!database.IsClosing)
+            {
+                ClearFailedOpen(name);
+                database.MarkExposed();
+            }
+
+            return database;
+        }
+        catch (Exception error) when (error is not DatabaseCorruptionException && StorageCorruptionException.Find(error) is { } corruption)
+        {
+            var failure = DatabaseCorruptionException.Create(name, corruption, GetCorruptionDiagnostics(error));
+            RecordFailedOpen(name, failure, cancellationToken);
+            throw failure;
         }
         catch (Exception error)
         {
-            bool excluded = ExcludeFailedOpen(error, cancellationToken);
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            lock (_openSync)
-            {
-                _pendingOpens!.Remove(attempt);
-                if (!excluded && !attempt.Superseded) { RecordFailedOpen(attempt.Name, error, cancellationToken); }
-            }
+            RecordFailedOpen(name, error, cancellationToken);
             throw;
         }
     }
 
+    // A drop runs on its caller's thread, as a create does.
     private ValueTask DropCheckedAsync(DatabaseName name, CancellationToken cancellationToken)
+        => _operations.TryEnter(name) is { } other
+            ? DropAfterAsync(other, name, cancellationToken)
+            : DropEnteredAsync(name, cancellationToken);
+
+    private async ValueTask DropAfterAsync(Task other, DatabaseName name, CancellationToken cancellationToken)
     {
-        lock (_openSync)
+        await EnterAfterAsync(other, name, cancellationToken).ConfigureAwait(false);
+        await DropEnteredAsync(name, cancellationToken).ConfigureAwait(false);
+    }
+
+    private ValueTask DropEnteredAsync(DatabaseName name, CancellationToken cancellationToken)
+    {
+        bool ended = true;
+        try
         {
-            try
+            var pending = DropDatabaseCoreAsync(name, cancellationToken);
+            if (!pending.IsCompletedSuccessfully)
             {
-                var pending = DropDatabaseCoreAsync(name, cancellationToken);
-                if (!pending.IsCompletedSuccessfully) { return CompleteDropAsync(pending, name); }
-                pending.GetAwaiter().GetResult();
-                CompleteSuccessfulOpen(name);
-                return ValueTask.CompletedTask;
+                ended = false;
+                return CompleteDropAsync(pending, name);
             }
-            catch (DatabaseNotFoundException)
+
+            pending.GetAwaiter().GetResult();
+            ClearFailedOpen(name);
+            return ValueTask.CompletedTask;
+        }
+        catch (DatabaseNotFoundException)
+        {
+            ClearFailedOpen(name);
+            throw;
+        }
+        finally
+        {
+            if (ended)
             {
-                CompleteSuccessfulOpen(name);
-                throw;
+                _operations.Exit(name);
             }
         }
     }
@@ -1769,56 +1855,50 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
         try
         {
             await pending.ConfigureAwait(false);
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            lock (_openSync) { CompleteSuccessfulOpen(name); }
+            ClearFailedOpen(name);
         }
         catch (DatabaseNotFoundException)
         {
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            lock (_openSync) { CompleteSuccessfulOpen(name); }
+            ClearFailedOpen(name);
             throw;
         }
-        // No state transition is needed, but the caller must not resume under a leaf's lock.
-        catch (Exception)
+        finally
         {
-            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-            throw;
+            await LeaveLeafAsync();
+            _operations.Exit(name);
         }
-    }
-
-    // The caller owns _openSync: publish in the core's section, with one acquisition.
-    private void CompleteSuccessfulOpen(DatabaseName name)
-    {
-        if (_pendingOpens is { } pending)
-        {
-            foreach (var attempt in pending)
-            {
-                if (attempt.Name == name) { attempt.Superseded = true; }
-            }
-        }
-        if (_failedOpens.Count > 0) { ClearFailedOpen(name); }
     }
 
     private bool ExcludeFailedOpen(Exception error, CancellationToken cancellationToken)
         => IsDisposed || cancellationToken.IsCancellationRequested || error is ArgumentException { ParamName: "name" } and not ArgumentOutOfRangeException;
 
-    // All snapshot changes except disposal run under _openSync. No exception object is retained.
+    // Retains safe metadata only, never the exception. Every model checks that a database exists
+    // before it opens the storage, so absence has a type of its own and clears the name.
     private void RecordFailedOpen(DatabaseName name, Exception error, CancellationToken cancellationToken)
     {
         if (ExcludeFailedOpen(error, cancellationToken)) { return; }
-        if (error is DatabaseNotFoundException) { CompleteSuccessfulOpen(name); return; }
-        var records = _failedOpens;
-        var updated = new List<DatabaseOpenFailure>(records.Count + 1);
-        long attempts = 1;
-        foreach (var record in records)
-        {
-            if (record.Name == name) { attempts = record.Attempts + 1; }
-            else { updated.Add(record); }
-        }
+        if (error is DatabaseNotFoundException) { ClearFailedOpen(name); return; }
         string? code = GetOpenFailureCode(error);
-        updated.Add(new DatabaseOpenFailure(name, code, error.GetType().Name, _timeProvider.GetUtcNow(), attempts));
+        lock (_failedOpensSync)
+        {
+            var records = _failedOpens;
+            var updated = new List<DatabaseOpenFailure>(records.Count + 1);
+            long attempts = 1;
+            foreach (var record in records)
+            {
+                if (record.Name == name) { attempts = record.Attempts + 1; }
+                else { updated.Add(record); }
+            }
+
+            updated.Add(new DatabaseOpenFailure(name, code, error.GetType().Name, _timeProvider.GetUtcNow(), attempts));
+            PublishFailedOpensLocked(updated);
+        }
+    }
+
+    // Disposal clears the snapshot without the lock, so its empty snapshot must win here too.
+    private void PublishFailedOpensLocked(List<DatabaseOpenFailure> updated)
+    {
         Volatile.Write(ref _failedOpens, updated.AsReadOnly());
-        // Disposal can begin while this transition holds its gate; its empty snapshot wins too.
         if (IsDisposed) { Volatile.Write(ref _failedOpens, Array.Empty<DatabaseOpenFailure>()); }
     }
 
@@ -1852,25 +1932,22 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
         return error is StorageTempException storageError ? storageError.Code : null;
     }
 
+    // Only an operation that has the name adds a record of it, so an empty snapshot stays empty.
     private void ClearFailedOpen(DatabaseName name)
     {
-        var records = _failedOpens;
-        for (int index = 0; index < records.Count; index++)
+        if (Volatile.Read(ref _failedOpens).Count == 0) { return; }
+        lock (_failedOpensSync)
         {
-            if (records[index].Name != name) { continue; }
-            var updated = new List<DatabaseOpenFailure>(records.Count - 1);
-            foreach (var record in records) { if (record.Name != name) { updated.Add(record); } }
-            Volatile.Write(ref _failedOpens, updated.AsReadOnly());
-            if (IsDisposed) { Volatile.Write(ref _failedOpens, Array.Empty<DatabaseOpenFailure>()); }
-            return;
+            var records = _failedOpens;
+            for (int index = 0; index < records.Count; index++)
+            {
+                if (records[index].Name != name) { continue; }
+                var updated = new List<DatabaseOpenFailure>(records.Count - 1);
+                foreach (var record in records) { if (record.Name != name) { updated.Add(record); } }
+                PublishFailedOpensLocked(updated);
+                return;
+            }
         }
-    }
-
-    private sealed class OpenAttempt
-    {
-        public OpenAttempt(DatabaseName name) { Name = name; }
-        public DatabaseName Name { get; }
-        public bool Superseded { get; set; }
     }
 
     private static IEnumerable<Diagnostic> GetCorruptionDiagnostics(Exception error)

@@ -92,7 +92,7 @@ internal sealed partial class SqlQueryExecutor
         {
             destination = session?.CopyDestination(request)
                 ?? throw new SqlExecutionException("CS05096", ErrorMessages.CopyStreamRequired);
-            if (copy.Query is null) { return ExecuteCopyAsync(copy, statement, destination, cancellationToken); }
+            if (copy.Query is null) { return ExecuteCopyAsync(copy, statement, destination, session!, cancellationToken); }
         }
         var definitions = session?.CurrentTransaction?.ReplacementDefinitions ?? _definitions;
         if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression or SqlCreateTableAsExpression)

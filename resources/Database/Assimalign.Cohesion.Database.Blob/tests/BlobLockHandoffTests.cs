@@ -55,7 +55,7 @@ public sealed class BlobLockHandoffTests
             { await first.DropContainerAsync("c", token); }
             else if (path == "ContainerMetadata")
             {
-                await database.LockWriterAsync(writer.Context, token);
+                await database.LockContainerAsync(writer.Context, "c", token);
                 await database.Catalog.SaveContainerAsync(original.Metadata with
                     { Owner = DatabaseObjectOwner.Schema, OwningSchema = "schema" }, writer.Context, token);
             }

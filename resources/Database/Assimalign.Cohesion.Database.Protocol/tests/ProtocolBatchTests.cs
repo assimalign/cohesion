@@ -224,6 +224,33 @@ public sealed class ProtocolBatchTests
         (ProtocolEventSource.Log.RentedBuffers - ProtocolEventSource.Log.ReturnedBuffers).ShouldBe(balance);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Protocol] - A long payload returns every buffer it grew through")]
+    [InlineData(65_536, false)]
+    [InlineData(65_536, true)]
+    [InlineData(300_000, false)]
+    [InlineData(300_000, true)]
+    [InlineData(1_500_000, false)]
+    [InlineData(1_500_000, true)]
+    public async Task ReadFrameAsync_LongPayload_ShouldReturnEveryRental(int arrived, bool borrow)
+    {
+        // Arrange: one frame of 1,500,000 bytes that arrives whole or in part
+        using var stream = new ArrivingPayloadStream(1_500_000, new byte[arrived], partLength: 4_096);
+        await using var reader = ProtocolFrameReader.Create(stream, true);
+        long balance = ProtocolEventSource.Log.PooledBuffersInUse;
+        async Task ReadAsync()
+        {
+            if (borrow) { await reader.ReadBorrowedFrameAsync(_ => { }, CancellationToken.None); }
+            else { await reader.ReadFrameAsync(CancellationToken.None); }
+        }
+
+        // Act
+        if (arrived == 1_500_000) { await ReadAsync(); }
+        else { await Should.ThrowAsync<ProtocolException>(ReadAsync); }
+
+        // Assert: the reader is still open, so no later read or disposal cleaned up
+        ProtocolEventSource.Log.PooledBuffersInUse.ShouldBe(balance);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Protocol] - A canceled or failed borrowed payload read releases its rental")]
     [InlineData(false)]
     [InlineData(true)]

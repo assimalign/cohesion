@@ -14,6 +14,7 @@ namespace Assimalign.Cohesion.Orm.Internal;
 internal sealed partial class QuerySelect
 {
     private string? _page;
+    private (int Sources, int Conditions)? _rows;
 
     private QuerySelect(QuerySelect inner)
         : this(inner.Statement)
@@ -54,6 +55,11 @@ internal sealed partial class QuerySelect
     /// <returns>The name of the new source.</returns>
     public string AddSource(string source, string join = "JOIN", Func<string, string>? condition = null)
     {
+        if (Take is not null)
+        {
+            StartFromRows();
+        }
+
         string name = $"t{Sources.Count}";
         Sources.Add(Sources.Count == 0 ? $"{source} AS {name}"
             : $"{join} {source} AS {name}{(condition is null ? "" : " ON " + condition(name))}");
@@ -139,7 +145,7 @@ internal sealed partial class QuerySelect
     public string ToText(string result, bool isOrdered = true)
     {
         StringBuilder text = new("SELECT ");
-        text.Append(result).Append(" FROM ").AppendJoin(' ', Sources.Skip(1).Prepend(GetFirstSource()));
+        text.Append(result).Append(" FROM ").AppendJoin(' ', Enumerable.Range(0, Sources.Count).Select(GetSource));
         if (Conditions.Count > 0)
         {
             text.Append(" WHERE ").AppendJoin(" AND ", Conditions);
@@ -164,8 +170,58 @@ internal sealed partial class QuerySelect
         => Order.Count == 0 ? "" : $"ORDER BY {string.Join(", ", Order.Select(part => part.IsDescending ? $"{part.Text} DESC" : part.Text))}";
 
     /// <summary>
-    /// Writes the first source with its name.
+    /// Finds the rows before the sources that come next, so that the database reads these only for the rows. It changes nothing
+    /// when a row is more than the one of the first source, or when another <c>SELECT</c> has found the rows already.
     /// </summary>
-    /// <returns>The text.</returns>
+    private void StartFromRows()
+    {
+        if (Inner is null && Groups.Count == 0 && !(Keys.Count > 0 && HasPage)
+            && Sources.Skip(1).All(source => source.StartsWith("LEFT JOIN", StringComparison.Ordinal)) && TryStartFromRows())
+        {
+            Conditions.Clear();
+            (Skip, Take, _page, _rows) = (0, null, null, (1, 0));
+        }
+    }
+
+    public partial void KeepRows() => _rows ??= (Sources.Count, Conditions.Count);
+
+    /// <summary>
+    /// Writes what finds the rows, for a query that reads only what belongs to them.
+    /// </summary>
+    /// <param name="isFirst">Whether that query needs only values of the first source.</param>
+    /// <returns>
+    /// The text that comes after <c>FROM</c>, or <see langword="null"/> for the rows of a whole table. Then it is faster to read
+    /// everything.
+    /// </returns>
+    private string? GetRows(bool isFirst)
+    {
+        string first = GetFirstSource();
+        (int sources, int conditions) = _rows ?? (1, 0);
+        if (first.StartsWith('"') && conditions == 0)
+        {
+            return null;
+        }
+
+        IEnumerable<string> others = Sources.Take(isFirst ? sources : Sources.Count).Skip(1).Where(source => source != "LEFT JOIN");
+        return string.Join(' ', others.Prepend(first)) + (conditions == 0 ? "" : $" WHERE {string.Join(" AND ", Conditions.Take(conditions))}");
+    }
+
+    /// <summary>
+    /// Makes the rows the first source, with all conditions and the page.
+    /// </summary>
+    /// <returns><see langword="false"/> when that would cost more than it saves.</returns>
+    private partial bool TryStartFromRows();
+
+    /// <summary>
+    /// Writes the first source without anything that belongs to its rows.
+    /// </summary>
+    /// <returns>The text, which starts with the quoted name when it is a whole table.</returns>
     private partial string GetFirstSource();
+
+    /// <summary>
+    /// Writes a source with its name and its join.
+    /// </summary>
+    /// <param name="index">Its index in <see cref="Sources"/>.</param>
+    /// <returns>The text.</returns>
+    private partial string GetSource(int index);
 }

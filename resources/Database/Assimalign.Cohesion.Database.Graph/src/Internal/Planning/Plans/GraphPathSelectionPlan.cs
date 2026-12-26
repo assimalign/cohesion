@@ -13,4 +13,5 @@ internal sealed record GraphPathSelectionPlan(GqlPathSelector Selector, GraphPat
     public bool OrderByLength => Selector.Kind is not (GqlPathSelectorKind.Any or GqlPathSelectorKind.All);
     public bool CountLengthGroups => Selector.Kind is GqlPathSelectorKind.AllShortest or GqlPathSelectorKind.ShortestGroups;
     public long? Count => Selector.Kind == GqlPathSelectorKind.All ? null : Selector.Count;
+    public bool OnePath => !CountLengthGroups && Count == 1;
 }

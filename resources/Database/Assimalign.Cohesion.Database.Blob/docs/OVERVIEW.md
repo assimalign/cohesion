@@ -10,7 +10,9 @@ objects. Create an engine with `BlobDatabaseEngine.Create(name, options)`; a nul
 and a path selects durable files. `AddBlobEngine(name, engine => ...)` captures
 construction through the root `IDatabaseApplicationBuilder` and returns that builder.
 At Build the callback configures the sealed `BlobDatabaseEngineBuilder`: its `Options` (copied at
-build), the databases and containers it declares with `AddDatabase(name, configure)`, a server
+build), the databases it declares with `AddDatabase(name, configure)`, each with its containers and
+the [principals](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+that may use it through a server, a server
 from options (`AddServer(options => ...)`), and deferred
 nested worker and server factories typed over `BlobDatabaseEngine`. The application owns the
 resulting engine and its nested components. The feature has no Hosting reference.
@@ -26,7 +28,8 @@ builder.Services.AddBlobEngine("BookstoreBlobEngine", engine =>
 });
 ```
 
-The build opens or creates each declared database and provisions its containers before the server
+The build opens or creates each declared database, stores its principals and provisions its
+containers before the server
 starts. Declared containers belong to the database's schema and are locked against runtime drop.
 An existing container keeps its blobs when adopted. Removing a declaration releases its container
 to ad hoc ownership and preserves its data.
@@ -66,8 +69,12 @@ await transaction.CommitAsync();
 ```
 
 Session operations use the active explicit transaction when present; otherwise each uses an
-automatic transaction. The engine has one writer at a time, so a write from one session while
-another session's explicit transaction has written waits for that transaction to end.
+automatic transaction. Sessions write different blobs at the same time. A write of a blob that
+another session's open transaction has written waits for that transaction to end, and so does the
+drop of its container. Two explicit transactions that change the same blobs or containers in
+different orders can wait for each other: one of them is then refused with
+`DatabaseTransactionDeadlockException`, and the caller can run it again. An operation outside an
+explicit transaction is never refused this way.
 An operation that fails inside an explicit transaction aborts the whole transaction: the session
 refuses further operations and BEGIN with `CB04001` until the caller rolls back, and a commit
 fails without committing.
@@ -190,10 +197,12 @@ The engine creates or opens one `BlobStorage` file set. It binds the coordinator
 Catalog records and chunks share the file set and logical transaction. Metadata uses owner-zero pages, so catalog
 listing does not scan blob content.
 
-`OpenWrite` returns a forward-only stream holding one chunk buffer. Its completion
-callback receives the chain head, length, and CRC-32C for atomic metadata
-publication. `OpenRead` follows that reference one chunk at a time. An optional
-disposal callback keeps the caller's snapshot pinned until the download closes.
+`OpenWrite` returns a forward-only stream holding one chunk buffer, and up to 16 chunks during a
+write. Its completion callback receives the length, the CRC-32C, the chain head (zero while nothing
+is stored) and the write of the last chunks. The callback runs that write in the bracket of the
+metadata, which publishes both together, and takes the head of the chain from it.
+`OpenRead` follows that reference one chunk at a time. An optional disposal callback keeps the
+caller's snapshot pinned until the download closes.
 Cancellation and failed uploads invoke the abort callback with the failure and cannot publish.
 
 The [design](DESIGN.md) specifies the binary format and recovery invariants.

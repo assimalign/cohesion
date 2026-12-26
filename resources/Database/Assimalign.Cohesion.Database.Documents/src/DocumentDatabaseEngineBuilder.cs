@@ -26,9 +26,9 @@ namespace Assimalign.Cohesion.Database.Documents;
 /// built-in workers start; (3) the <see cref="AddWorker"/> products are attached, then the
 /// <see cref="AddServer(Func{DocumentDatabaseEngine, DatabaseServer})"/> products (servers are created stopped),
 /// and composition is frozen; (4) each
-/// declared database is opened, or created when it does not exist, in declaration order; (5) the
-/// engine is returned. A failure in phases 2 to 4 disposes the engine, with its servers, workers and
-/// open databases, before the build throws.
+/// declared database is opened, or created when it does not exist, in declaration order, and its
+/// declared principals are stored; (5) the engine is returned. A failure in phases 2 to 4 disposes
+/// the engine, with its servers, workers and open databases, before the build throws.
 /// </para>
 /// <para>
 /// Worker and server factories run after the engine exists, in registration order (every worker
@@ -96,6 +96,10 @@ public sealed class DocumentDatabaseEngineBuilder
     /// exist, before the engine is returned.
     /// </summary>
     /// <param name="name">The database name, written once.</param>
+    /// <param name="configure">
+    /// Declares the principals of the database; invoked now. If it throws, the database is not
+    /// declared.
+    /// </param>
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -112,9 +116,9 @@ public sealed class DocumentDatabaseEngineBuilder
     /// The declaration owns the database: the built engine refuses to drop it
     /// (<see cref="DatabaseObjectLockedException"/>, owner decision 56 of 2026-10-09).
     /// </remarks>
-    public DocumentDatabaseEngineBuilder AddDatabase(string name)
+    public DocumentDatabaseEngineBuilder AddDatabase(string name, Action<DocumentDatabaseBuilder>? configure = null)
     {
-        _state.AddDatabase(name);
+        _state.AddDatabase(name, principals => configure?.Invoke(new DocumentDatabaseBuilder(principals)));
         return this;
     }
 
@@ -237,7 +241,9 @@ public sealed class DocumentDatabaseEngineBuilder
         _state.Complete(engine, engine.Compose, DocumentDatabaseEngine.ReleaseRefusedWorkerAsync);
 
         // Phase 4: each declared database, in declaration order; a failure disposes the engine.
-        await _state.ProvisionDatabasesAsync(engine, engine.Declare, cancellationToken).ConfigureAwait(false);
+        await _state.ProvisionDatabasesAsync(engine, engine.Declare,
+            (database, principals, token) => ((DocumentDatabase)database).ApplyPrincipals(principals, token),
+            cancellationToken).ConfigureAwait(false);
 
         // Phase 5.
         return engine;

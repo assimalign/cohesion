@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -138,7 +139,7 @@ internal static partial class DocumentPlanExecutor
         private readonly DocumentAggregateMemory.Reservation _retained;
         private readonly CancellationToken _cancellationToken;
         private readonly DocumentExpressionEvaluator.GroupFold _fold;
-        private readonly SortedDictionary<object?[], DocumentGroup> _groups = new(TupleComparer.Instance);
+        private readonly Dictionary<object?[], DocumentGroup> _groups;
 
         // Without GROUP BY all rows are one group, which is there without a row as well.
         private readonly DocumentGroup? _single;
@@ -176,6 +177,7 @@ internal static partial class DocumentPlanExecutor
             _retained = retained;
             _cancellationToken = cancellationToken;
             _fold = new DocumentExpressionEvaluator.GroupFold(evaluator, logical.Grouping, nested, retained);
+            _groups = new Dictionary<object?[], DocumentGroup>(new DocumentValueEquality(cancellationToken));
             _keys = new object?[_query.GroupBy.Count];
             _names = _query.GroupAliases.Count(name => name is not null);
             retained.Charge(256);
@@ -212,7 +214,25 @@ internal static partial class DocumentPlanExecutor
         /// <summary>
         /// Gets the groups in the order of their keys.
         /// </summary>
-        public DocumentGroup[] ToArray() => [.. _groups.Values];
+        public DocumentGroup[] ToArray()
+        {
+            DocumentGroup[] groups = [.. _groups.Values];
+
+            // Rows arrive in the order of their ids, so keys that grow with the ids have their order already.
+            int sorted = 1;
+            while (sorted < groups.Length && CompareKeys(groups[sorted - 1].Keys, groups[sorted].Keys, CancellationToken.None) < 0) { sorted++; }
+            if (sorted >= groups.Length) { return groups; }
+            try
+            {
+                Array.Sort(groups, (left, right) => CompareKeys(left.Keys, right.Keys, _cancellationToken));
+            }
+            catch (InvalidOperationException error) when (error.InnerException is { } failure)
+            {
+                // Sort wraps what a comparison throws. The statement reports its own failure.
+                ExceptionDispatchInfo.Throw(failure);
+            }
+            return groups;
+        }
 
         private async ValueTask<DocumentGroup> FindGroupAsync(DocumentEvaluationContext row)
         {

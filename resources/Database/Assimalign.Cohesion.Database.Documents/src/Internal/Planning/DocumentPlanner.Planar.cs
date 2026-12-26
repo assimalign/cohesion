@@ -9,9 +9,9 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal sealed partial class DocumentPlanner
 {
     private static DocumentIndexMetadata? SpatialIndex(OqlCallExpression call, string? alias,
-        IReadOnlyList<DocumentIndexMetadata> indexes, out string reason)
+        IReadOnlyList<DocumentIndexMetadata> indexes, IReadOnlySet<string>? variables, out string reason)
     {
-        if (call.Arguments[0] is not OqlPathExpression path || IndexPath(path, alias) is not string key)
+        if (call.Arguments[0] is not OqlPathExpression path || IsVariablePath(path, variables) || IndexPath(path, alias) is not string key)
         { reason = "collection_path_required"; return null; }
         bool geo = DocumentGeoShape.IsFunction(call.Name);
         if (!(geo ? DocumentGeoShape.FixedArguments(call) : DocumentPlanarShape.FixedArguments(call)))
@@ -27,16 +27,16 @@ internal sealed partial class DocumentPlanner
     // Recurse only through AND. Avoid allocating an iterator or collecting
     // predicates on every ordinary scalar plan.
     private static DocumentSpatialRangePath? SpatialRange(OqlExpression? expression, string? alias,
-        IReadOnlyList<DocumentIndexMetadata> indexes, ref string? reason)
+        IReadOnlyList<DocumentIndexMetadata> indexes, IReadOnlySet<string>? variables, ref string? reason)
     {
         if (expression is OqlBinaryExpression { Operator: "AND" } and)
         {
-            return SpatialRange(and.Left, alias, indexes, ref reason) ??
-                SpatialRange(and.Right, alias, indexes, ref reason);
+            return SpatialRange(and.Left, alias, indexes, variables, ref reason) ??
+                SpatialRange(and.Right, alias, indexes, variables, ref reason);
         }
         if (expression is OqlCallExpression call && (DocumentPlanarShape.IsPredicate(call.Name) || DocumentGeoShape.IsPredicate(call.Name)))
         {
-            if (SpatialIndex(call, alias, indexes, out var failure) is { } index)
+            if (SpatialIndex(call, alias, indexes, variables, out var failure) is { } index)
             { return new DocumentSpatialRangePath(index, call); }
             reason = failure;
         }
@@ -52,7 +52,7 @@ internal sealed partial class DocumentPlanner
     }
 
     private DocumentAccessPath SpatialNearest(DocumentLogicalPlan logical, OqlCallExpression call, int position,
-        IReadOnlyList<DocumentIndexMetadata> indexes, DocumentAccessPath input, bool nested, DocumentOperation? operation)
+        IReadOnlyList<DocumentIndexMetadata> indexes, DocumentAccessPath input, IReadOnlySet<string>? variables, DocumentOperation? operation)
     {
         var query = logical.Query;
         bool geo = call.Name == "GEO_DISTANCE";
@@ -62,9 +62,9 @@ internal sealed partial class DocumentPlanner
         if (logical.Limit is not long limit) { return Exact("limit_required"); }
         if (limit > DocumentSpatialNearestPath.MaxCount || logical.Offset > DocumentSpatialNearestPath.MaxCount - limit)
         { return Exact("limit_plus_offset_exceeds_4096"); }
-        if (logical.IsGrouped || HasWindows(query) || query.IsDistinct || query.Bindings.Count != 0 || nested || HasSubquery(query, _cancellationToken))
+        if (logical.IsGrouped || HasWindows(query) || query.IsDistinct || query.Bindings.Count != 0)
         { return Exact("requires_complete_input"); }
-        if (SpatialIndex(call, DocumentSourceName.Of(query), indexes, out string reason) is not { } index)
+        if (SpatialIndex(call, DocumentSourceName.Of(query), indexes, variables, out string reason) is not { } index)
         { return Exact(reason); }
         var evaluator = new DocumentExpressionEvaluator(null, _parameters, _cancellationToken, operation: operation);
         if (geo)
@@ -79,7 +79,9 @@ internal sealed partial class DocumentPlanner
             if (point.X < options.Min || point.Y < options.Min || point.X > options.Max || point.Y > options.Max)
             { return Exact("origin_outside_grid"); }
         }
-        return new DocumentSpatialNearestPath(index, call, (int)(limit + logical.Offset)) { IdentityRange = input.IdentityRange };
+        var others = WithoutOrder(input);
+        if (IsFew(ref others, index.CollectionId, limit + logical.Offset, out long reads)) { return Exact("few_documents"); }
+        return new DocumentSpatialNearestPath(index, call, (int)(limit + logical.Offset), others, reads) { IdentityRange = input.IdentityRange };
 
         DocumentAccessPath Exact(string why) => _estimateSinglePath ? new DocumentExactSpatialPath(input, why) { Geo = geo } : input;
     }

@@ -45,11 +45,11 @@ internal sealed class SqlArray
     }
 
     internal static SqlArray Create(DatabaseTypeInfo element, IList input, bool explicitCast = false,
-        SqlBoundCast? conversion = null, CancellationToken cancellationToken = default)
+        SqlBoundCast? conversion = null, CancellationToken cancellationToken = default, bool isStored = false)
     {
         CheckCount(input.Count);
         long size = 96 + 8L * input.Count;
-        SqlJsonPathExecution.CheckArraySize(size);
+        CheckSize(size);
         var column = new SqlCatalogColumn("element", element);
         var values = new object?[input.Count];
         for (int i = 0; i < values.Length; i++)
@@ -59,7 +59,7 @@ internal sealed class SqlArray
             if (value is SqlArray) { throw Invalid(); }
             if (element.Type == DatabaseType.Character && element.MaxLength is int length)
             {
-                SqlJsonPathExecution.CheckArraySize(size + 32 + 2L * length);
+                CheckSize(size + 32 + 2L * length);
             }
             if (conversion is not null)
             {
@@ -78,9 +78,13 @@ internal sealed class SqlArray
             values[i] = SqlPlanExecutor.CoerceForColumn(value, column, explicitCast);
             if (values[i] is byte[] bytes) { values[i] = bytes.Clone(); }
             size += SqlHashJoinTable.ValueBytes(values[i]);
-            SqlJsonPathExecution.CheckArraySize(size);
+            CheckSize(size);
         }
         return new SqlArray(element, values, size);
+
+        // The array of a stored row is working memory like the row's other values. A full sort
+        // may not refuse it.
+        void CheckSize(long bytes) { if (!isStored) { SqlJsonPathExecution.CheckArraySize(bytes); } }
     }
 
     private static bool ParseBoolean(string text)

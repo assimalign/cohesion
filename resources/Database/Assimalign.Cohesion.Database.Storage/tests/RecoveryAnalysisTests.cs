@@ -324,6 +324,36 @@ public sealed class RecoveryAnalysisTests
         journal.ReadRecoveryRecords(token).ShouldBeEmpty();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Storage] - Recovery CRC trust: a kept token lasts until a pass stops early or the journal grows")]
+    [InlineData("complete", 2)]
+    [InlineData("stopped", 1)]
+    [InlineData("append", 1)]
+    public void ReadRecoveryRecords_KeptToken_ShouldLastWhileEveryPassIsComplete(string between, int expected)
+    {
+        // Arrange
+        using var medium = new MemoryStream();
+        using var journal = StorageJournal.Create(medium, leaveOpen: true);
+        journal.AppendCommit(1);
+        journal.AppendCommit(2);
+        journal.ReadRecoveryAnalysis(CancellationToken.None, out var token);
+        int end = (int)medium.Length;
+        journal.ReadRecoveryRecords(token, keepToken: true).Count().ShouldBe(2);
+        if (between == "complete") { journal.ReadRecoveryRecords(token, keepToken: true).Count().ShouldBe(2); }
+        else if (between == "stopped") { journal.ReadRecoveryRecords(token, keepToken: true).First().TransactionSequence.ShouldBe(1); }
+        else
+        {
+            journal.AppendCommit(3);
+            journal.Flush();
+        }
+
+        // Act: only a pass that verifies notices the damaged checksum of the second record.
+        medium.GetBuffer()[end - 1] ^= 0xFF;
+        int records = journal.ReadRecoveryRecords(token).Count();
+
+        // Assert
+        records.ShouldBe(expected);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Storage] - Recovery CRC trust: an intervening sequential or point read revokes replay trust")]
     [InlineData(false)]
     [InlineData(true)]

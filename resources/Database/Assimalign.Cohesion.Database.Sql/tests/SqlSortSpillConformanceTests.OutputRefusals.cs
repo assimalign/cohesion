@@ -102,11 +102,11 @@ public sealed partial class SqlSortSpillConformanceTests
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Excluded CTAS sources retain copy admission without spill-root credit (#1789)")]
-    [InlineData("recursive")]
-    [InlineData("json")]
-    [InlineData("domain")]
-    public async Task ExecuteAsync_ExcludedCopyCredit_ShouldKeepAdmission(string shape)
+    [Theory(DisplayName = "Cohesion Test [Sql] - CTAS sources credit their copy, except a recursive source (#1789)")]
+    [InlineData("recursive", "CS05067")]
+    [InlineData("json", "ok")]
+    [InlineData("domain", "ok")]
+    public async Task ExecuteAsync_CopyBesideSource_ShouldCreditExceptRecursion(string shape, string expected)
     {
         // Arrange: sources fit, but a full copy buffer cannot fit alongside them.
         // Wide recursive rows leave room for the recursive reader's own reservations.
@@ -142,9 +142,10 @@ public sealed partial class SqlSortSpillConformanceTests
         string code = exception is DatabaseException failure ? failure.Diagnostics[0].Code! : exception is null ? "ok" : exception.GetType().Name;
         _output.WriteLine($"EXCLUDED_CREDIT|shape={shape}|code={code}|admitted={admitted}|encoded={encoded}");
         // Assert
-        admitted.ShouldBeGreaterThan(0);
-        if (recursive) { encoded.ShouldBeGreaterThan(0); }
-        code.ShouldBe("CS05067"); database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse();
+        // A recursive source stays in memory; the others may move to files before the copy.
+        if (recursive) { admitted.ShouldBeGreaterThan(0); encoded.ShouldBeGreaterThan(0); }
+        code.ShouldBe(expected); database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBe(expected == "ok");
+        if (expected == "ok") { encoded.ShouldBe(count); }
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
     }

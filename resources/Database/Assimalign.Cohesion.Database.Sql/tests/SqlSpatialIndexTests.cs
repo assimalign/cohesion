@@ -55,7 +55,7 @@ public sealed class SqlSpatialIndexTests
         session.LastStatementMetrics!.AccessPath.ShouldBe("spatial:ie");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Format 51 pins stored spatial dictionary keys across build and DML")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Format 53 pins stored spatial dictionary keys across build and DML")]
     public async Task CreateIndex_KnownShapes_ShouldStoreExactCellIds()
     {
         await using var engine = SqlDatabaseEngine.Create("spatial-keys", new());
@@ -89,7 +89,7 @@ public sealed class SqlSpatialIndexTests
             await ExecuteAsync(session, "CREATE TABLE t(g " + (planar ? "geometry(geometry,4326)" : "geography") + ")");
             await ExecuteAsync(session, $"INSERT INTO t VALUES('{wkt}'),(NULL),('POINT EMPTY')");
             await ExecuteAsync(session, "CREATE INDEX ix ON t USING SPATIAL(g)" + (planar ? bounds : ""));
-            (await KeysAsync(db, session)).ShouldBe(expected);
+            (await KeysAsync(db, session)).ShouldBe([.. expected, ulong.MaxValue - 1, ulong.MaxValue]);
             await ExecuteAsync(session, "DELETE FROM t");
             (await KeysAsync(db, session)).ShouldBeEmpty();
             await ExecuteAsync(session, $"INSERT INTO t VALUES('{wkt}')");
@@ -135,8 +135,8 @@ public sealed class SqlSpatialIndexTests
         await ExplainAsync("SELECT id FROM t WHERE ST_Intersects(g,ST_Point(3,4,1))", "SRID");
         await ExplainAsync("SELECT id FROM t WHERE ST_DWithin(g,ST_Point(3,4),-1)", "distance");
         await ExplainAsync("SELECT id FROM t WHERE ST_Intersects(g,ST_Point(1,1)) OR id=3", "SPATIAL unused");
-        await ExplainAsync("SELECT id FROM t ORDER BY g <-> ST_Point(1,1) LIMIT 2", "exact sort");
-        await ExplainAsync("SELECT id FROM t ORDER BY ST_Distance(g,ST_Point(1,1)) LIMIT 2", "exact sort");
+        await ExplainAsync("SELECT id FROM t ORDER BY g <-> ST_Point(1,1) LIMIT 2", "NEAREST unused: too few rows for this LIMIT");
+        await ExplainAsync("SELECT id FROM t ORDER BY id", "SPATIAL unused: no eligible spatial filter on this scan");
 
         async Task ExplainAsync(string sql, string detail)
         {

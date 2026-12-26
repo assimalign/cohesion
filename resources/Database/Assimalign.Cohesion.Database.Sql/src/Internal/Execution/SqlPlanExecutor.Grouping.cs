@@ -15,6 +15,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
+    // Stands for a value that COUNT finds without reading it.
+    private static readonly object _countedValue = true;
+
     // The arguments of one input row, in boxes and buffers the aggregate may keep.
     private static object?[] CopyArguments(SqlValue[] values)
     {
@@ -866,7 +869,7 @@ internal sealed partial class SqlPlanExecutor
         {
             case 1:
                 // A strict aggregate's NULL row is skipped before anything is converted.
-                object? argument = evaluator.Evaluate(arguments[0], row);
+                object? argument = IsCountedLargeValue(aggregate, row) ? _countedValue : evaluator.Evaluate(arguments[0], row);
                 if (argument is not null || aggregate.Function.NullBehavior != SqlNullBehavior.ReturnsNullOnNullInput)
                 {
                     // Converted, added and coded in one frame of the accumulator's; not evaluated again.
@@ -886,6 +889,11 @@ internal sealed partial class SqlPlanExecutor
                 return;
         }
     }
+
+    // COUNT asks only whether its argument is null, so a value stored outside the row is not read for it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsCountedLargeValue(SqlGroupAggregate aggregate, object?[] row)
+        => aggregate.Function is SqlCountFunction && aggregate.Arguments is [SqlBoundColumn counted] && row[counted.Ordinal] is SqlLargeValue;
 
     /// <summary>Adds a row of a call of two to four arguments, converted into an inline buffer.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -918,10 +926,12 @@ internal sealed partial class SqlPlanExecutor
     {
         var arguments = aggregate.Arguments;
         var targets = aggregate.Targets;
+        // A DISTINCT aggregate compares the values that it counts.
+        bool counted = aggregate.Call.Quantifier != Language.SqlSetQuantifier.Distinct && IsCountedLargeValue(aggregate, row);
         for (int i = 0; i < values.Length; i++)
         {
             ref var value = ref values[i];
-            value = SqlValue.FromArgument(evaluator.Evaluate(arguments[i], row), aggregate.Function, i);
+            value = SqlValue.FromArgument(counted ? _countedValue : evaluator.Evaluate(arguments[i], row), aggregate.Function, i);
             if (targets is not null && targets[i] != DatabaseType.Null
                 && (targets[i] != value.Type || targets[i] == DatabaseType.Character))
             {

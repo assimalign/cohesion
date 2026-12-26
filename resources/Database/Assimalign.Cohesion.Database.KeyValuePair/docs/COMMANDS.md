@@ -23,9 +23,13 @@ that would exceed it gets `CV05005`. The server returns `ParseFailure` and the c
 ready. There is no limit on the number of arguments, or of the puts and deletes in a `WRITE`. The
 number that fits depends on the word lengths.
 
+The parameter values of a command have another 64 MiB for their decoded form. A command over it
+gets `ExecutionFailure` with `CV05005` before a value is decoded.
+
 ## Validation and reporting order
 
-1. The server decodes the Execute frame and each tuple-codec parameter. Malformed encoding
+1. The server measures the parameter values, then decodes the Execute frame and each tuple-codec
+   parameter. Values over their limit return `ExecutionFailure`. Malformed encoding
    returns fatal `ProtocolViolation` before session checks or grammar parsing.
 2. The internal entry checks closed session, blank command, cancellation, offline database,
    then a refusing explicit transaction, in that order.

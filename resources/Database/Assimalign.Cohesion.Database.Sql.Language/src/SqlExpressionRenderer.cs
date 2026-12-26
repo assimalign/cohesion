@@ -426,7 +426,7 @@ public static partial class SqlExpressionRenderer
             + (json.WithUniqueKeys ? " WITH UNIQUE KEYS" : string.Empty),
         SqlIsNullExpression isNull => Operand(isNull.Operand, genericOperatorLevel) + (isNull.IsNegated ? " IS NOT NULL" : " IS NULL"),
         SqlBetweenExpression between => Operand(between.Operand, genericOperatorLevel) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") +
-            Operand(between.Low, genericOperatorLevel) + " AND " + Operand(between.High, genericOperatorLevel),
+            (between.IsSymmetric ? "SYMMETRIC " : string.Empty) + Operand(between.Low, genericOperatorLevel) + " AND " + Operand(between.High, genericOperatorLevel),
         SqlInExpression inExpression => In(inExpression),
         SqlQuantifiedComparisonExpression quantified => Operand(quantified.Operand, predicateLevel) + " " +
             OperatorText(quantified.Operator) + " " + quantified.Quantifier.ToString().ToUpperInvariant() +

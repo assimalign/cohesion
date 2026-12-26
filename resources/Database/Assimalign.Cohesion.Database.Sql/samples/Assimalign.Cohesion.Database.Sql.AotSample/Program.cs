@@ -119,6 +119,8 @@ internal static class Program
     private const string bitwise = "SELECT 1 | 2 & 3, 5 # 3, ~1::SMALLINT, 1 << 32, (-8)::BIGINT >> 65, NULL & 1, ~1 + 2";
     private static readonly object?[][] _bitwise = [[3, 6, (short)-2, 1, -4L, null, -4L]];
 
+    // 100,000 characters do not fit in a row, so the row keeps a pointer to them.
+    private static readonly string _largeText = string.Concat(Enumerable.Range(0, 20_000).Select(static number => number.ToString("D5", CultureInfo.InvariantCulture)));
     private const string typeAliases = "SELECT n, CAST(s AS CHARACTER VARYING(5)), CAST(f AS DOUBLE PRECISION), " +
         "CAST(NULL AS DATETIME2), CAST(NULL AS DATETIMEOFFSET), CAST(NULL AS UNIQUEIDENTIFIER) FROM type_aliases";
     private static readonly object?[][] _typeAliases = [["ab ", "text", 1.5d, null, null, null]];
@@ -667,6 +669,10 @@ internal static class Program
             .Any(row => Equals(row[2], "IndexSeek")), true);
         await session.ExecuteAsync("ALTER TABLE altered_guard ALTER value TYPE BIGINT USING value+id", cancellationToken: CancellationToken.None);
         Check("in process: ALTER TYPE USING", await RowsAsync(session, "SELECT value FROM altered_guard ORDER BY id"), [[8L], [-7L]]);
+        await session.ExecuteAsync("CREATE TABLE large_guard(id INT PRIMARY KEY, value TEXT)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT INTO large_guard VALUES(1, @value)", new Dictionary<string, object?> { ["value"] = _largeText }, CancellationToken.None);
+        await session.ExecuteAsync("UPDATE large_guard SET id = id + 1", cancellationToken: CancellationToken.None);
+        Check("in process: a value stored outside its row", await RowsAsync(session, "SELECT id, value FROM large_guard"), [[2, _largeText]]);
         await session.ExecuteAsync("CREATE TABLE aggregate_guard (id INT, g INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO aggregate_guard VALUES (2, 1), (1, 1), (2, 1)", cancellationToken: CancellationToken.None);
         foreach (string grouping in new[] { "", " GROUP BY g" })
@@ -977,6 +983,7 @@ internal static class Program
         Check("over the wire: correlated UPDATE", await connection.ExecuteAsync("UPDATE subquery_guard SET id = id WHERE EXISTS (SELECT u.id FROM subquery_guard u WHERE u.id = subquery_guard.id)", cancellationToken: timeout.Token), 1L);
         Check("over the wire: correlated DELETE", await connection.ExecuteAsync("DELETE FROM subquery_guard WHERE id IN (SELECT u.id FROM subquery_guard u WHERE u.id = subquery_guard.id)", cancellationToken: timeout.Token), 1L);
         Check("over the wire: ALTER TYPE, rename and frozen missing values", await RowsAsync(connection, "SELECT value FROM altered_guard ORDER BY id", timeout.Token), [[8L], [-7L]]);
+        Check("over the wire: a value stored outside its row", await RowsAsync(connection, "SELECT id, value FROM large_guard", timeout.Token), [[2, _largeText]]);
         Check("over the wire: T1 scalars and transaction clock", await RowsAsync(connection, t1Scalars, timeout.Token), _t1Scalars);
         Check("over the wire: strict typed literals", await RowsAsync(connection, typedLiterals, timeout.Token), _typedLiterals);
         Check("over the wire: ISO type names and SQL Server lexical aliases", await RowsAsync(connection, typeAliases, timeout.Token), _typeAliases);

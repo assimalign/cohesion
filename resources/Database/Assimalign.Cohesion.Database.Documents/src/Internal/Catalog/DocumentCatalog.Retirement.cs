@@ -113,6 +113,7 @@ internal sealed partial class DocumentCatalog
     {
         lock (_indexRegistrySync)
         {
+            RefreshIndexes();
             int checks = Retirement.Checks;
             int remaining = IndexRetirement.PageBudget;
             bool rebuild = false;

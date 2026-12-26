@@ -25,7 +25,7 @@ internal sealed partial class DocumentExpressionEvaluator
         private readonly object?[] _arguments;
         private readonly string _name;
         private DocumentAggregateAccumulator? _accumulator;
-        private SortedSet<object?>? _distinct;
+        private HashSet<object?>? _distinct;
         private long _extremeBytes;
         private long _arrayBytes;
         private decimal _sum;
@@ -79,7 +79,7 @@ internal sealed partial class DocumentExpressionEvaluator
                 _accumulator = _evaluator.CreateAggregate(_function, _name, _memory,
                     distinct && !_nested.SkipWindowCharge(DocumentWindowCharge.Distinct), admit,
                     _name != "ARRAY_AGG" || !_nested.SkipWindowCharge(DocumentWindowCharge.ArrayInput));
-                if (distinct) { _distinct = new SortedSet<object?>(_evaluator.ValueOrder()); }
+                if (distinct) { _distinct = new HashSet<object?>(new DocumentValueEquality(_evaluator._cancellationToken)); }
             }
             finally { _state.Adopt(_memory.Bytes - before); }
         }
