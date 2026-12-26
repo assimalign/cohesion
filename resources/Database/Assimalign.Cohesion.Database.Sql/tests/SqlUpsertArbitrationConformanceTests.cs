@@ -115,8 +115,8 @@ public sealed class SqlUpsertArbitrationConformanceTests
             }
         });
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Upsert arbitration: disjoint cross-arbiter keys and opposite rows detect a victim and permit retry")]
-    public Task ExecuteAsync_CrossArbitersOppositeRows_ShouldDetectDeadlockAndPermitRetry()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Upsert arbitration: disjoint cross-arbiter keys and opposite rows make the victim begin again")]
+    public Task ExecuteAsync_CrossArbitersOppositeRows_ShouldLetTheVictimBeginAgain()
         => RepeatAsync(async () =>
         {
             // Arrange: A arbitrates id in row order 1,2; B arbitrates email in row order 2,1.
@@ -182,18 +182,15 @@ public sealed class SqlUpsertArbitrationConformanceTests
                 releaseFirst.Set();
                 await firstBlockedAgain.Task.WaitAsync(timeout.Token);
                 releaseSecond.Set();
-                await Should.ThrowAsync<DatabaseTransactionDeadlockException>(async () => await pendingTwo);
-                await two.RollbackAsync(timeout.Token);
                 (await pendingOne).AffectedCount.ShouldBe(2);
                 await one.CommitAsync(timeout.Token);
-                await using var retry = await second.BeginTransactionAsync(IsolationLevel.ReadCommitted, timeout.Token);
-                (await second.ExecuteAsync(secondSql, cancellationToken: timeout.Token)).AffectedCount.ShouldBe(2);
-                await retry.CommitAsync(timeout.Token);
+                (await pendingTwo).AffectedCount.ShouldBe(2);
+                await two.CommitAsync(timeout.Token);
 
-                // Assert: the failed preparation applied nothing; each successful statement applied once.
+                // Assert: B gave up its row and began again. A can be done before B asks for a row again. Each applied once.
                 firstStarts.ShouldBe(2);
                 firstStops.ShouldBe(2);
-                secondStops.ShouldBe(1);
+                second.LastRepeats.ShouldBeGreaterThanOrEqualTo(1);
                 (await QueryAsync(first, "SELECT v FROM t ORDER BY id")).Select(row => row[0]).ShouldBe(new object?[] { 3, 3 });
             }
             finally
