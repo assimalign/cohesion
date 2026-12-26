@@ -3296,7 +3296,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
     private void GuardWrite()
     {
-        if (_recoveredView is not null) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (_recoveredView is not null) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         ThrowIfOffline();
     }
 

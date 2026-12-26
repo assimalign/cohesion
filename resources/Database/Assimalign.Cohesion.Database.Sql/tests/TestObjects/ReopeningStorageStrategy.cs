@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
@@ -10,16 +11,18 @@ namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 /// </summary>
 internal sealed class ReopeningStorageStrategy : SqlStorageStrategy
 {
-    private readonly SqlStorageStrategy _inner;
+    private readonly string _rootPath;
+    private readonly FileSystemSqlStorageStrategy _inner;
 
-    internal ReopeningStorageStrategy(SqlStorageStrategy inner)
+    internal ReopeningStorageStrategy(string rootPath)
     {
-        _inner = inner;
+        _rootPath = rootPath;
+        _inner = new(rootPath);
     }
 
     /// <inheritdoc />
     public override SqlStorage CreateStorage(string name)
-        => _inner.StorageExists(name) ? _inner.OpenStorage(name) : _inner.CreateStorage(name);
+        => _inner.StorageExists(name) ? SqlTestCatalog.OpenStorage(Path.Combine(_rootPath, name)) : _inner.CreateStorage(name);
 
     /// <inheritdoc />
     public override SqlStorage OpenStorage(string name, bool resume = false, CancellationToken cancellationToken = default)

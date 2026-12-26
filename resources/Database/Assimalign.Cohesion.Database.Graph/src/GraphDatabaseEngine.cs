@@ -759,7 +759,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
             }
             else
             {
-                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly: false, out data, out journal, out backup);
+                DatabaseFiles.Open(name, directory, DataFileSet, create, out data, out journal, out backup);
             }
 
             return create

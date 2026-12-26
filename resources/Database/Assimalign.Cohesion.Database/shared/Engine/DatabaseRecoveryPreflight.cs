@@ -7,6 +7,6 @@ internal static class DatabaseRecoveryPreflight
 {
     internal static void AssertRecovered(Storage.Storage storage)
     {
-        if (storage.Data.CanWrite) { throw new InvalidOperationException(EngineErrorMessages.RecoveryProbeRequired); }
+        if (storage.Data.CanWrite) { throw new InvalidOperationException(EngineErrorMessages.RecoveredViewRequired); }
     }
 }

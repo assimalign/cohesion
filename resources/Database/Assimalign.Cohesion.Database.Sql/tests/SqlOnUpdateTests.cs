@@ -186,7 +186,7 @@ public sealed class SqlOnUpdateTests : IDisposable
             await ExecuteAsync(session, "CREATE TABLE c(pid INT REFERENCES p(id))");
             await database.Catalog.SetRecordSpaceFormatVersionAsync(29, CancellationToken.None);
         }
-        using (var storage = SqlTestCatalog.OpenStorage(new FileSystemSqlStorageStrategy(_rootPath), "app"))
+        using (var storage = SqlTestCatalog.OpenStorage(Path.Combine(_rootPath, "app")))
         {
             (Assimalign.Cohesion.Database.Storage.PageId PageId, int SlotIndex)? location = null;
             long objectId = 0;

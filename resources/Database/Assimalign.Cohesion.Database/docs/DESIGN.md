@@ -223,9 +223,8 @@ column names, types, order, nullability and SQL's measured SELECT/TableScan coun
 Each `CohesionSharedSource` declaration names its owner and required `Module`. Database's engine
 helpers live in `shared/Engine/`, with the model projects selecting `Module="Engine"`. Other
 Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's
-`JournalFormat` modules. `JournalFormat` owns the journal frame codec and analysis as well as the
-header slot layout and verifier. SQL's conservative pre-scan stops at the first in-file full image
-before delegating to a recovered probe.
+`JournalFormat` modules. `JournalFormat` owns the journal's CRC-32C and the header slot layout and
+verifier. Only Storage decodes a journal.
 The move preserves helper contents and their internal, assembly-local type identities. Test-only
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
@@ -562,8 +561,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   an open copies the closed streams' bytes into new streams outside its lock, each allocated once
   at its final size (a `MemoryStream` keeps its buffer after it closes), and runs the same
   recovery a file reopen runs; it refuses a file set whose storage still has a stream open.
-  SQL runs format preflight on a read-only view of those same streams when required (#1744), and
-  every other model checks the recovered pages in the open itself (#2277). The root suite pins the
+  Every model checks the recovered pages in the open itself (#1744, #2277). The root suite pins the
   base's part with a test leaf (`TestEngine`) whose close a gate holds: an open, a canceled open,
   a drop and the engine's disposal during a holder's close, the refusal of a leaf that never
   forgets, and a second disposal that waits.
@@ -677,7 +675,6 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
 An engine holds the data file, journal and backup until the database closes or the process exits.
 An open by another engine or process fails immediately with `CK06008`, even during a declared build.
 Two engines can open different databases under one root. An explicit create of a complete database gives `CK03001`.
-Read-only opens for recovery checks can coexist. They exclude writers and writers exclude them.
 
 On Windows the engine uses `FileShare.Read`. Others can read the files if they share write access.
 On Unix the engine requests an exclusive `flock` with `FileShare.None`. A .NET reader of even one file
@@ -1696,10 +1693,9 @@ The root test project owns the stateless ModelArchitecture helper, linked into t
 
 The guard checks owner.ContainingAssembly against per-layer external allowlists seeded with git show from the retired satellite csprojs at a64426436. Storage permits Database.Storage, Transactions and Indexing; Catalog also permits the Database root and Types. The BCL allowance is the exact assembly-name set in the compiler's Microsoft.NETCore.App reference-pack inputs, never a System.* wildcard. Graph Storage additionally permits Types for index-key encoding, already in its old Indexing reference closure. Protocol assemblies remain disallowed in both constrained layers; the current Protocol imports in Documents Catalog resolve no used types. Current model symbol checks validate these limits; engine code is unrestricted. The seed Storage projects referenced shared Storage (all five), Transactions (Blob/Documents/Graph) and Indexing (Graph); Catalog referenced the root and model/shared Storage, plus Transactions (Blob/Documents/Graph), Types (Sql/KeyValuePair/Documents/Graph) and Indexing (Sql/KeyValuePair/Documents). The layer-wide sets preserve this kernel vocabulary without admitting the root's other transitive dependencies.
 
-The guard checks the linked `Database.Storage/shared/JournalFormat/Crc32C.cs` file as
-Storage, including its own dependencies. Journal recovery code in the same module uses
-FileSystem and stays in the engine layer. A negative probe verifies that a call from the
-checksum file into journal recovery fails the check.
+The guard checks the shared modules of Indexing, Transactions and Storage's `JournalFormat` as
+Storage, including their own dependencies. A negative probe for each verifies that a call from
+the module into the engine layer fails the check.
 
 Engine-owned strategies and catalog-aware persistence composition live under Internal/Engine/Storage. Every TransactionRecordSpace implementation and physical location-packing helper belongs to Storage, including nested adapters; the test enforces adapter and strategy placement. Resource accessors and assembly metadata are common infrastructure. Negative probes cover aliases, generic arguments, inheritance, member calls, a disallowed external assembly with a System namespace in both constrained layers, unrestricted engine usage, and misplaced adapters/strategies. This is test-only support and adds no model dependency to the shipped root assembly.
 

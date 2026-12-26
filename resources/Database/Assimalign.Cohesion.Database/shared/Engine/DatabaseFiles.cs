@@ -12,16 +12,16 @@ internal static class DatabaseFiles
     // lock that another writer can take. Only FileShare.None requests an exclusive lock.
     internal static readonly FileShare WriterShare = OperatingSystem.IsWindows() ? FileShare.Read : FileShare.None;
 
-    internal static void Open(string name, string directory, string set, bool create, bool readOnly,
+    internal static void Open(string name, string directory, string set, bool create,
         out StorageStream data, out StorageStream journal, out StorageStream backup)
     {
         var paths = DatabaseFileNames.GetFiles(directory, set);
         StorageStream? primary = null, log = null;
         try
         {
-            primary = OpenFile(paths.Data, create, readOnly);
-            log = OpenFile(paths.Journal, create, readOnly);
-            backup = OpenFile(paths.Backup, create, readOnly);
+            primary = OpenFile(paths.Data, create);
+            log = OpenFile(paths.Journal, create);
+            backup = OpenFile(paths.Backup, create);
         }
         catch (Exception error)
         {
@@ -38,9 +38,8 @@ internal static class DatabaseFiles
         journal = log;
     }
 
-    private static StorageStream OpenFile(string path, bool create, bool readOnly)
-        => readOnly ? new StorageStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-            : StorageStream.FromFile(path, create ? FileMode.CreateNew : FileMode.Open, WriterShare);
+    private static StorageStream OpenFile(string path, bool create)
+        => StorageStream.FromFile(path, create ? FileMode.CreateNew : FileMode.Open, WriterShare);
 
     internal static void CloseAfterFailure(Storage.Storage storage, string reason, Exception failure)
     {
