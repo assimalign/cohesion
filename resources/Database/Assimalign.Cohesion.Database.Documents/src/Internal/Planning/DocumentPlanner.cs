@@ -136,6 +136,8 @@ internal sealed partial class DocumentPlanner
             return known with { Limit = evaluator.PagingCount(query.Limit, "LIMIT"), Offset = evaluator.PagingCount(query.Offset, "OFFSET") ?? 0 };
         }
         var logical = CreateLogicalPlan(query, _cancellationToken, _parameters, _functions, outerNames);
+        // The text alone decides this too: neither a parameter nor the catalog has a part in it.
+        if (query.Source is null && !ReadsContent(logical.Query, outerNames)) { logical = logical with { ReadsContent = false }; }
         if (_shared is { Selects: null }) { (_selects ??= new(ReferenceEqualityComparer.Instance))[query] = logical; }
         return logical;
     }

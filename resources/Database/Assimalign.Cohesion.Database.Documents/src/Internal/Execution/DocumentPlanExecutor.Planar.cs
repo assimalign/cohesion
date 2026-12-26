@@ -126,7 +126,7 @@ internal static partial class DocumentPlanExecutor
         using var listed = evaluator.Memory.Reserve();
         listed.Charge(128L + 128L * winners.Count);
         var entries = SortById(winners.UnorderedItems.Select(winner => winner.Element));
-        foreach (var row in ReadDocuments(operation, entries, ReturnsWholeDocument(query), evaluator, token))
+        foreach (var row in ReadDocuments(operation, entries, readsContent: true, ReturnsWholeDocument(query), evaluator, token))
         { await rows.AddAsync(row).ConfigureAwait(false); }
         return true;
 

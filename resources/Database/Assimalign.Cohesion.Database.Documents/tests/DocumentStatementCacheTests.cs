@@ -148,6 +148,55 @@ public sealed class DocumentStatementCacheTests
         }
     }
 
+    // The documents that the first values read without the index, with it, and after it is gone.
+    [Theory(DisplayName = "Cohesion Test [Documents] - Statement cache: Should choose what to read for the values and the indexes of each execution (#1538)")]
+    [InlineData("SELECT RAW i.n FROM items AS i WHERE i.n = $a", 50, 1)]
+    [InlineData("SELECT RAW i.n FROM items AS i WHERE i.n IN $list ORDER BY i.n LIMIT $b", 50, 3)]
+    [InlineData("SELECT RAW META(i).id FROM items AS i WHERE i.n >= $a AND i.n < $c", 50, 3)]
+    [InlineData("SELECT RAW COUNT(*) FROM items AS i WHERE i.n < $a", 50, 7)]
+    [InlineData("SELECT RAW COUNT(*) FROM items AS i WHERE META(i).id != $id", 0, 0)]
+    [InlineData("SELECT META(i).id AS id, $a AS a FROM items AS i WHERE META(i).id >= $id ORDER BY META(i).id DESC LIMIT $b OFFSET $a", 0, 0)]
+    [InlineData("SELECT RAW [META(i).id, $a][$b - 1] FROM items AS i WHERE META(i).id = $id", 0, 0)]
+    [InlineData("SELECT RAW [META(i).id, i.n][$b - 1] FROM items AS i WHERE META(i).id = $id", 1, 1)]
+    [InlineData("SELECT RAW META(i).id FROM items AS i WHERE META(i).id IN (SELECT RAW j.next FROM items AS j WHERE j.n = $a)", 50, 1)]
+    [InlineData("SELECT i.n AS n, (SELECT RAW COUNT(*) FROM items AS j WHERE META(j).id < $id) AS c FROM items AS i WHERE i.n = $a", 50, 1)]
+    public async Task ExecuteAsync_ValuesAndIndexesChange_ShouldReadWhatEachNeedsAsync(string query, int scanned, int sought)
+    {
+        // Arrange
+        await using var fixture = await CreateAsync();
+        Dictionary<string, object?>[] executions =
+        [
+            Values(("a", 7), ("b", 2), ("c", 10), ("id", "0007"), ("list", JsonSerializer.SerializeToElement(new[] { 4, 5, 6 }))),
+            Values(("a", 0), ("b", 0), ("c", 50), ("id", ""), ("list", JsonSerializer.SerializeToElement(Array.Empty<int>()))),
+            Values(("a", 49), ("b", 60), ("c", 3), ("id", "0049"), ("list", JsonSerializer.SerializeToElement(new object?[] { 1, null, "x" }))),
+        ];
+        await fixture.RowsAsync(query, executions[1]);
+        var kept = fixture.Database.Statements.Find(query).ShouldNotBeNull();
+        var selects = kept.Selects.ShouldNotBeNull();
+
+        // Act / Assert
+        await RunAsync(scanned);
+        await fixture.ExecuteAsync("CREATE INDEX by_n ON items (n)");
+        await RunAsync(sought);
+        await fixture.ExecuteAsync("DROP INDEX by_n ON items");
+        await RunAsync(scanned);
+        fixture.Database.Statements.Find(query).ShouldBeSameAs(kept);
+        kept.Selects.ShouldBeSameAs(selects);
+
+        async Task RunAsync(long expected)
+        {
+            for (int i = 0; i < executions.Length; i++)
+            {
+                var rows = await fixture.RowsAsync(query, executions[i]);
+                var read = (fixture.Session.LastQueryDocumentsRead, fixture.Session.LastQueryIndexEntriesRead);
+                if (i == 0) { read.LastQueryDocumentsRead.ShouldBe(expected); }
+                // A caller's own tree takes no part in the cache.
+                rows.ShouldBe(await fixture.RowsAsync(DocumentQueryRequest.FromOql(query, executions[i])));
+                read.ShouldBe((fixture.Session.LastQueryDocumentsRead, fixture.Session.LastQueryIndexEntriesRead));
+            }
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - Statement cache: Should keep the plans of every select, once all of them succeed (#1538)")]
     public async Task ExecuteAsync_FailedPlanning_ShouldKeepNoPlansAsync()
     {
