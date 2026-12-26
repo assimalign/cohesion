@@ -8933,6 +8933,40 @@ in the key, including its duplicate check. A single numeric or Boolean offending
 value is carried when available; strings, binary values and composite keys are
 omitted, including the encoded index exception that could disclose them.
 
+### Dropping a primary key (#2266)
+
+`ALTER TABLE t DROP CONSTRAINT name` reaches the key through its index, because the key is not
+in the table's constraint list: `ExecuteDropConstraintAsync` takes the table's exclusive lock,
+finds the index by name and, for a primary key, calls `ExecuteDropPrimaryKeyAsync`.
+`SqlCatalog.DropPrimaryKeyAsync` writes the table record without the key, deletes the key's
+index record and removes its registration in one catalog write (`ReplaceTable` with the index
+slot as a dropped index). A crash therefore leaves the old key or none, and the open check that
+a keyed table has a primary-key index holds for both. After the commit the session removes the
+tree from the index manager, and reclamation frees its pages, as for DROP INDEX.
+In a declared script the statement receipt names the key's index, as DROP CONSTRAINT on a UNIQUE
+constraint does, so the receipt check matches the index the statement drops.
+
+- **NOT NULL stays.** CREATE TABLE and ADD CONSTRAINT store NOT NULL on each key column, so
+  the table without the key keeps it, also after reopen. `ALTER COLUMN c DROP NOT NULL`
+  removes it once the column is in no key.
+- **A foreign key refuses the drop.** A foreign key whose referenced columns are the key's
+  columns, on another table or on the table itself, refuses it with CS03056 (2BP01). The text
+  names the foreign key and its table. The executor checks under the table lock, and the
+  catalog checks again under its writer lock. Adding a foreign key takes an exclusive lock on
+  its parent, so none can appear between the two. A foreign key records columns, not an index,
+  so the refusal stands even when another unique index covers the same columns. DROP INDEX
+  and DROP CONSTRAINT on a unique index that a foreign key uses give the same text.
+- **DROP INDEX stays refused** on the key's index (CS03056). Its text names the DROP
+  CONSTRAINT statement that drops the key.
+- **Plans follow the catalog.** The commit advances the catalog generation, so a cached plan,
+  an ON CONFLICT plan without a target and a plan planned before the drop bind again and no
+  longer use the key. A statement planned through the key before the drop finds the table
+  version changed when it runs, binds again and reads the rows of its snapshot by a scan.
+- **A new key** can be added afterwards with ADD CONSTRAINT, on other columns or under the old
+  name. It builds a new tree; the name is free once the drop has committed.
+- CASCADE and RESTRICT after the constraint name are a syntax error (CS00003); the parser
+  accepts neither.
+
 ### Deferred foreign-key validation
 
 A non-null child key queues its existence check in deferred mode for any parent action.

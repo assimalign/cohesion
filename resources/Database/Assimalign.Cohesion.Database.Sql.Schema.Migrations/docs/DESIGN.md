@@ -46,7 +46,7 @@ Intentional drops run late. A failed rebuild can leave an absent constraint, con
 or lost data. A data-dependent check can require repair before retry. All work runs inside
 Build. Each database is provisioned in order, so earlier commits survive a later failure.
 The desired document's destructive opt-in applies in either direction.
-It cannot enable operations the dialect cannot express. Primary-key drop or
+It cannot enable operations the planner does not write. Primary-key drop or
 replacement, domain redefinition, principals and grants are refused during
 planning. The add-on never requests a physical reorder. Newly declared columns
 append. A position-only change still produces the final history INSERT, leaving

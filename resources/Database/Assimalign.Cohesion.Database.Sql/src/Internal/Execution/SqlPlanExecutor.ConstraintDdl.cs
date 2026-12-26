@@ -407,7 +407,11 @@ internal sealed partial class SqlPlanExecutor
             _definitions.Adopt(await SelfCommitAsync(statement, _catalog.DropConstraintAsync(
                 plan.Table.Schema, plan.Table.Name, plan.ConstraintName, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false), plan.Table, CancellationToken.None);
         }
-        else if (_catalog.TryGetIndex(plan.Table.ObjectId, plan.ConstraintName, out var index) && index.IsUnique)
+        else if (_catalog.TryGetIndex(plan.Table.ObjectId, plan.ConstraintName, out var index) && index.IsPrimaryKey)
+        {
+            await ExecuteDropPrimaryKeyAsync(plan.Table, index, statement, cancellationToken).ConfigureAwait(false);
+        }
+        else if (index is not null && index.IsUnique)
         {
             return await ExecuteDropIndexAsync(new SqlDropIndexPlan(plan.Table, plan.ConstraintName, false), statement, cancellationToken).ConfigureAwait(false);
         }
@@ -419,12 +423,47 @@ internal sealed partial class SqlPlanExecutor
         return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
     }
 
+    // DROP CONSTRAINT on a primary key: the key and its index leave in one catalog commit. The
+    // columns keep NOT NULL. A foreign key on the key's columns, the table's own included,
+    // refuses the drop, as for a unique index (EnsureCanDropIndex).
+    private async Task ExecuteDropPrimaryKeyAsync(SqlCatalogTable table, SqlCatalogIndex key, SqlStatementContext statement,
+        CancellationToken cancellationToken)
+    {
+        EnsureCanChange(key.Owner, key.Name, key.OwningSchema, "ALTER TABLE DROP CONSTRAINT", statement);
+        EnsureNotReferenced(table, key);
+        var updated = await SelfCommitAsync(statement, _catalog.DropPrimaryKeyAsync(
+            table.Schema, table.Name, key.Name, cancellationToken, statement.ScriptReceipt)).ConfigureAwait(false);
+        await RemoveDroppedIndexesAsync(statement, [key], cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        // The key is no part of a bound definition, so the new version keeps the bindings of
+        // the version it came from.
+        _definitions.Adopt(updated, table, CancellationToken.None);
+    }
+
     private void EnsureCanDropIndex(SqlCatalogTable table, SqlCatalogIndex index)
     {
-        if (index.Predicate is null && index.IsUnique && (index.IsPrimaryKey ||
-            IncomingReferences(table).Any(reference => SameConstraintColumns(reference.Constraint.ReferencedColumns!, index.ColumnNames))))
+        if (index.IsPrimaryKey)
         {
-            throw new SqlExecutionException(SqlExecutionException.DependentObjectsCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConstraintIndexDependent, index.Name));
+            throw new SqlExecutionException(SqlExecutionException.DependentObjectsCode, string.Format(
+                System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PrimaryKeyIndexDrop, index.Name, table.Schema, table.Name));
+        }
+
+        if (index.Predicate is null && index.IsUnique)
+        {
+            EnsureNotReferenced(table, index);
+        }
+    }
+
+    private void EnsureNotReferenced(SqlCatalogTable table, SqlCatalogIndex key)
+    {
+        foreach (var reference in IncomingReferences(table)
+            .OrderBy(reference => reference.Child.Schema, StringComparer.Ordinal).ThenBy(reference => reference.Child.Name, StringComparer.Ordinal))
+        {
+            if (SameConstraintColumns(reference.Constraint.ReferencedColumns, key.ColumnNames))
+            {
+                throw new SqlExecutionException(SqlExecutionException.DependentObjectsCode, string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.KeyReferencedByForeignKey, key.Name, table.Schema, table.Name,
+                    reference.Constraint.Name, reference.Child.Schema, reference.Child.Name));
+            }
         }
     }
 

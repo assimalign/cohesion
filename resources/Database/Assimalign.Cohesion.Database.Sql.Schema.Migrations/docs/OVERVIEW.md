@@ -55,8 +55,8 @@ Call `schema.AllowDestructiveChanges()` on the desired declaration to opt into p
 destructive changes, including returning to an older document that drops newer columns.
 A required addition needs a non-null literal default. Domains belong to the database in which
 they are declared. You can add a named primary key to a table without one.
-SQL cannot drop or replace a primary key, redefine an existing domain in place,
-or create principals or grants. Planning rejects these changes with `CS03105`,
+The add-on refuses to drop or replace a primary key. SQL cannot redefine an existing domain
+in place or create principals or grants. Planning rejects these changes with `CS03105`,
 even with destructive changes enabled, before any script runs in that database.
 
 Changing column declaration order alone records a new document without reordering rows.

@@ -24,8 +24,8 @@ The optional statement receiver keeps the source and desired hashes and ordered 
 available as a normal migration plan. The renderer validates the entire plan before invoking
 the receiver. One ALTER operation can lower to several statements. The renderer preserves
 named primary keys, emits CREATE and DROP DOMAIN, and can add a key to a table without one.
-The SQL dialect lacks primary-key removal, in-place domain redefinition and
-principal or grant DDL. Dropping or replacing a primary key, changing an existing
+The SQL dialect lacks in-place domain redefinition and principal or grant DDL, and the
+renderer writes no primary-key removal. Dropping or replacing a primary key, changing an existing
 domain under its own name, or declaring principals or grants fails before emission
 (`CS03105`). Required additions need a non-null literal default. SQL has no physical
 column-reorder operation. An order-only change produces an empty script plan. The SDK
