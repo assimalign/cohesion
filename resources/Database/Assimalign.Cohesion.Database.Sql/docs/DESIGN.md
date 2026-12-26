@@ -8777,6 +8777,17 @@ generation mean that a fixed snapshot predates a replacement. The statement repo
 through `DatabaseTransactionAbortedException`. The transaction stays usable. Run the statement
 in a new transaction to see the replacement.
 
+The first of the two does not count when a publication holds its marker at that moment. The
+generation has moved by then, but a snapshot taken before the marker ends cannot see the
+replacement, so the second plan of an auto-commit or ReadCommitted statement can bind the table
+that was just replaced. That plan waits for the publisher's table lock, which outlasts the
+marker, and the snapshot of a third plan sees the replacement. A fixed snapshot also gets the
+third plan, and then reports `CS04006`.
+
+A plan binds a table and its indexes from one image. The arbiters of ON CONFLICT come from it too:
+the live catalog lists no index for a table that has been replaced. For the same reason DROP INDEX
+checks that its table is still the current one before it reports that the index is missing.
+
 ## Integrity constraints
 
 Incoming references are cached by parent ObjectId in shared statement state (#1198),
