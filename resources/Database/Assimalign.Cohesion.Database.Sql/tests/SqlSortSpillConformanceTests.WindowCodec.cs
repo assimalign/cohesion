@@ -64,7 +64,7 @@ public sealed partial class SqlSortSpillConformanceTests
         using var spool = new SqlWindowInputSpool(metrics, 262144, session, CancellationToken.None);
         using var statement = spool.Statement;
         object?[][] input = [[1L, "A\0é\U0001f600", new byte[] { 0, 128, 255 }, -1.2300m, null], [2L, new string('x', 4000), true]];
-        var expected = input.Select(row => { SqlTempRowCodec.TryEncode(row, out var bytes).ShouldBeTrue(); return bytes; }).ToArray();
+        var expected = input.Select(row => { SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var bytes).ShouldBeTrue(); return bytes; }).ToArray();
         // Act
         foreach (var row in input) { spool.Append(row, CancellationToken.None); }
         spool.Seal(CancellationToken.None);
@@ -78,7 +78,7 @@ public sealed partial class SqlSortSpillConformanceTests
         }
         var decoded = spool.Read(CancellationToken.None).ToArray();
         for (int i = 0; i < decoded.Length; i++)
-        { SqlTempRowCodec.TryEncode(decoded[i], out var bytes).ShouldBeTrue(); bytes.ShouldBe(expected[i]); }
+        { SqlTempRowCodec.TryEncode(decoded[i], new SqlStatementMetrics(), out var bytes).ShouldBeTrue(); bytes.ShouldBe(expected[i]); }
         decoded.Length.ShouldBe(input.Length); metrics.HashMemoryBytes.ShouldBe(0);
         statement.PhysicalBytes.ShouldBe(0);
     }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -72,7 +73,7 @@ internal sealed partial class SqlPlanExecutor
             await IndexBuildLoop.RunAsync(ScanVersions(table, cancellationToken), async (batch, token) =>
             {
                 var included = metadata?.Predicate is null ? batch : Array.FindAll(batch,
-                    version => MatchesIndex(table, metadata, version.Values, cancellationToken: cancellationToken, record: false));
+                    version => MatchesBuiltIndex(table, metadata, version.Values, version.Deleter, statement.Coordinator, cancellationToken));
                 IndexBuildBoundary?.Invoke("chunk-start", batch.Length, _storage.JournalLength);
                 await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
                 {
@@ -80,9 +81,9 @@ internal sealed partial class SqlPlanExecutor
                     foreach (var version in included)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var key = BuildIndexKey(table, ordinals, version.Values, metadata?.KeyOrders);
+                        if (!TryBuildIndexEntry(table, ordinals, metadata, version.Values, version.Deleter, statement.Coordinator, out var key, out var payload)) { continue; }
                         await index!.InsertVersionAsync(bracket, key, SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex),
-                            version.Writer, version.Deleter, BuildIndexPayload(table, metadata, version.Values), cancellationToken).ConfigureAwait(false);
+                            version.Writer, version.Deleter, payload, cancellationToken).ConfigureAwait(false);
                     }
                     IndexBuildBoundary?.Invoke("chunk-before-commit", included.Length, _storage.JournalLength);
                     return true;
@@ -108,6 +109,35 @@ internal sealed partial class SqlPlanExecutor
             // After registration the caller detaches and abandons on failure.
             // Before it, even a canceled apply leaves a durable intent to reclaim.
             if (!registered) { _catalog.AbandonTableAs(eventOwner); }
+        }
+    }
+
+    // The build reads every version, also those the purge may remove at any moment. The purge can
+    // take the large values of a deleted version before the version itself. No snapshot reads such
+    // a version any more, so it needs no entry. Any other version without its values is damage.
+    private bool MatchesBuiltIndex(SqlCatalogTable table, SqlCatalogIndex index, object?[] values, TransactionSequence deleter,
+        TransactionCoordinator coordinator, CancellationToken cancellationToken)
+    {
+        try { return MatchesIndex(table, index, values, cancellationToken: cancellationToken, record: false); }
+        catch (StorageCorruptionException) when (IsPurgeable(deleter, coordinator)) { return false; }
+    }
+
+    private static bool IsPurgeable(TransactionSequence deleter, TransactionCoordinator coordinator)
+        => deleter != TransactionSequence.None && deleter < coordinator.PruneBound;
+
+    private bool TryBuildIndexEntry(SqlCatalogTable table, int[] ordinals, SqlCatalogIndex? index, object?[] values,
+        TransactionSequence deleter, TransactionCoordinator coordinator, out IndexKey key, out ReadOnlyMemory<byte> payload)
+    {
+        try
+        {
+            key = BuildIndexKey(table, ordinals, values, index?.KeyOrders);
+            payload = BuildIndexPayload(table, index, values);
+            return true;
+        }
+        catch (StorageCorruptionException) when (IsPurgeable(deleter, coordinator))
+        {
+            key = default; payload = default;
+            return false;
         }
     }
 

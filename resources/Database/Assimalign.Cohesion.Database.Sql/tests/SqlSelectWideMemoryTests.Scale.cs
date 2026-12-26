@@ -35,7 +35,7 @@ public sealed partial class SqlSelectWideMemoryTests
         await session.ExecuteAsync("CREATE TABLE b(doc TEXT)", cancellationToken: CancellationToken.None);
         if (shape == 1)
         {
-            // Stored rows have an 8,092-byte encoding limit; this ASCII value is near it.
+            // A row of 8,092 encoded bytes or less keeps its values; this ASCII value is near that.
             await session.ExecuteAsync("INSERT INTO b VALUES(@p)", new Dictionary<string, object?> { ["p"] = new string('x', 8000) }, CancellationToken.None);
         }
         await session.ExecuteAsync("SELECT 0", cancellationToken: CancellationToken.None);

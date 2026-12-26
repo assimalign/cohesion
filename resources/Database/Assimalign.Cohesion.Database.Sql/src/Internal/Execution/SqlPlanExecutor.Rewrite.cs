@@ -225,11 +225,14 @@ internal sealed partial class SqlPlanExecutor
             memory.Reserve(80L + 64L * 48);
             var batch = new List<((PageId PageId, int SlotIndex) Location, object?[] Values,
                 TransactionSequence Writer, TransactionSequence Deleter)>(64);
+            // Rows that point to large values end a chunk early: a conversion keeps what it reads.
+            long largeBytes = 0;
             do
             {
                 memory.Retain(scan.Current.Values);
                 batch.Add(scan.Current);
-            } while (batch.Count < 64 && scan.MoveNext());
+                largeBytes += LargeValueBytes(scan.Current.Values);
+            } while (batch.Count < 64 && largeBytes <= LargeBatchBytes && scan.MoveNext());
             // User callbacks and constraint evaluation must not hold the database-wide
             // apply gate. Prepare this bounded chunk as ordinary DML does, then apply
             // storage/index mutations only. The source table X keeps its rows stable.
@@ -253,7 +256,7 @@ internal sealed partial class SqlPlanExecutor
                     memory.Reserve(recordBytes);
                     try
                     {
-                        var location = _storage.InsertRow(bracket, replacement.ObjectId, record);
+                        var location = _storage.InsertVersion(bracket, replacement.ObjectId, record, versions: null);
                         foreach (var index in indexes)
                         {
                             if (!MatchesIndex(replacement, index.Metadata, values, prepared: true)) { continue; }

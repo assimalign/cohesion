@@ -170,7 +170,7 @@ public sealed partial class SqlFunctionPublicationTests
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var first = SqlDatabaseEngine.Create("function-format", new() { StorageStrategy = storage });
         var original = await first.CreateDatabaseAsync("db", CancellationToken.None);
-        original.Catalog.RecordSpaceFormatVersion.ShouldBe(52);
+        original.Catalog.RecordSpaceFormatVersion.ShouldBe(53);
         // Write the existing kind-10 shape directly, without going through the new declaration path.
         await original.Catalog.CreateFunctionAsync(new SqlCatalogFunction("legacy_step",
             SqlDefinitionBinder.Signature("legacy_step", [SqlType.Integer]), ["P"], ["INTEGER"], "INTEGER",
@@ -199,7 +199,7 @@ public sealed partial class SqlFunctionPublicationTests
         await using var reader = await reopened.CreateSessionAsync(CancellationToken.None);
 
         // Assert
-        reopened.Catalog.RecordSpaceFormatVersion.ShouldBe(52);
+        reopened.Catalog.RecordSpaceFormatVersion.ShouldBe(53);
         (await RowsAsync(reader, "SELECT n, fetch_reading(NULL) FROM answer")).ShouldBe([[41, null]]);
         await RefuseAsync(reader, "DROP FUNCTION legacy_step(INT)", "CS03302", "fetch_reading");
         await RefuseAsync(reader, "DROP VIEW readings", "CS03302", "fetch_reading");
