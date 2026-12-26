@@ -613,10 +613,11 @@ EXPLAIN exposes SelectPaths, PathSearch, ElementPrefilter, PathPrefilter and Pos
 including the count unit, partition, mode, order and configured work/state/output ceilings.
 Selectors and inline predicates execute in process and over InMemory/TCP with the existing
 CG05004 work/64-hop and CG05020 retained-memory refusals. No partial selection is returned on
-exhaustion. ANY SHORTEST and SHORTEST k stop at their path quota, including within a tie;
-element-local searches use filtered breadth-first distances and lazy identity-ordered witnesses.
-Longer lengths retain mode histories and respect quantifier minimums. Path-level predicates
-retain the accounted history search. ALL SHORTEST and counted length groups must finish the
+exhaustion. ANY SHORTEST and SHORTEST k stop at their path quota, including within a tie.
+Every end of one start shares the search of a shortest selector, unless a hop reads a variable of
+the end. Longer lengths retain mode histories and respect quantifier minimums. A predicate on the
+path, or a hop that reads a variable of another hop, needs whole paths: each endpoint pair then has
+its own search. ALL SHORTEST and counted length groups must finish the
 complete selected tie group and can refuse combinatorial output. ANY stops only
 when no lower identity prefix can improve its witness. An unbounded WALK with infinitely many
 lexicographically improving cyclic paths can exhaust the backstop even for ANY; ALL similarly

@@ -333,6 +333,7 @@ internal static partial class GraphPlanExecutor
                             // The same rule works when the right side runs before the left.
                             if (plan.Mode == GqlPathMode.Simple && state.Nodes.Count > 1 && state.Nodes[0].Id == state.Nodes[^1].Id)
                             { break; }
+                            if (plan is PathSearch { Hops: not null } listed && state.Relationships.Count == listed.HopLimit) { break; }
                             if (plan is BoundPathSearch boundSearch)
                             {
                                 if (state.Relationships.Count >= boundSearch.Value.Relationships.Count) { break; }
@@ -348,6 +349,7 @@ internal static partial class GraphPlanExecutor
                                 edgeTask = edgeTask with { Seed = boundEdge };
                             }
                             var incident = (edgeTask.Seed is { } seedEdge ? StreamSeedEdgeAsync(seedEdge, token)
+                                : plan is PathSearch { Hops: { } hops } ? StreamHopsAsync(operation, hops(state.Relationships.Count, state.Current.Id.Value), budget, token)
                                 : operation.Updates.StreamIncidentAsync(state.Current.Id.Value,
                                 GraphLabelEvaluator.IncidentDirection(edgeTask.Pattern, edgeTask.Forward),
                                 operation.Updates.SelectTypes(edgeTask.Pattern), token, budget)).GetAsyncEnumerator(token);
@@ -374,14 +376,6 @@ internal static partial class GraphPlanExecutor
                             if (plan.Mode == GqlPathMode.Trail && state.Used.Contains(edge.Id) || !GraphLabelEvaluator.Accepts(hop.Pattern, edge.Type) ||
                                 outgoing && edge.SourceId != from || incoming && edge.TargetId != from) { break; }
                             ulong next = edge.SourceId == from ? edge.TargetId : edge.SourceId;
-                            if (plan is PathSearch { Identity: { } identity } && state.Relationships.Count < identity.Count &&
-                                edge.Id != identity[state.Relationships.Count]) { break; }
-                            if (plan is PathSearch && state.Relationships.Count < ((PathSearch)plan).HopLimit)
-                            {
-                                int remaining = ((PathSearch)plan).HopLimit - state.Relationships.Count - 1;
-                                if (((PathSearch)plan).Distances is { } distances && (!distances.TryGetValue(next, out int distance) || distance != remaining) ||
-                                    ((PathSearch)plan).Layers is { } layers && !layers[remaining].Contains(next)) { break; }
-                            }
                             // Nodes is the accounted, source-ordered identity state (at most 65
                             // entries). SIMPLE can repeat only the opposite endpoint, then stops.
                             if (plan.Mode is GqlPathMode.Acyclic or GqlPathMode.Simple && ContainsNodeIdentity(state.Nodes, next) &&
@@ -493,6 +487,17 @@ internal static partial class GraphPlanExecutor
     {
         token.ThrowIfCancellationRequested();
         yield return edge; // Its posting/overlay visit already consumed the physical unit.
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private static async IAsyncEnumerable<StoredGraphRelationship> StreamHopsAsync(GraphOperation operation, IEnumerable<ulong> hops,
+        ExpansionBudget budget, [EnumeratorCancellation] CancellationToken token)
+    {
+        foreach (ulong hop in hops)
+        {
+            token.ThrowIfCancellationRequested(); budget.Consume();
+            if (operation.Updates.FindRelationship(hop) is { } edge) { yield return edge; }
+        }
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
