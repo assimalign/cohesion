@@ -74,10 +74,10 @@ internal sealed partial class SqlPlanExecutor
         SqlBoundConstraintKey projection, object?[] keys, SqlStatementContext statement,
         CancellationToken cancellationToken,
         Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>? deletions,
-        SqlConstraintUpdates? updates, TransactionSnapshot? snapshot = null)
+        SqlConstraintUpdates? updates, TransactionSnapshot? snapshot = null, TransactionSnapshot? held = null)
     {
         var table = projection.Table;
-        foreach (var row in FindConstraintRows(projection, keys, statement, cancellationToken, snapshot))
+        foreach (var row in FindConstraintRows(projection, keys, statement, cancellationToken, snapshot, held))
         {
             var key = (table.ObjectId, SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex));
             if (deletions?.ContainsKey(key) != true && updates?.ContainsKey(key) != true) { yield return row; }
@@ -320,8 +320,8 @@ internal sealed partial class SqlPlanExecutor
                         if (keys.HasNull()) { continue; }
                         var actionView = final;
                         var matches = CollectConstraintMatches(actionView is null
-                            ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, IncomingSnapshot(reference, statement))
-                            : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, actionView, IncomingSnapshot(reference, statement)), statement);
+                            ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement))
+                            : FinalConstraintRows(reference.ChildKey, keys, statement, cancellationToken, deletions, actionView, IncomingSnapshot(reference, statement), HeldSnapshot(reference, statement)), statement);
                         var bound = _definitions.Get(child, cancellationToken);
                         foreach (var match in matches)
                         {

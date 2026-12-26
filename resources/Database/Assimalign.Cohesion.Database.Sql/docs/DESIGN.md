@@ -7233,10 +7233,9 @@ project reference or InternalsVisibleTo change is required.
   (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** The seek asks
   the tree for the entry of the key (`BTreeIndex.TryFindVisible`): one descent, whatever the number
   of versions the key has. The tree also tells whether the snapshot sees another entry of the key. A
-  snapshot older than the index can see two rows of a key, and so can a transaction that inserted a
-  key it still sees as a deleted row. The seek then reads all entries of the key through a cursor,
-  as it does when the row does not agree with its entry. Prefix ranges ride the
-  codec's order preservation: every composite key starting with prefix `P`
+  snapshot older than the index can see two rows of a key. The seek then reads all entries of the
+  key through a cursor, as it does when the row does not agree with its entry. Prefix ranges ride
+  the codec's order preservation: every composite key starting with prefix `P`
   sorts in `[P, successor(P))`; bound inclusivity maps to prefix-successor
   arithmetic on the encoded component. Per-statement observability
   (`SqlStatementMetrics`: access path + records examined) is the behavioral
@@ -7782,7 +7781,9 @@ project reference or InternalsVisibleTo change is required.
   cascade finds its child rows in latest state, not through the snapshot, so
   under `Snapshot` (and `Serializable`) a cascade that reaches a child version
   the transaction's snapshot does not see fails the same way
-  ([Cascades under a fixed snapshot](#cascades-under-a-fixed-snapshot-1370)).
+  ([Cascades under a fixed snapshot](#cascades-under-a-fixed-snapshot-1370)). So does a write of
+  a unique key that was freed after the snapshot
+  ([A freed unique key under a fixed snapshot](#a-freed-unique-key-under-a-fixed-snapshot)).
   **Why the apply gate and not concurrent appliers with page-conflict retry
   (the recorded page-conflict fallback decision):** page locks release at
   statement end either way, so the gate costs only intra-database physical
@@ -9637,6 +9638,14 @@ conflicting locks on the **parent row** deliver it:
   is the regression guard. The cascade walk skips the edge it arrived by, whose
   parent row the statement already holds exclusively — that is also what keeps
   the constraint-lookup access-path metrics unchanged.
+- The version to lock is the **committed** one. A transaction that updates the parent without
+  touching its key holds that version, not the new one it wrote, and a rollback goes back to it.
+  The release used to look for the newest version, locked the uncommitted one and went on. After
+  both transactions rolled back, a parent delete had passed the restored child, and an orphan was
+  committed. The release now waits for the updater. When the updater commits, `IsReplaced` sees it
+  under the lock and the release follows the parent to its new version, which is the one that the
+  next delete locks. A child is deleted or moved behind an open update of its parent then, as an
+  INSERT of a child always was. `SqlReleasedParentTests` is the regression guard.
 - A parent writer takes `Exclusive` on every row it deletes or re-keys **before**
   reading child tables for incoming references. `Shared` and `Exclusive` are
   incompatible, so by the time that read happens every child writer that acquired
@@ -9887,6 +9896,57 @@ deletes the new versions, and rolling it back restores them with their primary-k
 a `Serializable` context the coordinator begins fails like `Snapshot` (the session refuses a
 `Serializable` BEGIN); and a cascade with no concurrent writer deletes a two-level closure,
 children the transaction inserted itself included, at all three levels.
+
+### A freed unique key under a fixed snapshot
+
+A transaction at `Snapshot` still reads a row that another transaction deleted after it began,
+and the row's unique key is free. An INSERT of that key used to succeed, and the transaction then
+read two rows with one primary key. The same happened with an UPDATE to the freed value, with ON
+CONFLICT, with MERGE and with a referential action that writes a unique column.
+
+**The rule.** A statement in an explicit transaction whose snapshot is fixed gives that snapshot
+to every unique index it inserts into (`SqlStatementContext.HeldSnapshot`). An entry that the
+snapshot shows and another transaction deleted refuses the key ("A key can be free while a snapshot
+still shows it" in the `Database.Indexing` DESIGN.md). `InsertIndexEntriesAsync` turns that into the
+retryable write conflict of any other overtaken write, `CS04005`. The failed statement leaves
+nothing behind, and the transaction stays active. A key that has a new live row stays a UNIQUE
+violation. The caller sees one rule for both ways in which a row can be overtaken: updating it and
+taking its key.
+
+**Who does not need it.** At `ReadCommitted` the next statement reads a new snapshot. A statement
+outside a transaction has no next statement, and it returns only rows that it wrote. Both take the
+key, also after they waited for the transaction that deletes the row, so they have no reason to
+[begin again](#a-statement-begins-again).
+
+**What it costs.** The insert reads the entries of its key in any case. A deleted one costs one more
+comparison, and nothing is allocated. `SqlSnapshotKeyReuseTests` is the regression guard.
+
+### A lost child under a fixed snapshot
+
+The other side of the same problem is a foreign key. Another transaction deletes a child or gives it
+another parent, and a transaction that began before still reads the child. It could take the parent
+away, because the constraint looks only at the newest state, and then read a child without a parent.
+
+**The rule.** A statement that takes a parent key away in a transaction whose snapshot is fixed
+looks for children in the newest state and in its snapshot. A child that only the snapshot shows
+refuses the statement with the retryable write conflict `CS04005`, which names the child table. The
+rule holds for `NO ACTION`, `RESTRICT` and every referential action, also for the rows that a
+cascade reaches. The locks on the parent row make the answer certain ("Immediate referential
+enforcement uses parent row locks"): whoever removed the child has ended before the parent's writer
+looks.
+
+- A row of the same statement that takes the key over keeps the child's parent under `NO ACTION`
+  (a swap of two keys, MERGE that deletes and inserts), so nothing is lost and nothing is refused.
+- A child that the transaction removed itself is not in its snapshot any more.
+- A `TRUNCATE` or a rewrite of the child table leaves the old rows in storage that no constraint
+  reads. The statement gets `CS04006` then, as for a parent table that was replaced.
+- A deferred constraint may be broken until COMMIT, where only the newest state counts. At
+  `ReadCommitted` and outside a transaction nothing reads through the old snapshot afterwards.
+
+**What it costs.** With an index on the foreign key a second seek of the same key. Without one the
+table is still scanned once: `ScanEither` returns the rows that either snapshot shows, and a row
+that the newest state no longer has is the lost child. A first version with a second scan made a
+DELETE 70 % slower there. `SqlSnapshotLostChildTests` is the regression guard.
 
 ## Persisted definitions: canonical text, parsed once
 

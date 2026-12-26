@@ -36,7 +36,7 @@ public sealed partial class BTreeIndex
     /// A unique index has one live entry of a key, but a snapshot can see two. One case is a snapshot
     /// that is older than the index: rows it still sees can share a key. The other case is a
     /// transaction with a fixed snapshot that inserts a key again after another transaction deleted
-    /// it. The lookup reads the other entries of the key only where one of the two is possible. In an
+    /// it, and that passes no held snapshot. The lookup reads the other entries of the key only where one of the two is possible. In an
     /// index that is not unique it always reads them. The caller retains the snapshot pin, as for a cursor.
     /// </remarks>
     /// <param name="snapshot">The visibility snapshot entries filter through.</param>

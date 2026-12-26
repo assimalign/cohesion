@@ -211,8 +211,8 @@ public sealed partial class SqlInsertBatchTests
     [InlineData(IsolationLevel.ReadCommitted, "UPDATE dst SET v=100 WHERE i=8", 101)]
     [InlineData(IsolationLevel.ReadCommitted, "DELETE FROM dst WHERE i=8", 0)]
     [InlineData(IsolationLevel.Snapshot, "UPDATE dst SET v=100 WHERE i=8", null)]
-    // The key is free again, so this inserts a row beside the one that only the snapshot still sees.
-    [InlineData(IsolationLevel.Snapshot, "DELETE FROM dst WHERE i=8", 0)]
+    // The key is free again, but the snapshot still sees the deleted row and would then see two rows with it.
+    [InlineData(IsolationLevel.Snapshot, "DELETE FROM dst WHERE i=8", null)]
     public async Task ExecuteAsync_RowChangedBetweenBatches_ShouldFollowTheIsolationLevel(IsolationLevel level, string change, int? expected)
     {
         // Arrange

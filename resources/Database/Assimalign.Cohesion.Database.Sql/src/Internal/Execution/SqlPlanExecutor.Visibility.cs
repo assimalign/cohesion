@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Storage;
@@ -48,5 +49,28 @@ internal sealed partial class SqlPlanExecutor
 
             return false;
         });
+    }
+
+    /// <summary>
+    /// Scans the versions that at least one of two snapshots shows.
+    /// </summary>
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ScanEither(SqlCatalogTable table,
+        TransactionSnapshot first, TransactionSnapshot second, SqlStatementContext statement, CancellationToken cancellationToken)
+    {
+        var defaults = _definitions.Get(table, cancellationToken).MissingValues;
+        var metrics = statement.Metrics;
+        using var iterator = _storage.GetUnitIterator(table.ObjectId, SqlRowCodec.VersionPrefixSize, prefix =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            metrics.RecordBaseFetch();
+            metrics.RecordsExamined++;
+            return MustDecode(prefix, table, first) || MustDecode(prefix, table, second);
+        });
+
+        while (iterator.MoveNext())
+        {
+            var unit = iterator.Current;
+            yield return ((unit.PageId, unit.SlotIndex), DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out _, out _));
+        }
     }
 }

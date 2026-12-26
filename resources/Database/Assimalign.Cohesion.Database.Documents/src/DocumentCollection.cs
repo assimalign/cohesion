@@ -145,7 +145,10 @@ public sealed class DocumentCollection
         // Use the durable kernel allocator: versions never repeat, even after delete/reinsert or restart.
         ulong version = reservedVersion ?? (ulong)_database.DataStorage.ReserveTransactionSequence();
         var entry = new DocumentCatalogEntry(_collection.Id, id.Value, version, reference.Head, reference.Length, reference.Checksum);
-        await _database.Catalog.SaveDocumentAsync(entry, image, context, cancellationToken, remainingMemory).ConfigureAwait(false);
+        if (await _database.Catalog.SaveDocumentAsync(entry, image, context, cancellationToken, remainingMemory).ConfigureAwait(false) is { } overtaken)
+        {
+            DatabaseTransactionAbortedException.ThrowDocumentConflict(Name, new DocumentId(overtaken));
+        }
         return new Document(id, new DocumentVersion(version), bytes);
 
         static DocumentImage Validate(byte[] bytes)

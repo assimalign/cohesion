@@ -55,6 +55,11 @@ internal sealed class SqlStatementMetrics
         }
     }
 
+    /// <summary>
+    /// Whether the statement runs in an explicit transaction, so that later statements read after it.
+    /// </summary>
+    internal bool IsInTransaction { get; set; }
+
     /// <summary>Whether the planner produced a plan, including one whose execution later failed.</summary>
     internal bool IsPlanned { get; set; }
 

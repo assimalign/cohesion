@@ -742,6 +742,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     // (a cascade's index deletes did, until #1370 matched them by stamps).
                     var scope = new SqlStatementContext(transaction.Context, _coordinator, _provisioningSchema,
                         _database.Name.ToString(), transaction.CatalogSnapshot, transactionStart: transaction.TransactionStart, resultPreparation: ResultPreparation);
+                    scope.Metrics.IsInTransaction = true;
                     _lastStatementMetrics = scope.Metrics;
                     var result = request.Statement.SqlExpression is SqlCreateFunctionExpression replacement
                         ? await StageReplacementAsync(transaction, request, replacement, scope, lockMark, cancellationToken).ConfigureAwait(false)

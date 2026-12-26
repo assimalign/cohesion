@@ -14,7 +14,8 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 /// <summary>
 /// A write that conflicts with a transaction that committed after its snapshot is refused with
 /// CD04102, and the message names what that transaction changed: the document, the collection, its
-/// indexes or its documents. The transactions here are at SNAPSHOT. Everywhere else the statement begins again
+/// indexes or its documents. A unique value that such a transaction freed counts too: the snapshot still shows the
+/// document that had it. The transactions here are at SNAPSHOT. Everywhere else the statement begins again
 /// (<see cref="DocumentBeginAgainTests"/>).
 /// </summary>
 public sealed class DocumentWriteConflictTests
@@ -48,6 +49,59 @@ public sealed class DocumentWriteConflictTests
 
         // Assert
         ShouldBeConflict(failure, expected);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Write conflict: Should name the document that had a unique value which became free")]
+    [InlineData("DELETE FROM items WHERE META().id = 'one'", "INSERT INTO items (KEY, VALUE) VALUES ('new', {n:1})")]
+    [InlineData("DELETE FROM items WHERE META().id = 'one'", "UPDATE items SET n = 1 WHERE META().id = 'two'")]
+    [InlineData("UPDATE items SET n = 2 WHERE META().id = 'one'", "UPDATE items SET n = 1 WHERE META().id = 'two'")]
+    [InlineData("UPDATE items SET n = 2 WHERE META().id = 'one'", "MERGE INTO items t USING ['new'] AS s ON KEY s WHEN NOT MATCHED THEN INSERT {n:1}")]
+    public async Task ExecuteAsync_UniqueValueFreedAfterSnapshot_ShouldNameTheDocumentAsync(string change, string statement)
+    {
+        // Arrange: the snapshot still shows document 'one' with n = 1.
+        await using var engine = DocumentDatabaseEngine.Create("write-conflict", new());
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var other = await database.CreateSessionAsync(CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await CreateItemsAsync(other);
+        await ChangeAsync(other, "CREATE UNIQUE INDEX ux ON items (n); INSERT INTO items (KEY, VALUE) VALUES ('two', {n:5})");
+        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        await ChangeAsync(other, change);
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await session.ExecuteAsync(statement));
+        await transaction.RollbackAsync(CancellationToken.None);
+        var retry = await session.ExecuteAsync(statement);
+
+        // Assert
+        ShouldBeConflict(failure, documentConflict);
+        retry.AffectedCount.ShouldBe(1);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - Write conflict: Should not refuse a unique value that the snapshot does not show")]
+    [InlineData("", "DELETE FROM items WHERE META().id = 'one'; INSERT INTO items (KEY, VALUE) VALUES ('new', {n:1})")]
+    [InlineData("", "UPDATE items SET n = 2 WHERE META().id = 'one'; UPDATE items SET n = 1 WHERE META().id = 'two'")]
+    [InlineData("", "UPDATE items SET m = 2 WHERE META().id = 'one'")]
+    [InlineData("", "UPDATE items SET n = 2 WHERE META().id = 'one'; UPDATE items SET n = 1 WHERE META().id = 'one'")]
+    [InlineData("INSERT INTO items (KEY, VALUE) VALUES ('three', {n:3}); DELETE FROM items WHERE META().id = 'three'", "INSERT INTO items (KEY, VALUE) VALUES ('new', {n:3})")]
+    public async Task ExecuteAsync_UniqueValueNotInSnapshot_ShouldTakeItAsync(string changes, string statements)
+    {
+        // Arrange
+        await using var engine = DocumentDatabaseEngine.Create("write-conflict", new());
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var other = await database.CreateSessionAsync(CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await CreateItemsAsync(other);
+        await ChangeAsync(other, "CREATE UNIQUE INDEX ux ON items (n); INSERT INTO items (KEY, VALUE) VALUES ('two', {n:5})");
+        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        if (changes.Length != 0) { await ChangeAsync(other, changes); }
+
+        // Act
+        var failure = await Record.ExceptionAsync(async () => await ChangeAsync(session, statements));
+        await transaction.CommitAsync(CancellationToken.None);
+
+        // Assert
+        failure.ShouldBeNull();
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Write conflict: Should name the document for a write without a statement")]
