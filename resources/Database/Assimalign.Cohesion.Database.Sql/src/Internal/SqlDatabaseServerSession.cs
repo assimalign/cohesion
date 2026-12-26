@@ -259,6 +259,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
     {
         using var handshakeSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop);
         handshakeSource.CancelAfter(_options.AuthenticationTimeout);
+        var deadline = handshakeSource.Token;
+        CancellationTokenSource? refusalSource = null;
 
         try
         {
@@ -314,12 +316,25 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             DatabaseException? openFailure = null;
             try
             {
-                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
+                database = await _server.Opens.OpenAsync(startup.Database, softStop).WaitAsync(deadline).ConfigureAwait(false);
+            }
+            catch (DatabaseNotFoundException)
+            {
+                // The engine has no database by that name.
             }
             catch (DatabaseException exception)
             {
                 // Only an authenticated peer may learn why an existing database cannot open.
                 openFailure = exception;
+            }
+            catch (OperationCanceledException) when (handshakeSource.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
+            {
+                // The open goes on without this login. Only an authenticated peer may learn that, so
+                // the login gets the timeout once more, to authenticate.
+                openFailure = DatabaseServerOpens<SqlDatabase>.CreateRefusal(startup.Database);
+                refusalSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop);
+                refusalSource.CancelAfter(_options.AuthenticationTimeout);
+                deadline = refusalSource.Token;
             }
 
             if (database is null && openFailure is null)
@@ -331,11 +346,11 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             // Authenticate exchange. The MVP challenge carries no payload (trust
             // method); the client's response bytes are handed to the authenticator
             // as opaque evidence.
-            await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, handshakeSource.Token).ConfigureAwait(false);
+            await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, deadline).ConfigureAwait(false);
 
             try
             {
-                frame = await _reader.ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
+                frame = await _reader.ReadFrameAsync(deadline).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
             {
@@ -355,7 +370,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
+            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, deadline).ConfigureAwait(false);
 
             if (principal is null)
             {
@@ -371,7 +386,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
             try
             {
-                _databaseSession = await database.CreateSessionAsync(handshakeSource.Token).ConfigureAwait(false);
+                _databaseSession = await database.CreateSessionAsync(deadline).ConfigureAwait(false);
             }
             catch (DatabaseOfflineException exception)
             {
@@ -383,7 +398,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
             SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
 
-            await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiatedVersion, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
+            await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiatedVersion, startup.Capabilities).Encode(), deadline).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException) when (handshakeSource.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
@@ -394,6 +409,10 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             // read, and the pump ends the session as it did when the cancellation reached it.
             ReportHandshakeTimeout();
             return false;
+        }
+        finally
+        {
+            refusalSource?.Dispose();
         }
     }
 
@@ -669,31 +688,6 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
     {
         await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
         await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// Resolves the startup-requested database on the server's one engine:
-    /// already-open databases first, then an open attempt.
-    /// </summary>
-    /// <returns>The database, or <see langword="null"/> when the engine has none by that name.</returns>
-    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
-    private async ValueTask<SqlDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
-    {
-        if (_engine.TryGetDatabase(name, out var open))
-        {
-            return open;
-        }
-
-        try
-        {
-            return await _engine.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DatabaseNotFoundException)
-        {
-            // The engine has no database by that name.
-        }
-
-        return null;
     }
 
     private ValueTask WriteDiagnosticsAsync(byte[]? payload, CancellationToken cancellationToken)

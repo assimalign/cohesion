@@ -9,6 +9,7 @@
   <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage operation failed. Create it again after the condition is resolved. {1}</value></data>
   <data name="DatabaseInitializationInterrupted" xml:space="preserve"><value>Database '{0}' could not finish initialization.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
+  <data name="DatabaseStillOpening" xml:space="preserve"><value>Database '{0}' is still being opened. Connect again later.</value></data>
   <data name="UploadFailed" xml:space="preserve"><value>The blob upload has failed and cannot be published.</value></data>
   <data name="UploadTransactionInactive" xml:space="preserve"><value>The blob upload's transaction is no longer active.</value></data>
   <data name="TransactionCommitAborted" xml:space="preserve"><value>The session's transaction is aborted and cannot commit; nothing was committed.</value></data>

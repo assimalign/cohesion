@@ -1121,9 +1121,11 @@ later start throws `ObjectDisposedException`. Before phase 4 that refusal left t
 so a later start could retry and a later stop disposed the listener. Owner decision 31 (2026-10-06) kept the
 base's terminal start.
 
-A connection must finish startup and authentication within AuthenticationTimeout. The configured
-authenticator receives the selected database, claimed principal and opaque evidence. Only after
-successful authentication does the server create an engine session. All request handlers run
+A connection must finish startup and authentication within AuthenticationTimeout, or within twice
+that when its database is still being opened
+([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
+The configured authenticator receives the selected database, claimed principal and opaque evidence.
+Only after successful authentication does the server create an engine session. All request handlers run
 that `BlobDatabaseSession`'s own container operations; request payloads cannot switch databases,
 create/drop them, or address another engine. Every request needs the owner's role
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)),
@@ -1515,7 +1517,7 @@ four servers.
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
 | 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
@@ -1543,9 +1545,9 @@ which the pump does not catch). The handshake refuses with `ProtocolViolation` a
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
 every database, a database a failing worker refuses (owner decision 42), or a database that
-cannot open or is offline (#1243). An engine refusal counts alongside `SessionRejected` at accept
-or `HandshakeRefused` at handshake. A database refusal at handshake counts alongside
-`HandshakeRefused`. Each refusal event shares one interval across its phases.
+cannot open, is still being opened or is offline (#1243). An engine refusal counts alongside
+`SessionRejected` at accept or `HandshakeRefused` at handshake. A database refusal at handshake
+counts alongside `HandshakeRefused`. Each refusal event shares one interval across its phases.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`

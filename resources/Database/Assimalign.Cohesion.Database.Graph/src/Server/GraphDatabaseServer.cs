@@ -67,6 +67,7 @@ public sealed class GraphDatabaseServer : DatabaseServer
         _options = options;
         _listener = options.Listener!;
         _authenticator = options.Authenticator ?? DatabaseAuthenticator.AllowAll;
+        Opens = new DatabaseServerOpens<GraphDatabase>(engine);
     }
 
     /// <summary>
@@ -79,6 +80,11 @@ public sealed class GraphDatabaseServer : DatabaseServer
     /// <see cref="GraphDatabaseEngine.EngineOptions"/> exposes the engine's.
     /// </summary>
     internal GraphDatabaseServerOptions ServerOptions => _options;
+
+    /// <summary>
+    /// Gets the databases this server opens for its logins.
+    /// </summary>
+    internal DatabaseServerOpens<GraphDatabase> Opens { get; }
 
     // Tests can pause after publication and before the pump takes its first step.
     internal Func<GraphDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
@@ -192,6 +198,10 @@ public sealed class GraphDatabaseServer : DatabaseServer
                 }
 
                 await drain.ConfigureAwait(false);
+
+                // The stop signal has canceled every open that still runs. An open that is past the
+                // point where it can end early is waited for, as the engine's disposal waits for it.
+                await Opens.DrainAsync().ConfigureAwait(false);
             }
         }
         finally

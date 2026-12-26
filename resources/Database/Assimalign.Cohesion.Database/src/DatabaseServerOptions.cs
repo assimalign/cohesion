@@ -35,7 +35,11 @@ public abstract class DatabaseServerOptions
     /// <summary>Gets or sets the maximum accepted concurrent sessions; defaults to 100.</summary>
     public int MaxSessions { get; set; } = 100;
 
-    /// <summary>Gets or sets the unauthenticated connection timeout; defaults to ten seconds.</summary>
+    /// <summary>
+    /// Gets or sets the unauthenticated connection timeout; defaults to ten seconds. A connection
+    /// whose database is still being opened by then gets the same time once more, to authenticate,
+    /// and is then refused.
+    /// </summary>
     public TimeSpan AuthenticationTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Gets or sets the idle timeout; defaults to thirty minutes. InfiniteTimeSpan disables eviction.</summary>

@@ -227,11 +227,12 @@ between a refused statement and an unconfirmed commit applies to work on a publi
 At login, a missing database gets `DatabaseNotFound`. For any other `DatabaseException` on
 open, or an offline refusal when creating the session, the server sends `Unavailable` and
 the engine's diagnostics only after authentication succeeds. A failed authentication reveals
-no reason for the refusal. The server removes the text of each `IOException` and
-`UnauthorizedAccessException` from the client's message and diagnostics because the runtime
-can include a server path. The in-process exception and the `DatabaseOperationFailed` event
-keep the full open failure. `HandshakeRefused` records the server's message with file details,
-subject to its 1024-character limit.
+no reason for the refusal. A database that is still being opened at the login's deadline is refused
+the same way ([The open of a database at login](#the-open-of-a-database-at-login)). The server
+removes the text of each `IOException` and `UnauthorizedAccessException` from the client's message
+and diagnostics because the runtime can include a server path. The in-process exception and the
+`DatabaseOperationFailed` event keep the full open failure. `HandshakeRefused` records the server's
+message with file details, subject to its 1024-character limit.
 
 ## Storage corruption (#1160)
 
@@ -1696,6 +1697,31 @@ The server records the bound address once, before accepting connections. Hosting
 read `DatabaseServer.EndPoint` to find the port assigned to a TCP listener configured
 with port zero. The setter rejects null and a second assignment. The address remains
 available after the server stops.
+
+## The open of a database at login
+
+A login names a database, and the server opens it when the engine does not have it open. That open
+belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`).
+
+- **One open for every login that waits.** The open runs on its own task. A login for the same
+  name, in any case, waits for the task that already runs. A login that leaves or reaches its
+  deadline ends its own wait and nothing else. Only the end of the server cancels an open.
+- **Why.** Recovery after a crash can take longer than `AuthenticationTimeout`. If a login's
+  deadline ended the open, the next login would start recovery from the beginning, and such a
+  database would never open over the network.
+- **The answer at the deadline.** The login gets `Unavailable` with
+  [CK06009](ERROR-CODES.md#kernel), which says that the database is still being opened. Only an
+  authenticated caller may learn that. The login therefore gets `AuthenticationTimeout` once more,
+  to authenticate, and can hold its session for twice that time. A caller who is not authenticated
+  hears the same as for an open database.
+- **A failed open is not kept.** Every login that waits hears the same failure. The next login
+  starts a new open.
+- **The end of the server.** The stop cancels the running opens and waits for their tasks after the
+  last session has ended. An open ends early only where the model looks at the token, so a stop can
+  take as long as the rest of an open. Afterwards nothing of the server runs in the engine.
+- **Other databases wait.** An engine opens one database at a time, and a lookup needs the same
+  lock. A login for another database waits in that lookup, and its deadline does not end this wait.
+  The lookup stays on the login's own thread, so `MaxSessions` bounds the threads that wait.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

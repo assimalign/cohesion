@@ -25,6 +25,7 @@
   <data name="CommandArityInvalid" xml:space="preserve"><value>{0} takes the form: {1}.</value></data>
   <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage operation failed. Create it again after the condition is resolved. {1}</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
+  <data name="DatabaseStillOpening" xml:space="preserve"><value>Database '{0}' is still being opened. Connect again later.</value></data>
   <data name="CreationSidecarMissing" xml:space="preserve"><value>Database '{0}' has incomplete data, journal or backup files. Preserve all files and restore the complete file set from backup; a missing sidecar cannot safely be replaced.</value></data>
   <data name="CatalogOwnerReserved" xml:space="preserve"><value>The page owner {0} is reserved for key-value catalog records.</value></data>
   <data name="CatalogRecordStampInvalid" xml:space="preserve"><value>A key-value catalog record must begin with 16 zero bytes.</value></data>

@@ -78,6 +78,7 @@ public sealed class SqlDatabaseServer : DatabaseServer
         _options = options;
         _listener = options.Listener!;
         _authenticator = options.Authenticator ?? DatabaseAuthenticator.AllowAll;
+        Opens = new DatabaseServerOpens<SqlDatabase>(engine);
     }
 
     /// <summary>
@@ -90,6 +91,11 @@ public sealed class SqlDatabaseServer : DatabaseServer
     /// <see cref="SqlDatabaseEngine.EngineOptions"/> exposes the engine's.
     /// </summary>
     internal SqlDatabaseServerOptions ServerOptions => _options;
+
+    /// <summary>
+    /// Gets the databases this server opens for its logins.
+    /// </summary>
+    internal DatabaseServerOpens<SqlDatabase> Opens { get; }
 
     // Tests can pause after publication and before the pump takes its first step.
     internal Func<SqlDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
@@ -203,6 +209,10 @@ public sealed class SqlDatabaseServer : DatabaseServer
                 }
 
                 await drain.ConfigureAwait(false);
+
+                // The stop signal has canceled every open that still runs. An open that is past the
+                // point where it can end early is waited for, as the engine's disposal waits for it.
+                await Opens.DrainAsync().ConfigureAwait(false);
             }
         }
         finally

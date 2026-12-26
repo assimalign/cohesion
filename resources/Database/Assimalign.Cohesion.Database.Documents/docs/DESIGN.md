@@ -3129,7 +3129,9 @@ by the composition root; an engine-built server is disposed by that engine.
 
 Each connection binds one database at the shared handshake (A5/R1). Authentication precedes
 opening its engine session. Only an authenticated peer gets `Unavailable` with the reason an
-existing database cannot open. Unknown databases, refused authentication, incompatible shared
+existing database cannot open, or hears at its deadline that the database is still being opened
+([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
+Unknown databases, refused authentication, incompatible shared
 versions and malformed requests receive coded shared Error frames and close. Ping/Pong and
 Terminate use the shared protocol. Requests cannot select another database or model.
 Every request needs the owner's role, an OQL statement and a command alike
