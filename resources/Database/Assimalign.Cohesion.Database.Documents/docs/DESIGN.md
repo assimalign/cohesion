@@ -2309,8 +2309,9 @@ The statement grant admits JSON construction, the parsed tree and topology
 scratch before parsing, plus the covering, cell and prefix cursor buffers,
 deduplication set, ranking queues and retained results. Build and maintenance
 lease content, JSON metadata and extraction scratch per version and account
-for the retained postings separately. Exhaustion raises CD05018, except that a statement without
-room for the workspace of a candidate range reads the collection. A malformed
+for the retained postings separately. Exhaustion raises CD05018, with two exceptions. A statement
+without room for the workspace of a candidate range reads the collection, and a nearest search
+[gives way](#nearest-pages) to the exact order. A malformed
 query raises CD02034. Traversal and spatial operations poll cancellation.
 
 ### Planar indexes
@@ -2364,7 +2365,8 @@ The envelope endpoints can be clipped to the grid for candidate selection,
 including a buffered point for circles. The full shape remains unchanged.
 `PlanarRangeScan` reads disjoint inclusive ancestor and descendant ranges
 at one snapshot. The normal WHERE stage rechecks the original predicate in
-document identity order. This applies to UPDATE and DELETE membership too.
+document identity order. This applies to UPDATE and DELETE membership too,
+and to every select of a statement.
 
 `PlanarNearest` serves a single ascending distance key through 4,096 rows
 including OFFSET. The range callback checks visibility and the entire WHERE
@@ -2387,9 +2389,42 @@ needs the content during this scan.
 The executor reloads only the winners for projection, ordering and
 paging. The range buffers, both queues, identities, candidate DOM and retained
 winners use the statement budget. Cursors and geometry operations poll cancellation.
-Candidate counter exhaustion reopens the complete input at the same snapshot.
+Candidate counter exhaustion, or a statement without the memory or the work for the
+search, reads the [access without the distance](#nearest-pages) at the same snapshot.
 Larger windows and unsupported ordering use exact evaluation. EXPLAIN records
 the access and fallback reason.
+
+#### Nearest pages
+
+`PlanarNearest`, `GeoNearest` and `HnswScan` serve a page of any select: the statement's own,
+a derived table, a subquery, an operand of a set operation and the source of a write. The
+distance has to name a path of the collection that the select reads. A path of an outer
+document is not one, even where the collection has an index of that name. The predicate and
+the projection may hold subqueries.
+
+Each of the three keeps the access that the planner chose for the predicate alone, and it
+decides twice about it:
+
+- **Before the search.** A page reads documents by their distance until LIMIT plus OFFSET of
+  them match, which takes `documents / matching` reads for a row on average. Where an index or
+  the ids name fewer documents than that, the executor reads and sorts those. EXPLAIN gives the
+  reason `few_documents`. A list from a subquery takes part once its values are known.
+- **After the search.** The executor reads the documents through that access where the search
+  ends before the page is full, and where it fails. The rows of the search are dropped, and its
+  work does not count.
+
+A search ends when it has read as many documents as the other access is expected to read, or
+as the collection holds where that is not known. Matching documents can lie far from the point,
+and a page then costs at most twice as much as without the search. A search fails when it needs
+more memory or work than the statement has left, or when the predicate is an error for a
+document that is near. The read without the distance decides about that error: it is raised only
+where that read reaches the document too.
+
+The number of documents in a spatial range is not known before they are read. In a predicate
+that also has a list of ids or an indexed condition, these go first when they name at most the
+square root of the number of documents, and EXPLAIN gives the reason `few_documents`. The range
+goes first otherwise, and a range of ids limits it. A list from a subquery decides once its
+values are known.
 
 ### Vector indexes
 
@@ -2462,12 +2497,16 @@ before the incremental scan advances its distance boundary. The executor reserve
 64 bytes per visit for up to 20,000 lifetime visits, plus query and row workspace.
 It checks the full predicate on each visible candidate before counting it toward
 demand. If a visit limit, late discovery or natural exhaustion leaves a short page,
-the executor releases the candidate workspace and evaluates the entire query exactly
-at the same snapshot. This also supplies any required NULLS LAST tail.
+the executor releases the candidate workspace and evaluates the query exactly at the
+same snapshot, through the [access without the graph](#nearest-pages). The same follows
+where the statement has no room for the search. This also supplies any required NULLS LAST
+tail.
 
 Default ascending order scans the filtered companion entries first and retains the
 whole NULL tie for secondary sort keys. The executor also reads the boundary ties
-of the graph. Each matching document goes to the ordinary projection, sort and paging
+that the graph delivers. A tie that the graph finds after it has gone on to the next document
+is left out, so among many equal distances the page can hold others than an exact read. Each
+matching document goes to the ordinary projection, sort and paging
 stages before the next one is read, and these put rows with equal keys in the order of
 their ids. Distances are recomputed on the stored vectors.
 Only membership among finite-distance candidates can be approximate.
