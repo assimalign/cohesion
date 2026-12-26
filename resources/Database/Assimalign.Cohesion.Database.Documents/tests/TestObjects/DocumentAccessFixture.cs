@@ -117,6 +117,7 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
         return Describe((plan is DocumentNestedPlan nested ? nested.Root : plan) switch
         {
             DocumentPlan query => query.Access,
+            DocumentJoinPlan { Input: DocumentPlan first } => first.Access,
             DocumentUpdatePlan update => update.Access,
             DocumentDeletePlan delete => delete.Access,
             var other => throw new InvalidOperationException(other.GetType().Name),

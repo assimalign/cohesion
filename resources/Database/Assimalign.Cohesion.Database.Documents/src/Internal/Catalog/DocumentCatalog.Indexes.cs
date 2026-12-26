@@ -332,13 +332,13 @@ internal sealed partial class DocumentCatalog
     // each, so its count is never complete.
     internal BTreeRangeCount CountIndexSeeks(DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix, DocumentIndexList list,
         object? lower, bool includeLower, object? upper, bool includeUpper, TransactionSnapshot snapshot, out bool sampled,
-        CancellationToken cancellationToken, int limit = probeEntries)
+        CancellationToken cancellationToken, int limit = probeEntries, bool isSample = true)
     {
         Interlocked.Increment(ref _indexRangesCounted);
         var index = ResolveIndex(definition);
         var prefix = equalityPrefix.ToList();
         prefix.Insert(list.Position, list.Values[0]);
-        int probes = Math.Min(sampledValues, list.Values.Count);
+        int probes = isSample ? Math.Min(sampledValues, list.Values.Count) : list.Values.Count;
         bool all = probes == list.Values.Count;
         long count = 0;
         int entries = 0;

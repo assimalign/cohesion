@@ -414,12 +414,29 @@ is limited to one eighth of StatementMemoryBudget (8 MiB of the default 64 MiB g
 Eviction releases an entry and its NEST array; an evicted key is looked up again with FindDocument
 in the same operation and snapshot. Oversized entries bypass the cache. Current rows and rows
 held for ordering or grouping keep independent charges until their owners release them. Cached
-content and NEST arrays, dictionary entries and key strings are charged to the shared
-StatementMemoryBudget (CD05018). Lookup attempts, cache hits and NEST materialization also consume
+content and NEST arrays, dictionary entries and key strings count against StatementMemoryBudget and
+make room when the rows need it. Lookup attempts, cache hits and NEST materialization also consume
 StatementWorkBudget (CD05020). No lookup opens a session operation or calls public GetAsync.
 LIMIT 0 and EXPLAIN perform static validation without document lookups. EXPLAIN exposes KeyJoin,
 LeftKeyJoin, KeyNest and LeftKeyNest, with the collection, alias, snapshot lookup and cache policy.
 There is no disk or wire version change.
+
+A condition on a joined document limits what is read of the source that names it, when an index
+finds both. With an index on `children (name)` and one on `parents (childId)`, this statement reads
+the children with the name and their parents, and no other parent:
+
+~~~sql
+SELECT META(a).id AS parent
+FROM parents AS a
+LEFT JOIN children AS b ON META(b).id = a.childId
+WHERE b.name = 'x'
+~~~
+
+The condition is an AND term that compares a value of the joined document with constants, by a
+comparison, BETWEEN, IN or LIKE. A parent that is not read raises no error, also when its key gives
+CD02028 elsewhere. EXPLAIN shows DeferredAccess with the ids of the children below it. The
+[engine design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#ids-of-a-joined-document)
+describes when the list is used.
 
 Joined ordering retains an explicit sort; EXPLAIN index candidates name key_join_requires_sort.
 An array-only direct AST supplied through Bindings retains the ordinary UNNEST representation.

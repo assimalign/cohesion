@@ -47,7 +47,16 @@ internal sealed partial class DocumentPlanner
         // A document that an index or an id names costs two to three times as much as the next one of the
         // collection.
         _most = Math.Min(_documents / 3.0, PageMatches(deferred.Logical!, _documents) ?? double.MaxValue);
-        var chosen = PlanAccess(deferred.Logical!, plan.Collection, deferred.OuterNames, null);
+        var logical = deferred.Logical!;
+        if (deferred.IsLimitedByJoin)
+        {
+            // The plan has the better one of the ids of joined documents and the conditions of the statement. This run
+            // looks for an access that finds fewer documents than that one.
+            logical = plan.Logical;
+            _most = Math.Min(_most, Expected(WithoutOrder(plan.Access)) ?? double.MaxValue);
+        }
+        var chosen = PlanAccess(logical, plan.Collection, deferred.OuterNames, null);
+        if (deferred.IsLimitedByJoin && WithoutOrder(chosen.Access) is DocumentScanPath range && !(Expected(range) <= _most)) { return null; }
         if (chosen.Access is not DocumentOrderingPath { Consumed: not null } && IsBroad(WithoutOrder(chosen.Access))) { return null; }
         // The run keeps the values that it looks for. The tables were for the choice.
         tables.Rewind(Math.Min(tables.Bytes, ListedValueBytes(WithoutOrder(chosen.Access))));

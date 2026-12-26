@@ -11,7 +11,8 @@ internal sealed partial class DocumentPlanner
     // Chooses the access of a plan again, now that subqueries have supplied the lists it waited for.
     internal DocumentStatementPlan ChooseAccess(DocumentStatementPlan plan, DocumentDeferredPath deferred) => plan switch
     {
-        DocumentPlan select => PlanAccess(deferred.Logical!, select.Collection, deferred.OuterNames, null),
+        DocumentPlan select when deferred.IsLimitedByJoin => select with { Access = ChooseLimitedAccess(select, deferred) },
+        DocumentPlan select => select with { Access = PlanAccess(deferred.Logical!, select.Collection, deferred.OuterNames, null).Access },
         DocumentUpdatePlan { Statement: var update } write => write with
         { Access = ChooseWriteAccess(write.Collection, update.Predicate, DocumentSourceName.Of(update.Collection, update.Alias)) },
         DocumentDeletePlan { Statement: var delete } write => write with
