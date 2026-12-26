@@ -10,7 +10,7 @@ internal sealed partial class PostingTree
     private byte[] Store(StorageTransaction bracket, State state, long page, ReadOnlySpan<Step> path, List<PostingRecord> records)
     {
         int size = StreamSize(records, 0, records.Count);
-        int floorSize = state.UndoFloor == 0 ? 0 : sizeof(ulong);
+        int floorSize = state.UndoFloor == 0 ? 0 : UndoFloorBytes;
         if (state.Root == 0 && StateHeader + size + floorSize <= InlineLimit)
         {
             byte[] inline = NewState(state, StateHeader + size);

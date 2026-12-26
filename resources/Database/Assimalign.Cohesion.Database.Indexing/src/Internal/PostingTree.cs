@@ -80,14 +80,17 @@ internal sealed partial class PostingTree
         }
 
         long page = state.FreeHead;
-        using (var pin = Read(page))
-        {
-            var body = Body(pin);
-            long next = ReadLong(body, 16);
-            if (body[5] != Free || next < 0 || next == page) { throw Corrupt(page); }
-            state = state with { FreeHead = next };
-        }
+        state = PopFreePage(state);
         return Write(bracket, page);
+    }
+
+    private State PopFreePage(State state)
+    {
+        using var pin = Read(state.FreeHead);
+        var body = Body(pin);
+        long next = ReadLong(body, 16);
+        if (body[5] != Free || next < 0 || next == state.FreeHead) { throw Corrupt(state.FreeHead); }
+        return state with { FreeHead = next };
     }
 
     private void Release(StorageTransaction bracket, long page, ref State state)
@@ -377,19 +380,24 @@ internal sealed partial class PostingTree
             if (change == Change.Erase)
             {
                 records.RemoveAt(index);
-                state = state with { Count = state.Count - 1, UndoFloor = Math.Max(state.UndoFloor, checked(row.Order + 1)) };
+                state = RaiseUndoFloor(state with { Count = state.Count - 1 }, row.Order, row.Writer);
             }
             else
             {
                 records[index] = records[index] with { Deleter = newDeleter, DeleteOrder = newDeleter == 0 ? 0 : row.DeleteOrder };
-                if (newDeleter == 0)
-                { state = state with { UndoFloor = Math.Max(state.UndoFloor, checked(row.DeleteOrder + 1)) }; }
+                if (newDeleter == 0) { state = RaiseUndoFloor(state, row.DeleteOrder, expectedDeleter); }
             }
         }
 
         changed = true;
         return Store(bracket, state, page, path[..depth], records);
     }
+
+    private static State RaiseUndoFloor(State state, ulong order, ulong writer) => state with
+    {
+        UndoFloor = Math.Max(state.UndoFloor, checked(order + 1)),
+        UndoWriter = Math.Max(state.UndoWriter, writer)
+    };
 
     internal byte[] MaintainPage(Func<StorageTransaction> claimWrite, PostingValue value, ref PostingPosition position, ulong bound,
         IReadOnlySet<TransactionSequence>? aborted, bool isDocuments, out long removed, out long restored,
@@ -447,6 +455,40 @@ internal sealed partial class PostingTree
         if (!changed) { return bytes; }
         token.ThrowIfCancellationRequested();
         return Store(claimWrite(), state with { Count = state.Count - removed }, page, path[..depth], records);
+    }
+
+    // Runs after maintenance reached the end of a term. No writer below the bound holds a
+    // receipt, so its undo floor can go. A term without postings then returns its pages:
+    // the free chain in bounded steps, and at last the root. Null tells the dictionary to
+    // remove the entry in the same bracket. Readers never open a page of an empty term.
+    internal byte[]? Settle(Func<StorageTransaction> claimWrite, PostingValue value, ulong bound, out bool done)
+    {
+        done = true;
+        var state = OpenState(value);
+        if (state.UndoWriter >= bound) { return value.Bytes; }
+        if (state.Count != 0)
+        {
+            if (state.UndoFloor == 0) { return value.Bytes; }
+            claimWrite();
+            var kept = value.Bytes[..^UndoFloorBytes];
+            kept[6] = 0;
+            return kept;
+        }
+
+        var bracket = claimWrite();
+        for (int released = 0; state.FreeHead != 0; released++)
+        {
+            if (released == ReleaseLimit)
+            {
+                done = false;
+                return NewState(state with { UndoFloor = 0, UndoWriter = 0 }, 32);
+            }
+            long page = state.FreeHead;
+            state = PopFreePage(state);
+            _storage.FreePage(bracket, (PageId)page, _latch);
+        }
+        if (state.Root != 0) { _storage.FreePage(bracket, (PageId)state.Root, _latch); }
+        return null;
     }
 
     private sealed class DebugView

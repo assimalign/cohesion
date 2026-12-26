@@ -121,6 +121,34 @@ public sealed class PostingBoundaryTests
         await harness.Manager.CommitAsync(reader);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Posting: a term without postings is returned on request")]
+    public async Task EnumerateTerms_AfterUndo_ShouldReturnTheEmptyTermOnRequest()
+    {
+        // Arrange
+        await using var harness = new IndexTestHarness();
+        var (_, index) = await PostingTestModel.CreateAsync(harness);
+        PostingTerm[] terms = [PostingTestModel.Term(1), PostingTestModel.Term(2), PostingTestModel.Term(3)];
+        var writer = PostingTestModel.View(10);
+        PostingUndo inserted;
+        using (var statement = harness.Storage.BeginTransaction())
+        {
+            await index.InsertAsync(statement, writer, 1, 2, [terms[0], terms[2]]);
+            inserted = await index.InsertAsync(statement, writer, 2, 2, [terms[0], terms[1]]);
+            statement.Commit();
+        }
+
+        // Act
+        using (var undo = harness.Storage.BeginTransaction())
+        {
+            await index.UndoAsync(undo, inserted);
+            undo.Commit();
+        }
+
+        // Assert
+        index.EnumerateTerms(IndexKeyRange.All).ShouldBe([terms[0].Term, terms[2].Term]);
+        index.EnumerateTerms(IndexKeyRange.All, includeEmpty: true).ShouldBe(terms.Select(term => term.Term));
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Posting: invalid document terms fail before mutation")]
     [InlineData(0)]
     [InlineData(1)]
