@@ -18,7 +18,6 @@ internal record SqlInsertSelectPlan(
     internal bool StreamSource { get; set; }
     internal bool CallsSequences { get; set; }
     internal bool HoldsConflicts { get; init; }
-    internal bool WriteReadsTarget { get; init; }
     internal Assimalign.Cohesion.Database.Sql.Language.SqlIdentityOverride Overriding
         => this is SqlIdentityInsertSelectPlan identity ? identity.IdentityOverride : default;
     public IReadOnlyList<SqlProjection>? Returning { get; init; }

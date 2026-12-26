@@ -37,9 +37,10 @@ internal sealed partial class SqlPlanExecutor
             ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner, location)
             : CanExecuteSpillSelect(plan, spillOwner)
                 ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner!, location)
-                : spillOwner?.Database.Engine.TempSpace is not null && ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions &&
+                : spillOwner?.Database.Engine.TempSpace is not null && (SpillsPlaces(plan) ||
+                    ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions &&
                     (plan is SqlSubqueryPlan or SqlCorrelatedSubqueryPlan || plan.ContainsRecursion &&
-                     StatementInput(plan) is SqlRelationPlan)
+                     StatementInput(plan) is SqlRelationPlan))
                     ? ExecuteIndexedRootAsync(plan, statement.WithSession(spillOwner), cancellationToken, location)
                     : ExecuteAsync(plan, statement, cancellationToken);
     }

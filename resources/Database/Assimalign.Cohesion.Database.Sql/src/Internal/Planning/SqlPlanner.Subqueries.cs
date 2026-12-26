@@ -108,7 +108,7 @@ internal sealed partial class SqlPlanner
         List<SqlSubqueryBinding> queries, SqlSelectExpression? owner, SqlTableReference? dml,
         ref SqlCorrelationScope? scope, bool deferred, string? countClause = null)
     {
-        if (deferred) { SqlWindowBinding.Include(SqlWindowUsage.UnknownRead); }
+        if (deferred) { SqlWindowBinding.Include(SqlWindowUsage.DeferredRead); }
         if (source is SqlSubqueryExpression { IsArray: true }) { kind = SqlSubqueryKind.Array; }
         if (_subqueryDepth >= 32)
         {

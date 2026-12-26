@@ -93,6 +93,9 @@ public sealed class SqlDatabaseEngineOptions
     /// self-references and RETURNING sequence calls require the full input to fit in one batch.
     /// A retained batch or RETURNING result that exceeds the grant fails with CS05067.
     /// Unordered sequence projection streams without retaining inputs.
+    /// UPDATE and DELETE of more rows than one such batch keep only the places of the rows, about
+    /// one to ten bytes each. Places past a quarter of this budget go to temporary space. An engine
+    /// without temporary space keeps them in memory and fails with CS05067 when the budget is used up.
     /// Plain ON DELETE CASCADE closures charge about 840 bytes per two-column row: the default
     /// 64 MiB grant caps such a closure at about 79,900 rows, less when other work retains memory.
     /// A 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget.
@@ -143,6 +146,7 @@ public sealed class SqlDatabaseEngineOptions
     /// Eligible root SELECT and CTAS source-root sorts, plain fixed-state hash aggregation, unordered hash DISTINCT,
     /// hash joins and retained normalized join buffers spill. Their source, partition, index and sort files share this quota.
     /// Building a full-text or spatial index over more entries than the memory budget admits also sorts in these files.
+    /// UPDATE and DELETE of many rows keep the places of these rows in them.
     /// Sealing a hash join releases consumed input pages as the packed index grows. Allow up to 48 additional
     /// pages for merge inputs and rounding, plus the chunk directory and any staged inputs of the statement.
     /// </summary>

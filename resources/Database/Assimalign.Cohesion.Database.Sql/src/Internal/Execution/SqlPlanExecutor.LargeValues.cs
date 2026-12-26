@@ -130,6 +130,9 @@ internal sealed partial class SqlPlanExecutor
         return image;
     }
 
+    // Zero for a row that is stored as it is.
+    private static long LargeImageBytes(byte[] image) => image.Length <= SlottedPage.MaxRecordSize ? 0 : image.Length;
+
     private void ReleaseStagedRow(SqlStatementContext statement, byte[] image)
     {
         if (image.Length <= SlottedPage.MaxRecordSize) { return; }
