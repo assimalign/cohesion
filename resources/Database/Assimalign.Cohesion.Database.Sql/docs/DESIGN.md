@@ -4866,6 +4866,8 @@ of a unique key. A key can have many more rows than 16, so a join does not depen
 where a wrong one would cost memory:
 
 - The input with the key is read first if the other input then has an index for the join.
+- A few rows of known number start the join instead: the other input has a seek on constants with up
+  to 16 entries, and each of its rows leads to one row of the input with the key by a unique index.
 - If only the join in the other direction has an index, that index stays, and the input with the key
   is looked up by it. A complete unique key is read once instead: its one row is kept, and the other
   input streams past it.

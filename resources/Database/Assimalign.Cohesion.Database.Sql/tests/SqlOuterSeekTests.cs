@@ -378,27 +378,38 @@ public sealed class SqlOuterSeekTests
     }
 
     /// <summary>
-    /// Starts a join at the key that the outer row supplies, and not at the rows that a filter of the joined table leads to.
+    /// Starts a join at the key that the outer row supplies, or at a few rows of the other table where each leads to one row.
     /// </summary>
+    /// <param name="sql">The subquery with its join.</param>
+    /// <param name="reads">The most records that the statement may read.</param>
+    /// <param name="expected">The number of rows for each of the three outer rows.</param>
     /// <returns>A task representing the test.</returns>
-    [Fact(DisplayName = "Cohesion Test [Sql] - Outer seek: Should start a join at the key of the outer row beside a filter with an index")]
-    public async Task Execute_JoinWithKeyAndFilter_ShouldStartAtTheKey()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should start a join at the key of the outer row or at a few known rows")]
+    // The key has 20 rows. The filter has 18 tags, which is more than the 16 rows assumed for a key.
+    [InlineData("many m JOIN tag t ON m.id = t.id WHERE m.few = o.k AND t.kind = 1", 66, "0;1;1")]
+    // The filter has one tag, but half of the table refers to it.
+    [InlineData("many m JOIN tag t ON m.half = t.id WHERE m.few = o.k AND t.owner = 1", 126, "0;20;0")]
+    [InlineData("tag t JOIN many m ON m.half = t.id WHERE m.few = o.k AND t.owner = 1", 126, "0;20;0")]
+    // The filter has two tags with one row each, and the key has half of the table.
+    [InlineData("many m JOIN tag t ON m.id = t.id WHERE m.half = o.k AND t.kind = 3", 15, "1;1;0")]
+    [InlineData("tag t JOIN many m ON m.id = t.id WHERE m.half = o.k AND t.kind = 3", 15, "1;1;0")]
+    public async Task Execute_JoinWithKeyAndFilter_ShouldStartAtFewRows(string sql, long reads, string expected)
     {
-        // Arrange: 18 of the 100 tags have kind 1, and 20 rows of many refer to each tag.
+        // Arrange
         await using var engine = SqlDatabaseEngine.Create("outer-seek", new());
         await using var session = await SeedManyAsync(engine);
         await session.ExecuteAsync("CREATE TABLE tag (id INT PRIMARY KEY, owner INT, kind INT)");
-        await session.ExecuteAsync("INSERT INTO tag SELECT g, g, CASE WHEN g < 18 THEN 1 ELSE 2 END FROM generate_series(0, 99) AS g");
+        await session.ExecuteAsync(
+            "INSERT INTO tag SELECT g, g, CASE WHEN g < 18 THEN 1 WHEN g < 20 THEN 3 ELSE 2 END FROM generate_series(0, 99) AS g");
         await session.ExecuteAsync("CREATE INDEX tag_owner ON tag (owner)");
         await session.ExecuteAsync("CREATE INDEX tag_kind ON tag (kind)");
 
         // Act
-        string rows = await RowsAsync(session,
-            "SELECT o.id, (SELECT COUNT(*) FROM tag t JOIN many m ON m.few = t.id WHERE t.owner = o.k AND t.kind = 1) FROM o ORDER BY o.id");
+        string rows = await RowsAsync(session, $"SELECT (SELECT COUNT(*) FROM {sql}) FROM o ORDER BY o.id");
 
-        // Assert: three outer rows, and one tag with its 20 rows for each.
-        rows.ShouldBe("1,20;2,20;3,20");
-        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThanOrEqualTo(66);
+        // Assert
+        rows.ShouldBe(expected);
+        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThanOrEqualTo(reads);
     }
 
     /// <summary>

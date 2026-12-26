@@ -272,21 +272,22 @@ public sealed partial class SqlSelectRetentionTests
         yield return Pipeline("SELECT EXISTS(SELECT nextval('s') FROM t)", "subquery-body");
         yield return Fallback("SELECT COUNT(*) FROM t WHERE NEXT VALUE FOR s>0") with { Fails = true, FailureCode = "CS03076" };
         yield return Pipeline("SELECT DISTINCT k FROM t WHERE nextval('s')>0 LIMIT 1", "distinct");
-        yield return Pipeline("SELECT EXISTS(SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE nextval('s')>0)", "subquery-body", "join-matches");
+        // EXISTS stops at its first row and leaves its output out. With OFFSET it reads what the reference reads.
+        yield return Pipeline("SELECT EXISTS(SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE nextval('s')>0 OFFSET 1)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT DISTINCT nextval('s') FROM t LIMIT 1", "distinct");
         yield return Pipeline("SELECT DISTINCT nextval('s') FROM t LIMIT 0", "distinct");
         yield return Pipeline(shuffledProjectionFailure, "distinct") with { Fails = true };
         // An ordered index already supplies representative order; #1789 keeps only the seen set.
         yield return Pipeline("SELECT DISTINCT k FROM t ORDER BY id DESC LIMIT 1", "distinct");
         yield return Pipeline("SELECT EXISTS(SELECT record_call(id) FROM t)", "subquery-body");
-        yield return Pipeline("SELECT EXISTS(SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0)", "subquery-body", "join-matches");
+        yield return Pipeline("SELECT EXISTS(SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0 OFFSET 1)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT (SELECT a.id FROM t a JOIN u b ON a.k=b.k WHERE record_call(a.id)>0)", "subquery-body", "join-matches") with { Fails = true };
-        yield return Fallback("SELECT EXISTS(SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k)", "subquery-body", "join-matches");
+        yield return Fallback("SELECT EXISTS(SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k OFFSET 1)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT (SELECT record_call(id) FROM t)", "subquery-body") with { Fails = true };
         yield return Fallback("SELECT (SELECT record_call(a.id) FROM t a JOIN u b ON a.k=b.k)", "subquery-body", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT EXISTS(SELECT id FROM t LIMIT 0)", "subquery-body");
-        yield return Pipeline("SELECT EXISTS(SELECT DISTINCT k FROM t)", "distinct") with { BaseOperators = ["subquery-body"] };
-        yield return Pipeline("SELECT EXISTS(SELECT d.id FROM (SELECT record_call(id) AS id FROM t) d)", "subquery-body", "join-matches");
+        yield return Pipeline("SELECT EXISTS(SELECT DISTINCT k FROM t OFFSET 1)", "distinct") with { BaseOperators = ["subquery-body"] };
+        yield return Pipeline("SELECT EXISTS(SELECT d.id FROM (SELECT record_call(id) AS id FROM t) d OFFSET 1)", "subquery-body", "join-matches");
         yield return Pipeline("SELECT (SELECT d.id FROM (SELECT record_call(id) AS id FROM t) d)", "subquery-body", "join-matches") with { Fails = true };
         yield return Pipeline("SELECT id,(SELECT COUNT(*) FROM u WHERE u.k=t.k) FROM t", "group-input");
         yield return Pipeline("SELECT id,(SELECT u.id FROM u WHERE u.id=t.id) FROM t", "subquery-body");
@@ -294,7 +295,7 @@ public sealed partial class SqlSelectRetentionTests
         yield return Pipeline("SELECT id,(SELECT DISTINCT u.k FROM u WHERE u.id=t.id) FROM t", "distinct");
         yield return Pipeline("SELECT id,(SELECT COUNT(*) FROM u a JOIN u b ON a.k=b.k WHERE a.k=t.k) FROM t", "group-input");
         yield return Pipeline("SELECT id,(SELECT COUNT(*) FROM u a JOIN u b ON a.k=b.k WHERE a.k=t.k LIMIT @take) FROM t", "group-input");
-        yield return Pipeline("SELECT id,EXISTS(SELECT a.id FROM u a JOIN u b ON a.k=b.k WHERE a.k=t.k) FROM t", "subquery-body", "join-matches");
+        yield return Pipeline("SELECT id,EXISTS(SELECT a.id FROM u a JOIN u b ON a.k=b.k WHERE a.k=t.k OFFSET 1) FROM t", "subquery-body", "join-matches");
         yield return Fallback("SELECT nextval('s') FROM t GROUP BY k ORDER BY (SELECT MIN(u.k) FROM u WHERE u.k=t.k) LIMIT 0", "group-input");
         yield return Fallback("SELECT record_call(k) FROM t GROUP BY k ORDER BY (SELECT MIN(u.k) FROM u WHERE u.k=t.k) LIMIT 0", "group-input");
         yield return Fallback("SELECT COUNT(*) OVER() FROM (SELECT k,COUNT(*) FROM t GROUP BY k) d", "group-input");

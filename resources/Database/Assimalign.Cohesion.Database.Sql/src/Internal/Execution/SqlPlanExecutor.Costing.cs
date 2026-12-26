@@ -354,6 +354,13 @@ internal sealed partial class SqlPlanExecutor
             bool[]? estimated = null;
             var steps = join.Steps.CopyToArray();
             int first = join.FirstBinding;
+            // How many rows a key of an enclosing row has is not known. A few rows that each lead to one row of that table are.
+            if (!pinFirst && steps[0].Access?.Reverse is { } reverse && UniqueProbe(reverse) &&
+                inputs[1 - first].Access is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: <= SqlOuterSeekPath.AssumedRows } })
+            {
+                first = 1 - first;
+                steps[0] = steps[0] with { Access = reverse };
+            }
             if (!pinFirst && !startsAtKeys && steps[0] is { Kind: SqlJoinType.Inner, Access.Alternatives: { Count: > 1 } alternatives } initial &&
                 !UniqueProbe(initial.Access) && !UniqueInput(first) && GetEstimate(0) is not null && GetEstimate(1) is not null)
             {

@@ -97,12 +97,17 @@ internal sealed partial class SqlPlanner
             for (int driver = 0; driver < 2; driver++)
             {
                 if (inputs[driver].Access is not SqlOuterSeekPath outer || outer.IsUniqueKey != (unique == 1)) { continue; }
-                var access = SelectJoinAccessPath(plan.Bindings, plan.Columns, ColumnEqualities(steps[0].Condition), 1, false, driver);
+                var equalities = ColumnEqualities(steps[0].Condition);
+                var access = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, 1, false, driver);
                 if (access is null && steps[0].Access is not null)
                 {
                     if (!outer.IsUniqueKey) { continue; }
                     steps[0] = steps[0] with { Access = null };
                     return 1 - driver;
+                }
+                if (access is not null && !outer.IsUniqueKey && inputs[1 - driver].Access is SqlIndexSeekPath)
+                {
+                    access = access with { Reverse = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, 1, false, 1 - driver) };
                 }
                 steps[0] = steps[0] with { Access = access };
                 return driver;
