@@ -167,7 +167,7 @@ public sealed class DocumentIdentityRangeTests
         // Assert
         rows.ShouldBe(expected);
         read.ShouldBe(documentsRead);
-        plan.Single(node => node.Operator == access).Detail.ShouldNotBeNull().ShouldEndWith("META().id < '0003'", Case.Sensitive);
+        plan.Single(node => node.Operator == access).Detail.ShouldNotBeNull().ShouldContain("META().id < '0003'", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Id range: a range on the ids of one collection does not limit the search in a joined one")]

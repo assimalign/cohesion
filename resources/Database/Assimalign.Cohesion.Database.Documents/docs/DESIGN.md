@@ -1804,7 +1804,8 @@ include every new node and every branch, even when runtime evaluation skips it.
 Positive BETWEEN on an indexed path with constant bounds supplies inclusive lower and
 upper seeks; the full predicate remains a residual filter. A positive IN seeks an index or
 names documents when no document changes its list
-([Lists and document ids](#lists-and-document-ids-2321-2322)). LIKE may scan. No catalog
+([Lists and document ids](#lists-and-document-ids-2321-2322)). A positive LIKE seeks the texts that
+begin as its pattern does ([Ranges of ids](#reading-in-portions-and-ranges-of-ids-2323)). No catalog
 format, persisted query encoding, public interface or wire shape changes.
 
 ### Collection DDL (#1130)
@@ -2236,7 +2237,8 @@ The statement grant admits JSON construction, the parsed tree and topology
 scratch before parsing, plus the covering, cell and prefix cursor buffers,
 deduplication set, ranking queues and retained results. Build and maintenance
 lease content, JSON metadata and extraction scratch per version and account
-for the retained postings separately. Exhaustion raises CD05018. A malformed
+for the retained postings separately. Exhaustion raises CD05018, except that a statement without
+room for the workspace of a candidate range reads the collection. A malformed
 query raises CD02034. Traversal and spatial operations poll cancellation.
 
 ### Planar indexes
@@ -2462,8 +2464,25 @@ selection skips FTS, vector, planar and geospatial definitions. EXPLAIN emits `F
 An execution stores visible hit sets by call identity and resolves scores by source binding.
 A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
 smallest such set, then evaluate the original predicate. Without a mandatory conjunct,
-evaluate membership over the visible source so OR, NOT, outer rows and nonmatching documents
-remain correct. UPDATE and DELETE materialize the same snapshot's targets before mutation.
+evaluate membership over the documents that the other conditions leave, so OR, NOT, outer rows and
+nonmatching documents remain correct. UPDATE and DELETE materialize the same snapshot's targets
+before mutation.
+
+`DocumentSearchPath.Input` is the access that the planner chose without the searches: an index, an
+intersection, named documents, a range of ids, or the collection. It supplies the documents when no
+search is mandatory, so `d.a = 5 AND (SEARCH(d, 'red') OR d.b = 1)` reads the documents of the index
+on `a`. The hits are loaded first all the same, because the condition and SEARCH_SCORE look them up
+by the id. A short page in the order of the ids reads the collection instead of a range with more
+than 512 entries, by the rule for [LIKE](#reading-in-portions-and-ranges-of-ids-2323).
+
+Beside a mandatory search the hits supply the documents, and Input only leaves some of them out.
+Named ids always do. An index or an intersection does where the planner expects fewer entries than
+there are hits, so it counts the entries of a single index too when a search is mandatory. The
+executor stops to read such a list when it has more entries than hits, or when it needs more than
+half of the memory that is left, and reads all hits then. A document without the words is never
+read, so a condition that would fail on it does not. EXPLAIN shows `narrowed_by=ids` or
+`narrowed_by=index_with_fewer_entries` on the search, with Input below it.
+
 Query structures, posting workspaces, retained hits and result buffers use the statement
 grant. A bound stop gives CD05018 instead of returning a partial answer. An overbroad
 prefix gives CD02030.
@@ -2562,8 +2581,8 @@ for composite key collation, NULL/MISSING rules, uniqueness arbitration, visibil
 not document paths and never select a content index. An equality or an IN on META(alias).id names
 the documents to read ([Lists and document ids](#lists-and-document-ids-2321-2322)). An inequality
 or BETWEEN on it limits the ids that are read ([Ranges of
-ids](#reading-in-portions-and-ranges-of-ids-2323)). Other metadata conditions stay residual filters
-over the access that another conjunct chose, or over a scan.
+ids](#reading-in-portions-and-ranges-of-ids-2323)), and so does LIKE. Other metadata conditions stay
+residual filters over the access that another conjunct chose, or over a scan.
 
 ## RETURNING results (#1727)
 
@@ -4524,8 +4543,8 @@ is read. Each one takes 224 bytes and its id during the search, and 80 bytes and
 finished list, which is handed over in blocks of 64. The memory of a block is free once its
 documents are read. A list that needs more than half of the memory the statement has left is given
 up, and the collection is read instead, by UPDATE and DELETE as well. An intersection leaves out an
-input that is too long. There are two exceptions. A full-text search keeps all of its hits, and a
-spatial index needs a workspace of 64 KiB.
+input that is too long. A spatial index needs a workspace of 64 KiB, and it is given up without
+one. A full-text search is the exception: it keeps all of its hits.
 
 **Ranges of ids.** `META(alias).id` compared with a text by `<`, `<=`, `>`, `>=` or BETWEEN limits
 the ids that are read. The text is a value that no document changes, as for a list of ids. AND
@@ -4538,6 +4557,33 @@ for up to 16 blocks of the directory (`estimate_kind=exact_ids`). For more it is
 average length of a block (`approximate_ids`). The complete predicate filters the documents of the
 range, so an error in another condition is raised only where one of them reaches it.
 
+**LIKE as a range.** Every text that matches `'ab%c'` begins with `ab`. `DocumentPlanner.LikeRange`
+reads the pattern up to its first `%` or `_` and makes a range of this text: from `ab` on, and
+before `ac`. A pattern without a wildcard names one text, and the condition is an equality. The
+range is used wherever a comparison with a text is: for `META(alias).id`, for a path that is the key
+of an index, behind the equal keys of an index with several paths, and for the elements of an array
+index. The condition itself filters the documents of the range, because `'ab%c'` does not match all
+of them.
+
+A beginning says little about how many texts have it, and `'a%'` can match the whole collection. A
+probe counts up to 512 entries. Beyond them a range that only LIKE limits is the last choice:
+
+- Any other index and any range of ids go first.
+- A page in the order of the ids, for `LIKE 'a%' LIMIT 10`, reads the collection until the page is
+  full. That takes `documents / entries` reads for a row on average. The index is used when its
+  entries are fewer than all these reads.
+
+The pattern and the escape are values that no document changes. An invalid one makes no range, so
+the error is raised only where a document reaches the condition. NOT LIKE, a pattern that begins
+with a wildcard and a pattern from the document stay filters.
+
+An index and the ids are in the order of UTF-16 units. The range ends before the first text that
+follows every text with this beginning, which is the beginning with its last scalar replaced by the
+next one in that order. The last scalar of two units is followed by U+E000, and U+D7FF by the first
+scalar of two units. U+FFFF has no next scalar. It is left out, and the one before it is replaced.
+Without one the range has no end. The replacement character U+FFFD ends the text, because it matches
+a broken surrogate as well, which stands elsewhere in the order.
+
 **Cost.** Documents are read in the order of their ids. A small one takes about 3 microseconds while
 its page is in the page cache. With random ids, neighbors in this order lie on different pages, so a
 collection larger than BufferPoolCapacity can need a page read for every document. A scan of
@@ -4546,8 +4592,7 @@ cache that holds the collection. With ids that grow with time it took 2.4 s with
 
 These parts are not there:
 
-- a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
-  function or a subquery
+- a range from a condition below OR or NOT, or with a limit that calls a function or a subquery
 - a sort or a grouping that moves rows to temporary files
 
 ### One parse for each document (#1528)

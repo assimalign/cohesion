@@ -30,7 +30,7 @@ public sealed class DocumentIdentityAccessTests
     [Theory(DisplayName = "Cohesion Test [Documents] - Identity: the documents that an index finds arrive in the order of their ids")]
     [InlineData("d.n > 0", "by_n: >0")]
     [InlineData("d.n IN [1, 2, 3, 4]", "by_n: IN(1,2,3,4)")]
-    [InlineData("SEARCH(d.words, 'red')", "DocumentSearchPath")]
+    [InlineData("SEARCH(d.words, 'red')", "search beside scan")]
     [InlineData("GEO_WITHIN_DISTANCE(d.place, {type:'Point',coordinates:[0,0]}, 1000000)", "DocumentSpatialRangePath")]
     [InlineData("PLANAR_WITHIN_CIRCLE(d.p, [0,0], 10)", "DocumentSpatialRangePath")]
     public async Task Execute_IndexFindsDocuments_ShouldReturnThemInTheOrderOfTheirIdsAsync(string predicate, string access)
