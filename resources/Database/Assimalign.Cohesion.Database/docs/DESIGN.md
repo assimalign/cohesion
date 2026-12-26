@@ -1735,8 +1735,8 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
   authenticated caller may learn that. The login therefore gets `AuthenticationTimeout` once more,
   to authenticate, and can hold its session for twice that time. A caller who is not authenticated
   hears the same as for an open database.
-- **The role comes after the open.** The principals are in the database, so the server cannot look up
-  the caller before that. A caller that no principal stands for hears `CK06009` as well, and
+- **The role comes after the open.** The principals are in the database, so the server cannot look
+  up the caller before that. A caller that no principal stands for hears `CK06009` as well, and
   `CK07107` at the next login.
 - **A failed open is not kept.** Every login that waits hears the same failure. The next login
   starts a new open.
