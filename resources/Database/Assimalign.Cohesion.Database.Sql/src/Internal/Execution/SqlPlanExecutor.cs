@@ -295,6 +295,12 @@ internal sealed partial class SqlPlanExecutor
             return MaterializeSelect(best, plan.Projections, [], limit, null, false, evaluator,
                 plan.OrderByProjections, cancellationToken, retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
         }
+        if (plan is SqlNearestSelectPlan { Path: { } path } nearest && TryNearest(nearest, path, evaluator, statement, cancellationToken) is { } closest)
+        {
+            statement.Metrics.AccessPath = "spatial-nearest:" + path.Index.Name;
+            return MaterializeSelect(closest, plan.Projections, [], plan.Limit, plan.Offset, false, evaluator,
+                plan.OrderByProjections, cancellationToken, retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
+        }
         // The access path narrows the candidate set; the full WHERE stays the
         // residual predicate for both paths, so seek results are equivalent to
         // scan results by construction.
@@ -2214,19 +2220,12 @@ internal sealed partial class SqlPlanExecutor
                     continue;
                 }
 
-                var values = DecodeRow(record, pageId, slotIndex, table, defaults, out var writer, out var deleter);
-
-                if (!snapshot.IsVisible(writer))
+                if (!MustDecode(record.Span, table, snapshot))
                 {
                     continue;
                 }
 
-                if (deleter != TransactionSequence.None && snapshot.IsVisible(deleter))
-                {
-                    continue;
-                }
-
-                yield return ((pageId, slotIndex), values);
+                yield return ((pageId, slotIndex), DecodeRow(record, pageId, slotIndex, table, defaults, out _, out _));
             }
         }
         finally
@@ -2252,7 +2251,9 @@ internal sealed partial class SqlPlanExecutor
     /// stamped) is not — a visible tombstone reads as absence. Exactly one
     /// version of a logical row is visible per snapshot by construction: an
     /// update stamps the old version's deleter with the same sequence that wrote
-    /// the new version.
+    /// the new version. A scan runs once per outer row under a nested loop, so it reads
+    /// storage itself rather than through <see cref="ScanVersions"/>, which would add an
+    /// iterator to each.
     /// </summary>
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> Scan(
         SqlCatalogTable table,
@@ -2260,41 +2261,45 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken,
         TransactionSnapshot? snapshotOverride = null)
     {
+        var defaults = _definitions.Get(table, cancellationToken).MissingValues;
         var snapshot = snapshotOverride ?? statement.Snapshot;
+        using var iterator = OpenVisibleVersions(table, snapshot, statement.Metrics, cancellationToken);
 
-        foreach (var version in ScanVersions(table, cancellationToken, statement.Metrics))
+        while (iterator.MoveNext())
         {
-            if (!snapshot.IsVisible(version.Writer))
-            {
-                continue;
-            }
+            cancellationToken.ThrowIfCancellationRequested();
 
-            if (version.Deleter != TransactionSequence.None && snapshot.IsVisible(version.Deleter))
-            {
-                continue; // a visible tombstone reads as absence
-            }
+            var unit = iterator.Current;
+            statement.Metrics.RecordBaseFetch();
+            var values = DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, table, defaults, out _, out _);
+            statement.Metrics.RecordsExamined++;
 
-            yield return (version.Location, version.Values);
+            yield return ((unit.PageId, unit.SlotIndex), values);
         }
     }
 
     /// <summary>
-    /// Scans every stored version of the table's rows — visible or not — with
-    /// its stamps, decoded through <paramref name="table"/>. Index builds use
-    /// this: an index must carry an entry for every version an older snapshot
-    /// can still read, with the version's own stamps. The scan is scoped to the
-    /// table's record chain (per-object pages), so its cost is O(table), not
-    /// O(database). Every record the scan meets is the table's: one whose object-id
-    /// prefix names another object, or that does not decode, fails the scan with
-    /// <see cref="StorageCorruptionException"/> rather than being skipped (#1362).
+    /// Scans the versions of the table's rows that <paramref name="snapshot"/> sees, or
+    /// every stored version without one, with its stamps, decoded through
+    /// <paramref name="table"/>. Index builds pass no snapshot: an index must carry an
+    /// entry for every version an older snapshot can still read, with the version's own
+    /// stamps. The scan is scoped to the table's record chain (per-object pages), so its
+    /// cost is O(table), not O(database). Every record the scan meets is the table's: one
+    /// whose object-id prefix names another object, or that does not decode, fails the scan
+    /// with <see cref="StorageCorruptionException"/> rather than being skipped (#1362). A
+    /// version the snapshot hides is told by that prefix and its stamps, and its values are
+    /// not decoded (<see cref="OpenVisibleVersions"/>).
     /// </summary>
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values, TransactionSequence Writer, TransactionSequence Deleter)> ScanVersions(
         SqlCatalogTable table,
         CancellationToken cancellationToken,
-        SqlStatementMetrics? metrics = null)
+        SqlStatementMetrics? metrics = null,
+        TransactionSnapshot? snapshot = null)
     {
         var defaults = _definitions.Get(table, cancellationToken).MissingValues;
-        using var iterator = _storage.GetUnitIterator(table.ObjectId);
+        using var iterator = snapshot is null
+            ? _storage.GetUnitIterator(table.ObjectId)
+            : OpenVisibleVersions(table, snapshot, metrics, cancellationToken);
 
         while (iterator.MoveNext())
         {

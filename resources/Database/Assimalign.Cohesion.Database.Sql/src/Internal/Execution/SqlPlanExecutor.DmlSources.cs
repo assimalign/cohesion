@@ -256,8 +256,8 @@ internal sealed partial class SqlPlanExecutor
                     statement.Metrics.RecordsExamined++;
                     var (pageId, slotIndex) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
                     if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record)) { continue; }
-                    var values = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out var deleter);
-                    if (!snapshot.IsVisible(writer) || deleter != TransactionSequence.None && snapshot.IsVisible(deleter)) { continue; }
+                    if (!MustDecode(record.Span, table, snapshot)) { continue; }
+                    var values = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out _);
                     yield return ((pageId, slotIndex), values, writer);
                 }
             }
@@ -266,9 +266,8 @@ internal sealed partial class SqlPlanExecutor
         }
 
         statement.Metrics.AccessPath = "scan";
-        foreach (var row in ScanVersions(table, cancellationToken, statement.Metrics))
+        foreach (var row in ScanVersions(table, cancellationToken, statement.Metrics, snapshot))
         {
-            if (!snapshot.IsVisible(row.Writer) || row.Deleter != TransactionSequence.None && snapshot.IsVisible(row.Deleter)) { continue; }
             yield return (row.Location, row.Values, row.Writer);
         }
     }

@@ -1613,7 +1613,7 @@ entry, so each bracket still checks admission.
 
 Model grants precede the physical gate. The log monitor, storage transaction
 and header locks, then page and pool latches follow it. A SQL waiter may retain
-model grants, a snapshot pin, the DDL metadata lease and a script's apply lease.
+model grants, a snapshot pin, the DDL definition lease and a script's apply lease.
 Checkpoint work needs none of these. A waiter holds no admission semaphore,
 catalog writer or image monitor, `TruncateSnapshotGate`, reclamation run lock,
 index directory lock, open storage bracket or page latch.

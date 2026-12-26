@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -157,18 +156,13 @@ internal sealed partial class SqlPlanExecutor
         // Share SELECT's owner-scoped access path. Membership is checked while the iterator
         // copies the row, so neither unrelated rows/indexes nor a later page-header lookup
         // can race an already retired owner's reclamation.
-        using var iterator = _storage.GetUnitIterator(plan.Table.ObjectId);
+        using var iterator = OpenVisibleVersions(plan.Table, statement.Snapshot, metrics: null, cancellationToken);
         CopyIteratorOpened?.Invoke(iterator);
         while (iterator.MoveNext())
         {
             cancellationToken.ThrowIfCancellationRequested();
             var unit = iterator.Current;
             CopyUnitRead?.Invoke(unit);
-            if (unit.Data.Length < SqlRowCodec.StampHeaderSize)
-            { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.CopyRowMalformed); }
-            var (writer, deleter) = SqlRowCodec.ReadStamps(unit.Data.Span);
-            if (!statement.Snapshot.IsVisible(writer) || deleter != TransactionSequence.None && statement.Snapshot.IsVisible(deleter))
-            { continue; }
             statement.Metrics.RecordsExamined++;
             yield return DecodeRow(unit.Data, unit.PageId, unit.SlotIndex, plan.Table, defaults, out _, out _);
         }

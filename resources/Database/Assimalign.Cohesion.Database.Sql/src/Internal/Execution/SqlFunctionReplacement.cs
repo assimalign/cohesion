@@ -77,7 +77,11 @@ internal sealed class SqlFunctionReplacement : RecordVersionIndex
         try
         {
             using var statement = _database.DdlInterlock.EnterStatement(_database.Name.ToString());
-            using var metadata = _database.DdlInterlock.EnterMetadata(_database.Name.ToString(), definition: true);
+            // Staging took the exclusive definition lease as this transaction, so this is a
+            // re-grant. A ROLLBACK TO that undoes the staging gives the lease back with it,
+            // and then no replacement is pending and this commit does not run.
+            await SqlDdlInterlock.EnterDefinitionsAsync(coordinator.LockManager, _context.Sequence, definition: true,
+                _database.Name.ToString(), CancellationToken.None).ConfigureAwait(false);
             ObjectDisposedException.ThrowIf(_database.IsClosed, _database);
             if (_context.State != TransactionState.Active || !ReferenceEquals(_context.BeforeCommit?.Target, this))
             { throw new TransactionAbortedException(ErrorMessages.TransactionCommitAborted); }

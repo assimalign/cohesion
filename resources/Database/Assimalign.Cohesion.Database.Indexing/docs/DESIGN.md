@@ -269,7 +269,8 @@ splits. No call materializes a term’s whole external list. Leaf splits balance
 encoded bytes. Branch splits divide child entries. Empty children are unlinked
 and chained for term-local reuse. A one-child root can collapse in place.
 Nonempty nodes retain their split headroom. EnumerateTerms reads the dictionary
-value of each term and skips a term whose physical count is zero.
+value of each term and skips a term whose physical count is zero. With
+includeEmpty it returns the term, and a reader with a work limit counts it.
 
 A prune returns the pages of a term without postings to the storage, removes its
 dictionary entry, and unlinks a dictionary leaf that this empties. The
@@ -1860,7 +1861,7 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | SQL checks the kind-8 marker for the current format 51 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| SQL | SQL checks the kind-8 marker for the current format 52 and the tree roots in the recovered view when present, otherwise after opening storage and before the first write. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
 | Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |

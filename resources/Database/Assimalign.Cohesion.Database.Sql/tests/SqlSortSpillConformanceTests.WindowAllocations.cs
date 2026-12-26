@@ -82,6 +82,7 @@ public sealed partial class SqlSortSpillConformanceTests
             // Shape 2 includes the direct COUNT slots (#1849) and creates the
             // correlated projection closure only if ordering needs it (#1880). Other pins use
             // 9973a4e36 plus the allocation-free Selecting hook at TableAs.cs:62.
+            // #2319 makes the statement context 8 bytes smaller, in every shape.
             // Recording a reference archive is the only mode that omits the committed guard.
             if (Environment.GetEnvironmentVariable("SQ_L4B_ALLOCATION_RECORD") is null)
             {
@@ -89,14 +90,15 @@ public sealed partial class SqlSortSpillConformanceTests
                 {
                     // Linux x64 Release. All engine, registration and
                     // temp-directory configurations recorded the same total per shape.
+                    // #1524 saves 24 bytes per table scan; shape 1 scans twice.
                     measured.ShouldBe(shape switch
                     {
-                        0 => 172616000L,
-                        1 => 90448000L,
-                        2 => 134624000L,
-                        3 => 17272000L,
-                        4 => 137096000L,
-                        5 => 76168000L,
+                        0 => 172560000L,
+                        1 => 90336000L,
+                        2 => 134568000L,
+                        3 => 17265600L,
+                        4 => 137040000L,
+                        5 => 76112000L,
                         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
                     });
                 }
@@ -156,10 +158,10 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static long WindowAllocationPin(int shape, Architecture architecture) => (shape, architecture) switch
     {
-        (0, Architecture.Arm64 or Architecture.X64) => 172712000,
-        (1, Architecture.Arm64 or Architecture.X64) => 90560000,
-        (2, Architecture.Arm64 or Architecture.X64) => 134624000,
-        (3, Architecture.Arm64 or Architecture.X64) => 17281600,
+        (0, Architecture.Arm64 or Architecture.X64) => 172688000,
+        (1, Architecture.Arm64 or Architecture.X64) => 90512000,
+        (2, Architecture.Arm64 or Architecture.X64) => 134600000,
+        (3, Architecture.Arm64 or Architecture.X64) => 17279200,
         _ => throw new InvalidOperationException("Record the reference allocation pin for this architecture and shape."),
     };
 }

@@ -56,12 +56,18 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 51;
+    internal const int RecordSpaceFormatVersion = 52;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
     /// </summary>
     internal const int StampHeaderSize = RecordVersionStamp.HeaderSize;
+
+    /// <summary>
+    /// The size of what names a record: the version stamps and the owning table's object id, a
+    /// type tag and eight bytes.
+    /// </summary>
+    internal const int VersionPrefixSize = StampHeaderSize + 1 + sizeof(ulong);
 
     /// <summary>
     /// Encodes a row version under a table definition: one component per physical column up
@@ -121,6 +127,39 @@ internal static class SqlRowCodec
     /// </summary>
     internal static (TransactionSequence Writer, TransactionSequence Deleter) ReadStamps(ReadOnlySpan<byte> record)
         => RecordVersionStamp.ReadStamps(record);
+
+    /// <summary>
+    /// Reads the version stamps when a record's first bytes name a version of the table.
+    /// </summary>
+    /// <param name="record">
+    /// The record, or at least its first <see cref="VersionPrefixSize"/> bytes when it has as many.
+    /// </param>
+    /// <param name="objectId">The table's object id.</param>
+    /// <param name="writer">The record's writer stamp.</param>
+    /// <param name="deleter">The record's deleter stamp.</param>
+    /// <returns>
+    /// <c>false</c> when the record is shorter than the prefix or names another object: no version
+    /// of the table starts that way, and <see cref="Decode"/> reports each of the cases.
+    /// </returns>
+    internal static bool TryReadStamps(ReadOnlySpan<byte> record, ulong objectId,
+        out TransactionSequence writer, out TransactionSequence deleter)
+    {
+        writer = default;
+        deleter = default;
+        if (record.Length < VersionPrefixSize)
+        {
+            return false;
+        }
+
+        var reader = new DatabaseKeyReader(record.Slice(StampHeaderSize));
+        if (reader.PeekType() != DatabaseType.Int64 || (ulong)reader.ReadInt64() != objectId)
+        {
+            return false;
+        }
+
+        (writer, deleter) = ReadStamps(record);
+        return true;
+    }
 
     /// <summary>
     /// Returns a same-length copy of a stamped record with the deleter stamp set —
