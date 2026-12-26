@@ -49,13 +49,17 @@ open/create/drop behavior are unchanged; persisted formats are unchanged.
 |---|---|
 | CK06007 | Unix root grants group write or access to others and cannot be tightened automatically |
 
-## Disposable query spill substrate (#1789, EN-X1)
+## Temporary space (#1789, #2167)
 
 StorageTempSpace, StorageTempStatement, StorageTempRun, StorageTempRunReader,
 StorageTempSorter, StorageTempSortReader and StorageTempPartitions are sealed public leaves.
 The model owns one space and supplies a required free-space reserve delegate; Storage references
 no model. StorageTempException carries an unprefixed message, a CK05 identity and the I/O cause.
-SQL keeps its space internal and consumes it for eligible root SELECT and CTAS source-root sorts; OQL and GQL retain their existing memory refusals.
+Every engine keeps its space internal. Two kinds of data use it. SQL queries write their sorts,
+hash tables and spools here for as long as the statement runs; OQL and GQL queries stay in memory
+and keep their refusals. Transactions of all five models write the undo that no longer fits in
+memory here, and those files live until the transaction ends (the
+[Transactions design](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#temporary-files)).
 
 A space fixes its engine quota after sweeping: an explicit nonnegative quota, or min(10 GiB,
 floor(available volume bytes / 4)). Leftovers do not shrink the quota for the engine's lifetime.
@@ -100,11 +104,17 @@ Each contributes its buffer pool capacity, journal cap and one reclamation brack
 `TempFreeSpaceFloor` reserves another quarter, rounded up, with a minimum addition of 1 MiB.
 The result saturates on overflow. A refused spill preserves database headroom. An in-memory
 engine uses the 1 MiB minimum because it has no journal on the temporary volume.
+The other four engines count the buffer pool and the journal cap of each open database, plus the
+same quarter (`DatabaseTempSpace`). They have no reclamation bracket.
 
 Files are lazy, delete-on-close, sequential-scan and opened with FileShare.Delete only. The run
 caches its handle once. A directory belongs to one spilling engine: two engines over one root
 can start and open different databases; a second spill refuses with CK05005 and names
-TempDirectory as the way to choose another directory. No per-engine subdirectories are added.
+that each needs a directory of its own. The space adds no subdirectory for an engine; the caller
+names the whole path. SQL uses `.cohesion-temp` below its root, or `TempDirectory`. The other
+models have no option, so each uses the folder of its model, such as `.cohesion-temp/graph`, and
+engines of different models can share a root. On Unix the space creates a missing parent with mode
+0700 as well.
 Startup releases its sweep lease immediately, keeping idle format preflights free of sidecars;
 the first run reacquires and sweeps again, holding the lease until space disposal. Both the
 lease path and temporary directory must have no LinkTarget; the lease path is checked again

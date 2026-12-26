@@ -248,6 +248,11 @@ Dependencies are `Database.Storage`, `Database.Transactions` and `Database.Index
 There is no dependency on the Graph root, its catalog or Hosting.
 Owner-zero pages remain available to the graph catalog through the low-level record seam.
 
+Two B+Trees lead from the identity of a node or relationship to its record. Opening a graph reads
+the index definitions and one record for each label and type in use, and memory after open does not
+grow with the number of elements. A damaged element behind a valid page checksum fails where a query
+reads it, not at open, unless open reads that element for a name.
+
 See [DESIGN.md](DESIGN.md) for the binary format, adjacency costs, numeric index
 semantics, transaction lifecycle, recovery sequence and current limits.
 

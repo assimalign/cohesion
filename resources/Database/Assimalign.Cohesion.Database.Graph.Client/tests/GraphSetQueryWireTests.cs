@@ -78,9 +78,6 @@ public sealed class GraphSetQueryWireTests
             ("RETURN 1 AS x OTHERWISE RETURN 2 AS y", "CG01020"),
             ("RETURN 1 AS x EXCEPT RETURN 'a' AS x", "CG02017"),
             ("RETURN 1 AS x OTHERWISE RETURN $missing AS x", "CG05001"),
-            ("RETURN [] AS x OTHERWISE MATCH (n:Missing) RETURN [n] AS x", "CG05001"),
-            ("RETURN [] AS x EXCEPT MATCH (n:Missing) RETURN [n] AS x", "CG05001"),
-            ("RETURN [] AS x INTERSECT MATCH (n:Missing) RETURN [n] AS x", "CG05001"),
             ("RETURN fallback_probe(1) AS x OTHERWISE RETURN fallback_probe(2) AS x", "CG05021"),
         })
         {
@@ -89,6 +86,8 @@ public sealed class GraphSetQueryWireTests
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
         }
         calls.ShouldBe(1);
+        foreach (var (op, count) in new[] { ("OTHERWISE", 1), ("EXCEPT", 1), ("INTERSECT", 0) })
+        { (await connection.QueryAsync("RETURN [] AS x " + op + " MATCH (n:Missing) RETURN [n] AS x", cancellationToken: harness.Token)).Count.ShouldBe(count); }
         (await connection.QueryAsync("MATCH (n:Forbidden) RETURN count(*)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
         await connection.DisposeAsync();
         await using var again = await harness.Client.ConnectAsync(harness.Token);

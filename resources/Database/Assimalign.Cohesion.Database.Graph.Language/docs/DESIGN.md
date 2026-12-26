@@ -190,7 +190,7 @@ GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTes
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
 Catalog format 12 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
-with CG06019 before writing. Graph entities use format 6 and SHOW uses existing wire row framing.
+with CG06019 before writing. Graph entities use format 8 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
 C:/Source/repos/neo4j/neo4j/community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/.
@@ -757,10 +757,9 @@ and NEXT. Ordinary list expressions and aggregates can consume them in process. 
 survives CASE, COALESCE, NULLIF, aggregates and container construction/access at the corresponding
 depth. Direct member access (`r.w`), DELETE of a group, and reuse of a name as both group and singleton are CG03003.
 Property maps inside a repeated segment cannot reference group variables (CG03003); no
-implicit choice between an iteration's singleton and the final list is made. The existing Execute prohibition
-on entity-valued results still applies to a possibly nonempty group-list projection,
-as for collect(entity), with CG05001 naming lists of nodes or relationships. A Max=0 group is
-provably empty and projects as `[]`; scalar projections after FOR/UNWIND use the existing wire codec. Named full paths use ExecutePaths.
+implicit choice between an iteration's singleton and the final list is made. A group projection
+crosses Execute as a list of nodes or relationships, as collect(entity) does. A Max=0 group is
+provably empty and projects as `[]`. Named full paths use ExecutePaths.
 
 INSERT quantifiers and node quantifiers are CG00002 before writes. Questioned paths
 after an edge or parenthesized path, subpath assignments and nested quantifiers each produce
@@ -1101,10 +1100,11 @@ owner's DISTINCT defaults. Reference behavior consulted, no code copied: local N
 ordered path identities rather than property maps.
 
 The owner default for Execute is static and conservative: planned result kinds are Scalar, Node,
-Relationship, Path and EntityValue (a value that may contain an entity). Only statically scalar columns pass Execute, even on empty matches; the
-check precedes reads, writer locking and mutations. Entity columns retain the ExecutePaths error
-and ExecutionFailure. EXPLAIN describes the plan and remains scalar even for an entity RETURN.
-Collection and CASE result branches propagate possible entities through the closed
+Relationship, Path and EntityValue (a value that may be or contain an entity). A statically scalar
+column and a column that may be a list or a map pass Execute. Any other column fails, even on empty
+matches; the check precedes reads, writer locking and mutations. Entity columns retain the
+ExecutePaths error and ExecutionFailure. EXPLAIN describes the plan and remains scalar even for an
+entity RETURN. Collection and CASE result branches propagate possible entities through the closed
 kind dispatch, including under list/map constructors and field references (#1146). Path requests accept one bare bound variable, including DISTINCT, or star over
 one named binding. Computed, multiple and multi-binding star projections use the existing
 CG05001 request-shape diagnostic. GraphPathResult completion diagnostics remain unchanged.
@@ -1259,11 +1259,10 @@ names in hand-built ASTs use CG01017; ordinary missing bindings retain CG05001.
 
 GqlListComprehensionExpression and GqlListSliceExpression preserve optional operands and source
 spans. Both render through the path renderer and source-free EXPLAIN expression renderer.
-Shape propagation substitutes the source's element shape for the lexical iterator. Scalar
-projections such as `[r IN rs | r.w]` cross Execute for quantified-pattern groups and path lists,
-including through nested containers, slices and WITH/NEXT. Entity-producing results keep the
-existing static Execute refusal until #1662, even when a filter is FALSE or a source is empty.
-Composite scalar lists use GraphValueCodec.
+Shape propagation substitutes the source's element shape for the lexical iterator. Scalar and
+entity projections such as `[r IN rs | r.w]` and `[r IN rs | r]` cross Execute for
+quantified-pattern groups and path lists, including through nested containers, slices and WITH/NEXT.
+Lists use GraphValueCodec.
 
 Every visited comprehension element and copied slice element consumes the same statement work
 budget (CG05004). Sources, output buffers and nested results share the retained-memory ledger
@@ -1312,10 +1311,8 @@ bars use the list-comprehension disambiguation rule: prefer a complete WHERE | p
 Malformed missing-projection forms use CG00014 or the ordinary CG00002 syntax diagnostic.
 
 Lexical shape analysis binds inner node/relationship kinds and leaves outer callbacks live
-through projection, including reduce accumulator closure. Scalar projections of inner entities
-and groups cross Execute using GraphValueCodec. Entity-valued lists retain CG05001 until #1662, including empty
-or FALSE-filtered lists. In-process results can contain nodes, relationships and paths.
-No public interface, assembly reference, wire capability, format or disk version changes.
+through projection, including reduce accumulator closure. Lists of scalars, nodes, relationships and
+paths cross Execute using GraphValueCodec, with the values of an in-process result.
 
 Reference evidence (local Neo4j clone; no code copied):
 
@@ -1915,11 +1912,11 @@ Cohesion now does the same:
 - **Hand-built trees.** The planner validates shape, not depth: an undefined operator, a null operand
   or operand list, or a chain with fewer than two operands is `CG05001`.
 - **Insertion.** An inserted node takes a conjunction of any length and receives each label once, in
-  first-mention order (`:A&A` labels it `A`). Unlike Neo4j's spill to dynamic label records, a node's
-  labels and properties share one graph record of at most 8,092 bytes, so the number of distinct
-  labels one node can carry is bounded by their encoded size, not by the language; an insertion past
-  it fails with the engine's `CG02009`, element too large, and the session stays open (Graph engine
-  design, "Planning, execution and bounds").
+  first-mention order (`:A&A` labels it `A`). As Neo4j spills to dynamic label records, labels that
+  do not fit the node's record go to an overflow chain. A node's labels and properties share 16 MiB,
+  so the number of distinct labels one node can carry is bounded by their encoded size, not by the
+  language; an insertion past it fails with the engine's `CG02009`, element too large, and the
+  session stays open (Graph engine design, "Storage: Overflow chains").
 
 `GqlLabelChainParserTests` pins 10,000-name chains of every operator in every position, the merge
 rule, precedence after flattening, the renderer round trip, 10,000 nested groups on a large stack and

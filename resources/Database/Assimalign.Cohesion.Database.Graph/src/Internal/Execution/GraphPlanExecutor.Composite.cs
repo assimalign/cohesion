@@ -23,9 +23,7 @@ internal static partial class GraphPlanExecutor
             { headerLength += 5L + System.Text.Encoding.UTF8.GetByteCount(projection.Name); }
             if (headerLength > GraphValueCodec.MaxPayloadLength)
             { throw new GraphPlanningException("CG02013", ErrorMessages.CompositeLimit, plan.Query.Location); }
-            if (scalarsOnly && plan.Projections.Any(projection => projection.Kind == GraphProjectionKind.EntityValue && projection.MayBeComposite))
-            { throw new GraphPlanningException("CG05001", ErrorMessages.EntityListWireUnsupported, plan.Query.Location); }
-            if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar))
+            if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar && !projection.MayBeComposite))
             { throw new GraphPlanningException("CG05001", ErrorMessages.ExecuteScalarRequired, plan.Query.Location); }
         }
     }
@@ -60,12 +58,12 @@ internal static partial class GraphPlanExecutor
                     if (unsigned || row[i] is decimal or DatabaseVector or GraphPoint) { compositeColumns[i] = true; }
                 }
             }
-            if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns); }
+            if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns, scalarsOnly, budget.Memory); }
             retained.Add(16);
             retained.RetainValue(row, token);
             rows.Add(row);
         }
-        if (!paths) { foreach (var row in rows) { token.ThrowIfCancellationRequested(); GraphResultRowEncoder.Validate(row, compositeColumns); } }
+        if (!paths) { foreach (var row in rows) { token.ThrowIfCancellationRequested(); GraphResultRowEncoder.Validate(row, compositeColumns, scalarsOnly, budget.Memory); } }
         retained.Add(32 + 8L * rows.Count);
         if (paths)
         {
@@ -104,7 +102,7 @@ internal static partial class GraphPlanExecutor
         var budget = operation.QueryBudget!;
         using var distinctMemory = new GraphMemoryOwner(budget.Memory);
         var kinds = (GraphFunctionKind[])composite.ColumnKinds.Clone();
-        var seen = composite.Operator == GqlCompositeOperator.Union ? new HashSet<object?[]>(GraphRowComparer.Instance) : null;
+        var seen = composite.Operator == GqlCompositeOperator.Union ? new HashSet<object?[]>(new GraphRowComparer(budget.Memory)) : null;
         var parentBindings = operation.FunctionBindings;
         try
         {
@@ -215,7 +213,7 @@ internal static partial class GraphPlanExecutor
             input = StreamGroupsAsync(grouping, input, operation, parameters, token);
             if (globals is not null) { input = RestoreCallImportsAsync(input, globals, layout, budget, token); }
         }
-        var distinct = plan.Distinct is null ? null : new HashSet<object?[]>(GraphRowComparer.Instance);
+        var distinct = plan.Distinct is null ? null : new HashSet<object?[]>(new GraphRowComparer(budget.Memory));
         bool ordered = plan.SortPage is { Keys.Count: > 0 };
         using var top = ordered ? new GraphTopRows(budget.Memory, plan.SortPage, token) : null;
         long offset = ordered ? 0 : plan.SortPage?.Offset ?? 0;
