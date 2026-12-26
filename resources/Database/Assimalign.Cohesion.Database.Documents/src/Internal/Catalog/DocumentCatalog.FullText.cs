@@ -20,7 +20,7 @@ internal sealed partial class DocumentCatalog
         => new(registration.ObjectId, registration.Definition.Name, registration.RootPageId);
 
     internal PostingIndex ResolvePostings(DocumentIndexMetadata metadata)
-        => _postings.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
+        => PostingIndexes.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
             ? index : throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
 
     internal DocumentCatalogEntry? PostingDocument(Guid collection, ulong reference, TransactionSnapshot snapshot)
@@ -112,8 +112,11 @@ internal sealed partial class DocumentCatalog
             var inserted = _storage.InsertEntry(bracket, definition);
             _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
             return ValueTask.FromResult(inserted);
-        }, token, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
-        OpenIndexes();
+        }, token, location =>
+        {
+            Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
+            ForgetIndexes();
+        }).ConfigureAwait(false);
         AfterIndexRetirementMutation?.Invoke("build-published");
     }
 }

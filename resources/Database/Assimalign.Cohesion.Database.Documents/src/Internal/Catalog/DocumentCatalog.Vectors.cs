@@ -22,11 +22,11 @@ internal sealed partial class DocumentCatalog
         => new(registration.ObjectId, registration.Definition.Name, registration.RootPageId);
 
     internal HnswIndex ResolveGraph(DocumentIndexMetadata metadata)
-        => _graphs.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
+        => VectorIndexes.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
             ? index : throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
 
     internal BTreeIndex ResolveNulls(DocumentIndexMetadata metadata)
-        => _indexes.TryGetIndex(metadata.NullOwner, metadata.Name, out var index)
+        => Indexes.TryGetIndex(metadata.NullOwner, metadata.Name, out var index)
             ? index : throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
 
     // m=16, efConstruction=64. One live beam and visited table (67,584
@@ -160,8 +160,11 @@ internal sealed partial class DocumentCatalog
                 var inserted = _storage.InsertEntry(bracket, definition);
                 _coordinator.VersionStore.RecordCreated(context.Sequence, inserted.PageId, inserted.SlotIndex);
                 return ValueTask.FromResult(inserted);
-            }, cancellation, location => Publish(new CatalogRecord(null, null, metadata), location, context.Sequence)).ConfigureAwait(false);
-            OpenIndexes();
+            }, cancellation, location =>
+            {
+                Publish(new CatalogRecord(null, null, metadata), location, context.Sequence);
+                ForgetIndexes();
+            }).ConfigureAwait(false);
             AfterIndexRetirementMutation?.Invoke("build-published");
         }, token).ConfigureAwait(false);
     }

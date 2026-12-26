@@ -39,9 +39,9 @@ internal sealed partial class GraphStore
     // A location change is part of the statement that moves the element, as its postings are.
     private async ValueTask EnsureTreesAsync(TransactionContext context, CancellationToken token)
     {
-        if (_indexes.TryGetIndex(nodesId, treeName, out _)) { return; }
+        if (Indexes.TryGetIndex(nodesId, treeName, out _)) { return; }
         foreach (ulong id in _fixedTrees)
-        { await _indexes.CreateIndexAsync(context, id, new IndexDefinition(treeName), token).ConfigureAwait(false); }
+        { await Indexes.CreateIndexAsync(context, id, new IndexDefinition(treeName), token).ConfigureAwait(false); }
     }
 
     private ValueTask InsertLocationAsync(GraphRecord record, ulong location, TransactionContext context, CancellationToken token)
@@ -64,7 +64,7 @@ internal sealed partial class GraphStore
         location = 0;
         Span<byte> key = stackalloc byte[8];
         BinaryPrimitives.WriteUInt64BigEndian(key, id);
-        return _hasDirectory && _indexes.TryGetIndex(DirectoryOf(kind), treeName, out var index) &&
+        return _hasDirectory && Indexes.TryGetIndex(DirectoryOf(kind), treeName, out var index) &&
             index.TryFindVisible(snapshot, key, out location);
     }
 
@@ -115,7 +115,7 @@ internal sealed partial class GraphStore
         Action? visit, Action<long>? reserve)
     {
         token.ThrowIfCancellationRequested();
-        if (!_hasDirectory || !_indexes.TryGetIndex(nodesId, treeName, out var index)) { yield break; }
+        if (!_hasDirectory || !Indexes.TryGetIndex(nodesId, treeName, out var index)) { yield break; }
         reserve?.Invoke(8192);
         var cursor = index.OpenCursor(snapshot, IndexKeyRange.All, cancellationToken: token);
         try
@@ -195,7 +195,7 @@ internal sealed partial class GraphStore
 
     private void LoadTokens(ulong indexId)
     {
-        if (!_indexes.TryGetIndex(indexId, treeName, out var index)) { return; }
+        if (!Indexes.TryGetIndex(indexId, treeName, out var index)) { return; }
         var named = new HashSet<Guid>();
         IndexKey low = PostingKey(Guid.Empty, 0), high = PostingKey(_maximumTypeId, ulong.MaxValue);
         bool inclusive = true;

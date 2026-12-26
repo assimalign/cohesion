@@ -38,11 +38,46 @@ internal sealed partial class DocumentCatalog
     internal Func<JsonElement, Action<long>, CancellationToken, HashSet<IndexKey>>? GeoKeys { get; set; }
 
     internal Action? BeforeIndexRegistrationInsert { get; set; }
+
+    // Test-only seam in every read of the trees, before the first page read.
+    internal Action? AfterIndexRegistrationsCleared { get; set; }
+
     private readonly Dictionary<ulong, (PageId Page, int Slot, long Root)> _registrations = new();
     private readonly Dictionary<ulong, bool> _uniqueIndexes = new();
     private BTreeIndexManager _indexes = null!;
     private PostingIndexManager _postings = null!;
     private HnswIndexManager _graphs = null!;
+
+    // Set while the trees in memory are not those of the storage. The next use reads them again.
+    private volatile bool _indexesUnread;
+    private readonly Action _forgetIndexes;
+
+    private BTreeIndexManager Indexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _indexes;
+        }
+    }
+
+    private PostingIndexManager PostingIndexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _postings;
+        }
+    }
+
+    private HnswIndexManager VectorIndexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _graphs;
+        }
+    }
 
     /// <summary>
     /// Gets the index leaves that wait for the index-maintenance worker.
@@ -143,7 +178,7 @@ internal sealed partial class DocumentCatalog
             }
             var index = await ApplyIndexBuildAsync(context, async bracket =>
             {
-                var created = await _indexes.CreateIndexAsync(context, metadata.ObjectId, new IndexDefinition(name), cancellationToken).ConfigureAwait(false);
+                var created = await Indexes.CreateIndexAsync(context, metadata.ObjectId, new IndexDefinition(name), cancellationToken).ConfigureAwait(false);
                 _uniqueIndexes[metadata.ObjectId] = metadata.IsUnique;
                 SaveRegistrations(bracket);
                 return created;
@@ -478,7 +513,7 @@ internal sealed partial class DocumentCatalog
     {
         ArgumentNullException.ThrowIfNull(writers);
         using var bracket = _storage.BeginTransaction();
-        await _indexes.PurgeWritersAsync(bracket, writers, cancellationToken).ConfigureAwait(false);
+        await Indexes.PurgeWritersAsync(bracket, writers, cancellationToken).ConfigureAwait(false);
         SaveRegistrations(bracket);
         bracket.Commit();
     }
@@ -672,7 +707,7 @@ internal sealed partial class DocumentCatalog
     }
 
     internal BTreeIndex ResolveIndex(DocumentIndexMetadata metadata)
-        => _indexes.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
+        => Indexes.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
             ? index : throw new DocumentCatalogException("CD06105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogResolveIndexDocumentCatalog, metadata.Name));
 
     private async ValueTask<T> ApplyAsync<T>(TransactionContext context,
@@ -682,24 +717,13 @@ internal sealed partial class DocumentCatalog
         // gate -> index latch -> storage page latch. The lock of a directory is
         // held for its own step alone, and nothing else is taken under it.
         // Cursors release their index latch before we read catalog/content pages.
-        try
-        {
-            return await _coordinator.ApplyStatementAsync(context, apply, durable: false, cancellationToken, committed).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Physical rollback restores pages; reattach the manager's in-memory roots
-            // from those restored registrations before logical undo or another write.
-            OpenIndexes();
-            throw;
-        }
+        return await _coordinator.ApplyStatementAsync(context, apply, durable: false, cancellationToken, committed, _forgetIndexes).ConfigureAwait(false);
     }
 
     private async ValueTask<T> ApplyIndexBuildAsync<T>(TransactionContext context,
         Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken, Action<T>? committed = null)
     {
-        try { return await _coordinator.ApplyStatementAsync(context, apply, durable: true, cancellationToken, committed).ConfigureAwait(false); }
-        catch { OpenIndexes(); throw; }
+        return await _coordinator.ApplyStatementAsync(context, apply, durable: true, cancellationToken, committed, _forgetIndexes).ConfigureAwait(false);
     }
 
     private async ValueTask AdvanceIndexOwnerHorizonAsync(CancellationToken cancellationToken)
@@ -717,7 +741,7 @@ internal sealed partial class DocumentCatalog
         catch (Exception error) when (error is not (ObjectDisposedException or OperationCanceledException or OutOfMemoryException)
             && !cancellationToken.IsCancellationRequested)
         { failure = ExceptionDispatchInfo.Capture(error); }
-        try { pruned = await _indexes.PruneAsync(bound, cancellationToken).ConfigureAwait(false); }
+        try { pruned = await Indexes.PruneAsync(bound, cancellationToken).ConfigureAwait(false); }
         catch (Exception error) when (error is not (ObjectDisposedException or OperationCanceledException or OutOfMemoryException)
             && !cancellationToken.IsCancellationRequested)
         { failure ??= ExceptionDispatchInfo.Capture(error); }
@@ -729,40 +753,67 @@ internal sealed partial class DocumentCatalog
     {
         lock (_indexRegistrySync)
         {
-            _registrations.Clear();
-            _uniqueIndexes.Clear();
-            var registrations = new List<BTreeIndexRegistration>();
-            var postings = new List<PostingIndexRegistration>();
-            var graphs = new List<HnswIndexRegistration>();
-            foreach (var (registration, page, slot, isUnique) in ReadRegistrations(_storage))
-            {
-                if (registration.RootPageId < 0 && IndexRetirementStatus(registration.ObjectId, _coordinator.PruneBound, true) == 0)
-                { throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid); }
-                if (registration.RootPageId > 0)
-                {
-                    if (registration.Definition.Kind == IndexKind.Posting) { postings.Add(PostingRegistration(registration)); }
-                    else if (registration.Definition.Kind == IndexKind.Hnsw) { graphs.Add(GraphRegistration(registration)); }
-                    else { registrations.Add(registration); }
-                }
-                _uniqueIndexes.Add(registration.ObjectId, isUnique);
-                _registrations.Add(registration.ObjectId, (page, slot, registration.RootPageId));
-                if (scheduleReclamation && (registration.RootPageId < 0 ||
-                    IndexRetirementStatus(registration.ObjectId, _coordinator.PruneBound, false) != 0))
-                { ScheduleIndexRetirement(registration.ObjectId); }
-            }
-            PostingIndexManager.EnsureFormat(_storage, postings);
-            HnswIndexManager.EnsureFormat(_storage, graphs);
-            _indexes = BTreeIndexManager.Create(new BTreeIndexManagerOptions
-            {
-                Storage = _storage,
-                TransactionSource = ResolveStatementBracket,
-                PruneBound = () => _coordinator.PruneBound,
-                PruneQueue = IndexPruning,
-                ExistingIndexes = registrations
-            });
-            _postings = PostingIndexManager.Create(_indexes, postings);
-            _graphs = HnswIndexManager.Create(_indexes, graphs);
+            // Nobody may use a part of the set, not during the read and not after it failed.
+            _indexesUnread = true;
+            ReadIndexes(scheduleReclamation);
+            _indexesUnread = false;
         }
+    }
+
+    // Runs under the apply gate, so no other writer sees the trees before they are read again. A
+    // failed statement can have made trees whose pages its rollback freed, and a build publishes a
+    // tree that the set does not have. A read of the set by another thread ends first.
+    private void ForgetIndexes()
+    {
+        lock (_indexRegistrySync) { _indexesUnread = true; }
+    }
+
+    private void RefreshIndexes()
+    {
+        if (!_indexesUnread) { return; }
+        lock (_indexRegistrySync)
+        {
+            if (_indexesUnread) { OpenIndexes(); }
+        }
+    }
+
+    // The caller holds the registry lock.
+    private void ReadIndexes(bool scheduleReclamation)
+    {
+        _registrations.Clear();
+        _uniqueIndexes.Clear();
+        AfterIndexRegistrationsCleared?.Invoke();
+        var registrations = new List<BTreeIndexRegistration>();
+        var postings = new List<PostingIndexRegistration>();
+        var graphs = new List<HnswIndexRegistration>();
+        foreach (var (registration, page, slot, isUnique) in ReadRegistrations(_storage))
+        {
+            if (registration.RootPageId < 0 && IndexRetirementStatus(registration.ObjectId, _coordinator.PruneBound, true) == 0)
+            { throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid); }
+            if (registration.RootPageId > 0)
+            {
+                if (registration.Definition.Kind == IndexKind.Posting) { postings.Add(PostingRegistration(registration)); }
+                else if (registration.Definition.Kind == IndexKind.Hnsw) { graphs.Add(GraphRegistration(registration)); }
+                else { registrations.Add(registration); }
+            }
+            _uniqueIndexes.Add(registration.ObjectId, isUnique);
+            _registrations.Add(registration.ObjectId, (page, slot, registration.RootPageId));
+            if (scheduleReclamation && (registration.RootPageId < 0 ||
+                IndexRetirementStatus(registration.ObjectId, _coordinator.PruneBound, false) != 0))
+            { ScheduleIndexRetirement(registration.ObjectId); }
+        }
+        PostingIndexManager.EnsureFormat(_storage, postings);
+        HnswIndexManager.EnsureFormat(_storage, graphs);
+        _indexes = BTreeIndexManager.Create(new BTreeIndexManagerOptions
+        {
+            Storage = _storage,
+            TransactionSource = ResolveStatementBracket,
+            PruneBound = () => _coordinator.PruneBound,
+            PruneQueue = IndexPruning,
+            ExistingIndexes = registrations
+        });
+        _postings = PostingIndexManager.Create(_indexes, postings);
+        _graphs = HnswIndexManager.Create(_indexes, graphs);
     }
 
     private static List<(BTreeIndexRegistration Registration, PageId Page, int Slot, bool IsUnique)> ReadRegistrations(DocumentStorage storage)
@@ -834,7 +885,7 @@ internal sealed partial class DocumentCatalog
 
     private void SaveRegistrations(StorageTransaction bracket)
     {
-        foreach (var registration in _indexes.ExportRegistrations())
+        foreach (var registration in Indexes.ExportRegistrations())
         {
             if (_registrations.TryGetValue(registration.ObjectId, out var prior) && prior.Root == registration.RootPageId)
             {

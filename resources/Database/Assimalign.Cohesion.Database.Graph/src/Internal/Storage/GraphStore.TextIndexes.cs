@@ -107,6 +107,7 @@ internal sealed partial class GraphStore
         BeforeIndexReclamation?.Invoke();
         lock (_indexRegistrySync)
         {
+            RefreshIndexes();
             int checks = Retirement.Checks;
             int remaining = IndexReclaimPageLimit;
             bool rebuild = false;
@@ -206,7 +207,7 @@ internal sealed partial class GraphStore
         }
     }
 
-    internal bool HasBudgetedIndexes => _vectors is not null || HasPointIndexes || HasTextIndexes;
+    internal bool HasBudgetedIndexes => HasVectorIndexes || HasPointIndexes || HasTextIndexes;
 
     internal bool HasTextIndexes
     {

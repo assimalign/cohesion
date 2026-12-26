@@ -2599,6 +2599,18 @@ in its transaction; queries never lazily build trees. Dropping an index removes 
 definition in the same transaction, so subsequent physical plans stop selecting it while older
 snapshots retain their defined visibility.
 
+A failed statement can have made trees whose pages its rollback freed, and a full-text or vector
+build publishes a tree that the set in memory does not have. The catalog marks its trees as
+unread then, under the apply gate, so no other writer uses them before that. The next use of a
+tree, by a query, a write, an undo or a purge, first reads every registration and root again. The
+failed statement itself reads nothing and reports its own error.
+
+That read can fail, for example when the page cache cannot write out a page to make room. The
+trees then stay unread: each use repeats the read and fails with its error until it succeeds, for
+healthy indexes too, and a rollback waits for the version purge to repeat its undo. Nothing saves
+a registration from an unread set, because it would write every registration a second time and
+the database would not open again.
+
 Conditional creation preserves an existing same-named definition regardless of its paths or
 UNIQUE flag. Conditional removal ignores an absent name. Under schema ownership, an existing
 index still refuses removal, while an absent conditional DROP is a no-op. Snapshot conflicts
@@ -3974,7 +3986,7 @@ from metadata/registration owners 0 and 1. Root-owner disagreement is refused.
 
 DROP's definition tombstone records the intent to retire an index. Maintenance waits until every
 retained definition version and the owner id are below the coordinator's safe prune bound. The
-registry monitor serializes failure rebuilds and reclamation. The lock order is apply gate,
+registry monitor serializes reads of the trees and reclamation. The lock order is apply gate,
 registry. The lookup of the retained definitions takes no lock. Detaching trees requires one rebuild
 at the end of the batch, even on failure. Open records receipts for allocated owners without a
 registration or retained definition after checking format and liveness.
@@ -4025,7 +4037,7 @@ index mutations, so logical rollback erases the writer's keys and restores old t
 caller aborts the logical operation after failure.
 
 Equal old/new values still receive distinct document-version references. Logical undo records each
-posting; physical failure rolls the whole bracket back and reattaches roots before logical undo.
+posting; physical failure rolls the whole bracket back, and logical undo reads the roots again.
 Cancellation is checked during element extraction, each cursor move and posting application,
 including after the last posting before publication. Extraction errors publish no catalog change.
 The caller continues to abort the logical operation so earlier content brackets are undone.
@@ -4043,8 +4055,8 @@ index-pruner passes and reclaimed postings after unpinning.
 Physical tree generations use reserved storage sequences and are never reused. Root registrations
 carry writer/deleter zero because they describe current physical topology, including nodes holding
 uncommitted versions. Root splits rewrite the root page in place, and a tree's creation and its
-registration share one physical bracket. A failure reattaches the manager from physically
-restored registrations. Undo adapters resolve the current
+registration share one physical bracket. After a failure the next use attaches the manager from
+physically restored registrations. Undo adapters resolve the current
 tree instead of holding a stale manager object. Current B+Tree erase/purge removes leaf entries
 without merging nodes or collapsing roots, so undo does not change the persisted root.
 

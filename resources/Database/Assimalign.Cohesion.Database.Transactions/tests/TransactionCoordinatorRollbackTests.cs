@@ -1192,6 +1192,61 @@ public partial class TransactionCoordinatorRollbackTests
         Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint());
     }
 
+    /// <summary>
+    /// What a caller gives up when its statement was not applied is given up before another statement
+    /// can begin, whichever step failed. A step that fails after the commit leaves the statement applied.
+    /// </summary>
+    /// <param name="failing">The step that fails.</param>
+    /// <param name="expected">Whether the statement was rolled back.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator apply: a statement that was not applied reports it before the next one begins")]
+    [InlineData("none", false)]
+    [InlineData("apply", true)]
+    [InlineData("commit", true)]
+    [InlineData("committed", false)]
+    public async Task ApplyStatementAsync_StatementNotApplied_ShouldReportItUnderTheGate(string failing, bool expected)
+    {
+        // Arrange
+        using var storage = RollbackStorage.Create();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var next = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        Task? waiting = null;
+        int calls = 0;
+        int recordsSeen = -1;
+        bool nextWaited = false;
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            byte[] record = new byte[RecordVersionStamp.HeaderSize + 1];
+            RecordVersionStamp.WriteWriter(record, writer.Sequence);
+            var (pageId, slotIndex) = storage.Insert(bracket, record);
+            coordinator.VersionStore.RecordCreated(writer.Sequence, pageId, slotIndex);
+            using (ExecutionContext.SuppressFlow())
+            { waiting = Task.Run(() => coordinator.ApplyStatementAsync(next, _ => 0).AsTask()); }
+            if (failing == "apply") { throw new InvalidOperationException(failing); }
+            if (failing == "commit") { storage.JournalStream.FailWrites = 1; }
+            return ValueTask.FromResult(0);
+        }, durable: true, committed: _ =>
+        {
+            if (failing == "committed") { throw new InvalidOperationException(failing); }
+        }, rolledBack: () =>
+        {
+            calls++;
+            recordsSeen = RecordCount(storage);
+            nextWaited = !waiting!.Wait(TimeSpan.FromMilliseconds(100));
+        }));
+        await Record.ExceptionAsync(() => waiting.ShouldNotBeNull().WaitAsync(_timeout));
+
+        // Assert
+        (error is null).ShouldBe(failing == "none");
+        calls.ShouldBe(expected ? 1 : 0);
+        nextWaited.ShouldBe(expected);
+        // The failed commit takes the storage offline, and an offline storage restores no page.
+        recordsSeen.ShouldBe(failing switch { "apply" => 0, "commit" => 1, _ => -1 });
+        coordinator.IsStorageOffline.ShouldBe(failing == "commit");
+    }
+
     private static Task StartHeldInsert(
         TransactionCoordinator coordinator, RollbackStorage storage, TransactionContext writer, ManualResetEventSlim entered, ManualResetEventSlim release)
         => Task.Factory.StartNew(() => coordinator.ApplyStatementAsync(writer, bracket =>

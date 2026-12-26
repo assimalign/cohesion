@@ -871,6 +871,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// undo repairs is changed here and not after this method returns. The statement stays applied
     /// when it throws.
     /// </param>
+    /// <param name="rolledBack">
+    /// Runs when the statement was not applied, before another statement can begin. State in memory
+    /// that belongs to the statement's pages is given up here. The pages are restored by then, unless
+    /// a failed commit took the storage offline. It must not throw.
+    /// </param>
     /// <returns>The apply result.</returns>
     /// <exception cref="TransactionAbortedException">
     /// The transaction has ended, or its commit, rollback or abort has begun: the
@@ -894,7 +899,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         Func<StorageTransaction, ValueTask<T>> apply,
         bool durable = false,
         CancellationToken cancellationToken = default,
-        Action<T>? committed = null)
+        Action<T>? committed = null,
+        Action? rolledBack = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(apply);
@@ -919,10 +925,12 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                     _statementBrackets[context.Sequence.Value] = bracket;
                 }
 
+                bool applied = false;
                 try
                 {
                     var result = await apply(bracket).ConfigureAwait(false);
                     bracket.Commit(awaitDurability: durable);
+                    applied = true;
                     committed?.Invoke(result);
                     return result;
                 }
@@ -965,6 +973,7 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 }
                 finally
                 {
+                    if (!applied) { rolledBack?.Invoke(); }
                     _versionStore.EndStatement();
                     lock (_sync)
                     {
