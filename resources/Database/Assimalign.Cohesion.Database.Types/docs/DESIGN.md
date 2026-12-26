@@ -336,7 +336,11 @@ references makes cross-model ordering a compile-time fact rather than a conventi
 
 `DatabaseTypeException` is the project root: unknown collation ids, malformed or
 truncated key bytes, component-type mismatches, invalid Unicode scalar sequences,
-and attempts to encode a non-index-backed collation. Decoding is strict.
+and attempts to encode a non-index-backed collation. Decoding is strict. A decimal,
+date, time, date-time or date-time-offset component outside the range of its type is
+malformed as well: the typed read raises `DatabaseTypeException` for it, never .NET's own
+argument or overflow exception, because the bytes come from a file or a peer. `Skip` checks
+the shape of such a component and leaves its range to the typed read.
 
 ## AOT posture
 

@@ -388,6 +388,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseModelServerSess
             // Every request needs the owner: no statement says yet which lower role may send it.
             ThrowIfNotPermitted(DatabaseRole.Owner);
             if (tooLarge) { throw SqlExecutionException.RequestMemory(RequestMemoryLimit); }
+            ThrowIfBlank(message.Statement, ErrorMessages.StatementMissing);
             result = await _databaseSession.ExecuteAsync(message.Statement, parameters, cancellationToken).ConfigureAwait(false);
         }
         catch (DatabaseParseException exception)
@@ -417,6 +418,17 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseModelServerSess
         // Writes and locking reads prepared their complete result before publication.
         // Ordinary reads encode during delivery.
         await WriteResultAsync(result, preparation, cancellationToken).ConfigureAwait(false);
+    }
+
+    // In process an empty text is the caller's mistake and an argument exception. A peer's empty
+    // text is a statement that does not parse, so the session goes on.
+    private static void ThrowIfBlank(string statement, string message)
+    {
+        if (string.IsNullOrWhiteSpace(statement))
+        {
+            throw new DatabaseParseException(message,
+                [new Diagnostic { Code = "CS00003", Message = message, Severity = DiagnosticSeverity.Error }]);
+        }
     }
 
     private Task WriteResultAsync(DatabaseResult result, SqlResultPreparation preparation, CancellationToken cancellationToken)
