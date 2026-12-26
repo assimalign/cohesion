@@ -121,19 +121,25 @@ public sealed partial class HnswIndex
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Pages.ClaimMutation(bracket);
+            var walk = Pages.ClaimWrite(bracket);
+            ulong? bound = walk.Started ? walk.Bound : null;
             long previous = Pages.ReadLatest(entryReference);
             if (previous != 0)
             {
                 var state = Pages.ReadState(previous);
                 if (!state.Tombstone && (state.Deleter == 0 || !snapshot.IsVisible(new(state.Deleter))))
                 { throw new IndexException(ErrorMessages.HnswConflict); }
+                // The walk removes that version and does not come to this element.
+                if (bound is { } dead && HnswPages.ExcludeFromRepair(state.Tombstone, state.Deleter, dead)) { previous = 0; }
             }
 
             int level = HnswGraph.AssignLevel(entryReference, Pages.M);
             long element = Pages.Allocate(bracket, entryReference, snapshot.Owner.Value, vector, level, previous);
-            var work = _graph.Link(bracket, element, entryReference, vector, level, cancellationToken);
+            var work = _graph.Link(bracket, element, entryReference, vector, level, bound, cancellationToken);
             Pages.SetLatest(bracket, entryReference, element);
+            if (walk.Started) { Pages.Follow(bracket, walk, element, level); }
+            _elementCount++;
+            _walkedElements++;
             WorkMeasuredForTest?.Invoke(work);
             return new(new HnswUndo(this, entryReference, snapshot.Owner.Value, true, element, 0));
         }
@@ -181,7 +187,7 @@ public sealed partial class HnswIndex
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Pages.ClaimMutation(bracket);
+            Pages.ClaimWrite(bracket);
             long element = Pages.ReadLatest(entryReference);
             if (element == 0) { throw new IndexException(ErrorMessages.HnswConflict); }
             var state = Pages.ReadState(element);
@@ -191,6 +197,7 @@ public sealed partial class HnswIndex
             ulong ordinal = checked(state.DeleteOrdinal + 1);
             Pages.SetStamps(bracket, element, state.Writer, snapshot.Owner.Value, false, ordinal);
             Pages.MarkPrunePending(bracket);
+            CountDead(snapshot.Owner.Value);
             return new(new HnswUndo(this, entryReference, snapshot.Owner.Value, false, element, ordinal));
         }
         finally { Latch.ExitWrite(); }
@@ -216,11 +223,12 @@ public sealed partial class HnswIndex
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Pages.ClaimMutation(bracket);
+            if (Pages.ClaimWrite(bracket).Best == undo.Element && undo.Inserted) { Pages.ClaimMutation(bracket); }
             if (!Pages.TryReadReceiptState(undo.Element, undo.Reference, out var state) || state.Tombstone) { return default; }
             if (undo.Inserted && state.Writer == undo.Sequence)
             {
                 Discard(bracket, undo.Element, state.Reference, state.PreviousVersion, state.Writer);
+                CountDead(state.Writer);
             }
             else if (!undo.Inserted && state.Deleter == undo.Sequence && state.DeleteOrdinal == undo.DeleteOrdinal)
             {
@@ -230,6 +238,10 @@ public sealed partial class HnswIndex
         }
         finally { Latch.ExitWrite(); }
     }
+
+    // Before the first walk the pages of the index bound its elements.
+    private void CountDead(ulong writer)
+        => _options.PruneQueue?.AddDead(Registration.OwnerId, Name, writer, _elementCount ?? Pages.MaximumElementCount);
 
     private void Discard(StorageTransaction bracket, long element, ulong reference, long previous, ulong writer = 0)
     {

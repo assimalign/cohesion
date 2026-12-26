@@ -25,6 +25,21 @@ public sealed partial class DatabaseContractTests
     public Task IndexMaintenanceWorker_Failure_ShouldKeepDatabaseOnline()
         => CheckIndexFailureAsync<GraphDatabase>();
 
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Index maintenance removes the deleted texts of a full-text index")]
+    public Task IndexMaintenanceWorker_DeletedTexts_ShouldRemoveThem()
+        => CheckIndexSweepAsync<GraphDatabase>(async database =>
+        {
+            await using var session = await database.CreateSessionAsync();
+            await session.ExecuteAsync("CREATE FULLTEXT INDEX ix FOR (n:N) ON EACH [n.p]");
+            await session.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(1, rangeSize)) + "] INSERT (:N {p:'shared word'})");
+        }, database => database.Store.IndexPruning, DeleteRangeAsync, async database =>
+        {
+            var pin = await database.Coordinator.BeginSnapshotPinAsync(default);
+            var index = database.Store.FindPostings("ix", pin.Snapshot)!;
+            await database.Coordinator.RollbackAsync(pin, default);
+            return index.GetCounters(new IndexKey("shared"u8.ToArray())).EntryCount;
+        });
+
     private static async Task SeedRangeAsync(GraphDatabase database)
     {
         await using var session = await database.CreateSessionAsync();

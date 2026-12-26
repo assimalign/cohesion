@@ -5240,6 +5240,9 @@ apply gate. The index maintenance worker processes leaves reported by deletes, u
 and visits to neighboring leaves. Each run takes the gate at most 16 times for up to 16 leaves
 each. A failure costs space and leaves the database online.
 
+A full-text or vector index with a tenth of dead entries waits for the worker as a whole, and it
+walks the index in turns with the leaves.
+
 Both paths use the coordinator's safe `PruneBound`. An entry with a deleter at or above that
 bound stays visible to snapshots that need it. A visit unlinks an empty leaf and returns its
 page and any empty ancestors in one storage bracket. The root and the last leaf stay.

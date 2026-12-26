@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -69,8 +70,10 @@ internal sealed class HnswGraph
     }
 
     // Allocation has appended the new node to the level-zero insertion chain.
-    // Exclude that node until all its navigational links have been chosen.
-    internal HnswWork Link(StorageTransaction bracket, long page, ulong reference, DatabaseVector vector, int level, CancellationToken cancellationToken)
+    // Exclude that node until all its navigational links have been chosen. While a maintenance walk
+    // runs, its bound excludes the elements that the walk removes.
+    internal HnswWork Link(StorageTransaction bracket, long page, ulong reference, DatabaseVector vector, int level,
+        ulong? walkBound, CancellationToken cancellationToken)
     {
         HnswWork work = default;
         cancellationToken.ThrowIfCancellationRequested();
@@ -92,6 +95,7 @@ internal sealed class HnswGraph
                 if (connect)
                 {
                     int capacity = layer == 0 ? 2 * _pages.M : _pages.M;
+                    if (walkBound is { } bound) { nearest = Survivors(nearest, bound); }
                     int count = insertion.ChooseForward(nearest, selected[..capacity]);
                     // Keep the chosen ranks so each reverse proposal can reuse its forward distance.
                     for (int i = 0; i < count; i++) { links[i] = nearest[selected[i]].Page; }
@@ -114,10 +118,21 @@ internal sealed class HnswGraph
         return work;
     }
 
+    private Candidate[] Survivors(ReadOnlySpan<Candidate> nearest, ulong bound)
+    {
+        var survivors = new List<Candidate>(nearest.Length);
+        foreach (var candidate in nearest)
+        {
+            if (!_pages.ExcludeFromRepair(candidate.Page, bound)) { survivors.Add(candidate); }
+        }
+        return [.. survivors];
+    }
+
     // Rebuild each contaminated navigation list from a bounded construction
     // search seeded at its own vertex and at the highest surviving vertex.
     // The insertion-order chain is repaired separately by the detach step.
-    internal void Repair(StorageTransaction bracket, long source, HnswPages.ElementState state,
+    // True when it searched.
+    internal bool Repair(StorageTransaction bracket, long source, HnswPages.ElementState state,
         ulong bound, long best, CancellationToken token)
     {
         bool dead = HnswPages.ExcludeFromRepair(state.Tombstone, state.Deleter, bound);
@@ -160,6 +175,7 @@ internal sealed class HnswGraph
             for (int i = 0; i < chosen; i++) { links[i] = nearest[selected[i]].Page; }
             _pages.SetNeighbors(bracket, source, layer, links[..chosen]);
         }
+        return query is not null;
     }
 
     // One ordered beam contains both expanded and pending candidates. Displacing its
