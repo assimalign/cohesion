@@ -37,8 +37,15 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken)
     {
         using var rows = new RecursiveRows(RecursiveState!.Memory);
-        await foreach (var row in ReadRecursiveQueryAsync(plan, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
-        { AddRecursiveRow(rows, row, plan, statement, cancellationToken); }
+        // The consumer takes this query's rows. A subquery or a LATERAL query below it has its own.
+        byte consumer = RecursiveConsumer;
+        RecursiveConsumer = 0;
+        try
+        {
+            await foreach (var row in ReadRecursiveQueryAsync(plan, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
+            { AddRecursiveRow(rows, row, plan, statement, cancellationToken, canSpill: consumer != excludedWindowInput); }
+        }
+        finally { RecursiveConsumer = consumer; }
         while (true)
         {
             if (plan is SqlWithPlan with) { plan = with.Input; }
@@ -151,14 +158,14 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private void AddRecursiveRow(RecursiveRows rows, object?[] row, SqlPlan plan, SqlStatementContext statement,
-        CancellationToken token, RecursiveDistinct? seen = null)
+        CancellationToken token, RecursiveDistinct? seen = null, bool canSpill = true)
     {
         var spool = rows.Spool;
         if (spool is null)
         {
             try { rows.Add(row); return; }
             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode &&
-                CanSpillRecursive(statement) && (plan is SqlRecursiveUnionPlan || RecursiveConsumer != excludedWindowInput))
+                canSpill && CanSpillRecursive(statement))
             { spool = SpillRecursiveRows(rows, row, plan, statement, token, seen, failure); }
         }
         try { rows.Append(spool, row); }

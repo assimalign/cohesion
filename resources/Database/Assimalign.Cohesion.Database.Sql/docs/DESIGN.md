@@ -2382,7 +2382,7 @@ ordinary access's validated equality prefix and partial-index proof. Declining o
 neither an index list nor candidate paths. Complete unique equality lookups bypass ordered
 candidate construction and costing probes because at most one row can qualify. Integer, decimal, IEEE, Boolean, binary, JSONB, GUID, temporal
 and index-backed text/CHAR codecs have the same order as the SQL comparer. JSON ordering remains
-on the existing sorter. Queries with scalar subqueries, volatile projections, recursive demand,
+on the existing sorter. Queries with scalar subqueries, volatile projections,
 joins, groups or windows retain their existing sorting operators. Plain DISTINCT can omit sorting but
 still consumes all candidates before duplicate elimination and pagination.
 A projection is volatile when it holds a call to a volatile overload, nextval or a cast to REGCLASS.
@@ -4638,15 +4638,13 @@ scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters. Recursive iterations include the terminal empty pass; candidates include anchor and recursive rows before DISTINCT, while accepted rows count the shared output.
 
-Binding still defers count/seek and constant-fold evaluation once recursion is
-identified. Ordinary CREATE VIEW definitions containing WITH RECURSIVE freeze the
-anchor metadata, execute on demand and rebind after reopen. CREATE RECURSIVE VIEW
-remains excluded. No catalog, storage or wire format changes are needed.
+Only what reads a recursive query is affected by it:
+see [Inputs beside a recursive query](#inputs-beside-a-recursive-query). Ordinary CREATE VIEW
+definitions containing WITH RECURSIVE freeze the anchor metadata, execute on demand and rebind after
+reopen. CREATE RECURSIVE VIEW remains excluded. No catalog, storage or wire format changes are
+needed.
 
-Only plans marked as containing recursion use the pull executor. Ordinary stored
-queries and nonrecursive WITH keep their original materialization path and object
-layouts. Recursive statements use demand-preserving nested loops and existing
-bound index probes; optional eager hash costing is bypassed. FULL consumers retain
+Only a statement that reads a recursive query uses the pull executor. FULL consumers retain
 an independently charged right-side match bitmap. Blocking group, sort and set
 scratch uses the same reference ledger as windows, with the general statement
 budget diagnostic. The final selected result is materialized before statement
@@ -4685,6 +4683,35 @@ FOR KEY SHARE retain CK00001. Qualified identifiers and implicit aliases
 remain valid. WITH RECURSIVE before MERGE refuses with CK00001
 at the modifier even for acyclic lists, following PostgreSQL
 `src/backend/parser/parse_merge.c:124-129`. Plain WITH before MERGE remains supported.
+
+### Inputs beside a recursive query
+
+`WITH RECURSIVE tree AS (...) SELECT ... FROM a JOIN b ON a.v = b.v WHERE a.id = 5` never reads
+`tree`. While the planner binds a statement it counts the reads of relations whose rows come from a
+recursive query (`CommonTableState.RecursiveReads`): the recursive query itself, and every view,
+derived table, row scan and entry of a WITH list that reads one at some depth
+(`SqlDerivedRelation.ReadsRecursiveQuery`). A definition counts where the statement names it and not
+where it is defined. A correlated subquery is no read because its outer row comes from a recursion.
+
+| Statement | Plan and executor |
+| --- | --- |
+| Its main query reads no recursive query | Those of the statement without the WITH: restrictions, index seeks, hash joins, join order search, spills. EXPLAIN shows the same operators below `With`. |
+| It reads one | The pull executor. Each stored input has its restrictions and its cheapest index path, and an index that delivers the order of a query replaces its sort. Joins stay nested loops in the written order: a hash join or another order could read an input to its end before the first row leaves. A join with an index on the joined column seeks it for each row of the other input, and no join starts at the keys that a restricted table leads to. |
+
+A view, a derived table or an entry that reads no recursion can still be an input of a statement
+that reads one. The pull executor then runs its query too, so its joins are nested loops as well.
+
+**A recursive query stays the driving input of a join.** The planner moves an input of an inner join
+to the front when a complete unique key or a key of an enclosing row leaves it few rows. It does so
+only if neither of the two inputs reads a recursion. As the repeated input a recursion has to keep
+its rows, and an endless one never reaches the second row of the other input, so a `LIMIT` that ends
+the written order would not end the other one. An index on the joined column of the first input is
+the one exception: `SELECT ... FROM t JOIN r ON t.id = r.n` reads `r` once and seeks `t`.
+
+**Costs apply to all of a statement or to none.** Costing copies the relations of a WITH list, and a
+query that must keep its bound plan, because an index changed between binding and costing, names the
+original relations. A recursion that ran under both names would run twice, so the statement keeps
+the bound plan as a whole (`RecursiveRelations.DefinitionChanged`).
 
 References re-derived from the local PostgreSQL clone: src/backend/parser/parse_cte.c:
 345-400 (output checks and hints), 580-632 (unknown anchor output), 648-725 and 863-906
@@ -4897,9 +4924,8 @@ definition of a view, and where the output or the order holds a subquery.
 
 ### Subqueries that are planned before they can run
 
-The value of an INSERT, UPDATE or MERGE action, every query beside a recursive WITH and every
-query over a view with one are planned before anything of them may be computed: the subquery may
-never run, or runs for a later iteration. Their tables use indexes like those of any other query.
+The value of an INSERT, UPDATE or MERGE action is planned before anything of it may be computed,
+because the subquery may never run. Its tables use indexes like those of any other query.
 While such a statement is planned, a comparand is computed only when it consists of literals,
 parameters, operators, COLLATE and casts to types that are not domains. Any other comparand, such
 as a function call, selects no index there and is computed for each row.
@@ -13817,7 +13843,8 @@ the join has no ways. They would find few rows of that table, and for each row a
 would then read all that go with it, also those that the restriction rejects.
 
 There are no ways in RIGHT, FULL, grouped and lateral joins, in the sources of UPDATE, DELETE and
-MERGE, in locking reads, in recursive queries and where restrictions stay at their written level.
+MERGE, in locking reads, in statements that read a recursive query and where restrictions stay at
+their written level.
 Partial indexes, IN and LIKE start none. `SqlJoinKeysTests` compares the results with those of the
 written join, also for random tables and conditions and in an old snapshot.
 

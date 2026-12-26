@@ -22,7 +22,7 @@ internal sealed partial class SqlPlanner
                 { throw new SqlPlanningException("CS05073", ErrorMessages.FilterContainsAggregate, call.Location); }
                 // parse_agg.c:646-690,1327-1334: a subquery aggregate whose arguments
                 // belong to an outer recursive level is an aggregate of that level.
-                if (_commonTableState?.HasRecursion == true)
+                if (_commonTableState is not null)
                 {
                     var recursive = owner?.Bindings?.Find(binding => binding.Source.Derived?.IsRecursiveReference == true)?.Source.Derived;
                     if (recursive is not null)

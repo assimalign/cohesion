@@ -184,7 +184,7 @@ internal sealed partial class SqlPlanner
             var referenced = FindReferencedCommonTables(expression);
             _commonTableState = referenced is null ? null : new CommonTableState(referenced);
             var plan = PlanCore(expression);
-            plan.ContainsRecursion = _commonTableState?.HasRecursion == true;
+            plan.ContainsRecursion = RecursiveReads != 0;
             plan.ContainsLike = _containsLike;
             plan.ContainsJsonPath = _containsJsonPath;
             if (SequenceUsage is { } usage)
@@ -364,8 +364,8 @@ internal sealed partial class SqlPlanner
         // The namespace and relational operators share this binding. Constructing a subquery
         // scope must never re-plan a derived body or number its subquery slots again.
         var key = (owner, reference);
-        if (_queryScopes is not null && _queryScopes.Relations.TryGetValue(key, out var bound)) { return bound; }
-        var source = ResolveRelationCore(reference, owner);
+        if (_queryScopes is not null && _queryScopes.Relations.TryGetValue(key, out var bound)) { return CountRecursiveRead(bound); }
+        var source = CountRecursiveRead(ResolveRelationCore(reference, owner));
         if (_queryScopes is not null) { _queryScopes.Relations[key] = source; }
         return source;
     }

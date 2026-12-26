@@ -22,7 +22,7 @@ internal sealed record SqlRowScanPlan : SqlPlan
     internal string? Name { get; }
     internal SqlCatalogColumn[] Columns { get; }
     internal SqlBoundExpression[][] Rows { get; }
-    internal IReadOnlyList<SqlSubqueryBinding> Queries { get; }
+    internal IReadOnlyList<SqlSubqueryBinding> Queries { get; init; }
     internal bool Ordinality { get; }
     internal bool StreamsRows => Builtin is not null || JsonTable is not null;
     internal SqlJsonTableScan? JsonTable { get; init; }

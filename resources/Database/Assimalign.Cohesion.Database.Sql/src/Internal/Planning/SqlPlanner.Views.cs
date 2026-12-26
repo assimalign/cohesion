@@ -160,7 +160,7 @@ internal sealed partial class SqlPlanner
                     { throw new SqlPlanningException("CS01009", ErrorMessages.ViewContractChanged); }
                     child.WindowUsage = window.Usage;
                     KeepLargeValues(child);
-                    return new ViewPlan(child, columns, planner.ViewDefinitionBinding.SystemRelations, planner._commonTableState?.HasRecursion == true,
+                    return new ViewPlan(child, columns, planner.ViewDefinitionBinding.SystemRelations, planner.RecursiveReads != 0,
                         planner.UsesSqlFunctions, nesting.Measured, window.Tables);
                 });
                 plans.Entries.Add(view, entry);
@@ -173,11 +173,6 @@ internal sealed partial class SqlPlanner
             UsesSqlFunctions = true;
             bound.FunctionNesting.ChargeView(_subqueryDepth);
         }
-        if (bound.HasRecursion)
-        {
-            (_commonTableState ??= new CommonTableState(new(ReferenceEqualityComparer.Instance))).HasRecursion = true;
-            (_queryScopes ??= new()).DeferQueryEvaluation = true;
-        }
         // Re-enter the existing bind-time capture seam even when the immutable body plan
         // is cached. The image is always the caller's statement/transaction image.
         foreach (var system in bound.SystemRelations) { ResolveRelationCore(system, null); }
@@ -186,7 +181,7 @@ internal sealed partial class SqlPlanner
             binding.Dependencies.Add(SqlObjectIdentity.View(view.Schema, view.Name));
 
         }
-        return new SqlRelationSource(new SqlDerivedRelation(view.Name, bound.Query, bound.Columns) { CatalogView = view });
+        return new SqlRelationSource(new SqlDerivedRelation(view.Name, bound.Query, bound.Columns) { CatalogView = view, ReadsRecursiveQuery = bound.ReadsRecursiveQuery });
     }
 
     private void CaptureViewSelect(SqlSelectExpression select, IReadOnlyList<SqlCatalogColumn> columns,
@@ -372,7 +367,7 @@ internal sealed partial class SqlPlanner
     private static SqlPlanningException ViewError(string message) => new("CS03033", message);
     private sealed record ParsedView(SqlQueryBodyExpression Query);
     internal sealed record ViewPlan(SqlPlan Query, IReadOnlyList<SqlCatalogColumn> Columns, IReadOnlyList<SqlTableReference> SystemRelations,
-        bool HasRecursion, bool UsesSqlFunctions, SqlFunctionNesting FunctionNesting, HashSet<string>? Tables);
+        bool ReadsRecursiveQuery, bool UsesSqlFunctions, SqlFunctionNesting FunctionNesting, HashSet<string>? Tables);
     [global::System.Diagnostics.DebuggerDisplay("ViewPlans")]
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanner.ViewPlans.DebugView))]
     internal sealed class ViewPlans
