@@ -7941,8 +7941,8 @@ An earlier target passes through the destructive-change gate (CS03105).
 Verify compares the target to the record (CS03103). The engine tracks only scripts.
 SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
 
-The add-on can add a named primary key to a table without one. It refuses to drop or
-replace one. SQL cannot redefine a domain in place or declare principals and grants.
+The add-on can add, drop or replace a named primary key, as a destructive change.
+SQL cannot redefine a domain in place or declare principals and grants.
 The add-on refuses those plans before any script runs in that database. SQL has no
 column-reorder operation. The add-on ignores declaration order for surviving columns
 and appends new columns. A pure reorder records a revision with no table change.
