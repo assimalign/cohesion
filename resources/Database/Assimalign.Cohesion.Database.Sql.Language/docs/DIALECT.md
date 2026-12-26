@@ -1352,7 +1352,7 @@ instead acquires its transaction snapshot at the first query. READ COMMITTED ref
 per statement. A temporary begin-horizon pin starts before the truncate gate; the transaction
 context and catalog capture still share the gate with publication. The pin lasts until the first
 admitted data statement or transaction end, protecting an early switch to Snapshot. READ COMMITTED
-releases its begin catalog reference at that first statement. Even a DDL interlock refusal closes
+releases its begin catalog reference at that first statement. Even a refused DDL statement closes
 configuration. SET acquires no data locks and creates no further pins. Default BEGIN, auto-commit,
 DISCARD ALL and pooled reuse retain Snapshot. Typed isolation APIs still accept Snapshot and
 ReadCommitted and refuse Serializable.
@@ -1487,10 +1487,11 @@ literal or parameter names to limit blocking to their referenced objects.
 ALTER, RESTART, DROP and DROP SCHEMA CASCADE take conflicting Exclusive grants and
 wait until every holder commits, rolls back or closes. ALTER/DROP also wait for unrelated definition
 DDL, including CREATE VIEW and DROP SCHEMA, within the session lock timeout (CS04044).
-Sequence object grants precede their metadata lease. DROP SCHEMA takes sequence grants,
-table grants, then its definition lease; definition holders never wait for object grants.
-Compatible non-definition table/CTAS leases may precede object grants without blocking sequence
-metadata admission. Descriptions are resolved after locking and metadata admission;
+Sequence object grants precede their shared definition lease. DROP SCHEMA takes sequence grants,
+table grants, then its exclusive definition lease. Definition statements never wait for object
+grants under the lease. A transaction that has replaced a function keeps the lease until it
+ends, and a deadlock with it is reported as CS04065. Shared table/CTAS leases may precede object
+grants without blocking sequence DDL. Descriptions are resolved after locking and the lease;
 a concurrent ALTER cannot fail a running nextval. Deadlock detection,
 lock timeouts and cancellation use the ordinary engine paths. An explicit transaction
 retains sequence locks after a failed statement under the existing lock contract.
@@ -1514,8 +1515,9 @@ following Microsoft's cited contract. Each remaining projected or VALUES row own
 disposable cache scope; nested executions save and restore the outer cache. INSERT SELECT
 assigns a distinct value to each row while sharing repeated standard occurrences within it.
 RETURNING lists containing sequence calls evaluate before the global apply gate, keeping
-durable reservation and setval commits outside that gate. INSERT SELECT keeps one batch for
-such a list so all target defaults run first. Sequence effects remain nontransactional.
+durable reservation and setval commits outside that gate. INSERT SELECT reads its source to the
+end before such a list runs, and keeps one batch if a target default draws from a sequence or
+the statement has DO UPDATE, so those calls run first. Sequence effects remain nontransactional.
 
 ## Generated columns
 
@@ -1879,8 +1881,8 @@ DO UPDATE takes live conflicting rows without waiting during arbitration, before
 WHERE; a false/UNKNOWN filter retains the row lock without changing it. Old/new replacement
 keys follow in a sorted batch. DO NOTHING takes no conflicting-row lock, checking visibility
 under its arbiter key instead (PostgreSQL nodeModifyTable.c:1207-1211). When every proposal
-conflicts and DO NOTHING writes nothing, new arbitration grants are released after visibility
-checks. Keeping that transaction open therefore blocks neither UPDATE of the parent nor a
+of the statement conflicts and DO NOTHING writes nothing, new arbitration grants are released after
+visibility checks. Keeping that transaction open therefore blocks neither UPDATE of the parent nor a
 child INSERT referencing it; locks from earlier transaction work stay held.
 Upserts hold only table IX, allowing different-key defaulted upserts and plain INSERTs to
 progress independently. Reversed multi-row proposal orders can deadlock; the detected victim
@@ -2016,9 +2018,9 @@ row set. Conversion, domain, budget, cancellation and storage failures before
 publication leave no table. Crash recovery sees no table or the complete table, and reclaims
 abandoned owners. SQL remains format 29; existing kind-14 reclamation records suffice.
 
-CTAS holds the shared metadata lease for its entire source query and build, following CREATE
-INDEX's precedent. Other sessions' CREATE/DROP of views, functions, domains and schemas fail
-immediately during that lease. Its statement epoch also delays reclamation of owners retired
+CTAS holds the shared definition lease for its entire source query and build, following CREATE
+INDEX's precedent. Other sessions' CREATE/DROP of views, functions, domains and schemas wait
+until that lease ends. Its statement epoch also delays reclamation of owners retired
 meanwhile. Source reads retain their single statement snapshot while table DML/DDL runs concurrently.
 References: local PostgreSQL src/backend/commands/createas.c:90-109,167-185,242-283,342-349
 (SELECT n completion), src/backend/rewrite/rewriteHandler.c:1301-1312 (domain default fallback)
@@ -2344,7 +2346,7 @@ and external child ownership are checked before commit using the existing owners
 with operation `DROP SCHEMA`. Both schema statements are self-committing DDL and receive
 `CS04003` inside an explicit transaction.
 
-DROP SCHEMA acquires table locks before its definition metadata lease and revalidates the
+DROP SCHEMA acquires table locks before its exclusive definition lease and revalidates the
 namespace contents before publication. If they changed, it starts again with the current contents.
 
 After DROP SCHEMA/TABLE/INDEX or ALTER TABLE commits its catalog change, caller cancellation
@@ -2444,6 +2446,8 @@ lexes as `TokenType.Unrecognized` and reports one `CS00003` at the character
 statement now keeps only its command type: no alias, column or `NULL` placeholder
 is built around the character. An operand `?` receives the shared supported-form
 message, as does `:name`. A trailing stray `?` retains the generic character message.
+A text with more than 256 lexical errors reports the first 256 and one more `CS00003` that
+counts the others and spans them. A syntax error between those others is not reported by itself.
 Infix `?` tests JSONB existence.
 A non-ASCII decimal digit, such as Arabic-Indic `٣` or fullwidth `１`, is a character
 outside the dialect too:
@@ -4514,10 +4518,18 @@ continue across batches. A constraint in an early batch can fail before a later 
 A failed statement can consume identity and sequence values.
 
 Each batch takes up to 1,024 rows and aims for 1/64 of the statement memory budget. It can
-always take its first row. Key locks are ordered per batch. Overlapping inserts can deadlock.
-Roll back the victim transaction and retry. ON CONFLICT, an immediate self-reference and a
-RETURNING list with a sequence call each require one batch for the whole statement. Such a
-batch must fit the grant. All RETURNING rows share one result and count against the grant
+always take its first row. Key locks are ordered per batch and stay until the transaction ends.
+Overlapping inserts and upserts can deadlock. Roll back the victim transaction and retry.
+ON CONFLICT works in batches too, and a row may refer to one of its own table that a later batch
+brings. Such a key, and the place of each row that DO UPDATE wrote, count against the grant until
+the statement ends. Two kinds of statement need one batch for all rows:
+
+- DO UPDATE, if it assigns a column of a unique index, if the table has a partial unique index or
+  a unique generated column, or if the clause or RETURNING calls a function that may read the table.
+- A sequence call in RETURNING, if the statement has DO UPDATE, if a column default draws from a
+  sequence, or if RETURNING calls a function that may read the table.
+
+Such a batch must fit the grant. All RETURNING rows share one result and count against the grant
 until delivery. Either limit can refuse the statement with CS05067.
 
 Names resolve in the innermost FROM/JOIN scope first, then through enclosing
@@ -7628,7 +7640,7 @@ transaction and TCP session remain usable (JournalAdmissionPauseTests and
 SqlJournalAdmissionWireTests, #1283).
 
 Self-committing statements check catalog admission before taking locks. A pause that starts
-later can leave the statement holding model grants, a snapshot pin, the DDL metadata lease
+later can leave the statement holding model grants, a snapshot pin, the DDL definition lease
 and a script's apply lease. It holds neither the apply gate nor catalog locks while waiting.
 Completed chunks stay in place. Reads retain ordinary snapshot and locking behavior.
 Paused engines report Degraded health with CK06006. A pending pause alone leaves the database online.
@@ -7803,8 +7815,10 @@ An explicit transaction may stage one replacement of an existing SQL function. Q
 in that transaction see the staged body. COMMIT publishes it to other sessions.
 ROLLBACK or ROLLBACK TO a savepoint preceding the replacement discards it.
 Data changes, SET CONSTRAINTS and other definition changes must run separately
-(`CS04003`). A conflicting catalog change reports `CS04064`. Retry the replacement
-in a new transaction.
+(`CS04003`). Staging takes the database's exclusive definition lease, which the transaction
+keeps until it ends, so other sessions' DDL waits for it and cannot change the catalog under
+the staged body. A deadlock on the lease reports `CS04065`; retry the replacement in a new
+transaction.
 
 **Scalar queries** use `RETURN (SELECT ...)` as the complete body. CREATE binds the
 query to its relations and columns and resolves calls to specific overloads. An aggregate
@@ -8086,9 +8100,10 @@ diagnostic code, wire contract or on-disk format.
 
 ## Storage decode failures (#1372)
 
-A malformed confirmed stored record fails execution with the existing corruption diagnostic
-and physical page/slot context. It is not a missing row, document or graph element. D1 confirms
-the copy before decoding; this adds no syntax, SQLSTATE or format version. Valid data retains the same language results.
+A malformed confirmed stored record that a statement decodes fails execution with the existing
+corruption diagnostic and physical page/slot context. It is not a missing row, document or graph
+element. D1 confirms the copy before decoding; this adds no syntax, SQLSTATE or format version.
+Valid data retains the same language results.
 
 ## Cascading DELETE lock retries (#1420)
 

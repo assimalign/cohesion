@@ -992,7 +992,7 @@ ordinary storage transaction contention is retried as busy.
     `IsJournalAdmissionPaused` reads its live pause state without starting a pause.
     Reaching half the limit
     requests a checkpoint even with the size trigger off. SQL statements wait for it before
-    starting a write bracket. They may keep model grants, a snapshot pin, the DDL metadata lease
+    starting a write bracket. They may keep model grants, a snapshot pin, the DDL definition lease
     and a script's apply lease. They release catalog locks and any publication gate before
     waiting. Only the statement deadline reports CK04014 for this wait. LockTimeout bounds
     individual lock waits. Undo and nested scopes drain. Readers retain ordinary snapshot

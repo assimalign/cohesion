@@ -21,7 +21,7 @@ internal static partial class GraphPlanExecutor
         GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false)
     {
         operation.EnsureActive();
-        var error = statement.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         if (error is not null)
         {
             if (error.Code == GraphStatementTooComplex.ParserCode) { throw GraphStatementTooComplex.FromParse(error); }

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
@@ -20,11 +19,19 @@ public sealed partial class SqlQueryParser
             return [];
         }
 
-        bool MasksPseudoRelation(string name) => name.Equals(table.Alias ?? table.TableName, StringComparison.OrdinalIgnoreCase) ||
-            sources is not null && sources.Any(item => MasksItem(item, name));
+        bool MasksPseudoRelation(string name)
+        {
+            if (name.Equals(table.Alias ?? table.TableName, StringComparison.OrdinalIgnoreCase)) { return true; }
+            for (int i = 0; i < (sources?.Count ?? 0); i++) { if (MasksItem(sources![i], name)) { return true; } }
+            return false;
+        }
 
         static bool MasksItem(SqlFromItem item, string name)
-            => MasksReference(item.Table, name) || item.Joins.Any(join => MasksReference(join.Table, name));
+        {
+            if (MasksReference(item.Table, name)) { return true; }
+            for (int i = 0; i < item.Joins.Count; i++) { if (MasksReference(item.Joins[i].Table, name)) { return true; } }
+            return false;
+        }
 
         static bool MasksReference(SqlRelationReference reference, string name)
         {

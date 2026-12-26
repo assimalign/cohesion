@@ -867,8 +867,9 @@ public sealed partial class SqlQueryParser
             if (IsSignedNumericLiteral(lexer))
             {
                 Advance(ref lexer);
-                string value = CurrentText(ref lexer);
-                var type = lexer.Current.Type == TokenType.Integer ? SqlLiteralType.Integer : SqlLiteralType.Float;
+                bool integer = lexer.Current.Type == TokenType.Integer;
+                string value = integer ? CurrentIntegerText(ref lexer) : CurrentText(ref lexer);
+                var type = integer ? SqlLiteralType.Integer : SqlLiteralType.Float;
                 int end = lexer.Current.Position + lexer.Current.Value.Length;
                 Advance(ref lexer);
                 return new SqlLiteralExpression(value, type, Location.Create(1, 1, pos, end));
@@ -887,10 +888,10 @@ public sealed partial class SqlQueryParser
         // it directly.
         if (lexer.Current.Type == TokenType.String)
         {
-            var text = CurrentText(ref lexer);
+            string value = CurrentStringValue(ref lexer);
+            int end = CurrentTokenEnd(ref lexer);
             Advance(ref lexer);
-            return new SqlLiteralExpression(UnquoteStringLiteral(text), SqlLiteralType.String,
-                Location.Create(1, 1, pos, pos + text.Length));
+            return new SqlLiteralExpression(value, SqlLiteralType.String, Location.Create(1, 1, pos, end));
         }
 
         if (TryParseTypedLiteral(ref lexer, out var typedLiteral)) { return typedLiteral!; }
@@ -898,7 +899,7 @@ public sealed partial class SqlQueryParser
         // Integer literal
         if (lexer.Current.Type == TokenType.Integer)
         {
-            var text = CurrentText(ref lexer);
+            string text = CurrentIntegerText(ref lexer);
             Advance(ref lexer);
             return new SqlLiteralExpression(text, SqlLiteralType.Integer,
                 Location.Create(1, 1, pos, pos + text.Length));

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Storage;
 
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 /// <summary>
@@ -17,16 +18,29 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// the scan cannot read (a failed checksum, a malformed page, an I/O error) fails it (#1342). A
 /// read overlapping an in-place write or rollback retries against the frame's sequence, so
 /// the scan returns only a confirmed private copy (D1, #1365).
+/// <para>
+/// A scan opened with a <see cref="StorageUnitFilter"/> reads a confirmed copy of each record's first
+/// bytes and copies the whole record only when the filter admits it.
+/// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("StorageUnitIterator")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Storage.StorageUnitIterator.DebugView))]
 public sealed unsafe class StorageUnitIterator : IEnumerator<StorageUnit>
 {
+    /// <summary>
+    /// The most first bytes a filter can ask for: each step copies them to the stack.
+    /// </summary>
+    internal const int MaxPrefixLength = 256;
+
+    private const int overlapped = -2;
+
     private readonly StoragePageManager _pageManager;
     private readonly StorageFreeSpaceMap _freeSpaceMap;
     private readonly long _pageCount;
     private readonly long[]? _ownerPages;
     private readonly ulong _ownerId;
+    private readonly StorageUnitFilter? _filter;
+    private readonly int _prefixLength;
     private long _pagePosition;
     private int _currentSlotIndex;
     private long _pagesVisited;
@@ -55,6 +69,19 @@ public sealed unsafe class StorageUnitIterator : IEnumerator<StorageUnit>
         _pageCount = ownerPages.Length;
         _pagePosition = 0;
         _currentSlotIndex = -1;
+    }
+
+    internal StorageUnitIterator(
+        StoragePageManager pageManager,
+        StorageFreeSpaceMap freeSpaceMap,
+        long[] ownerPages,
+        ulong ownerId,
+        int prefixLength,
+        StorageUnitFilter filter)
+        : this(pageManager, freeSpaceMap, ownerPages, ownerId)
+    {
+        _prefixLength = prefixLength;
+        _filter = filter;
     }
 
     /// <summary>
@@ -185,8 +212,8 @@ public sealed unsafe class StorageUnitIterator : IEnumerator<StorageUnit>
             long restore = entry.BeginRead();
             try
             {
-                int slotIndex = FindNextSlot(handle.Page, out byte[] data);
-                if (!entry.IsUnchangedSince(restore))
+                int slotIndex = FindNextSlot(handle.Page, entry, restore, out byte[] data);
+                if (slotIndex == overlapped || !entry.IsUnchangedSince(restore))
                 {
                     continue;
                 }
@@ -208,9 +235,11 @@ public sealed unsafe class StorageUnitIterator : IEnumerator<StorageUnit>
 
     /// <summary>
     /// One attempt of <see cref="TryReadNextSlot"/>: the index of the next slot after the current
-    /// one that holds a record, with a copy of it, or -1.
+    /// one that holds a record the filter admits, with a copy of it, -1 when the page has no such
+    /// slot, or <see cref="overlapped"/> when a write reached the page while the filter's bytes
+    /// were read.
     /// </summary>
-    private int FindNextSlot(Page page, out byte[] data)
+    private int FindNextSlot(Page page, StorageBufferPool.BufferEntry entry, long restore, out byte[] data)
     {
         data = [];
 
@@ -226,8 +255,30 @@ public sealed unsafe class StorageUnitIterator : IEnumerator<StorageUnit>
         // against the live slot count, and reads a slot that stopped holding a record as one to
         // skip, not as an error (#1342).
         var slotted = new SlottedPage(page);
+        Span<byte> prefix = stackalloc byte[_prefixLength];
         for (int slotIndex = _currentSlotIndex + 1; slotIndex < slotted.SlotCount; slotIndex++)
         {
+            if (_filter is not null)
+            {
+                if (!slotted.TryReadSlotPrefix(slotIndex, prefix, out int length))
+                {
+                    continue;
+                }
+
+                // The filter sees confirmed bytes only, so its refusal is final and the scan moves
+                // on: a write that overlaps a later slot does not offer the record again.
+                if (!entry.IsUnchangedSince(restore))
+                {
+                    return overlapped;
+                }
+
+                if (!_filter(prefix[..length]))
+                {
+                    _currentSlotIndex = slotIndex;
+                    continue;
+                }
+            }
+
             if (slotted.TryReadSlot(slotIndex, out data))
             {
                 return slotIndex;

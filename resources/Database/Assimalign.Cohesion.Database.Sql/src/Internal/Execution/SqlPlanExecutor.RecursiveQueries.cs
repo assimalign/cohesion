@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,7 +34,7 @@ internal sealed partial class SqlPlanExecutor
         { SqlSubqueryPlan p => p.Queries, SqlCorrelatedSubqueryPlan p => p.Queries, _ => null };
         if (queries is not null)
         {
-            var child = new SqlSubqueryValues(frame, queries[0].ScopeId, queries, lazy: queries.Any(q => q.IsDeferred));
+            var child = new SqlSubqueryValues(frame, queries[0].ScopeId, queries, lazy: queries.Exists(q => q.IsDeferred));
             var parent = _subqueryValues;
             _subqueryValues = child;
             try
@@ -147,7 +146,7 @@ internal sealed partial class SqlPlanExecutor
         long skip = offset?.Count ?? 0;
         if (remaining == 0) { yield break; }
         using var seen = distinct ? new RecursiveDistinct(RecursiveState!.Memory,
-            () => new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(frame)).ToArray())) : null;
+            () => new GroupKeyComparer(projections.MapToArray(p => p.Collation.Resolve(frame)))) : null;
         // Sorting is blocking; a separate owner releases its scratch at this query's
         // end instead of retaining successive iterations' sort state.
         using var sortMemory = ordering.Count == 0 ? null : new SqlWindowMemory(statement.Metrics,
@@ -156,8 +155,8 @@ internal sealed partial class SqlPlanExecutor
             distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget);
         bool deferred = collector is not null && !distinct && ordering is not SqlDistinctOnOrdering &&
             (HasSequenceProjection(projections) && !OrderingUsesSequence(projections, outputSlots?.Values) ||
-                outputSlots is not { Count: > 0 } && projections.Any(projection => ContainsVolatileCall(projection.Value)));
-        var completed = deferred ? outputSlots?.Values.ToHashSet() : null;
+                outputSlots is not { Count: > 0 } && projections.Exists(projection => ContainsVolatileCall(projection.Value)));
+        var completed = deferred ? OutputSlots(outputSlots) : null;
         await foreach (var input in source.ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -344,7 +343,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var evaluator = ExecutionEvaluator(frame, cancellationToken);
         using var seen = plan.IsAll ? null : new RecursiveDistinct(RecursiveState!.Memory,
-            new GroupKeyComparer(plan.Projections.Select(p => p.Collation.Resolve(frame)).ToArray()));
+            new GroupKeyComparer(plan.Projections.MapToArray(p => p.Collation.Resolve(frame))));
         await foreach (var row in ReadRecursiveSelectAsync(plan, Operands(), plan.Projections, null, plan.OrderBy,
             plan.Limit, plan.Offset, false, null, frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
 
@@ -375,7 +374,7 @@ internal sealed partial class SqlPlanExecutor
         IEnumerable<object?[]> rows = plan switch
         {
             SqlConstantPlan => new[] { Array.Empty<object?>() },
-            SqlSelectPlan select => EnumerateRows(select.Table, select.Access, statement, cancellationToken).Select(row => row.Values),
+            SqlSelectPlan select => RowValues(EnumerateRows(select.Table, select.Access, statement, cancellationToken)),
             SqlSystemViewPlan system => ReadCorrelatedSystemRelation(system.View, statement, cancellationToken),
             _ => [],
         };
