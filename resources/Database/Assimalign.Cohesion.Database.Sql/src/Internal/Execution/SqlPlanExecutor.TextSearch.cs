@@ -77,18 +77,25 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogTable table, IEnumerable<ulong> references, SqlStatementContext statement, CancellationToken token)
     {
         var defaults = _definitions.Get(table, token).MissingValues;
-        var snapshot = statement.Snapshot;
         foreach (ulong reference in references)
         {
             token.ThrowIfCancellationRequested();
-            statement.Metrics.RecordsExamined++;
-            statement.Metrics.RecordIndexEntry();
-            statement.Metrics.RecordBaseFetch();
-            var (page, slot) = SqlRecordLocation.Unpack(reference);
-            if (!_storage.TryReadRecord(page, slot, table.ObjectId, out var record)) { continue; }
-            var values = DecodeRow(record, page, slot, table, defaults, out var writer, out var deleter);
-            if (snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter)))
-            { yield return ((page, slot), values); }
+            if (FetchPosting(table, reference, defaults, statement) is { } values)
+            { yield return (SqlRecordLocation.Unpack(reference), values); }
         }
+    }
+
+    // Null when the statement does not see the version.
+    private object?[]? FetchPosting(SqlCatalogTable table, ulong reference,
+        IReadOnlyList<SqlBoundExpression?> defaults, SqlStatementContext statement)
+    {
+        statement.Metrics.RecordsExamined++;
+        statement.Metrics.RecordIndexEntry();
+        statement.Metrics.RecordBaseFetch();
+        var (page, slot) = SqlRecordLocation.Unpack(reference);
+        if (!_storage.TryReadRecord(page, slot, table.ObjectId, out var record)) { return null; }
+        var values = DecodeRow(record, page, slot, table, defaults, out var writer, out var deleter);
+        var snapshot = statement.Snapshot;
+        return snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter)) ? values : null;
     }
 }

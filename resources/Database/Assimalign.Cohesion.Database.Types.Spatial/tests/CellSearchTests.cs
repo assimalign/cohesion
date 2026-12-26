@@ -55,6 +55,30 @@ public sealed class CellSearchTests
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Types.Spatial] - Nearest does not stop before a nearer point on the globe")]
+    public async Task Nearest_FewPointsInARing_ShouldMatchEveryDistance()
+    {
+        // Few points at a distance of one to two cells: one inside the area that the search has read can be
+        // farther than one just outside it. Half of the origins are near the edge of a face.
+        var index = SpatialCellIndex.CreateGeography();
+        var random = new Random(2160);
+        for (int i = 0; i < 3000; i++)
+        {
+            double cell = Math.Pow(2, 5 - 14 * random.NextDouble());
+            double latitude = random.Next(-80, 81) + random.NextDouble();
+            double longitude = i % 2 == 0 ? random.Next(-180, 180) + random.NextDouble()
+                : random.Next(-2, 2) * 90 + 45 + (random.NextDouble() - 0.5) * cell;
+            var points = new DatabaseCoordinate[4];
+            for (int j = 0; j < points.Length; j++)
+            {
+                double angle = random.NextDouble() * 2 * Math.PI, distance = (1 + random.NextDouble()) * cell;
+                points[j] = new(Math.IEEERemainder(longitude + distance * Math.Cos(angle) / Math.Cos(latitude * Math.PI / 180), 360),
+                    Math.Clamp(latitude + distance * Math.Sin(angle), -90, 90));
+            }
+            await VerifyAsync(index, new(longitude, latitude), points, 1);
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Types.Spatial] - Repeated keys, candidate exhaustion and cancellation release enumeration")]
     public async Task Nearest_BudgetAndCancellation_ShouldStopAndDispose()
     {
