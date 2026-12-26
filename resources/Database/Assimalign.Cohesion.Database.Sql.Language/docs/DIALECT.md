@@ -2027,13 +2027,24 @@ References: local PostgreSQL src/backend/commands/createas.c:90-109,167-185,242-
 and src/backend/nodes/makefuncs.c:565-582 (CTAS creates columns without source constraints).
 
 A snapshot captured before publication can read the same old rows after TRUNCATE commits,
-in process and over InMemory/TCP. Tables receive fresh physical owner identities; pinned
-storage descriptions, index seeks and dependent view bindings retain the retired owners.
+in process and over InMemory/TCP. Tables receive fresh physical owner identities. A statement
+uses the names of the catalog as it is when the statement is bound and reads the rows of its
+snapshot (#2315). After `TRUNCATE t` and `ALTER TABLE t RENAME TO u` an older transaction finds
+its rows under `u`, and `t` is unknown (CS01014). After `RENAME COLUMN a TO b` it reads the old
+values under `b`, and `a` is unknown (CS01015). A name another table took means that table,
+which is empty for the older snapshot. A table dropped after its replacement is unknown. A view
+or function with the new text reads the old rows, and index seeks use the retired indexes.
+The same holds after a table rewrite: RewriteTableAsync, ALTER COLUMN TYPE, or an identity or
+stored generated ADD COLUMN. A column whose values were made by a rewrite is not known to a
+transaction older than the rewrite, and neither is a virtual column added after it. A column
+dropped since is unknown, a column added since reads the value it was added with, and after
+ALTER COLUMN TYPE the older transaction reads the stored type.
 Direct joins, joining views and joins with untouched tables use that same snapshot. A statement snapshot
 retains its owner even when auto-commit or ReadCommitted binding starts after publication.
 DML rebinds before writing. This includes INSERT SELECT and joins inside subqueries, views
-and WITH bodies. A fixed snapshot that still needs a retired table reports CS04006. Run the
-statement in a new transaction. Current readers see empty replacements. Deferred
+and WITH bodies. A fixed snapshot that still needs a retired table reports CS04006, under the
+old name or a new one. Run the statement in a new transaction. Current readers see empty
+replacements. Deferred
 reclamation frees old rows and indexes only after all older transaction and statement pins end.
 Prepared storage is also durably reclaimable if cancellation, an exception or a crash prevents
 publication; recovery sees either the complete original set or the complete replacement set.
@@ -3809,9 +3820,10 @@ format 51, storing canonical JSONB values, structural index keys, foreign-key ti
 owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling;
 earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse
 its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C#
-maintenance operation; it adds no SQL statement. Read-only snapshots retain the original layout
-until they end. Writers replan if a table changes during a lock wait. A fixed snapshot that still
-requires a retired owner for DML or a parent probe gets CS04006, including after a parent rename.
+maintenance operation; it adds no SQL statement. Read-only snapshots read the original owner
+and layout, under the names a statement binds, until they end. Writers replan if a table changes
+during a lock wait. A fixed snapshot that still requires a retired owner for DML or a parent probe
+gets CS04006, including after a parent rename.
 Run the statement in a new transaction. Empty DML input, MATCH SIMPLE null keys and self-keys
 satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON
 CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal
