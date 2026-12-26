@@ -128,8 +128,9 @@ public sealed class DocumentJoinedIdsAccessTests
     public async Task Execute_SubqueryWithAValueOfItsRow_ShouldReadTheFewerAsync(string condition, long documents)
     {
         // Arrange: customer 7 has four items. Each region has 20 of them, and no index knows the free path. A region
-        // is read only for its number.
+        // is read only for its number. Two indexes find the items of a customer, so the planner counts them.
         await using var fixture = await CreateAsync();
+        await fixture.ExecuteAsync("CREATE INDEX by_customer_n ON items (customerId, n)");
         await fixture.ExecuteAsync("CREATE INDEX by_item_region ON items (region)");
         string statement = $"SELECT RAW ({join} WHERE {condition} AND c.name = 'c07') FROM regions x";
         var expected = await fixture.RowsAsync(statement.Replace("c.name = 'c07'", "(FALSE OR c.name = 'c07')"));
@@ -345,9 +346,10 @@ public sealed class DocumentJoinedIdsAccessTests
     [InlineData("o.pair = x.none", 0)]
     public async Task Execute_LittleWorkForEachRow_ShouldNotFailBecauseOfTheListAsync(string condition, int changed)
     {
-        // Arrange: customer 7 has four items, or most of them.
+        // Arrange: customer 7 has four items, or most of them. Two indexes find them, so the planner counts them.
         await using var plain = await CreateWithoutListAsync();
         await using var fixture = await CreateAsync();
+        await fixture.ExecuteAsync("CREATE INDEX by_customer_n ON items (customerId, n)");
         foreach (var database in new[] { plain, fixture })
         { await database.ExecuteAsync($"UPDATE items AS o SET o.customerId = '0007' WHERE o.n < {changed}"); }
         string statement = $"SELECT RAW ({join} WHERE {condition} AND c.name = 'c07') FROM regions x";
