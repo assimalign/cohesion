@@ -4021,9 +4021,8 @@ keep their existing state. Plain SELECT joins pass filtered rows to projection o
 collector without a matches list. Flat nested loops keep each unindexed, unhashed inner in memory
 until refusal, then eligible inners spool once. Normalized joins stream their root output; eligible
 non-hash child buffers also spool, and hash builds retain their existing charged state. Unordered, non-DISTINCT scan/join EXISTS and scalar bodies
-retain at most two result rows, with an explicit per-plan retention argument, and EXISTS reads no further than its
-first row ([Output of EXISTS](#output-of-exists)). Plain unordered
-DISTINCT with fixed collations keeps the first projected occurrence in input order. It still
+retain at most two result rows, with an explicit per-plan retention argument, and EXISTS reads no
+further than its first row ([Output of EXISTS](#output-of-exists)). Plain unordered DISTINCT with fixed collations keeps the first projected occurrence in input order. It still
 consumes all input before pagination. CHAR cells cross the same output/input normalization as a
 materialized row, and retained binary cells are detached from reusable producers.
 
@@ -4561,8 +4560,8 @@ its first row (`SqlRowCount.FirstRow`). A column of an enclosing row in the outp
 so this query runs once for the statement and not once per outer row. An expression in the output
 that would fail does not run, and neither does a condition on a later row. PostgreSQL does the same
 (`simplify_EXISTS_query`). The output stays where it decides about the row or has an effect of its
-own: with OFFSET, DISTINCT ON, a lock clause, grouping, windows and set operations, in the definition
-of a view, and where the output or the order holds a subquery.
+own: with OFFSET, DISTINCT ON, a lock clause, grouping, windows and set operations, in the
+definition of a view, and where the output or the order holds a subquery.
 
 ### Subqueries that are planned before they can run
 
