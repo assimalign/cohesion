@@ -68,8 +68,8 @@ internal sealed class SqlSequenceExecution : IDisposable
 
     // Lock/latch order: transaction-owned sequence object locks (ascending ObjectId), then
     // table/row locks. Allocation takes the catalog writer outside the data apply gate.
-    // The image monitor never spans a wait. Non-definition table/CTAS
-    // leases remain compatible with sequence DDL's non-definition lease. Constant references lock only
+    // The image monitor never spans a wait. Table, CTAS and sequence DDL share the
+    // definition lease; sequence DDL takes it after its grants. Constant references lock only
     // their objects; dynamic name expressions conservatively lock the captured directory.
     // DML uses the transaction owner; provisioning uses its retained DDL owner, matching
     // table grants and avoiding self-waits against its pre-acquired sequence X grants.

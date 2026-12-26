@@ -62,7 +62,8 @@ public sealed class SqlJoinFittingAllocationTests
             // #1660 walks COUNT(b.k) directly, saving 192 bytes per statement.
             // #1880 saves 40 bytes per execution of the grouped join.
             // #1543 saves the 24-byte closure at transaction end on each of 1,000 executions.
-            long[] originalBytes=[18952000,18872000,20272000,20160000,28280000,30608000,21824000,22960000,22808000,20128000,19128000,19200000,24560000,22152000,22728000];
+            // #2319 drops the interlock field from the statement context, 8 bytes per boxed copy.
+            long[] originalBytes=[18888000,18808000,20184000,20072000,28200000,30504000,21736000,22856000,22704000,20064000,19064000,19136000,24456000,22088000,22656000];
             long[] originalPeaks=[1464,1536,2160,2360,3232,4056,2856,2088,2216,1888,1192,1568,1808,4352,2048];
             for(int index=0;index<sql.Length;index++)
             {
@@ -137,7 +138,7 @@ public sealed class SqlJoinFittingAllocationTests
             }
             // Assert: pinned after measurement in the b5602544d temporary copy.
             _output.WriteLine($"JOIN_WAIT_ALLOC|temp={temp}|bytes={minimum}|peak={session.LastStatementMetrics!.PeakHashMemoryBytes}");
-            minimum.ShouldBe(temp ? 1310400 : 1306400); // .NET 11.0.0 x64 re-measure after the deferred-table wait left the session path (was 1312000 / 1308000).
+            minimum.ShouldBe(temp ? 1306400 : 1302400); // .NET 11.0.0 re-measure after #2319 made the statement context 8 bytes smaller (was 1310400 / 1306400).
             session.LastStatementMetrics.PeakHashMemoryBytes.ShouldBe(824);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         }
