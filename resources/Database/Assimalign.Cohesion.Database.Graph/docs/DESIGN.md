@@ -74,7 +74,7 @@ The existing Graph event source reports each successful tightening exactly once:
 Catalog format 12 assigns method 4 to a named point index on one label or type and
 one property. The physical kind-3 definition has revision 4, the index name in
 the label field and an empty property key. Its object ID identifies one B-tree
-generation with a kind-4 root registration. Graph entities use format 6 and B-trees use format 3.
+generation with a kind-4 root registration. Graph entities use format 7 and B-trees use format 3.
 Invalid bounds fail decoding with CG06006. SHOW INDEXES gives POINT and
 NULL for analyzer, dimension and similarity. It omits the extent.
 
@@ -194,7 +194,7 @@ property can occur under several index names. A separate kind-3 physical definit
 has revision 3, the name in the label field, an empty key and a fresh unsigned owner
 ID for each generation. Both records participate in logical commit. Graph uses
 [the shared HNSW graph](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md#model-format-gate-and-graph-format-2)
-with its reference dictionary and no change to entity format 6.
+with its reference dictionary and no change to entity format 7.
 
 ### Membership and undo
 
@@ -421,7 +421,7 @@ CG06006. The recovered read-only gate checks the catalog version even when all r
 are in the journal. The catalog definition slot holds a shared
 boxed index description in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
 definitions reuse their existing revision word as the immutable discriminator (0 exact,
-1 text, 2 full-text, 3 vector, 4 point) in entity format 6. The read-only gate validates the physical definition revision
+1 text, 2 full-text, 3 vector, 4 point) in entity format 7. The read-only gate validates the physical definition revision
 (0 exact, 1 text, 2 full-text, 3 vector, 4 point), the catalog kind byte and signed registration-root discriminators before
 AnalyzeAndScrub can append to the journal. Exact and text indexes on one pair have separate tree ids.
 
@@ -441,8 +441,8 @@ label removal do the same. Backfill uses each node version's original creator st
 the database writer lock, so it serves later readers without exposing pre-build snapshots.
 Concurrent writers wait through logical publication and then maintain the new tree.
 A Snapshot writer maintains both current trees and trees still visible to its older snapshot,
-including a dropped/replaced exact or text tree. A pinned exact tree still enforces its
-1,016-byte encoded-key prefix limit (CG02009). It therefore sees its own new versions through the old
+including a dropped/replaced exact or text tree. A pinned exact tree still refuses a point or
+vector value (CG03003). It therefore sees its own new versions through the old
 plan while future readers use the replacement. Both commit and rollback are exercised.
 
 Planning considers string equality and positive conjunctive CONTAINS, ENDS WITH and STARTS
@@ -470,7 +470,8 @@ reserves 256 bytes covering set capacity, key/change arrays and transaction undo
 header reserves 128 bytes. Backfill separately charges entry capacity and owned keys, and
 text insertion work is charged during extraction, before the allocating bracket. Exact builds
 validate keys in the original label-scan order, then precharge every buffered insertion before
-allocating pages; an oversized last key therefore retains CG02009 ahead of insertion-work refusal. A build costs
+allocating pages; a point or vector value of the last node therefore retains CG03003 ahead of
+insertion-work refusal. A build costs
 1+L+K per present string, where L is its code-point length and K its distinct trigram count.
 An update pays one label visit plus L_old+L_new per text index, even for an unrelated-property
 change, because the stored version moves. With one p property and default grants, measured
@@ -483,10 +484,12 @@ statement grant. Existing defaults are 1,000,000 work units and 256 MiB; CG05004
 failures roll back all metadata, tokens and data. Typed node creates/deletes lazily start
 the same default statement grant when text indexes exist; raw GraphStore callers retain
 their existing caller-owned accounting contract. Multi-node DELETE keeps all posting/undo
-charges on the statement owner until completion, rather than releasing them per node. The unchanged single-record node cap
-(CG02009) bounds each value. The codec refuses a string whose UTF-16 length alone exceeds
-that cap before allocating its UTF-8 encoding: a 1 MiB property fails before posting insertion, with no
-unfindable row. GraphTextIndexTests records the 1 KiB unique-trigram page/entry cost. The codec shares its private,
+charges on the statement owner until completion, rather than releasing them per node. The
+16 MiB an element may take (CG02009) bounds each value. The codec refuses a string whose UTF-16
+length alone exceeds that cap before allocating its UTF-8 encoding. The work grant bounds a value
+sooner: more than a million code points exceed the default grant (CG05004) before posting insertion.
+GraphTextIndexTests records the 1 KiB unique-trigram page/entry cost and indexes a value of
+524,288 characters. The codec shares its private,
 strict UTF-8 encoding instance, as the catalog codec does, to avoid per-record encoding objects
 while preserving invalid-input refusal and the original ordinary-write allocation ceilings.
 
@@ -569,7 +572,7 @@ ordinary writes keep the signature, the state machine and the allocation guards 
 
 The first release batch runs under the coordinator's index pruning gate. Each follow-up takes the
 same gate for reclamation alone. The shared page helper assumes the caller holds it. Graph uses
-catalog format 12, record format 6 and B-tree format 3. Build events 16 and 17 identify the database
+catalog format 12, record format 7 and B-tree format 3. Build events 16 and 17 identify the database
 and physical object. Event 17 includes the outcome. Event 18 reports a committed page count. Events
 22 to 24 track the release of that object. The events contain no indexed values.
 
@@ -1283,9 +1286,9 @@ Each logical database owns `graph.dat`, `graph.log` and `graph.bak`, in the dire
 `<RootPath>/<storage name>` when it is file-backed (see "Database names and directories" below).
 All records start with the
 shared 16-byte little-endian writer/deleter transaction stamp. The graph payload's byte 16 is the
-kind, byte 17 is format version 6, bytes 18–25 are a nonzero unsigned 64-bit identity and bytes
+kind, byte 17 is format version 7, bytes 18–25 are a nonzero unsigned 64-bit identity and bytes
 26–33 hold the entity's increasing revision or the kind-3 method (0 exact, 1 text,
-2 full-text, 3 vector, 4 point). Formats 1 through 5 are refused before logical recovery scrub,
+2 full-text, 3 vector, 4 point). Formats 1 through 6 are refused before logical recovery scrub,
 with CG06017 and the remedy to recreate the database; no upgrade path exists. Graph
 identities are reserved from the shared storage sequence allocator, so rollback does not recycle
 an identity. Database-local IDs must always be paired with the correct session.
@@ -1295,8 +1298,8 @@ an identity. Database-local IDs must always be paired with the correct session.
 | Owner 0, catalog | Catalog record version, discriminant and encoded definition |
 | Owner 2, kind 1 | Common graph header, label count and (string, catalog GUID) pairs, then scalar property map |
 | Owner 2, kind 2 | Common graph header, source ID, target ID, catalog type GUID, type string, scalar property map |
-| Owner 2, kinds 1 and 2, overflow | Common header, endpoints for relationships, overflow marker, byte count and head location |
-| Owner 2⁶³, kinds 1 and 2 | Version header, remaining byte count, next location and immutable payload |
+| Owner 2, kinds 1 and 2, overflow | The same layout with bit 0x80 set in the kind, a chain index in the place of each part that left, then the chain pointers and their count |
+| Owner 2⁶³, kinds 1 and 2 | Header of the version that wrote the chain, remaining byte count, next location and immutable payload |
 | Owner 2, kind 3 | Common graph header, indexed label and property key or the name of a full-text, vector or point index and an empty key |
 | Owner 1, kinds 4, 5 and 6 | Zero stamps, kind/version, tree object ID and signed root page. A negative root marks construction or retirement. Each registration uses 34 bytes |
 
@@ -1305,8 +1308,8 @@ Counts and fixed integers are little-endian. Strings use BinaryWriter's UTF-8 en
 type tags. The exact tag table and index tuple encodings live in
 [Graph storage design](DESIGN.md#storage-component), which
 is the format reference for another reader. Properties support null, Boolean, string, integral,
-decimal, finite floating point, point and vector values. Large entity payloads use the
-overflow chain described in the storage component.
+decimal, finite floating point, point and vector values. The large parts of an entity use the
+overflow chains described in the storage component.
 
 The adjacency B+Tree keys (node ID, direction, catalog type GUID, relationship ID), pointing
 to the relationship's packed record location (page ID << 16) | slot. A relationship has outgoing
@@ -2415,15 +2418,14 @@ terminal statement rejection before the first path also keeps Graph.Client's con
 Failures after path output still discard the connection. Planner messages quote at
 most 256 UTF-16 code units of a label expression, cut so that no surrogate pair is split.
 
-Labels, type names, property keys, scalar values from format 5 and the fixed fields
-share a budget of 8,092 bytes. Format 6 adds overflow storage for vectors and points
-up to a total logical record size of 16 MiB. An exact property index key allows
-1,016 bytes for the encoded value. Exceeding a size limit raises
-`GraphElementTooLargeException` before publication and reports `CG02009` to the
-statement. The session stays open. An oversized lookup key matches nothing.
-Catalog discovery uses identity and parent
+The labels or type and the properties of an element share a budget of 16 MiB. What does not fit
+one record goes to [overflow chains](#storage-overflow-chains). An indexed value can have any
+length: a long string is keyed by its beginning, and the stored value decides. A name, a graph type
+definition and an index definition must each fit one record of 8,092 bytes. Exceeding a size limit
+raises `GraphElementTooLargeException` before publication and reports `CG02009` to the
+statement. The session stays open. Catalog discovery uses identity and parent
 directories (#1229), so introducing N definitions takes O(N log N) catalog work or better,
-including property discovery. Neither physical size limit counts expression length.
+including property discovery. No size limit counts expression length.
 
 GQL patterns include quantified relationships and parenthesized subpaths; the sum of finite upper bounds (or unbounded lower bounds) is at most 64 relationships. The default matched path is a trail: an edge
 identity is used at most once within that path; a node may recur. Separate comma-separated paths
@@ -3256,7 +3258,7 @@ The [catalog](#catalog-definition-ownership) enforces declaration ownership.
 | `CG04007` | A retryable catalog conflict, or the session's explicit transaction is aborted by a failed statement: a statement, BEGIN or COMMIT is refused until a rollback completes; the message and `InnerException` name the original failure |
 | `CG04024` | MERGE: retryable Snapshot match-or-create decision invalidated by a committed entity replacement/deletion or a new matching pattern |
 | `CG05008` | Statement too complex: parsing, planning or evaluating it needs more stack than the executing thread has left (ISO SQLSTATE 54001). The statement fails and the session stays open; Graph.Client retains the connection after a terminal rejection before path output |
-| `CG02009` | Element too large: catalog metadata or ordinary fields exceed the 8,092-byte slot, the logical record exceeds 16 MiB, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
+| `CG02009` | Element too large: a node or a relationship exceeds 16 MiB, or a catalog or index definition exceeds one record of 8,092 bytes. Nothing is written for the element; the statement fails and the session stays open |
 | `CG01010` | **Warning**, not a failure: a read-only statement names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50 |
 | `CG01011` | **Warning**, not a failure: the same for a relationship type the database does not have; no relationship has it. Neo4j's `UnknownRelationshipTypeWarning`, GQLSTATUS 01N51 |
 | `CG06012` | Storage went offline during open or while the database was in use. `DatabaseOfflineException` carries the storage's `StorageOfflineException` (`CK06002`) and maps to `Unavailable` on the wire. |
@@ -3283,7 +3285,7 @@ The [catalog](#catalog-definition-ownership) enforces declaration ownership.
 | `CG02017` | Composite operand result shapes are incompatible |
 | `CG02018` | Unsupported or malformed Lucene query string with a UTF-16 offset |
 | `CG02019` | Full-text prefix expansion exceeded its dictionary bound |
-| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. `GraphStorage` retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
+| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–6: opening is refused before logical recovery scrub with the remedy to recreate the database. `GraphStorage` retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
 | `CG06018` | Unfinished creation, a missing sidecar or unrecoverable data. |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
 | `CG05020` | Accounted retained execution memory exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
@@ -4367,7 +4369,7 @@ kinds or analyzers, empty or repeated owner IDs, blank or repeated keys, and mor
 
 Point records require one owner, one property and a finite, strictly increasing extent on each axis (CG06006).
 The v12 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
-refuses a different format with CG06019 before any write. Graph entity format is 6.
+refuses a different format with CG06019 before any write. Graph entity format is 7.
 
 All fixed-width numeric values are little-endian. Strings use a signed 32-bit little-endian
 UTF-8 byte length followed by exactly that many strict UTF-8 bytes. Definition IDs must
@@ -4500,12 +4502,12 @@ protection against a duplicate-key lower-bound seek starting in a later leaf aft
 shared B+Tree split. A regression creates 240 incident edges, forces splits, reopens the
 file set, and checks all edges. There is no kernel change.
 
-#### Storage: Version 6 record format
+#### Storage: Version 7 record format
 
 All multibyte fixed-width values below are little-endian unless a key explicitly says
 otherwise. Every slotted record starts with the shared 16-byte stamp prefix: writer
 sequence at offsets 0-7, deleter sequence at offsets 8-15. Zero deleter means live.
-Graph records have kind at offset 16, format version `6` at offset 17 and a nonzero
+Graph records have kind at offset 16, format version `7` at offset 17 and a nonzero
 64-bit logical identity at offsets 18-25 and a UInt64 revision at offsets 26-33. Revision starts at zero and increases with each replacement. The remaining payload is:
 
 | Kind | Meaning | Payload after identity |
@@ -4515,7 +4517,7 @@ Graph records have kind at offset 16, format version `6` at offset 17 and a nonz
 | 3 | Index definition | Label and property key for revisions 0 and 1, index name and empty key for revisions 2 (full-text), 3 (vector) and 4 (point) |
 
 A property map is an Int32 count followed by ordinally sorted `(key string, scalar)`
-pairs. Counts must be nonnegative and bounded by the maximum record size. Strings use
+pairs. Counts must be nonnegative and at most the number of bytes that follow them. Strings use
 the .NET BinaryWriter length format: a 7-bit encoded nonnegative UTF-8 byte length and
 those bytes, with strict UTF-8 validation. Labels are ordinally deduplicated and sorted.
 The explicit scalar encoding is:
@@ -4533,6 +4535,7 @@ The explicit scalar encoding is:
 | 12, 13 | Finite IEEE-754 Float64, Float32 |
 | 14 | Int32 component length, then exactly one shared `DatabaseType.Vector` component with 1–16,000 finite Float32 coordinates |
 | 15 | Int32 SRID, dimension byte (2 or 3), then finite Float64 X, Y and optional Z |
+| 16 | Byte index of the overflow chain that holds the value. Only in the root of an overflowing record |
 
 The component length for a vector of dimension D is 5 + 4D bytes, at most 64,005.
 The largest vector field including the tag and length is 64,010 bytes. A point uses
@@ -4540,48 +4543,98 @@ The largest vector field including the tag and length is 64,010 bytes. A point u
 7203 require two coordinates, 4979 and 9157 require three. WGS-84 longitude and
 latitude on disk must lie within ±180 and ±90 respectively.
 
-**Overflow chains**
+#### Storage: Overflow chains
 
-The complete encoding stays inline through `SlottedPage.MaxRecordSize` (8,092 bytes).
-Only tags 14 and 15 can extend the record. Subtracting their tagged fields must
-leave at most one slot, including all keys. Long strings, binary data and label
-sets receive no new capacity. The logical record may occupy up to 16 MiB. Exceeding
-either limit fails before insertion with `CG02009`. Arrays and nested objects cannot
-be stored. The statement grant accounts for retained vector coordinates, points,
+A node or a relationship may encode to 16 MiB: its labels or type, its property names and its
+values together. A larger one fails with `CG02009` before anything is written, and a string that
+is certainly too long fails before its UTF-8 bytes are allocated. Arrays and nested objects cannot
+be stored. The statement grant accounts for retained strings, vector coordinates, points,
 entity maps and results. Exhaustion raises `CG05020`.
 
-A larger record keeps a short root in owner 2. A node keeps its first 34 bytes and
-writes Int32 −1 in place of the label count. A relationship keeps its first 50
-bytes including both endpoints and writes an empty GUID in place of its type ID.
-Both append the Int32 length of the displaced suffix and its UInt64 head location.
-The resulting roots are 50 and 78 bytes. Each location packs a page number above a
-16-bit slot number. Zero terminates the chain.
+An encoding of up to `SlottedPage.MaxRecordSize` (8,092 bytes) is one record, and nothing in it
+speaks of chains. An index definition is always one record.
 
-Chunks use owner 2⁶³ and share pages when tails fit. Each carries the first 34 bytes
-of its own version, an Int32 remaining length including this chunk, a UInt64 next
-location and up to 8,046 payload bytes. All except the final chunk are full. A read
-checks the owner, writer, kind, format, identity, revision, remaining length, exact
-chunk size and termination. A missing, cyclic, truncated or mismatched chain is
-storage corruption. The fixed length bounds the walk even for corrupted pointers.
+**What leaves the record.** A longer encoding keeps a root in owner 2 and moves parts of its body
+to chains until the rest fits. Each part is one chain, and the parts leave in this order:
 
-The writer inserts chunks from tail to head and publishes the root last in the same
-journaled physical statement. Replacement always builds a separate chain. Removal
-marks the root and chunks with the same deleter. Visibility comes from the root,
-so a pinned snapshot can still read its immutable payload. Each created slot and
-tombstone participates in the ordinary version ledger. Reverse undo removes the
-abandoned version and clears prior deleters for savepoint or transaction rollback.
-Purge releases obsolete chunks only past the snapshot low watermark. The final
-deleted slot returns its page to the free pool.
+1. String and vector values of at least 1,024 encoded bytes, the largest first, at most 64.
+2. The names, when the rest is still too long and they take more than 4,046 bytes. These are the
+   labels with their catalog GUIDs, or the type of a relationship.
+3. The property map as a whole, with every value that is still in it.
+
+Labels and small values therefore stay in the root whenever the large values alone make enough
+room. A reader names what it needs. Open, the conflict checks, `MERGE` version checks and the
+label pass of an index build read the labels or the type and no chain of a value. An exact or a
+text build then reads the one property it indexes, and the chains of the other values are not
+read. A query reads the whole element.
+
+**The root.** The flag 0x80 is set in the kind byte. An index stands in the place of each part:
+
+| Part | In its place |
+| --- | --- |
+| A value | Tag 16 and the index as a byte |
+| The labels | The bitwise complement of the index as an Int32, where the label count was |
+| The type | A zero byte, which no type name starts with, and the index as a byte |
+| The property map | The bitwise complement of the index as an Int32, where the property count was |
+
+The body ends with one 28-byte pointer for each chain and a byte that counts them. Values have the
+first indexes, then the names, then the property map. A pointer holds the Int32 length of the
+part, the UInt64 location of its first chunk, and the UInt64 writer and UInt64 revision of the
+version that wrote it. A location packs a page number above a 16-bit slot number. The pointers end
+the root so that the step that stamps the chains finds them without parsing the body.
+
+Each chain is named exactly once, and the values name theirs in the order of the property map. A
+reader checks this over the whole map, also when it needs one property. A record whose bytes are
+damaged behind a valid page checksum therefore fails, and no value is missing from an index
+build or read in the place of another.
+
+**The chunks.** Chunks use owner 2⁶³ and share pages when tails fit. Each carries the first 34
+bytes of the version that wrote it, an Int32 remaining length including this chunk, a UInt64 next
+location and up to 8,046 payload bytes. Zero ends the chain. All except the final chunk are full.
+A read checks the owner, writer, kind, format, identity, revision, remaining length, exact chunk
+size and termination against the pointer. A missing, cyclic, truncated or mismatched chain is
+storage corruption with the page and slot of the damage: the place of the missing or damaged
+chunk, or the record whose link is empty. The length bounds the walk even for corrupted pointers.
+
+**An unchanged part is stored once.** An update compares each large part of the new version with
+the chains of the version it replaces. Where the bytes are equal, the new root names the old chain
+and nothing is written: a change of one small property beside a vector of 64,005 bytes writes
+about 1 KiB of journal. Two equal values of one element keep two chains, so each pointer frees its
+own. The comparison reads the old chain, which costs page reads and no writes. In an element with
+more than 64 large values, a new larger value takes the chain of the smallest one, which moves into
+the property map. That map is then written again as a whole with every change of a value in it.
+
+A chain lives from the version that wrote it to the last version that names it. The update or the
+delete that ends the last such version stamps the chunks with its deleter, together with the root.
+No count of references is kept, and none is needed, because a version that is replaced is always
+the newest one: a chain that a version stops naming is never named again. Everything else follows
+from the ordinary version ledger, which holds each created chunk and each stamp:
+
+- **Snapshots.** Visibility comes from the root. A snapshot that still sees a version cannot see
+  the deleter of its chains, because that is the deleter of this version or of a later one.
+- **Savepoint and transaction rollback.** Reverse undo removes the chunks that the abandoned
+  version wrote and clears the stamps it set. A chain that both versions name was not touched.
+- **Purge.** Chunks and roots are released only past the snapshot low watermark. The final deleted
+  slot returns its page to the free pool. A chain outlives the roots of the older versions that
+  named it.
+- **Crash.** Chunks are inserted from tail to head and the root last, in one journaled physical
+  statement. Recovery applies committed statements and scrubs aborted writers through the same
+  stamps on all owners. Reopen skips dead roots, because an interrupted purge can already have
+  removed some of their chunks. The remaining tombstones are purged independently.
 
 A statement that fails after allocating overflow pages rolls its storage bracket
 back, and Storage returns those pages to the free pool (#2143). The overflow owner
 holds no page the failed statement allocated.
 
-Recovery applies committed physical brackets and scrubs aborted logical writers
-through the same stamps on all owners. Reopen skips dead roots because an interrupted
-purge can already have removed some of their chunks. The remaining tombstones can
-be purged independently. The preflight checks the recovered view of owner 1 and 2
-before any write, including an unclean format 5 image.
+The preflight checks the recovered view of owner 1 and 2 before any write, including an unclean
+image of format 6.
+
+**What the chains do not change.** The label index has one posting for each label and version, so
+one label more on a node with 10,000 labels changes about 20,000 postings. A query that needs one
+small property still reads the large values of its node. `GraphStoreTests.LargeRecords` counts the
+pages of a node with 10,000 labels and a property of 1 MB through a crash, a delete and a purge.
+`GraphLargeElementTests` runs the same node through the label index, `SHOW LABELS`, open and closed
+graph types and every kind of index.
 
 Nodes and relationships are immutable versions. UpdateNodeAsync replaces labels and properties;
 UpdateRelationshipAsync replaces properties and preserves endpoints and type. Both publish a
@@ -4589,21 +4642,22 @@ replacement even when the supplied values equal the visible version. The engine 
 whose assignments were all no-ops; a changed-then-restored entity retains its write conflict. Creation accepts complete StoredGraphNode/StoredGraphRelationship
 records whose nonzero identities the caller reserves from the backing storage's durable sequence;
 duplicate identities are refused. Reserving identities before insertion lets the engine stage all
-changes before first publication. Formats 1 through 5 are refused before logical recovery scrub with CG06017
+changes before first publication. Formats 1 through 6 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-Graph uses record and tree-registration version 6, catalog version 12 and B-tree page format 3.
+Graph uses record and tree-registration version 7, catalog version 12 and B-tree page format 3.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires
-a persisted relationship-type postings tree; format 6 adds the two typed fields and chain layout.
+a persisted relationship-type postings tree; format 6 adds the two typed fields. Format 7 (#1234)
+gives each large part a chain of its own and shares the chains between versions.
 The version fence refuses the old labeled-node layout with CG06017 before any write, using the
 recovered preflight when replay is needed and leaving clean and crashed file sets byte-identical (#1744). There is no backfill, upgrade path or legacy reader.
 Open reconstructs the catalog identities for each label and relationship type name from retained
 records, counts the postings of the records without a deleter and attaches the persisted trees.
 
 Owner-one physical registration records are exactly 34 bytes: a zero stamp prefix,
-kind `4` (B-tree), `5` (posting) or `6` (vector), version `6`, UInt64 object ID and Int64 root page ID. Every tree is named
+kind `4` (B-tree), `5` (posting) or `6` (vector), version `7`, UInt64 object ID and Int64 root page ID. Every tree is named
 `graph`; its object ID distinguishes it. A tree's root page stays fixed through splits
 (#1159). A registration changes during initial build, publication and retirement. Every mutation bracket
 saves changed registrations as a backstop. Registrations are reloaded after
@@ -4723,10 +4777,13 @@ identity. Keys consist of the shared `DatabaseKeyWriter` scalar encoding followe
 the node identity as eight unsigned big-endian bytes. The scalar encoding is null,
 Boolean, ordinal UTF-16 big-endian string bytes, or Float64 for every numeric CLR type.
 The scalar prefix may occupy at most 1016 bytes, leaving eight bytes within the shared
-1024-byte key limit. A node write, or an index build over an existing node, whose indexed
-value encodes past that prefix fails with `GraphElementTooLargeException` before anything
-is written. No entry can therefore hold such a value, so a search for one matches nothing
-instead of failing. Missing properties have no entry; a present null has a null key.
+1024-byte key limit. A longer string is keyed by its longest beginning that fits and that does not
+cut a surrogate pair: 337 characters of ASCII text, up to 506 of other scripts. Strings with the
+same beginning share a key, so an entry is a candidate and the stored value decides, as for the
+numeric keys below. An exact index answers equality only. Ranges, `ORDER BY` and `DISTINCT` compare
+whole values and do not read it, and no graph constraint depends on it. The row estimate of a seek
+counts the entries of a key together. Missing properties have no entry; a present null has a null
+key.
 
 `GetIndexIdentities` lists the definitions a snapshot sees in one pass, so a planner matching many
 labels and property keys reads them once rather than once per pair. The store keeps the

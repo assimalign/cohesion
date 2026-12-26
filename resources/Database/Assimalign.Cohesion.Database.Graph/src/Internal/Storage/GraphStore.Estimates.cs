@@ -29,12 +29,12 @@ internal sealed partial class GraphStore
 
     internal long EstimateIndexCount(ulong indexId, string label, object value, TransactionSnapshot snapshot, CancellationToken token)
     {
-        if (!GraphRecordCodec.TryKey(value, out var key)) { return 0; }
+        var key = GraphRecordCodec.Key(value);
         var count = ResolveIndex(indexId).CountRange(snapshot,
             new IndexKeyRange(Composite(key, 0), Composite(key, ulong.MaxValue), true, true),
             entryLimit: 512, pageLimit: 32, cancellationToken: token);
         // An incomplete prefix must not masquerade as a selective exact count. The label's
-        // estimate is a conservative fallback, including numeric projection collisions.
+        // estimate is a conservative fallback. Values that share a key count together.
         return count.IsComplete ? count.Count : Math.Max(count.Count + 1, EstimateLabelCount(label));
     }
 }

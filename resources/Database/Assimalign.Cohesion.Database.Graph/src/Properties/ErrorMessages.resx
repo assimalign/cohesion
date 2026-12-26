@@ -166,7 +166,7 @@
   <data name="DatabaseInitializationInterrupted" xml:space="preserve"><value>Database '{0}' could not finish initialization.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
 
-  <data name="RecordFormatUnsupported" xml:space="preserve"><value>Unsupported graph record format. This engine requires format 6. Please recreate the database with this engine. No upgrade path is available.</value></data>
+  <data name="RecordFormatUnsupported" xml:space="preserve"><value>Unsupported graph record format. This engine requires format 7. Please recreate the database with this engine. No upgrade path is available.</value></data>
 
   <data name="RelationshipTypePostingInvalid" xml:space="preserve"><value>Malformed graph relationship-type posting key.</value></data>
   <data name="LabelPostingInvalid" xml:space="preserve">
@@ -305,11 +305,9 @@
   <data name="ValidateRelationshipGraphPlanning3" xml:space="preserve"><value>Inserted relationships require a type and a directed pattern.</value></data>
   <data name="ValidateRelationshipGraphPlanning4" xml:space="preserve"><value>An inserted relationship type cannot be empty or only whitespace.</value></data>
   <data name="StatementTooComplexCreateDatabase" xml:space="preserve"><value>Statement too complex: running it needs more stack than the executing thread has left. Reduce the nesting of its parentheses and negations, or run it on a thread with a larger stack.</value></data>
-  <data name="StringPropertyTooLarge" xml:space="preserve"><value>{0} encode to at least {1} bytes, more than the {2} bytes one graph record can hold.</value></data>
-  <data name="GraphRecordCodecEncodeFailure" xml:space="preserve"><value>{0} encode to {1} bytes, more than the {2} bytes one graph record can hold.</value></data>
+  <data name="IndexDefinitionTooLarge" xml:space="preserve"><value>A property index definition's label and property key encode to {0} bytes, more than the {1} bytes one graph record can hold.</value></data>
   <data name="GraphRecordCodecPropertiesArgument" xml:space="preserve"><value>Graph properties support null, Boolean, String, Decimal, integral types, and finite floating point values.</value></data>
-  <data name="GraphRecordCodecKeyFailure" xml:space="preserve"><value>An indexed property value encodes to {0} bytes, more than the {1}-byte index key it must fit.</value></data>
-  <data name="GraphRecordCodecTryKeyArgument" xml:space="preserve"><value>Unsupported graph property index scalar.</value></data>
+  <data name="IndexScalarUnsupported" xml:space="preserve"><value>Unsupported graph property index scalar.</value></data>
   <data name="GraphRecordCodecNumberKeyArgument" xml:space="preserve"><value>Graph index bounds require finite numeric values.</value></data>
   <data name="EngineDescription" xml:space="preserve"><value>{0} engine '{1}'</value></data>
   <data name="OptionPositiveRequirement" xml:space="preserve"><value>must be positive.</value></data>

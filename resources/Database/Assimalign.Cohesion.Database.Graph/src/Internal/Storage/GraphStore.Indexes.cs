@@ -47,8 +47,6 @@ internal sealed partial class GraphStore
     private static IEnumerable<IndexKey> BuildExactKeys(object? value, ulong node, Action<long> reserve)
     {
         long length = GraphRecordCodec.KeyLength(value);
-        if (length > GraphRecordCodec.MaximumKeyPrefix)
-        { throw new GraphElementTooLargeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphRecordCodecKeyFailure, length, GraphRecordCodec.MaximumKeyPrefix)); }
         // Non-text scalars need the 32-byte writer, its aligned 64-byte
         // buffer, and aligned prefix/suffix arrays. Strings also grow the
         // writer and allocate their UTF-16 bytes before the prefix is copied.
@@ -64,7 +62,7 @@ internal sealed partial class GraphStore
         return Definition(label, propertyKey, snapshot) is not null;
     }
 
-    // Both definition names and existing property values must fit their storage limits.
+    // The definition's label and property name must fit one record.
     internal async ValueTask CreateIndexAsync(string label, string propertyKey, TransactionContext context,
         Action<int>? visit, Action<long>? reserve, CancellationToken cancellationToken, bool text = false)
     {
@@ -87,12 +85,12 @@ internal sealed partial class GraphStore
             reserve?.Invoke(required - keyWorkspace);
             keyWorkspace = required;
         }
-        foreach (var node in StreamLabels([label], latest, cancellationToken, visit is null ? null : () => visit(1), reserve))
+        foreach (ulong node in StreamLabelIds([label], latest, cancellationToken, visit is null ? null : () => visit(1), reserve))
         {
-            if (!node.Properties.TryGetValue(propertyKey, out var value)) { continue; }
-            var reference = Find(1, node.Id, latest)!.Value.Reference;
-            foreach (var key in text ? PropertyKeys(record, value, node.Id, cancellationToken, reserve, visit)
-                : BuildExactKeys(value, node.Id, ReserveKeyWorkspace))
+            var (reference, found) = Find(1, node, latest, property: propertyKey)!.Value;
+            if (!found.Node!.Value.Properties.TryGetValue(propertyKey, out var value)) { continue; }
+            foreach (var key in text ? PropertyKeys(record, value, node, cancellationToken, reserve, visit)
+                : BuildExactKeys(value, node, ReserveKeyWorkspace))
             {
                 if (entries.Count == entries.Capacity)
                 {
@@ -107,7 +105,7 @@ internal sealed partial class GraphStore
             }
         }
         // Preserve exact-key validation in label-scan order, then admit buffered insertions
-        // before the first page allocation. Oversized keys retain their original error order.
+        // before the first page allocation.
         if (!text) { foreach (var entry in entries) { cancellationToken.ThrowIfCancellationRequested(); visit?.Invoke(1); } }
         await BuildTreeAsync(record, bytes, entries, context, reserve, cancellationToken).ConfigureAwait(false);
     }
@@ -191,7 +189,8 @@ internal sealed partial class GraphStore
         ScheduleIndexReclamation(definition.Id);
     }
 
-    // A value too long for an index key matches nothing because no write can store it.
+    // Entries of one key are candidates: long strings with one beginning and numbers with one
+    // Float64 value share it. The stored value decides.
     internal async IAsyncEnumerable<StoredGraphNode> StreamIndexAsync(string label, string propertyKey, object? value,
         TransactionSnapshot snapshot, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken,
         Action? visit = null, Action<long>? reserve = null)
@@ -199,7 +198,7 @@ internal sealed partial class GraphStore
         ArgumentNullException.ThrowIfNull(snapshot);
         var definition = Definition(label, propertyKey, snapshot)
             ?? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphStoreDropIndexAsyncFailure, label, propertyKey));
-        if (!GraphRecordCodec.TryKey(value, out var key)) { yield break; }
+        var key = GraphRecordCodec.Key(value);
         // Exact-key postings contain the scalar key and one identity suffix. Bound a full 64-entry cursor batch.
         reserve?.Invoke(4096L + 64L * (key.Length + 72));
         await using var cursor = ResolveIndex(definition.Id).OpenCursor(snapshot,

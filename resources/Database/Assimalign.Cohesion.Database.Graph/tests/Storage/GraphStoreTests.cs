@@ -263,7 +263,7 @@ public sealed partial class GraphStoreTests
         await using var fixture = new Fixture();
         var writer = await fixture.Begin();
         await Should.ThrowAsync<ArgumentException>(() => fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], Properties("bad", new object())), TestLabelIds.All, writer).AsTask());
-        await Should.ThrowAsync<GraphElementTooLargeException>(() => fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], Properties("tooBig", new string('x', 100_000))), TestLabelIds.All, writer).AsTask());
+        await Should.ThrowAsync<GraphElementTooLargeException>(() => fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], Properties("tooBig", new string('x', GraphRecordCodec.MaxLogicalSize))), TestLabelIds.All, writer).AsTask());
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         await Should.ThrowAsync<OperationCanceledException>(() => fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], _empty), TestLabelIds.All, writer, cancellation.Token).AsTask());
@@ -340,57 +340,86 @@ public sealed partial class GraphStoreTests
         (await next.SearchIndexAsync("N", "group", "same", read.Snapshot)).Count.ShouldBe(240);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Element size: an oversized record or indexed value is refused before anything is written")]
-    public async Task CreateAsync_OversizedRecordOrIndexedValue_ShouldThrowAndWriteNothing()
+    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Element size: an element past 16 MiB is refused before anything is written")]
+    public async Task CreateAsync_ElementPastLogicalSize_ShouldThrowAndWriteNothing()
     {
         // Arrange
         await using var fixture = new Fixture();
         var writer = await fixture.Begin();
         await fixture.Store.CreateIndexAsync("N", "key", writer);
-        string[] labels = Enumerable.Range(0, 300).Select(i => "Label_with_a_fairly_long_name_" + i.ToString("D3", CultureInfo.InvariantCulture)).ToArray();
+        string whole = new('s', GraphRecordCodec.MaxLogicalSize);
+        string half = whole[..(GraphRecordCodec.MaxLogicalSize / 2)];
 
         // Act
-        var record = await Should.ThrowAsync<GraphElementTooLargeException>(() => fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), labels, _empty), labels.ToDictionary(label => label, _ => Guid.NewGuid()), writer).AsTask());
-        var property = await Should.ThrowAsync<GraphElementTooLargeException>(() =>
-            fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["M"], Properties("s", new string('s', 9_000))), TestLabelIds.All, writer).AsTask());
-        var key = await Should.ThrowAsync<GraphElementTooLargeException>(() =>
-            fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], Properties("key", new string('k', 600))), TestLabelIds.All, writer).AsTask());
-        var node = await fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], Properties("key", "fits")), TestLabelIds.All, writer);
+        var property = await Should.ThrowAsync<GraphElementTooLargeException>(() => CreateNodeAsync(["M"], Properties("s", whole)));
+        var several = await Should.ThrowAsync<GraphElementTooLargeException>(() =>
+            CreateNodeAsync(["M"], new Dictionary<string, object?> { ["a"] = half, ["b"] = half }));
+        var label = await Should.ThrowAsync<GraphElementTooLargeException>(() => CreateNodeAsync([whole], _empty));
+        var key = await Should.ThrowAsync<GraphElementTooLargeException>(() => CreateNodeAsync(["N"], Properties("key", whole)));
+        var node = await CreateNodeAsync(["N"], Properties("key", "fits"));
         var edge = await Should.ThrowAsync<GraphElementTooLargeException>(() =>
-            fixture.Store.CreateRelationshipAsync(new StoredGraphRelationship((ulong)fixture.Storage.ReserveTransactionSequence(), node.Id, node.Id, "R", Properties("s", new string('s', 9_000))), Guid.Parse("10000000-0000-0000-0000-000000000001"), writer).AsTask());
+            fixture.Store.CreateRelationshipAsync(new StoredGraphRelationship((ulong)fixture.Storage.ReserveTransactionSequence(), node.Id, node.Id, "R", Properties("s", whole)), Guid.Parse("10000000-0000-0000-0000-000000000001"), writer).AsTask());
 
         // Assert
-        record.Message.ShouldStartWith("A node's labels and properties encode to ", Case.Sensitive);
-        property.Message.ShouldEndWith("more than the 8092 bytes one graph record can hold.", Case.Sensitive);
-        key.Message.ShouldContain("1016-byte index key", Case.Sensitive);
-        edge.Message.ShouldStartWith("A relationship's type and properties encode to ", Case.Sensitive);
+        foreach (var failure in new[] { property, several, label, key, edge })
+        { failure.Message.ShouldBe("An encoded graph element exceeds 16 MiB.", StringCompareShould.IgnoreLineEndings); }
+        fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).ShouldBeEmpty();
         fixture.Store.GetNodes(null, writer.Snapshot).ShouldHaveSingleItem().Id.ShouldBe(node.Id);
         (await fixture.Store.GetIncidentAsync(node.Id, writer.Snapshot)).ShouldBeEmpty();
         (await fixture.Store.SearchIndexAsync("N", "key", "fits", writer.Snapshot)).ShouldHaveSingleItem().Id.ShouldBe(node.Id);
         await fixture.Coordinator.CommitAsync(writer);
+
+        Task<StoredGraphNode> CreateNodeAsync(string[] labels, IReadOnlyDictionary<string, object?> properties)
+            => fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), labels, properties), new Dictionary<string, Guid>(TestLabelIds.All) { [whole] = Guid.NewGuid() }, writer).AsTask();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Element size: an index build over an oversized value is refused, and a search for one matches nothing")]
-    public async Task CreateIndexAsync_OversizedExistingValue_ShouldThrowAndSearchShouldMatchNothing()
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Indexes: long values with one beginning stay apart through build, update, delete and rollback")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SearchIndexAsync_LongValuesWithEqualPrefix_ShouldFindExactlyTheValue(bool build)
     {
-        // Arrange
+        // Arrange: all but the short value share one index key.
         await using var fixture = new Fixture();
+        string start = new('k', 400);
+        string first = start + "first", second = start + "second", huge = start + new string('h', 20_000);
         var writer = await fixture.Begin();
-        string tooLong = new('k', 600);
-        await fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["Long"], Properties("key", tooLong)), TestLabelIds.All, writer);
-        await fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], Properties("key", "short")), TestLabelIds.All, writer);
-        await fixture.Store.CreateIndexAsync("N", "key", writer);
+        if (!build) { await fixture.Store.CreateIndexAsync("N", "key", writer); }
+        var ids = new Dictionary<string, ulong>();
+        foreach (string value in new[] { first, second, huge, start, "short" })
+        {
+            ids[value] = (await fixture.Store.CreateNodeAsync(new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), ["N"], Properties("key", value)), TestLabelIds.All, writer)).Id;
+        }
+        if (build) { await fixture.Store.CreateIndexAsync("N", "key", writer); }
+        await fixture.Coordinator.CommitAsync(writer);
 
-        // Act
-        var build = await Should.ThrowAsync<GraphElementTooLargeException>(() => fixture.Store.CreateIndexAsync("Long", "key", writer).AsTask());
-        var search = await fixture.Store.SearchIndexAsync("N", "key", tooLong, writer.Snapshot);
+        // Act: move one value, delete another, and undo both once.
+        var undone = await fixture.Begin();
+        await ChangeAsync(undone);
+        (await FindAsync(second, undone)).ShouldBe([ids[first], ids[second]], ignoreOrder: true);
+        await fixture.Coordinator.RollbackAsync(undone);
+        var before = await fixture.Begin();
+        var change = await fixture.Begin();
+        await ChangeAsync(change);
+        await fixture.Coordinator.CommitAsync(change);
+        var after = await fixture.Begin();
 
         // Assert
-        build.Message.ShouldContain("1016-byte index key", Case.Sensitive);
-        search.ShouldBeEmpty();
-        fixture.Store.HasIndex("Long", "key", writer.Snapshot).ShouldBeFalse();
-        fixture.Store.GetIndexes(writer.Snapshot).ShouldBe([new StoredGraphIndex("N", "key")]);
-        await Should.ThrowAsync<ArgumentException>(() => fixture.Store.SearchIndexAsync("N", "key", new object(), writer.Snapshot).AsTask());
+        foreach (var (value, id) in ids) { (await FindAsync(value, before)).ShouldBe([id]); }
+        (await FindAsync(first, after)).ShouldBeEmpty();
+        (await FindAsync(second, after)).ShouldBe([ids[first], ids[second]], ignoreOrder: true);
+        (await FindAsync(huge, after)).ShouldBeEmpty();
+        (await FindAsync(start, after)).ShouldBe([ids[start]]);
+        (await FindAsync(start + "third", after)).ShouldBeEmpty();
+        await Should.ThrowAsync<ArgumentException>(() => fixture.Store.SearchIndexAsync("N", "key", new object(), after.Snapshot).AsTask());
+
+        async Task ChangeAsync(TransactionContext context)
+        {
+            await fixture.Store.UpdateNodeAsync(ids[first], ["N"], Properties("key", second), TestLabelIds.All, context);
+            await fixture.Store.DeleteNodeAsync(ids[huge], false, context);
+        }
+
+        async Task<ulong[]> FindAsync(string value, TransactionContext context)
+            => (await fixture.Store.SearchIndexAsync("N", "key", value, context.Snapshot)).Select(node => node.Id).ToArray();
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Indexes: GetIndexes lists exactly the indexes a snapshot sees, across restart")]

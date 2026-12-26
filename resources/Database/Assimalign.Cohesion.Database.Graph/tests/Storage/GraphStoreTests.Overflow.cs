@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Graph.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -21,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Graph.Storage.Tests;
 
 public sealed partial class GraphStoreTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Typed record boundaries keep exactly fitting values inline")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - A record that fits stays whole, and one byte more moves the largest value only")]
     [InlineData(false, 0)]
     [InlineData(false, 1)]
     [InlineData(true, 0)]
@@ -40,13 +41,13 @@ public sealed partial class GraphStoreTests
 
         byte[] bytes = GraphRecordCodec.Encode(record, writer.Sequence);
         bytes.Length.ShouldBe(SlottedPage.MaxRecordSize + excess);
-        bytes[17].ShouldBe((byte)6);
+        bytes[17].ShouldBe((byte)7);
         int tag = bytes.Length - (point ? 30 : 74);
         bytes[tag].ShouldBe(point ? (byte)15 : (byte)14);
         if (!point) { bytes[(tag + 5)..].ShouldBe(DatabaseValueCodec.EncodeComponent(value)); }
         GraphRecordCodec.Decode(bytes).Node!.Value.Properties["v"].ShouldBe(value);
         await fixture.Store.CreateNodeAsync(node, TestLabelIds.All, writer);
-        fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBe(excess == 0 ? 0 : 2);
+        fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBe(excess);
         fixture.Store.FindNode(id, writer.Snapshot)!.Value.Properties["v"].ShouldBe(value);
         await fixture.Coordinator.RollbackAsync(writer);
         fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).ShouldBeEmpty();
@@ -89,7 +90,7 @@ public sealed partial class GraphStoreTests
         failure.SlotIndex.ShouldBe(3);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Multiple typed fields share a suffix spanning many pages")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - A property map past one record leaves as a whole beside the large vectors")]
     public async Task Encode_OverflowWithManyPoints_ShouldRoundTripAllProperties()
     {
         await using var fixture = new Fixture();
@@ -117,19 +118,15 @@ public sealed partial class GraphStoreTests
         fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Logical size and ordinary field limits are independent")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Vectors past 16 MiB are refused before a page is allocated")]
     public async Task Encode_OverflowLimits_ShouldRefuseBeforePageAllocation()
     {
         await using var fixture = new Fixture();
         var writer = await fixture.Begin();
         var vector = Embedding(16_000, 1);
-        var properties = new Dictionary<string, object?> { ["a"] = vector, ["pad"] = new string('x', SlottedPage.MaxRecordSize) };
-        ulong id = (ulong)fixture.Storage.ReserveTransactionSequence();
-        var node = new StoredGraphNode(id, [], properties);
-        await Should.ThrowAsync<GraphElementTooLargeException>(async () =>
-            await fixture.Store.CreateNodeAsync(node, TestLabelIds.All, writer));
-        properties.Clear();
+        var properties = new Dictionary<string, object?>();
         for (int i = 0; i < 263; i++) { properties.Add($"v{i}", vector); }
+        var node = new StoredGraphNode((ulong)fixture.Storage.ReserveTransactionSequence(), [], properties);
         await Should.ThrowAsync<GraphElementTooLargeException>(async () =>
             await fixture.Store.CreateNodeAsync(node, TestLabelIds.All, writer));
         fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).ShouldBeEmpty();
@@ -139,7 +136,10 @@ public sealed partial class GraphStoreTests
     [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Invalid links and foreign chunks fail at a bounded read")]
     [InlineData("cycle")]
     [InlineData("early-end")]
+    [InlineData("late-end")]
     [InlineData("foreign-version")]
+    [InlineData("foreign-node")]
+    [InlineData("revision")]
     [InlineData("remainder")]
     public async Task FindNode_OverflowCorruption_ShouldRejectBrokenChain(string fault)
     {
@@ -151,15 +151,24 @@ public sealed partial class GraphStoreTests
         using (var roots = fixture.Storage.GetUnitIterator(2))
         {
             roots.MoveNext().ShouldBeTrue();
-            head = BinaryPrimitives.ReadUInt64LittleEndian(roots.Current.Data.Span[^8..]);
+            // The one 28-byte pointer and the pointer count end the root.
+            head = BinaryPrimitives.ReadUInt64LittleEndian(roots.Current.Data.Span[^25..]);
         }
         var (page, slot) = GraphStorage.UnpackLocation(head);
         byte[] chunk = fixture.Storage.ReadEntry(page, slot).ToArray();
+        while (fault == "late-end" && BinaryPrimitives.ReadUInt64LittleEndian(chunk.AsSpan(38)) is var next && next != 0)
+        {
+            (page, slot) = GraphStorage.UnpackLocation(next);
+            chunk = fixture.Storage.ReadEntry(page, slot).ToArray();
+        }
         switch (fault)
         {
-            case "cycle": BinaryPrimitives.WriteUInt64LittleEndian(chunk.AsSpan(38), head); break;
+            case "cycle":
+            case "late-end": BinaryPrimitives.WriteUInt64LittleEndian(chunk.AsSpan(38), head); break;
             case "early-end": BinaryPrimitives.WriteUInt64LittleEndian(chunk.AsSpan(38), 0); break;
-            case "foreign-version": chunk[26] ^= 1; break;
+            case "foreign-version": chunk[0] ^= 1; break;
+            case "foreign-node": chunk[18] ^= 1; break;
+            case "revision": chunk[26] ^= 1; break;
             case "remainder": chunk[34] ^= 1; break;
         }
         using (var bracket = fixture.Storage.BeginTransaction())
@@ -171,6 +180,239 @@ public sealed partial class GraphStoreTests
             bracket.Rollback();
         }
         await fixture.Coordinator.RollbackAsync(writer);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Open reads no chain of a property and none of a deleted node")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Open_LostChain_ShouldFailOnlyWhereItIsRead(bool deleted)
+    {
+        // Arrange: a live node loses the chain of its property, a deleted one the chain of its labels.
+        await using var fixture = new Fixture();
+        var reader = await fixture.Begin();
+        var writer = await fixture.Begin();
+        ulong id = (ulong)fixture.Storage.ReserveTransactionSequence();
+        var labels = LongLabels(deleted ? 3 : 1, 2900);
+        await fixture.Store.CreateNodeAsync(new(id, [.. labels.Keys], deleted ? new Dictionary<string, object?>() : Properties("v", new string('v', 9000))), labels, writer);
+        await fixture.Coordinator.CommitAsync(writer);
+        if (deleted)
+        {
+            writer = await fixture.Begin();
+            await fixture.Store.DeleteNodeAsync(id, detach: false, writer, CancellationToken.None);
+            await fixture.Coordinator.CommitAsync(writer);
+        }
+        ulong head;
+        using (var roots = fixture.Storage.GetUnitIterator(2))
+        {
+            roots.MoveNext().ShouldBeTrue();
+            head = BinaryPrimitives.ReadUInt64LittleEndian(roots.Current.Data.Span[^25..]);
+        }
+        var (page, slot) = GraphStorage.UnpackLocation(head);
+        using (var bracket = fixture.Storage.BeginTransaction())
+        {
+            fixture.Storage.DeleteEntry(bracket, page, slot);
+            bracket.Commit();
+        }
+
+        // Act
+        var store = GraphStore.Open(fixture.Storage, fixture.Coordinator);
+
+        // Assert
+        var latest = await fixture.Begin();
+        if (deleted) { store.FindNode(id, latest.Snapshot).ShouldBeNull(); }
+        else { Should.Throw<StorageCorruptionException>(() => store.FindNode(id, latest.Snapshot)); }
+        await fixture.Coordinator.RollbackAsync(latest);
+        await fixture.Coordinator.RollbackAsync(reader);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - A damaged list of chains fails at the record that holds it")]
+    [InlineData("no-pointers")]
+    [InlineData("many-pointers")]
+    [InlineData("length")]
+    [InlineData("location")]
+    [InlineData("value-index")]
+    [InlineData("labels-index")]
+    public async Task FindNode_OverflowRootCorruption_ShouldReportTheRecord(string fault)
+    {
+        // Arrange: the root holds the labels marker, one property with a value marker, two pointers and their count.
+        await using var fixture = new Fixture();
+        var writer = await fixture.Begin();
+        ulong id = (ulong)fixture.Storage.ReserveTransactionSequence();
+        var labels = LongLabels(3, 2900);
+        await fixture.Store.CreateNodeAsync(new(id, [.. labels.Keys], Properties("v", new string('v', 9000))), labels, writer);
+        PageId page;
+        int slot;
+        byte[] root;
+        using (var roots = fixture.Storage.GetUnitIterator(2))
+        {
+            roots.MoveNext().ShouldBeTrue();
+            (page, slot) = (roots.Current.PageId, roots.Current.SlotIndex);
+            root = roots.Current.Data.ToArray();
+        }
+        root.Length.ShouldBe(34 + 4 + 4 + 2 + 2 + 2 * 28 + 1);
+        root[^1].ShouldBe((byte)2);
+        switch (fault)
+        {
+            case "no-pointers": root[^1] = 0; break;
+            case "many-pointers": root[^1] = 9; break;
+            case "length": BinaryPrimitives.WriteInt32LittleEndian(root.AsSpan(46), -1); break;
+            case "location": BinaryPrimitives.WriteUInt64LittleEndian(root.AsSpan(50), 0); break;
+            case "value-index": root[45] = 2; break;
+            case "labels-index": BinaryPrimitives.WriteInt32LittleEndian(root.AsSpan(34), ~2); break;
+        }
+
+        // Act and assert
+        using (var bracket = fixture.Storage.BeginTransaction())
+        {
+            fixture.Storage.UpdateEntry(bracket, page, slot, root);
+            var failure = Should.Throw<StorageCorruptionException>(() => fixture.Store.FindNode(id, writer.Snapshot));
+            failure.PageId.ShouldBe(page);
+            failure.SlotIndex.ShouldBe(slot);
+            bracket.Rollback();
+        }
+        await fixture.Coordinator.RollbackAsync(writer);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - A value whose chain is not named in order fails, also for a reader of another property")]
+    [InlineData("repeated")]
+    [InlineData("swapped")]
+    [InlineData("lost")]
+    [InlineData("entries")]
+    [InlineData("names")]
+    [InlineData("map")]
+    [InlineData("map-entries")]
+    [InlineData("map-repeated")]
+    [InlineData("map-negative")]
+    [InlineData("map-huge")]
+    public async Task Read_OverflowIndexCorruption_ShouldReportTheRecord(string fault)
+    {
+        // Arrange: two values leave the record, then its labels or its property map.
+        await using var fixture = new Fixture();
+        var writer = await fixture.Begin();
+        ulong id = (ulong)fixture.Storage.ReserveTransactionSequence();
+        bool chained = fault.StartsWith("map", StringComparison.Ordinal);
+        var labels = chained ? new Dictionary<string, Guid> { ["N"] = Guid.NewGuid() } : LongLabels(3, 2900);
+        var properties = new Dictionary<string, object?> { ["a"] = new string('a', 9000), ["b"] = new string('b', 9000), ["n"] = 1L };
+        for (int i = 0; chained && i < 9; i++) { properties[$"p{i}"] = new string('p', 1000); }
+        await fixture.Store.CreateNodeAsync(new(id, [.. labels.Keys], properties), labels, writer);
+        PageId page;
+        int slot;
+        using (var roots = fixture.Storage.GetUnitIterator(2))
+        {
+            roots.MoveNext().ShouldBeTrue();
+            (page, slot) = (roots.Current.PageId, roots.Current.SlotIndex);
+        }
+        var (rootPage, rootSlot) = (page, slot);
+        byte[] bytes = fixture.Storage.ReadEntry(page, slot).ToArray();
+        bytes[^1].ShouldBe((byte)3);
+
+        // The property map starts after the labels or in the first chunk of its chain.
+        int map = 38;
+        if (chained && fault != "map")
+        {
+            (page, slot) = GraphStorage.UnpackLocation(BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(^25)));
+            bytes = fixture.Storage.ReadEntry(page, slot).ToArray();
+            map = 46;
+        }
+        if (fault != "map") { bytes[(map + 4)..(map + 12)].ShouldBe([1, (byte)'a', 16, 0, 1, (byte)'b', 16, 1]); }
+        switch (fault)
+        {
+            case "repeated" or "map-repeated": bytes[map + 11] = 0; break;
+            case "swapped": bytes[map + 7] = 1; bytes[map + 11] = 0; break;
+            case "lost": bytes[map + 10] = 4; break;
+            case "entries" or "map-entries": bytes[map]--; break;
+            case "names": BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(34), ~0); break;
+            case "map": BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(38 + 18), ~0); break;
+            case "map-negative": BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(map), -1); break;
+            case "map-huge": BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(map), int.MaxValue); break;
+        }
+        using (var bracket = fixture.Storage.BeginTransaction())
+        {
+            fixture.Storage.UpdateEntry(bracket, page, slot, bytes);
+            bracket.Commit();
+        }
+
+        // Act: an index build reads its one property and leaves the other chains alone.
+        var whole = Should.Throw<StorageCorruptionException>(() => fixture.Store.FindNode(id, writer.Snapshot));
+        var named = await Should.ThrowAsync<StorageCorruptionException>(async () =>
+            await fixture.Store.CreateIndexAsync(labels.Keys.First(), "n", writer));
+
+        // Assert
+        foreach (var failure in new[] { whole, named })
+        {
+            failure.PageId.ShouldBe(rootPage);
+            failure.SlotIndex.ShouldBe(rootSlot);
+        }
+        await fixture.Coordinator.RollbackAsync(writer);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - A node with a damaged chain refuses an update and a delete and works again once repaired")]
+    public async Task Mutate_DamagedChain_ShouldFailWithoutAChange()
+    {
+        // Arrange
+        await using var fixture = new Fixture();
+        var properties = new Dictionary<string, object?> { ["text"] = new string('t', 20_000), ["n"] = 1L };
+        var writer = await fixture.Begin();
+        ulong id = (ulong)fixture.Storage.ReserveTransactionSequence();
+        await fixture.Store.CreateNodeAsync(new(id, [], properties), TestLabelIds.All, writer);
+        await fixture.Coordinator.CommitAsync(writer);
+        var chunks = Chunks(fixture.Storage);
+        ulong head = chunks.Single(location => BinaryPrimitives.ReadInt32LittleEndian(Chunk(location).Span[34..]) > 20_000);
+        var (page, slot) = GraphStorage.UnpackLocation(BinaryPrimitives.ReadUInt64LittleEndian(Chunk(head).Span[38..]));
+        byte[] intact = fixture.Storage.ReadEntry(page, slot).ToArray(), damaged = [.. intact];
+        damaged[34] ^= 1;
+        Write(damaged);
+
+        // Act
+        writer = await fixture.Begin();
+        var update = await Should.ThrowAsync<StorageCorruptionException>(async () =>
+            await fixture.Store.UpdateNodeAsync(id, [], new Dictionary<string, object?>(properties) { ["n"] = 2L }, TestLabelIds.All, writer));
+        var delete = await Should.ThrowAsync<StorageCorruptionException>(async () => await fixture.Store.DeleteNodeAsync(id, false, writer));
+        await fixture.Coordinator.CommitAsync(writer);
+        Write(intact);
+
+        // Assert
+        update.PageId.ShouldBe(page);
+        update.SlotIndex.ShouldBe(slot);
+        delete.PageId.ShouldBe(page);
+        delete.SlotIndex.ShouldBe(slot);
+        Chunks(fixture.Storage).ShouldBe(chunks, ignoreOrder: true);
+        var reader = await fixture.Begin();
+        fixture.Store.FindNode(id, reader.Snapshot)!.Value.Properties.ShouldBe(properties, ignoreOrder: true);
+        await fixture.Coordinator.RollbackAsync(reader);
+        await ShouldFreeEverythingAsync(fixture, id);
+
+        ReadOnlyMemory<byte> Chunk(ulong location)
+        {
+            var (chunkPage, chunkSlot) = GraphStorage.UnpackLocation(location);
+            return fixture.Storage.ReadEntry(chunkPage, chunkSlot);
+        }
+
+        void Write(byte[] bytes)
+        {
+            using var bracket = fixture.Storage.BeginTransaction();
+            fixture.Storage.UpdateEntry(bracket, page, slot, bytes);
+            bracket.Commit();
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - A count that its record cannot hold is refused before anything is allocated for it")]
+    [InlineData(34)]
+    [InlineData(38)]
+    public void Decode_CountPastTheRecord_ShouldReportCorruption(int offset)
+    {
+        // Arrange: a node without labels, whose value is long enough for a small list of either kind.
+        var node = new StoredGraphNode(1, [], Properties("p", new string('x', 170)));
+        byte[] bytes = GraphRecordCodec.Encode(new GraphRecord(1, 1, node, LabelIds: []), new TransactionSequence(7));
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), 170);
+
+        // Act
+        var failure = Should.Throw<StorageCorruptionException>(() => GraphRecordCodec.Decode(bytes, (PageId)2, 3));
+
+        // Assert
+        failure.InnerException.ShouldBeNull();
+        failure.PageId.ShouldBe((PageId)2);
+        failure.SlotIndex.ShouldBe(3);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Snapshot pins both the old vector and its final partial page until purge")]
@@ -247,37 +489,62 @@ public sealed partial class GraphStoreTests
             => await fixture.Store.UpdateNodeAsync(node.Id, ["N"], properties, TestLabelIds.All, writer);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Every journal frame and page write recovers an intact overflow version with no lost pages")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Storage] - Every journal frame and page write recovers one intact version with no lost pages")]
     [InlineData("create")]
     [InlineData("replace")]
     [InlineData("free")]
+    [InlineData("keep")]
+    [InlineData("shrink")]
+    [InlineData("names")]
+    [InlineData("map")]
     public async Task Recover_OverflowWriteBoundaries_ShouldReclaimUnreachablePages(string action)
     {
+        var labels = LongLabels(4, 2900);
+        string[] three = [.. labels.Keys.Take(3)];
+        var vector = Embedding(9_123, 6);
+        // Each state is its labels, its properties and the overflow pages it needs.
+        (string[] Labels, Dictionary<string, object?> Properties, int Pages)? before = action switch
+        {
+            "create" => null,
+            "keep" => ([], new() { ["v"] = vector, ["n"] = 1L, ["s"] = "old" }, 5),
+            "names" => (three, new() { ["v"] = vector, ["n"] = 1L }, 6),
+            "map" => ([], Small(20, 0), 3),
+            _ => ([], new() { ["v"] = vector }, 5),
+        };
+        (string[] Labels, Dictionary<string, object?> Properties, int Pages)? after = action switch
+        {
+            "free" => null,
+            "keep" => ([], new() { ["v"] = vector, ["n"] = 2L, ["s"] = "longer than before" }, 5),
+            "shrink" => ([], new() { ["v"] = Embedding(16, 6) }, 0),
+            "names" => ([.. labels.Keys], new() { ["v"] = vector, ["n"] = 2L }, 7),
+            "map" => ([], Small(20, 1), 3),
+            _ => ([], new() { ["v"] = Embedding(16_000, 101) }, 8),
+        };
         var data = new RecordingStream();
         var journal = new MemoryStream();
         using var storage = GraphStorage.Create(data, journal, new MemoryStream(), "overflow");
         await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
         var store = GraphStore.Open(storage, coordinator);
         var seed = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        // Keep the entity page live even after deleting the test node.
-        await store.CreateNodeAsync(new((ulong)storage.ReserveTransactionSequence(), [], _empty), TestLabelIds.All, seed);
+        // Keep the entity and label pages live even after deleting the test node.
+        await store.CreateNodeAsync(new((ulong)storage.ReserveTransactionSequence(), action == "names" ? [.. labels.Keys.Select(label => label[..8])] : [], _empty),
+            labels.ToDictionary(label => label.Key[..8], label => label.Value), seed);
         ulong id = (ulong)storage.ReserveTransactionSequence();
-        DatabaseVector? before = action == "create" ? null : Embedding(9_123, 6);
-        DatabaseVector? after = action == "free" ? null : Embedding(16_000, 101);
-        if (before is not null) { await store.CreateNodeAsync(new(id, [], Properties("v", before)), TestLabelIds.All, seed); }
+        if (before is { } first) { await store.CreateNodeAsync(new(id, first.Labels, first.Properties), labels, seed); }
         await coordinator.CommitAsync(seed);
         coordinator.Checkpoint();
+        storage.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBe(before?.Pages ?? 0);
         var manager = storage.PageManager;
-        long basePages = manager.PageCount - manager.FreePageCount - storage.GetOwnerPages(GraphStore.OverflowOwner).Count;
+        long basePages = manager.PageCount - manager.FreePageCount - (before?.Pages ?? 0);
         byte[] start = data.ToArray();
         int initialLength = (int)journal.Length;
         var images = new List<(byte[] Data, byte[] Journal)>();
         data.Written = () => images.Add((data.ToArray(), journal.ToArray()));
 
         var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        if (before is null) { await store.CreateNodeAsync(new(id, [], Properties("v", after)), TestLabelIds.All, writer); }
-        else if (after is null) { await store.DeleteNodeAsync(id, false, writer); }
-        else { await store.UpdateNodeAsync(id, [], Properties("v", after), TestLabelIds.All, writer); }
+        if (after is not { } last) { await store.DeleteNodeAsync(id, false, writer); }
+        else if (before is null) { await store.CreateNodeAsync(new(id, last.Labels, last.Properties), labels, writer); }
+        else { await store.UpdateNodeAsync(id, last.Labels, last.Properties, labels, writer); }
         storage.WriteAheadJournal.Flush();
         storage.WriteBackDirtyPages(int.MaxValue);
         await coordinator.CommitAsync(writer);
@@ -303,25 +570,29 @@ public sealed partial class GraphStoreTests
 
         async Task VerifyAsync(byte[] pages, byte[] wal)
         {
-            DatabaseVector? expected = wal.Length >= committed ? after : before;
-            using var image = GraphStorage.Open(Clone(new MemoryStream(pages)), Clone(new MemoryStream(wal)), new MemoryStream());
-            await using var recovery = new TransactionCoordinator(image, image.WriteAheadJournal, image.Records);
-            GraphStore.EnsureIndexFormat(image);
-            var plan = recovery.AnalyzeAndScrub();
-            var reopened = GraphStore.Open(image, recovery);
-            await reopened.RecoverIndexesAsync(plan.Aborted);
-            recovery.CompleteRecovery();
-            recovery.RunVersionPurgePass(CancellationToken.None);
-            var reader = await recovery.BeginAsync(IsolationLevel.Snapshot);
-            var actual = reopened.FindNode(id, reader.Snapshot);
+            var expected = wal.Length >= committed ? after : before;
+            await using var image = await GraphStoreImage.OpenAsync(pages, wal);
+            var reader = await image.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+            var actual = image.Store.FindNode(id, reader.Snapshot);
             (actual is null).ShouldBe(expected is null);
-            if (expected is not null) { actual!.Value.Properties["v"].ShouldBe(expected); }
-            int count = expected is null ? 0 : expected.Dimension == 16_000 ? 8 : 5;
-            image.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBe(count);
-            (image.PageManager.PageCount - image.PageManager.FreePageCount).ShouldBe(basePages + count);
-            await recovery.RollbackAsync(reader);
+            if (expected is { } state)
+            {
+                actual!.Value.Labels.ShouldBe(state.Labels, ignoreOrder: true);
+                actual.Value.Properties.ShouldBe(state.Properties, ignoreOrder: true);
+            }
+            int count = expected?.Pages ?? 0;
+            image.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBe(count);
+            (image.Storage.PageManager.PageCount - image.Storage.PageManager.FreePageCount).ShouldBe(basePages + count);
+            await image.Coordinator.RollbackAsync(reader);
         }
+
+        static Dictionary<string, object?> Small(int count, int seed)
+            => Enumerable.Range(0, count).ToDictionary(i => $"p{i}", i => (object?)new string((char)('a' + (i + seed) % 26), 1000));
     }
+
+    // Labels of one length whose first eight characters already differ.
+    private static Dictionary<string, Guid> LongLabels(int count, int length)
+        => Enumerable.Range(0, count).ToDictionary(i => $"L{i:D7}{new string('l', length - 8)}", _ => Guid.NewGuid());
 
     private static DatabaseVector Embedding(int dimension, int seed)
         => DatabaseVector.Create(Enumerable.Range(0, dimension).Select(i => (float)(seed - i)).ToArray());

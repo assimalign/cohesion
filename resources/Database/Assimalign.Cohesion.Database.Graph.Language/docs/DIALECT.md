@@ -186,7 +186,7 @@ declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row 
 InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Dropping the last element leaves a declared empty type. The catalog stores the mode in
-format 12 and refuses other formats with CG06019 before any write. Graph entities use format 6.
+format 12 and refuses other formats with CG06019 before any write. Graph entities use format 7.
 
 Standalone commands run on the session's database:
 
@@ -287,7 +287,8 @@ Double-quoted identifiers double an embedded `"`: `"a""b"` names `a"b` in variab
 labels, relationship types, property keys and aliases. Rendered label expressions and
 source-free projection names use the same escape. A missing closing quote is CG00003.
 Catalog metadata must fit one 8,092-byte encoded record. An oversized definition
-fails with CG02009 and preserves the session (#1235).
+fails with CG02009 and preserves the session (#1235). The labels and properties of a node, and
+the type and properties of an edge, may take 16 MiB together.
 
 ### Numeric store assignment
 
@@ -943,9 +944,8 @@ The relational operators `<`, `<=`, `>` and `>=` refuse vectors with CG02013.
   overflow to infinity and underflow of a nonzero component to zero.
 * Exact property indexes refuse point or vector keys with CG03003 at creation
   or write. Text indexes skip them. A declared property type mismatch is CG03003.
-* Names and ordinary fields still fit 8,092 bytes. The complete logical record
-  including typed values fits 16 MiB. Larger elements fail with CG02009.
-  Retained statement memory exhaustion raises CG05020.
+* A node or an edge with its names and all of its values fits 16 MiB. Larger
+  elements fail with CG02009. Retained statement memory exhaustion raises CG05020.
 
 ## Core functions and CAST
 
@@ -1376,7 +1376,7 @@ within one field. Boolean operands can match across fields.
 
 A full-text definition allows at most 127 properties. A normalized
 posting key, including its field byte when present, fits 1,024 UTF-8 bytes. Excessive
-keys and oversized records use CG02009.
+keys and oversized definitions use CG02009.
 
 `SHOW INDEXES` returns DATABASE_NAME, LABEL_ID, LABEL_NAME, INDEX_NAME, PROPERTY_KEY,
 IS_UNIQUE, INDEX_KIND, ELEMENT_KIND, ANALYZER, DIMENSION and SIMILARITY.
@@ -1489,12 +1489,12 @@ extraction and insertion). A SET costs one label visit plus L_old+L_new for each
 text index. An unrelated SET n.seen=true pays the same extraction and token maintenance,
 because the indexed value moves to a new stored version. Extraction reserves 128 bytes plus
 256 bytes per distinct token; staged rows, keys and backfill buffers add their own charges. The defaults remain 1,000,000
-work units and 256 MiB. Exhaustion fails atomically with CG05004 or CG05020. A property and
-its node must fit the existing single-record limit (CG02009); oversized strings are refused,
-never silently omitted from an otherwise indexed row. In particular a 1 MiB value writes no
-text postings. Old snapshots keep removed tokens and dropped trees until their snapshot pins
+work units and 256 MiB. Exhaustion fails atomically with CG05004 or CG05020. A long string is
+indexed in full or its statement is refused, never silently omitted from an otherwise indexed
+row. In particular a value of more than 1,000,000 code points exceeds the default work grant.
+Old snapshots keep removed tokens and dropped trees until their snapshot pins
 release. A Snapshot writer maintains dropped exact trees too: it reads its own writes and
-still refuses a value exceeding the exact tree's 1,016-byte encoded-key prefix with CG02009.
+still refuses a point or vector value with CG03003.
 Maintenance then persists a retirement receipt and frees at most 64 owner pages
 per pass, deleting the receipt after its final batch. Reopen resumes pending reclamation.
 With one initial p property per node and the default grants, measured adjacent pass/refusal

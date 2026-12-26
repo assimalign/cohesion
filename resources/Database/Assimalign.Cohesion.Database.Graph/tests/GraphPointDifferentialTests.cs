@@ -133,8 +133,8 @@ public sealed class GraphPointDifferentialTests
         await session.ExecuteAsync(pair + "n.k>=250 AND n.k<300 SET n.p=point({x:5,y:5}),r.p=point({x:5,y:5})");
         await session.ExecuteAsync("ROLLBACK");
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
-            "INSERT (:Source:N {p:point({x:0,y:0})})-[:R {p:point({x:0,y:0}),bad:$bad}]->(:Sink)",
-            new Dictionary<string, object?> { ["bad"] = new string('x', 9000) }));
+            "INSERT (:Source:N {p:point({x:0,y:0})})-[:R {p:point({x:0,y:0}),bad:$half,worse:$half}]->(:Sink)",
+            new Dictionary<string, object?> { ["half"] = GraphStatements.HalfElement }));
         failure.Diagnostics.ShouldContain(item => item.Code == "CG02009");
     }
 

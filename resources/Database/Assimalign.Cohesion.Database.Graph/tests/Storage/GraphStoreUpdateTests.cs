@@ -74,7 +74,7 @@ public sealed partial class GraphStoreTests
 
         // Act / Assert
         Should.Throw<StorageCorruptionException>(() => GraphStore.EnsureIndexFormat(fixture.Storage)).Message.ShouldContain("recreate the database", Case.Sensitive);
-        Should.Throw<StorageCorruptionException>(() => GraphStore.Open(fixture.Storage, fixture.Coordinator)).Message.ShouldContain("format 6", Case.Sensitive);
+        Should.Throw<StorageCorruptionException>(() => GraphStore.Open(fixture.Storage, fixture.Coordinator)).Message.ShouldContain("format 7", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Update: endpoint property changes do not conflict with relationship insertion (#1149)")]
@@ -220,8 +220,7 @@ public sealed partial class GraphStoreTests
         await fixture.Store.CreateIndexAsync("N", "key", write);
 
         // Act
-        await Should.ThrowAsync<GraphElementTooLargeException>(() => fixture.Store.UpdateNodeAsync(a.Id, ["N"], Properties("key", new string('x', 9000)), TestLabelIds.All, write).AsTask());
-        await Should.ThrowAsync<GraphElementTooLargeException>(() => fixture.Store.UpdateNodeAsync(a.Id, ["N"], Properties("key", new string('x', 1100)), TestLabelIds.All, write).AsTask());
+        await Should.ThrowAsync<GraphElementTooLargeException>(() => fixture.Store.UpdateNodeAsync(a.Id, ["N"], Properties("key", new string('x', GraphRecordCodec.MaxLogicalSize)), TestLabelIds.All, write).AsTask());
 
         // Assert
         fixture.Store.FindNode(a.Id, write.Snapshot)!.Value.Properties["key"].ShouldBe(1);

@@ -52,9 +52,9 @@ internal sealed partial class GraphStore
         }
     }
 
-    private GraphRecord DecodeRead(ReadOnlyMemory<byte> bytes, PageId page, int slot)
+    private GraphRecord DecodeRead(ReadOnlyMemory<byte> bytes, PageId page, int slot, string? property)
     {
-        var record = GraphRecordCodec.Decode(Expand(bytes, page, slot), page, slot);
+        var record = GraphRecordCodec.Decode(Expand(bytes, page, slot, property), page, slot);
         if (record.Kind == 1) { Interlocked.Increment(ref _nodeRecordsDecoded); }
         return record;
     }
@@ -118,6 +118,31 @@ internal sealed partial class GraphStore
                 !node.Labels.Any(label => labels.Contains(label, StringComparer.Ordinal))) { continue; }
             returned = id;
             yield return node;
+        }
+    }
+
+    // The nodes of an index build in the same order. The build reads the property it indexes
+    // itself, so this pass leaves the chains of large values alone.
+    private IEnumerable<ulong> StreamLabelIds(IReadOnlyList<string> labels, TransactionSnapshot snapshot,
+        CancellationToken token, Action? visit, Action<long>? reserve)
+    {
+        token.ThrowIfCancellationRequested();
+        Guid[] tokens;
+        lock (_sync)
+        {
+            tokens = labels.SelectMany(label => _labelTokens.TryGetValue(label, out var found) ? found : [])
+                .Distinct().ToArray();
+        }
+        if (tokens.Length == 0) { yield break; }
+        using var postings = new PostingUnion(this, labelsId, tokens, snapshot, visit, reserve, token);
+        ulong returned = 0;
+        while (postings.MoveNext(out ulong id))
+        {
+            if (returned == id || ReadAt(postings.Location, snapshot, property: "") is not { Record: var record } ||
+                record.Node is not { } node || node.Id != id || !record.LabelIds!.Contains(postings.Token) ||
+                !node.Labels.Any(label => labels.Contains(label, StringComparer.Ordinal))) { continue; }
+            returned = id;
+            yield return id;
         }
     }
 }
