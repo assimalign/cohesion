@@ -14,6 +14,11 @@ internal sealed partial class SqlPlanner
     {
         if (plan.Tree is not null || _queryScopes?.DeferQueryEvaluation == true)
         {
+            if (plan.Tree is null && plan.Steps.Count > 0 && plan.Steps[0].Access?.InnerBinding == 0)
+            {
+                // The first step seeks into the first input with a key of the second, so the second is read first.
+                plan = plan with { FirstBinding = 1 };
+            }
             // Restrictions retain their written level across grouped and swapped boundaries.
             return PlanPartialJoinAccess(plan with { Inputs = plan.Bindings.MapToArray(_ => new SqlJoinInput(SqlScanPath.Instance, null)) });
         }
