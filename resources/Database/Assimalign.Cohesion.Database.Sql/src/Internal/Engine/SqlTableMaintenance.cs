@@ -112,8 +112,11 @@ internal sealed class SqlTableMaintenance
             // A configured engine lock timeout also bounds a caller holding the blocker.
             var timeout = _database.Engine.EngineOptions.LockTimeout;
             using var scope = timeout == TimeSpan.Zero ? null : _database.Coordinator.LockManager.EnterLockTimeout(timeout);
-            // Sequence grants precede the old table X grant; the worker reacquires only
-            // grants already held by this same owner. Catalog/storage latches are innermost.
+            // The shared definition lease precedes the sequence grants, which precede the old
+            // table X grant; the worker reacquires only grants already held by this same owner
+            // and waits for nothing. Catalog/storage latches are innermost.
+            await SqlDdlInterlock.EnterDefinitionsAsync(_database.Coordinator.LockManager, transaction.Sequence,
+                definition: false, _database.Name.ToString(), cancellationToken).ConfigureAwait(false);
             var owned = _database.Catalog.Sequences.Where(sequence => sequence.OwnerTableId == table.ObjectId).OrderBy(sequence => sequence.ObjectId).ToArray();
             foreach (var sequence in owned)
             {
@@ -133,6 +136,7 @@ internal sealed class SqlTableMaintenance
             try { await RollbackRewriteAsync(transaction).ConfigureAwait(false); }
             catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
             if (failure is TransactionLockTimeoutException) { throw SqlTimeoutException.Lock(failure, null); }
+            if (failure is TransactionDeadlockException deadlock) { throw SqlExecutionException.Deadlock(deadlock); }
             throw;
         }
     }
@@ -156,7 +160,6 @@ internal sealed class SqlTableMaintenance
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var metadata = _database.DdlInterlock.EnterMetadata(_database.Name, definition: false);
                 var statement = new SqlStatementContext(transaction, _database.Coordinator, databaseName: _database.Name,
                     provisioningProgress: (processed, total) => _database.ReportProvisioning(
                         new DatabaseProvisioningProgress("RewriteTable", table.Name, 1, 1, true, processed, total)));

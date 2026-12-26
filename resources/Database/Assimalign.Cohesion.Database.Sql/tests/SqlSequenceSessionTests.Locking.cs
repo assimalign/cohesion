@@ -11,6 +11,7 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
@@ -34,11 +35,15 @@ public sealed partial class SqlSequenceSessionTests
         await Exec(holder, "CREATE SCHEMA other");
         await Exec(holder, "CREATE SEQUENCE other.s");
         await Exec(holder, "CREATE TABLE other.t(k INT)");
-        Action hold = () => { entered.Set(); release.Wait(timeout.Token); };
-        if (schemaDrop) { SqlPlanExecutor.SchemaDefinitionLeaseEntered = hold; }
-        else { SqlDatabaseSession.DefinitionLeaseEntered = hold; }
         var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        SqlPlanExecutor.BeforeSequenceMetadataLease = () => attempted.TrySetResult();
+        SqlDdlInterlock.DefinitionLeaseGranted = (locks, mode) =>
+        {
+            if (ReferenceEquals(locks, db.Coordinator.LockManager) && mode == LockMode.Exclusive) { entered.Set(); release.Wait(timeout.Token); }
+        };
+        SqlDdlInterlock.DefinitionLeaseQueued = (locks, _) =>
+        {
+            if (ReferenceEquals(locks, db.Coordinator.LockManager)) { attempted.TrySetResult(); }
+        };
         Task definition = DedicatedTestTask.Run(() => Exec(holder, schemaDrop ? "DROP SCHEMA other CASCADE" : "CREATE VIEW v AS SELECT 1 AS k", timeout.Token), timeout.Token);
         Task? change = null;
         try
@@ -61,15 +66,14 @@ public sealed partial class SqlSequenceSessionTests
         finally
         {
             release.Set();
-            SqlDatabaseSession.DefinitionLeaseEntered = null;
-            SqlPlanExecutor.SchemaDefinitionLeaseEntered = null;
-            SqlPlanExecutor.BeforeSequenceMetadataLease = null;
+            SqlDdlInterlock.DefinitionLeaseGranted = null;
+            SqlDdlInterlock.DefinitionLeaseQueued = null;
             try { await definition; } catch { }
             if (change is not null) { try { await change; } catch { } }
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Definition lease wait: cancellation and lock timeout release sequence grants")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Definition lease wait: cancellation and lock timeout leave no sequence grant")]
     [InlineData(false)][InlineData(true)]
     public async Task Execute_SequenceMetadataWait_ShouldHonorCancellationAndLockTimeout(bool expireLockTimeout)
     {
@@ -82,15 +86,20 @@ public sealed partial class SqlSequenceSessionTests
         var db = await engine.CreateDatabaseAsync("db", guard.Token);
         await using var holder = await db.CreateSessionAsync(guard.Token);
         await using var changer = await db.CreateSessionAsync(guard.Token);
+        await using var reader = await db.CreateSessionAsync(guard.Token);
         await Exec(holder, "CREATE SEQUENCE s");
-        changer.LockTimeout = expireLockTimeout ? TimeSpan.FromSeconds(35) : TimeSpan.Zero;
-        SqlDatabaseSession.DefinitionLeaseEntered = () => { entered.Set(); release.Wait(guard.Token); };
-        int waits = 0;
-        SqlDdlInterlock.MetadataWaitStarting = timer =>
+        // The holder never releases before the changer's wait ends, so the timeout always expires.
+        changer.LockTimeout = expireLockTimeout ? TimeSpan.FromMilliseconds(50) : TimeSpan.Zero;
+        SqlDdlInterlock.DefinitionLeaseGranted = (locks, mode) =>
         {
+            if (ReferenceEquals(locks, db.Coordinator.LockManager) && mode == LockMode.Exclusive) { entered.Set(); release.Wait(guard.Token); }
+        };
+        int waits = 0;
+        SqlDdlInterlock.DefinitionLeaseQueued = (locks, _) =>
+        {
+            if (!ReferenceEquals(locks, db.Coordinator.LockManager)) { return; }
             waits++;
-            if (expireLockTimeout) { timer.ShouldNotBeNull().Cancel(); }
-            else { caller.Cancel(); }
+            if (!expireLockTimeout) { caller.Cancel(); }
         };
         Task definition = DedicatedTestTask.Run(() => Exec(holder, "CREATE VIEW v AS SELECT 1 AS k", guard.Token), guard.Token);
         try
@@ -104,17 +113,20 @@ public sealed partial class SqlSequenceSessionTests
             }
             else { await Should.ThrowAsync<OperationCanceledException>(() => Exec(changer, "ALTER SEQUENCE s CACHE 2", caller.Token)); }
             waits.ShouldBe(1);
+            // The refused statement's sequence grant ended with its transaction.
+            (await Rows(reader, "SELECT nextval('s')", guard.Token)).Length.ShouldBe(1);
+            definition.IsCompleted.ShouldBeFalse();
             release.Set();
             await definition.WaitAsync(guard.Token);
-            SqlDdlInterlock.MetadataWaitStarting = null;
+            SqlDdlInterlock.DefinitionLeaseQueued = null;
             await Exec(changer, "ALTER SEQUENCE s CACHE 3", guard.Token);
             db.Catalog.FindSequence("dbo", "s").ShouldNotBeNull().Options.Cache.ShouldBe(3);
         }
         finally
         {
             release.Set();
-            SqlDatabaseSession.DefinitionLeaseEntered = null;
-            SqlDdlInterlock.MetadataWaitStarting = null;
+            SqlDdlInterlock.DefinitionLeaseGranted = null;
+            SqlDdlInterlock.DefinitionLeaseQueued = null;
             try { await definition; } catch { }
         }
     }

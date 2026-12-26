@@ -57,9 +57,10 @@ public sealed class SqlCteAllocationTests
         }
     }
     // #1660 walks COUNT(*) directly. #1880 saves another 40 bytes per group query by deferring the correlated projection closure.
+    // #2319 makes the statement context 8 bytes smaller.
     [Theory(DisplayName = "Cohesion Test [Sql] - Nested grouping and derived joins with temp space retain batch-base allocations (#1789)")]
-    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 91880000L)]
-    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 95520000L)]
+    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 91480000L)]
+    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 95160000L)]
     public async Task Execute_NestedSpillPermission_ShouldRetainBaseAllocations(string sql, long pin)
     {
         // Arrange

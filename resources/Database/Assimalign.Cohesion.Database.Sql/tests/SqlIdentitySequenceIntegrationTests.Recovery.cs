@@ -33,7 +33,7 @@ public sealed partial class SqlIdentitySequenceIntegrationTests
         using var listener = new LockWaitListener(db.Name);
         listener.Observed = e => { if (e.EventName == "LockWaitStart") { waited.TrySetResult(); } };
         Task? dropping = null, creating = null;
-        SqlPlanExecutor.BeforeSequenceMetadataLease = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
+        SqlPlanExecutor.SequenceDdlLocked = () => { entered.TrySetResult(); release.Task.GetAwaiter().GetResult(); };
         try
         {
             // Act: DROP holds X; binding sees s, then its Shared request waits for deletion.
@@ -51,7 +51,7 @@ public sealed partial class SqlIdentitySequenceIntegrationTests
         }
         finally
         {
-            release.TrySetResult(); SqlPlanExecutor.BeforeSequenceMetadataLease = null;
+            release.TrySetResult(); SqlPlanExecutor.SequenceDdlLocked = null;
             if (dropping is not null) { await dropping.WaitAsync(timeout.Token); }
             if (creating is not null) { try { await creating.WaitAsync(timeout.Token); } catch (DatabaseException) { } }
         }
