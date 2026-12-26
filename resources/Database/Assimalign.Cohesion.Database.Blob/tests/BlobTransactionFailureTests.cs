@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -1062,8 +1063,14 @@ public sealed class BlobTransactionFailureTests
             locked = holder.Pages;
         }
         int deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
+        // The check waits until the writer queues for the writer lock, or ends, rather than for a
+        // fixed time (#2273): a writer that queued cannot end before the purge pass.
+        using var waits = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+        using var queuedOrEnded = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var waiting = WriteAsync(otherFiles, "other", "other");
-        await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromMilliseconds(250)));
+        var queued = waits.WaitForAsync(written => written.EventName == "LockWaitStart" && Equals(written.Payload?[0], "test"), queuedOrEnded.Token);
+        await Task.WhenAny(waiting, queued);
+        await queuedOrEnded.CancelAsync();
         bool otherProceededBeforeTheUndo = waiting.IsCompleted;
         database.Coordinator.RunVersionPurgePass(CancellationToken.None);
         await waiting.WaitAsync(TimeSpan.FromSeconds(10));
@@ -1073,6 +1080,7 @@ public sealed class BlobTransactionFailureTests
         deferred.ShouldBe(1);
         transaction.State.ShouldBe(TransactionState.RolledBack);
         session.CurrentTransaction.ShouldBeNull();
+        queued.IsCompletedSuccessfully.ShouldBeTrue();
         otherProceededBeforeTheUndo.ShouldBeFalse();
         database.Coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
         (await NamesAsync(container)).ShouldBe(["keep", "other"]);

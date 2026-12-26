@@ -1,4 +1,7 @@
 using System;
+using System.Diagnostics.Tracing;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -6,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Testing;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
@@ -134,8 +138,14 @@ public sealed class KeyValueLifecycleTests
         var error = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending.WaitAsync(TestTimeout.Token()));
         var blockerStateWhenTheCommandFailed = blocker.State;
         int deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
+        // The check waits until the overwrite queues for the key lock, or ends, rather than for a
+        // fixed time (#2273): an overwrite that queued cannot end before the purge pass.
+        using var waits = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+        using var queuedOrEnded = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var overwrite = database.PutAsync(observer, Bytes("earlier"), Bytes("observer"), cancellationToken: TestTimeout.Token(30)).AsTask();
-        await Task.WhenAny(overwrite, Task.Delay(TimeSpan.FromMilliseconds(250)));
+        var queued = waits.WaitForAsync(written => written.EventName == "LockWaitStart" && Equals(written.Payload?[0], DatabaseName), queuedOrEnded.Token);
+        await Task.WhenAny(overwrite, queued);
+        await queuedOrEnded.CancelAsync();
         bool overwroteBeforeTheUndo = overwrite.IsCompleted;
         database.Coordinator.RunVersionPurgePass(TestTimeout.Token());
         (await overwrite.WaitAsync(TestTimeout.Token())).Applied.ShouldBeTrue();
@@ -149,6 +159,7 @@ public sealed class KeyValueLifecycleTests
         error.InnerException.ShouldBeOfType<TransactionAbortedException>();
         error.Message.ShouldContain("ended while it waited", Case.Sensitive);
         blockerStateWhenTheCommandFailed.ShouldBe(TransactionState.Active);
+        queued.IsCompletedSuccessfully.ShouldBeTrue();
         overwroteBeforeTheUndo.ShouldBeFalse();
         database.Coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
         Text((await database.GetAsync(observer, Bytes("earlier"), TestTimeout.Token())).ShouldNotBeNull().Value).ShouldBe("observer");
