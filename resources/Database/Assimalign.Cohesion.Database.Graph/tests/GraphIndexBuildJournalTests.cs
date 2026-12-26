@@ -24,12 +24,12 @@ public sealed class GraphIndexBuildJournalTests
     private readonly ITestOutputHelper _output;
     public GraphIndexBuildJournalTests(ITestOutputHelper output) { _output = output; }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Text backfill journal peak is bounded by a chunk at a due checkpoint (#1808)")]
+    [Theory(DisplayName = "Cohesion Test [Graph] - Text backfill journal peak is bounded by a batch at a due checkpoint (#1808)")]
     [InlineData(64 * 1024)]
     [InlineData(256 * 1024)]
     public async Task CreateIndexAsync_TextBackfill_ShouldReduceWholeBracketJournalPeak(long trigger)
     {
-        // Arrange: compare the former one-bracket insertion shape with the shared loop.
+        // Arrange: compare one bracket of ordinary insertions with the batches of a build.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var options = GraphTextIndexTests.Quiet();
         options.StorageStrategy = new FaultInjectingJournalStorageStrategy(durable: true);
@@ -98,44 +98,26 @@ public sealed class GraphIndexBuildJournalTests
         database.Coordinator.Checkpoint(guard.Token);
         int baselineEvents = events.Events.Count;
         using var lifecycle = new EventSourceRecorder(GraphDatabaseEventSource.Log, EventLevel.Informational);
-        int entries = 0, previous = 0, chunks = 0;
-        long chunkStart = 0, committedLength = 0;
-        bool inChunk = false;
-        var chunkCommits = new List<long>();
-        var deltas = new List<long>();
-        var windowBytes = new List<long>();
-        long chunkStartAfterLastCheckpoint = 0, lastCommit = 0;
-        FaultInjectingJournalStorageStrategy.BeforeCommitFlush = () =>
-        {
-            // Commit durability runs while the physical bracket is active.
-            // Gate-release checkpoint flushes run after it leaves the active set.
-            if (!inChunk || !database.DataStorage.HasActiveTransactions) { return; }
-            long length = database.DataStorage.JournalLength;
-            committedLength = Math.Max(committedLength, length);
-        };
+        var ownersBefore = database.DataStorage.GetIndexOwners(0).Select(item => item.OwnerId).ToArray();
+        ulong built = 0;
+        int previous = 0, batches = 0;
         database.Store.AfterTextIndexMutation = stage =>
         {
-            if (stage == "build-chunk-start")
+            if (stage == "build-root")
             {
-                chunkStart = database.DataStorage.JournalLength;
-                if (chunks == 0 || chunkStart < lastCommit) { chunkStartAfterLastCheckpoint = chunkStart; }
-                committedLength = chunkStart;
-                inChunk = true;
+                built = database.DataStorage.GetIndexOwners(0).Select(item => item.OwnerId).Except(ownersBefore).Single();
+                previous = database.DataStorage.GetOwnerIndexPageCount(built);
             }
-            if (stage == "build-entry") { entries++; }
             if (stage != "build-chunk") { return; }
-            inChunk = false;
-            chunkCommits.Add(committedLength); deltas.Add(committedLength - chunkStart);
-            windowBytes.Add(committedLength - chunkStartAfterLastCheckpoint);
-            lastCommit = committedLength;
-            (entries - previous).ShouldBeInRange(1, 64);
-            previous = entries;
-            chunks++;
+            int pages = database.DataStorage.GetOwnerIndexPageCount(built);
+            (pages - previous).ShouldBe(8);
+            previous = pages;
+            batches++;
         };
 
         // Act.
         try { await session.ExecuteAsync("CREATE TEXT INDEX t FOR (n:N) ON (n.p)", cancellationToken: guard.Token); }
-        finally { database.Store.AfterTextIndexMutation = null; FaultInjectingJournalStorageStrategy.BeforeCommitFlush = null; }
+        finally { database.Store.AfterTextIndexMutation = null; }
         database.Coordinator.Checkpoint(guard.Token);
 
         peaks[1] = Peak(baselineEvents);
@@ -143,19 +125,14 @@ public sealed class GraphIndexBuildJournalTests
         lifecycle.Events.ShouldNotContain(item => item.EventId == 0);
         lifecycle.Events.Count(item => item.EventId == 16).ShouldBe(1);
         lifecycle.Events.Count(item => item.EventId == 17).ShouldBe(1);
+        int entries = await GraphTextIndexTests.CountEntriesAsync(database, built);
         entries.ShouldBe(8 * 1022);
-        chunks.ShouldBe((entries + 63) / 64);
-        chunkCommits.Count.ShouldBe(chunks);
-        foreach (var checkpoint in events.Events.Skip(baselineEvents).Where(item => item.EventId == 5 && Equals(item.Payload![0], database.DataStorage.Name.ToString())))
-        { ((long)checkpoint.Payload![2]!).ShouldBeLessThanOrEqualTo(options.CheckpointJournalSize + deltas.Max()); }
+        batches.ShouldBeGreaterThan(4);
+        // A due checkpoint waits for the batch that runs: the images of eight leaves and of their parents.
+        const int batchBytes = 10 * 9 * 1024;
         peaks[0].ShouldBeGreaterThan(0);
-        peaks[1].ShouldBeGreaterThan(0);
+        peaks[1].ShouldBeInRange(trigger, trigger + batchBytes);
         if (trigger == 64 * 1024) { peaks[1].ShouldBeLessThan(peaks[0]); }
-        else
-        {
-            deltas.Max().ShouldBeLessThan(trigger);
-            windowBytes.ShouldContain(length => length > deltas.Max(), "at least one checkpoint window must accumulate chunks after its starting offset");
-        }
-        _output.WriteLine($"TEXT_BUILD_JOURNAL|entries={entries}|whole-bracket={peaks[0]}|chunked={peaks[1]}|chunks={chunks}|largest-chunk-delta={deltas.Max()}|commits={string.Join(',', chunkCommits)}");
+        _output.WriteLine($"TEXT_BUILD_JOURNAL|entries={entries}|whole-bracket={peaks[0]}|batched={peaks[1]}|batches={batches}");
     }
 }

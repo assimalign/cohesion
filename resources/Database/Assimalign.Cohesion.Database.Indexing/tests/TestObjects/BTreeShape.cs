@@ -1,9 +1,9 @@
+using System;
 using System.Collections.Generic;
 
 using Shouldly;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
-using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 
@@ -24,6 +24,10 @@ internal sealed class BTreeShape
     internal long AvailableLeafBytes { get; private set; }
 
     internal double Fill => (double)UsedLeafBytes / AvailableLeafBytes;
+
+    internal int LeastLeafSpace { get; private set; } = int.MaxValue;
+
+    internal int LeastBranchSpace { get; private set; } = int.MaxValue;
 
     internal static BTreeShape Read(Storage.Storage storage, long root)
     {
@@ -46,6 +50,7 @@ internal sealed class BTreeShape
                 leaves.Add(page);
                 shape.LeafCounts.Add(node.EntryCount);
                 shape.AvailableLeafBytes += node.Body.Length - 32;
+                shape.LeastLeafSpace = Math.Min(shape.LeastLeafSpace, node.FreeSpace);
                 for (int i = 0; i < node.EntryCount; i++)
                 {
                     shape.UsedLeafBytes += BTreeNode.LeafEntrySize(node.GetKey(i).Length, node.GetPayload(i).Length) + BTreeNode.DirectorySlotSize;
@@ -53,6 +58,7 @@ internal sealed class BTreeShape
                 return;
             }
 
+            shape.LeastBranchSpace = Math.Min(shape.LeastBranchSpace, node.FreeSpace);
             Visit(node.LeftmostChild, depth + 1);
             for (int i = 0; i < node.EntryCount; i++)
             {
