@@ -139,10 +139,11 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
                 };
             case "LTRIM": case "RTRIM": case "TRIM":
                 var text = Runes(args.GetString(0), args.Context.CancellationToken);
-                var trim = Runes(args.Count > 1 ? args.GetString(1) : " ", args.Context.CancellationToken).ToHashSet();
+                var trim = Runes(args.Count > 1 ? args.GetString(1) : " ", args.Context.CancellationToken);
+                var trimmed = new HashSet<System.Text.Rune>(trim);
                 int start = 0, end = text.Length;
-                if (Name != "RTRIM") { while (start < end && trim.Contains(text[start])) { ObserveCancellation(start++, args.Context.CancellationToken); } }
-                if (Name != "LTRIM") { while (end > start && trim.Contains(text[end - 1])) { ObserveCancellation(--end, args.Context.CancellationToken); } }
+                if (Name != "RTRIM") { while (start < end && trimmed.Contains(text[start])) { ObserveCancellation(start++, args.Context.CancellationToken); } }
+                if (Name != "LTRIM") { while (end > start && trimmed.Contains(text[end - 1])) { ObserveCancellation(--end, args.Context.CancellationToken); } }
                 return Join(text.AsSpan(start, end - start), args.Context.CancellationToken);
             case "REPLACE": return Replace(args.GetString(0), args.GetString(1), args.GetString(2), args.Context.CancellationToken);
             case "REVERSE":
@@ -240,7 +241,7 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         {
             "ROUND" => RoundExact(exact, scale), "FLOOR" => decimal.Floor(exact),
             "CEIL" or "CEILING" => decimal.Ceiling(exact),
-            "MOD" => exact % Convert.ToDecimal(args[1].ToObject(), CultureInfo.InvariantCulture),
+            "MOD" => SqlCastConverter.Remainder(exact, Convert.ToDecimal(args[1].ToObject(), CultureInfo.InvariantCulture)),
             "POWER" => PowerExact(exact, Convert.ToInt64(args[1].ToObject(), CultureInfo.InvariantCulture)),
             _ => throw new InvalidOperationException(),
         };
@@ -256,17 +257,20 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         decimal result = 1;
         while (remaining != 0)
         {
-            if ((remaining & 1) != 0) { result *= value; }
+            if ((remaining & 1) != 0) { result = SqlCastConverter.Product(result, value); }
             remaining >>= 1;
-            if (remaining != 0) { value *= value; }
+            if (remaining != 0) { value = SqlCastConverter.Product(value, value); }
         }
         return result;
     }
 
     private static decimal RoundExact(decimal value, int scale)
     {
-        if (scale >= 28) { return value; }
-        if (scale >= 0) { return decimal.Round(value, scale, MidpointRounding.AwayFromZero); }
+        if (scale >= 0)
+        {
+            scale = Math.Min(scale, 28);
+            return SqlCastConverter.AtScale(decimal.Round(value, scale, MidpointRounding.AwayFromZero), scale);
+        }
         if (scale < -28)
         {
             if (scale == -29 && decimal.Abs(value) >= 50000000000000000000000000000m)

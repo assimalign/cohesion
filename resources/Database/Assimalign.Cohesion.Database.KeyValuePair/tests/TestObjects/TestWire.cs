@@ -17,6 +17,9 @@ internal static partial class TestWire
     private static ProtocolMessageFamily Family => KeyValueProtocol.Family;
     private static KeyValueDatabaseEngineBuilder CreateBuilder() => KeyValueDatabaseEngine.CreateBuilder("wire");
 
+    // The smallest request that uses the database.
+    internal static ProtocolFrame Request { get; } = new((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SCAN").Encode());
+
     internal static ValueTask WriteErrorAsync(DatabaseServerSession session, string message, CancellationToken token)
         => WriteErrorAsync((KeyValueDatabaseServerSession)session, ProtocolErrorCode.ExecutionFailure, message, token);
 

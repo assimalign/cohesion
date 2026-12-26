@@ -11,7 +11,6 @@ internal static partial class DatabaseTransactionAbortedExceptionExtensions
     private static readonly string _blobConflict = ErrorMessages.BlobWriteConflict;
     private static readonly string _containerChanged = ErrorMessages.ContainerChanged;
     private static readonly string _blobsChanged = ErrorMessages.ContainerBlobsChanged;
-    private static readonly string _containersChanged = ErrorMessages.ContainersChanged;
 
     extension(DatabaseTransactionAbortedException)
     {
@@ -23,9 +22,6 @@ internal static partial class DatabaseTransactionAbortedExceptionExtensions
 
         internal static void ThrowBlobsChanged(string container)
             => throw Create(string.Format(CultureInfo.CurrentCulture, _blobsChanged, container));
-
-        internal static void ThrowContainersChanged(string database)
-            => throw Create(string.Format(CultureInfo.CurrentCulture, _containersChanged, database));
     }
 
     private static DatabaseTransactionAbortedException Create(string message)

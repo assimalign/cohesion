@@ -97,20 +97,22 @@ public sealed partial class SqlFunctionPublicationTests
         (await RowsAsync(session, "SELECT n FROM t")).ShouldBe([[2]]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A staged replacement cannot overwrite a concurrent catalog change")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - A staged replacement cannot overwrite a catalog change made without the definition lease")]
     public async Task CommitAsync_ConcurrentReplacement_ShouldPreserveWinner()
     {
-        // Arrange
+        // Arrange: SQL definition statements wait for the staged transaction, so the competing
+        // change is written to the catalog directly, without the definition lease.
         await using var engine = SqlDatabaseEngine.Create("function-conflict", new());
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var writer = await database.CreateSessionAsync(CancellationToken.None);
-        await using var other = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(writer, "CREATE FUNCTION advance(p INT) RETURNS INT RETURN p + 1");
         int changes = 0;
         database.Catalog.FunctionInvalidated += _ => changes++;
         await using var transaction = await writer.BeginTransactionAsync(CancellationToken.None);
         await ExecuteAsync(writer, "CREATE OR REPLACE FUNCTION advance(p INT) RETURNS INT RETURN p + 2");
-        await ExecuteAsync(other, "CREATE OR REPLACE FUNCTION advance(p INT) RETURNS INT RETURN p + 3");
+        var previous = database.Catalog.Functions.Single();
+        await database.Catalog.ReplaceFunctionAsync(previous, WithBody(previous, previous.Body.Replace('1', '3')), null,
+            static () => { }, CancellationToken.None);
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(() => transaction.CommitAsync(CancellationToken.None).AsTask());
@@ -168,7 +170,7 @@ public sealed partial class SqlFunctionPublicationTests
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var first = SqlDatabaseEngine.Create("function-format", new() { StorageStrategy = storage });
         var original = await first.CreateDatabaseAsync("db", CancellationToken.None);
-        original.Catalog.RecordSpaceFormatVersion.ShouldBe(51);
+        original.Catalog.RecordSpaceFormatVersion.ShouldBe(54);
         // Write the existing kind-10 shape directly, without going through the new declaration path.
         await original.Catalog.CreateFunctionAsync(new SqlCatalogFunction("legacy_step",
             SqlDefinitionBinder.Signature("legacy_step", [SqlType.Integer]), ["P"], ["INTEGER"], "INTEGER",
@@ -197,7 +199,7 @@ public sealed partial class SqlFunctionPublicationTests
         await using var reader = await reopened.CreateSessionAsync(CancellationToken.None);
 
         // Assert
-        reopened.Catalog.RecordSpaceFormatVersion.ShouldBe(51);
+        reopened.Catalog.RecordSpaceFormatVersion.ShouldBe(54);
         (await RowsAsync(reader, "SELECT n, fetch_reading(NULL) FROM answer")).ShouldBe([[41, null]]);
         await RefuseAsync(reader, "DROP FUNCTION legacy_step(INT)", "CS03302", "fetch_reading");
         await RefuseAsync(reader, "DROP VIEW readings", "CS03302", "fetch_reading");
@@ -227,6 +229,11 @@ public sealed partial class SqlFunctionPublicationTests
         var result = await session.ExecuteAsync(sql, cancellationToken: cancellationToken);
         result.Status.ShouldBe(DatabaseResultStatus.Success, sql);
     }
+
+    internal static SqlCatalogFunction WithBody(SqlCatalogFunction function, string body)
+        => new(function.Name, function.Signature, function.ParameterNames, function.ParameterTypes, function.ReturnType,
+            function.Volatility, function.IsStrict, body, function.Dependencies, function.Owner, function.OwningSchema,
+            function.BodyFunctionCalls);
 
     private static async Task<List<object?[]>> RowsAsync(SqlDatabaseSession session, string sql, CancellationToken cancellationToken = default)
     {

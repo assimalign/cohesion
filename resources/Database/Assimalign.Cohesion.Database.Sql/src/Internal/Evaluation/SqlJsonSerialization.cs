@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using System.Text.Json;
 
@@ -90,8 +89,13 @@ internal static class SqlJsonSerialization
             members[property.Name] = property;
         }
         // jsonb orders object keys by UTF-8 length, then binary value.
-        return members.Values.OrderBy(property => Encoding.UTF8.GetByteCount(property.Name))
-            .ThenBy(property => property.Name, Utf8Comparer.Instance);
+        var ordered = new List<JsonProperty>(members.Values);
+        ordered.Sort(static (left, right) =>
+        {
+            int length = Encoding.UTF8.GetByteCount(left.Name).CompareTo(Encoding.UTF8.GetByteCount(right.Name));
+            return length != 0 ? length : Utf8Comparer.Instance.Compare(left.Name, right.Name);
+        });
+        return ordered;
     }
 
     internal static void Validate(JsonElement item, SqlJsonPathExecution work)

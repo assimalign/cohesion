@@ -95,8 +95,8 @@ internal static class Program
             "12",
             "Ada, ada@example.org, 1 Main_St, London, Gold, 3, 2, Wrote the first program., 12/10/1815",
             "Grace, NULL, NULL, NULL, Basic, 0, 0, NULL, NULL",
-            "10, 20.5, 01/10/2026 08:30:00 +00:00, 1.06:00:00, Ada",
-            "11, 5.0, 02/01/2026 12:00:00 +00:00, NULL, Ada",
+            "10, 20.50, 01/10/2026 08:30:00 +00:00, 1.06:00:00, Ada",
+            "11, 5.00, 02/01/2026 12:00:00 +00:00, NULL, Ada",
             "12, 99.99, 01/01/0001 00:00:00 +00:00, NULL, Grace",
             "10, 1, 1, BOOK",
             "10, 2, 3, PEN",
@@ -120,6 +120,8 @@ internal static class Program
             await FindAsync(c => c.Id != _ada),
             await FindAsync(c => known.Contains(c.Id)),
             await FindAsync(c => names.Contains(c.Name)),
+            await FindAsync(c => names.Contains("Ada") || c.Name == "Grace"),
+            await FindAsync(c => c.Level == levels.Max()),
             await FindAsync(c => levels.Contains(c.Level) && c.Level == CustomerLevel.Gold),
             await FindAsync(c => c.Channels.HasFlag(Channels.Phone) && (c.Channels & Channels.Mail) != 0),
             await FindAsync(c => c.Email!.Value == "ada@example.org"),
@@ -132,7 +134,7 @@ internal static class Program
             await FindAsync(c => c.Orders!.Sum(o => o.Total) > 25 && c.Orders!.Max(o => o.PlacedAt.Year) == 2026)
         ],
         [
-            "Ada", "Grace", "Ada", "Ada", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Ada", "Grace", "Ada", "Ada"
+            "Ada", "Grace", "Ada", "Ada", "Ada, Grace", "Ada", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Ada", "Grace", "Ada", "Ada"
         ]);
 
         async Task<string> FindAsync(Expression<Func<CustomerEntity, bool>> condition)
@@ -155,8 +157,8 @@ internal static class Program
                 o.Customer.Home == null ? null : new Contact(o.Customer.Home.City, o.Customer.Email ?? "none"),
                 new Size(o.Lines!.Count, o.Lines.Max(l => (double?)l.Product!.Weight) ?? 0))).ToListAsync()).Select(summary => summary.ToString()),
         [
-            "OrderSummary { Id = 10, Title = Ada #10, Double = 41, State = sent, Delivery = 1.06:00:00, Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 2, Weight = 1.5 } }",
-            "OrderSummary { Id = 11, Title = Ada #11, Double = 10, State = open, Delivery = , Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 0, Weight = 0 } }",
+            "OrderSummary { Id = 10, Title = Ada #10, Double = 41.00, State = sent, Delivery = 1.06:00:00, Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 2, Weight = 1.5 } }",
+            "OrderSummary { Id = 11, Title = Ada #11, Double = 10.00, State = open, Delivery = , Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 0, Weight = 0 } }",
             "OrderSummary { Id = 12, Title = Grace #12, Double = 199.98, State = open, Delivery = , Level = Basic, Birth = 01/01/0001, Contact = , Size = Size { Lines = 0, Weight = 0 } }",
         ]);
         Check("select: single values",
@@ -165,6 +167,9 @@ internal static class Program
             string.Join(", ", await shop.Customers.OrderBy(c => c.Name).Select(c => c.Email).ToListAsync()),
             string.Join(", ", await shop.Orders.OrderByDescending(o => o.Id).Skip(1).Take(2).Select(o => o.Delivery).ToListAsync()),
             string.Join(", ", await (from order in shop.Orders where order.Total > 1 orderby order.Total descending select order.Customer!.Name).ToListAsync()),
+            string.Join(", ", await shop.Orders.OrderBy(o => o.Id).Select(o => (int)o.Total).ToListAsync()),
+            string.Join(", ", await shop.Orders.OrderBy(o => o.Id).Select(o => (double?)o.Lines!.Max(l => l.Quantity)).ToListAsync()),
+            string.Join(", ", await shop.Customers.OrderBy(c => c.Name).Select(c => (Email)c.Name).ToListAsync()),
             string.Join(", ", await shop.Categories.OrderBy(c => c.Name).Select(c => (Category)c).ToListAsync())
         ],
         [
@@ -172,6 +177,9 @@ internal static class Program
             "ada@example.org, ",
             ", 1.06:00:00",
             "Grace, Ada, Ada",
+            "20, 5, 99",
+            "3, , ",
+            "Ada, Grace",
             "Category { Id = 1, Name = Reading }, Category { Id = 2, Name = Writing }",
         ]);
     }
@@ -196,7 +204,7 @@ internal static class Program
         ],
         [
             "Ada Address { Street = 1 Main_St, City = London } Gold Mail, Phone first/vip 1815-12-10",
-            "11 5.0 , 10 20.5 1.06:00:00",
+            "11 5.00 , 10 20.50 1.06:00:00",
             "1 1 BOOK, 2 3 PEN",
             "1.5 S/L 5/ Gold Reading/Writing",
             "True True True",

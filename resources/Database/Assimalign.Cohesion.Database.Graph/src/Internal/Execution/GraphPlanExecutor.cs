@@ -18,10 +18,11 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal static partial class GraphPlanExecutor
 {
     internal static async ValueTask<DatabaseResult> ExecuteAsync(GraphDatabase database, GraphOperation operation,
-        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false)
+        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false,
+        GraphStatement? shared = null)
     {
         operation.EnsureActive();
-        var error = statement.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         if (error is not null)
         {
             if (error.Code == GraphStatementTooComplex.ParserCode) { throw GraphStatementTooComplex.FromParse(error); }
@@ -29,7 +30,7 @@ internal static partial class GraphPlanExecutor
         }
         if (statement.GqlExpression.Composite is not null)
         {
-            var composite = new GraphPlanner(database, operation.Context.Snapshot).PlanComposite(statement.GqlExpression, parameters, paths, token);
+            var composite = new GraphPlanner(database, operation.Context.Snapshot).PlanComposite(statement.GqlExpression, parameters, paths, token, shared);
             return await ExecuteCompositeAsync(database, operation, composite, token, paths, scalarsOnly).ConfigureAwait(false);
         }
         if (paths && statement.GqlExpression.CatalogSurface is not null)
@@ -42,7 +43,7 @@ internal static partial class GraphPlanExecutor
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), statement.GqlExpression.Location), GraphCompositeValues.ValidateParameterTypes);
             return GraphCatalogIntrospection.Execute(database, operation, statement.GqlExpression, surface, token);
         }
-        var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token);
+        var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token, shared);
         parameters = plan.Parameters;
         // Validate result shape before locking a writer, expanding a MATCH or applying mutations.
         long headerLength = 4;
@@ -63,7 +64,9 @@ internal static partial class GraphPlanExecutor
             }
             // Bindings have already been normalized and snapshotted. Re-normalizing would strip
             // another sigil from an unused key such as "$$unused" and can invent a collision.
-            plan = new GraphPlanner(database, operation.Context.Snapshot).PlanBody(statement.GqlExpression, plan.Parameters, paths, token);
+            var writing = new GraphPlanner(database, operation.Context.Snapshot);
+            plan = shared is null ? writing.PlanBody(statement.GqlExpression, plan.Parameters, paths, token)
+                : writing.PlanShared(statement.GqlExpression, plan.Parameters, paths, token, shared).Plan!;
         }
         operation.FunctionBindings = plan.FunctionBindings;
         operation.FunctionCancellation = token;
@@ -265,7 +268,7 @@ internal static partial class GraphPlanExecutor
     {
         for (var property = candidate.Deferred; property is not null; property = property.Previous)
         {
-            if (!property.Exists || !GraphExpressionEvaluator.Equal(
+            if (!property.Exists || !PropertyMatches(
                 GraphExpressionEvaluator.PropertyScalar(property.Expression, candidate.Bindings, context, parameters), property.Value)) { return false; }
         }
         return true;
@@ -275,7 +278,7 @@ internal static partial class GraphPlanExecutor
         Dictionary<string, object?> input, List<Dictionary<string, object?>> output, ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token)
     {
         await foreach (var match in MatchCoreStreamAsync(database, operation, plan, input, budget, parameters, token).ConfigureAwait(false))
-        { output.Add(match.Bindings); }
+        { output.Add(new Dictionary<string, object?>(match.Bindings, StringComparer.Ordinal)); }
     }
 
     private static GraphPath ProjectRelationship(GraphDatabase database, GraphOperation operation, GraphRelationship relationship)
@@ -304,8 +307,21 @@ internal static partial class GraphPlanExecutor
         return true;
     }
     private static bool PropertiesMatch(IReadOnlyDictionary<string, GqlExpression> expected, IReadOnlyDictionary<string, object?> actual, IReadOnlyDictionary<string, object?> bindings, GraphEvaluationContext context, IReadOnlyDictionary<string, object?>? parameters, bool deferUnbound = false)
-        => expected.All(item => deferUnbound && GraphValueExpressions.ReferencesUnbound(item.Value, bindings, context.Operation?.FunctionBindings as GraphCorrelatedBindings) ||
-            actual.TryGetValue(item.Key, out var value) && GraphExpressionEvaluator.Equal(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value));
+    {
+        if (expected.Count == 0) { return true; }
+        foreach (var item in expected)
+        {
+            if (deferUnbound && GraphValueExpressions.ReferencesUnbound(item.Value, bindings, context.Operation?.FunctionBindings as GraphCorrelatedBindings)) { continue; }
+            if (!actual.TryGetValue(item.Key, out var value) ||
+                !PropertyMatches(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value)) { return false; }
+        }
+        return true;
+    }
+
+    // A property map is a conjunction of `=`: NULL matches nothing, not even a stored NULL. Equal is the
+    // equality of DISTINCT and grouping, which takes two NULLs as equal.
+    private static bool PropertyMatches(object? expected, object? actual)
+        => expected is not null && GraphExpressionEvaluator.Equal(expected, actual);
 
     private static async ValueTask<long> CreateAsync(GraphDatabase database, GraphOperation operation, GqlPathPattern path,
         Dictionary<string, object?> bindings, IReadOnlyDictionary<string, object?>? parameters, Location? location, CancellationToken token)

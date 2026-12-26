@@ -10,10 +10,10 @@ using System.Threading.Tasks;
 namespace Assimalign.Cohesion.Database;
 
 /// <summary>
-/// The databases a server opens for its logins. An open belongs to the server: it runs on its own
-/// task, every login for the same name waits for that one task, and only the end of the server
-/// cancels it. A login that gives up leaves the open running, so a recovery that takes longer than
-/// a login may wait still ends, and the next login does not start it again.
+/// The databases a server opens for its logins. An open belongs to the server: every login for the
+/// same name waits for one task, and only the end of the server cancels it. A login that gives up
+/// leaves the open running, so a recovery that takes longer than a login may wait still ends, and
+/// the next login does not start it again.
 /// </summary>
 /// <typeparam name="TDatabase">The model's database type.</typeparam>
 internal sealed class DatabaseServerOpens<TDatabase>
@@ -52,8 +52,6 @@ internal sealed class DatabaseServerOpens<TDatabase>
         {
             if (_running.TryGetValue(name, out open)) { return open.Task; }
 
-            // Registered before the engine is asked. While an open runs, it holds the engine's lock,
-            // and a lookup of the same name would keep its login in that lock past the deadline.
             open = new TaskCompletionSource<TDatabase>(TaskCreationOptions.RunContinuationsAsynchronously);
             _running.Add(name, open);
         }
@@ -78,11 +76,10 @@ internal sealed class DatabaseServerOpens<TDatabase>
     {
         try
         {
-            // The lookup stays on the login's own thread. It can wait for the open of another
-            // database, and the session limit then bounds the threads that wait.
+            // The engine opens the files on a thread of their own, so the login gets its thread back.
             if (!_engine.TryGetDatabase(name, out var database))
             {
-                database = await Task.Run(() => _engine.OpenDatabaseAsync(name, stopping).AsTask(), CancellationToken.None).ConfigureAwait(false);
+                database = await _engine.OpenDatabaseAsync(name, stopping).ConfigureAwait(false);
             }
 
             var opened = (TDatabase)database;

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,8 +17,8 @@ internal sealed partial class SqlPlanExecutor
         Func<int, IEnumerable<object?[]>> readInput, [EnumeratorCancellation] CancellationToken token)
     {
         using var cache = _subqueryValues?.MemoryMetrics is null ? CreateLateralCache(_subqueryValues, statement) : null;
-        statement.Metrics.JoinAccessPaths = plan.Steps.Select(step => step is SqlLateralLoopStep ? "lateral-loop" :
-            step.Hash is null ? "join-scan" : "join-hash").ToArray();
+        statement.Metrics.JoinAccessPaths = plan.Steps.MapToArray(step => step is SqlLateralLoopStep ? "lateral-loop" :
+            step.Hash is null ? "join-scan" : "join-hash");
         var parent = cache?.Values ?? _subqueryValues;
         var evaluator = ExecutionEvaluator(_subqueryValues, token);
         await foreach (var row in Read(plan.Tree!, null).ConfigureAwait(false)) { yield return row; }
@@ -54,12 +53,12 @@ internal sealed partial class SqlPlanExecutor
 
             using var hash = step.Hash is { } keys ? new SqlHashJoinTable(keys, statement.Metrics,
                 _definitions.StatementMemoryBudget, trackUnmatched: step.Kind == SqlJoinType.FullOuter, evaluator: evaluator) : null;
-            if (hash is not null)
-            {
-                await foreach (var right in Read(node.Right!, prefix).ConfigureAwait(false)) { hash.Add(right, token); }
-            }
+            bool built = hash is null;
+            if (step.Kind == SqlJoinType.FullOuter) { await BuildAsync().ConfigureAwait(false); }
             await foreach (var left in Read(node.Left!, prefix).ConfigureAwait(false))
             {
+                // Without a left row there is no pair, and a key that can fail is not evaluated.
+                if (!built) { await BuildAsync().ConfigureAwait(false); }
                 SqlSelectMemory retained = default;
                 try
                 {
@@ -99,6 +98,12 @@ internal sealed partial class SqlPlanExecutor
             }
             if (step.Kind == SqlJoinType.FullOuter)
             { foreach (var row in hash!.Unmatched(token)) { yield return row; } }
+
+            async ValueTask BuildAsync()
+            {
+                built = true;
+                await foreach (var right in Read(node.Right!, prefix).ConfigureAwait(false)) { hash!.Add(right, token); }
+            }
 
             async ValueTask<bool> MatchesAsync(object?[] pair)
             {

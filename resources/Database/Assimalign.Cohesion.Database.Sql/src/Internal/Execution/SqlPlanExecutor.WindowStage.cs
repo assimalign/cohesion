@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -71,7 +70,7 @@ internal sealed partial class SqlPlanExecutor
                     long bytes = 256L + 64L * (group.Partition.Count + group.Ordering.Count);
                     if (bytes > statement.Metrics.AvailableWithSeenWorkspace(_definitions.StatementMemoryBudget, bytes))
                     { throw SqlExecutionException.StatementMemoryBudget(_definitions.StatementMemoryBudget); }
-                    ordering = group.Partition.Concat(group.Ordering).ToArray();
+                    ordering = [.. group.Partition, .. group.Ordering];
                 }
                 int discard = 0;
                 if (!group.SortShared || spilledPlan.Input is not SqlGroupPlan)
@@ -86,7 +85,7 @@ internal sealed partial class SqlPlanExecutor
                     Array.Resize(ref ordering, keep);
                 }
                 savedKeyCount = ordering.Length;
-                collations = ordering.Select(key => key.Collation.Resolve(_subqueryValues)).ToArray();
+                collations = ordering.MapToArray(key => key.Collation.Resolve(_subqueryValues));
                 if (!group.SortShared && statement.Metrics.Analysis(group.Functions) is { } sortWork) { sortWork.Candidates++; }
                 for (int passIndex = 0; passIndex < group.PassCount; passIndex++)
                 {
@@ -201,16 +200,16 @@ internal sealed partial class SqlPlanExecutor
                     // An admissible input may still run out of space for peers, aggregate
                     // transitions or output cells. Save only counters for this partition.
                     long visits = statement.Metrics.WindowFrameWorkVisits;
-                    var counters = statement.Metrics.IsAnalyzing ? group.Functions.Select(function =>
+                    var counters = statement.Metrics.IsAnalyzing ? group.Functions.MapToArray(function =>
                     {
                         var work = statement.Metrics.Analysis(function)!;
                         return (work, work.Candidates, work.WindowTransitions, work.WindowInverseTransitions, work.WindowBoundaryVisits);
-                    }).ToArray() : null;
+                    }) : null;
                     bool evaluationStarted = false;
                     try
                     {
                         memory.Reserve(152L + 12L * rows.Count);
-                        bindPartition(new WindowPartitionOrder(Enumerable.Range(0, rows.Count).ToArray()), partitionKeys.ToArray(), collations);
+                        bindPartition(new WindowPartitionOrder(SqlListExtensions.Ordinals(0, rows.Count)), partitionKeys.ToArray(), collations);
                         long scratch = 768L + group.Functions.Count * 128L;
                         memory.Reserve(scratch); memory.BeginPartition();
                         try

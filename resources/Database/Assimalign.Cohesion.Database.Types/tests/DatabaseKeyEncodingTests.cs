@@ -360,6 +360,63 @@ public class DatabaseKeyEncodingTests
         }).Message.ShouldContain(message);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Types] - Reader: a component outside the range of its type is malformed")]
+    [InlineData(DatabaseType.Date, "7FFFFFFF")]
+    [InlineData(DatabaseType.Date, "8037B9DB")]
+    [InlineData(DatabaseType.Time, "7FFFFFFFFFFFFFFF")]
+    [InlineData(DatabaseType.Time, "800000C92A69C000")]
+    [InlineData(DatabaseType.DateTime, "7FFFFFFFFFFFFFFF00")]
+    [InlineData(DatabaseType.DateTime, "ABCA2875F437400000")]
+    [InlineData(DatabaseType.DateTime, "800000000000000003")]
+    [InlineData(DatabaseType.DateTimeOffset, "7FFFFFFFFFFFFFFF8000")]
+    [InlineData(DatabaseType.DateTimeOffset, "ABCA2875F43740008000")]
+    [InlineData(DatabaseType.DateTimeOffset, "80000000000000007FFF")]
+    [InlineData(DatabaseType.DateTimeOffset, "7FFFFFFFFFFFFFFF803C")]
+    [InlineData(DatabaseType.DateTimeOffset, "ABCA2875F4373FFF8001")]
+    [InlineData(DatabaseType.DateTimeOffset, "880000000000000083 49")]
+    [InlineData(DatabaseType.DateTimeOffset, "88000000000000007CB7")]
+    [InlineData(DatabaseType.DateTimeOffset, "FFFFFFFFFFFFFFFFFFFF")]
+    [InlineData(DatabaseType.Decimal, "02FF0200")]
+    public void Reader_ValueOutsideRange_ShouldThrowTypeException(DatabaseType type, string payload)
+    {
+        // Arrange
+        byte[] key = [(byte)type, .. Convert.FromHexString(payload.Replace(" ", string.Empty, StringComparison.Ordinal))];
+
+        // Act
+        var error = Should.Throw<DatabaseTypeException>(() => DatabaseValueCodec.DecodeComponent(key));
+
+        // Assert: the text names the type, and Skip checks the shape only
+        error.Message.ShouldBe($"Malformed key: the {type} component is outside the range of its type.");
+        var reader = new DatabaseKeyReader(key);
+        reader.Skip();
+        reader.IsAtEnd.ShouldBeTrue();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Types] - Reader: the first and the last value of every date and time type decode")]
+    public void Reader_LimitsOfRange_ShouldRoundTrip()
+    {
+        // Arrange
+        object[] values =
+        [
+            DateOnly.MinValue, DateOnly.MaxValue, TimeOnly.MinValue, TimeOnly.MaxValue,
+            DateTime.MinValue, DateTime.MaxValue, DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Local),
+            DateTimeOffset.MinValue, DateTimeOffset.MaxValue,
+            new DateTimeOffset(DateTime.MinValue.AddHours(14), TimeSpan.FromHours(14)),
+            new DateTimeOffset(DateTime.MaxValue.AddHours(-14), TimeSpan.FromHours(-14)),
+            decimal.MinValue, decimal.MaxValue,
+        ];
+
+        foreach (object value in values)
+        {
+            // Act
+            object? decoded = DatabaseValueCodec.DecodeComponent(DatabaseValueCodec.EncodeComponent(value));
+
+            // Assert
+            decoded.ShouldBe(value);
+            if (value is DateTimeOffset offset) { decoded.ShouldBeOfType<DateTimeOffset>().Offset.ShouldBe(offset.Offset); }
+        }
+    }
+
     private static byte[] ComponentBytes(string component) => component switch
     {
         "null" => Encode(w => w.AppendNull()),

@@ -263,9 +263,18 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
 
                 // The scope captures the command's snapshot after the pin began, so the pin's floor
                 // is at or below the command's (#1363). It runs under the transaction's own context,
-                // as the Sql session's statements do.
-                var scope = new KeyValueStatementContext(transaction.Context, _coordinator, transaction.StatisticsDelta);
-                return await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                // as the Sql session's statements do, and a write under a view of it once it has its locks.
+                var scope = new KeyValueStatementContext(transaction.Context, _coordinator, transaction.StatisticsDelta,
+                    keepsSnapshot: transaction.IsolationLevel != IsolationLevel.ReadCommitted);
+                var result = await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                _database.ThrowIfOffline();
+                // The transaction or the database can end on another thread while the command runs. Its
+                // entries and counts are complete only if neither has begun to end.
+                return transaction.CanPublishResult ? result : throw transaction.CreateCommandRefusal();
+            }
+            catch (Exception exception) when (transaction.EndedBefore(exception))
+            {
+                throw DatabaseFailure.ReportEnd(transaction.CreateCommandRefusal(), exception);
             }
             catch (TransactionDeadlockException exception)
             {
@@ -290,16 +299,19 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
             }
         }
 
-        // Auto-commit semantics: a one-command manager transaction, so
-        // visibility and conflict semantics are identical to the explicit path.
+        // Auto-commit semantics: a one-command manager transaction. A read sees what was
+        // committed at its begin, a write what is committed once it has its locks.
         var context = await _coordinator.BeginAsync(IsolationLevel.Snapshot, cancellationToken).ConfigureAwait(false);
 
         try
         {
             var delta = request is KeyValuePutRequest or KeyValueDeleteRequest or KeyValueWriteRequest
                 ? new KeyValueStatisticsDelta(explicitTransaction: false) : null;
-            var scope = new KeyValueStatementContext(context, _coordinator, delta);
+            var scope = new KeyValueStatementContext(context, _coordinator, delta, keepsSnapshot: false);
             var result = await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);
+            // A commit whose record may be lost takes the database offline before other commands see it as
+            // committed. A command that wrote nothing would otherwise answer by it, and the next open may not.
+            _database.ThrowIfOffline();
             // Execution completed: auto-commit owns the end from here, as in every model.
             await _database.Statistics.CommitAsync(_coordinator, context, delta?.Value ?? default).ConfigureAwait(false);
             return result;
@@ -311,29 +323,17 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
         }
         catch (TransactionDeadlockException exception)
         {
-            if (context.State == TransactionState.Active)
-            {
-                await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
             throw DatabaseTransactionDeadlockException.CreateEngineDeadlock(exception);
         }
         catch (TransactionAbortedException exception)
         {
-            if (context.State == TransactionState.Active)
-            {
-                await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
             throw DatabaseTransactionAbortedException.CreateEngineAbort("CV04101", exception);
         }
         catch
         {
-            if (context.State == TransactionState.Active)
-            {
-                await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
             throw;
         }
     }
@@ -355,7 +355,7 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
     /// it tombstoned while the command still reads them, which would drop those keys from a scan or
     /// read a replaced key as absent. The pin's snapshot is captured first, so its floor is at or
     /// below the command's (#1363). The pin only holds the bound: the command still runs under the
-    /// transaction's own context, as a Sql statement does.
+    /// transaction's own context, as a Sql statement does, until a write takes its newer snapshot.
     /// </remarks>
     private async ValueTask<TransactionContext?> BeginSnapshotPinAsync(TransactionContext transaction, CancellationToken cancellationToken)
         => transaction.IsolationLevel == IsolationLevel.ReadCommitted
@@ -372,7 +372,20 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
     {
         if (snapshotPin?.State == TransactionState.Active && !_database.IsOffline)
         {
-            await _coordinator.RollbackAsync(snapshotPin, CancellationToken.None).ConfigureAwait(false);
+            try { await _coordinator.RollbackAsync(snapshotPin, CancellationToken.None).ConfigureAwait(false); }
+            // The close of the database ends the pin itself. It must not replace the command's outcome.
+            catch (ObjectDisposedException) when (_database.IsClosed) { }
+        }
+    }
+
+    // Rolls a failed auto-commit command's transaction back while it is still active.
+    private async ValueTask RollbackAutoCommitAsync(TransactionContext context)
+    {
+        if (context.State == TransactionState.Active)
+        {
+            try { await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false); }
+            // The close of the database ends the transaction itself. It must not replace the command's outcome.
+            catch (ObjectDisposedException) when (_database.IsClosed) { }
         }
     }
 

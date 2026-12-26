@@ -191,7 +191,7 @@ internal sealed partial class SqlRowCollector
             state.Sorter.Dispose(); state.Sorter = null;
             Release(_memory.Bytes);
             var result = new SqlSpilledResultSet(columns, state.Statement, reader, offset, limit, state.Owner, state.Grant, state.MaximumDecodedRowBytes,
-                ownsStatement: !ReferenceEquals(state.Statement, SqlHashSpillMetrics.For(_metrics!)?.JoinStatement), stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult);
+                _metrics!.LargeValueSources, ownsStatement: !ReferenceEquals(state.Statement, SqlHashSpillMetrics.For(_metrics!)?.JoinStatement), stageResult: _metrics.IsStageResult, internalResult: _metrics.IsInternalResult);
             _memory.Spool = null;
             return result;
         }
@@ -234,7 +234,7 @@ internal sealed partial class SqlRowCollector
                 || !SqlTempRowCodec.TryGetSpillLength(output, metrics, budget, out int length))
             { throw SqlExecutionException.StatementMemoryBudget(budget); }
             SqlTempSort.Admit(Grant, Bound, 16L + key.Length + length, budget);
-            if (!SqlTempRowCodec.TryEncode(output, out var value))
+            if (!SqlTempRowCodec.TryEncode(output, metrics, out var value))
             { throw SqlExecutionException.StatementMemoryBudget(budget); }
             MaximumDecodedRowBytes = Math.Max(MaximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
             return (key, value);

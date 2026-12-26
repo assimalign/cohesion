@@ -452,6 +452,60 @@ public sealed class SqlDdlCrashOutcomeTests
         }
     }
 
+    /// <summary>
+    /// DROP CONSTRAINT on a primary key removes the key and its index in one catalog commit.
+    /// </summary>
+    /// <param name="durability">The crash model used by the captured journal images.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - DropConstraint: A crash leaves the old primary key or none (#2266)")]
+    [InlineData(StorageCommitDurability.Synchronous)]
+    [InlineData(StorageCommitDurability.Grouped)]
+    [InlineData(StorageCommitDurability.None)]
+    public async Task ExecuteAsync_DropPrimaryKey_ShouldRecoverOldKeyOrNoneAsync(StorageCommitDurability durability)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = timeout.Token;
+        var storage = new CrashCaptureSqlStorageStrategy(durability);
+        await using var engine = CreateEngine(storage);
+        var database = await engine.CreateDatabaseAsync("db", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await ExecuteAsync(session, "CREATE TABLE items(id INT, b INT, v INT, CONSTRAINT pk PRIMARY KEY (id, b))", token);
+        await ExecuteAsync(session, "INSERT INTO items VALUES(1, 1, 11), (2, 2, 22)", token);
+        ulong generation = database.Catalog.DdlGeneration;
+
+        // Act
+        using var points = storage.RecordCrashPoints();
+        await ExecuteAsync(session, "ALTER TABLE items DROP CONSTRAINT pk", token);
+        points.Dispose();
+
+        // Assert
+        var observed = new HashSet<bool>();
+        for (int point = 0; point < points.Count; point++)
+        {
+            await using var reopened = CreateEngine(points.Open(point));
+            var current = await reopened.OpenDatabaseAsync("db", token);
+            var catalog = current.Catalog;
+            catalog.TryGetTable("dbo", "items", out var table).ShouldBeTrue();
+            var indexes = catalog.GetIndexes(table.ObjectId);
+            bool keyed = table.PrimaryKeyColumns.Count != 0;
+            observed.Add(keyed);
+            table.PrimaryKeyColumns.ShouldBe(keyed ? ["id", "b"] : []);
+            indexes.Select(index => $"{index.Name}:{index.IsPrimaryKey}").ShouldBe(keyed ? ["pk:True"] : []);
+            catalog.GetIndexRegistrations().Count.ShouldBe(keyed ? 1 : 0);
+            catalog.DdlGeneration.ShouldBe(keyed ? generation : generation + 1);
+            table.Columns.Select(column => column.IsNullable).ShouldBe([false, false, true]);
+            await using var reader = await current.CreateSessionAsync(token);
+            bool refused;
+            try { refused = (await reader.ExecuteAsync("INSERT INTO items VALUES(1, 1, 33)", cancellationToken: token)).Diagnostics.Count != 0; }
+            catch (DatabaseException) { refused = true; }
+            refused.ShouldBe(keyed);
+            await using var rows = (DatabaseResultSet)await reader.ExecuteAsync("SELECT count(*) FROM items WHERE id = 1", cancellationToken: token);
+            await foreach (var row in rows.GetRowsAsync(token)) { row.GetValue(0).ShouldBe(keyed ? 1L : 2L); }
+        }
+        observed.Count.ShouldBe(2);
+    }
+
     private static SqlDatabaseEngine CreateEngine(CrashCaptureSqlStorageStrategy storage)
         => SqlDatabaseEngine.Create("ddl", new() { StorageStrategy = storage, Durability = storage.Durability });
 

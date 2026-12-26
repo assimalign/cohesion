@@ -127,9 +127,11 @@ public sealed class TransactionEventSourceTests
     [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Snapshot pin: Should leave rates and lifecycle events unchanged on every end path (#1351)")]
     [InlineData("Commit")]
     [InlineData("Rollback")]
+    [InlineData("Rollback", true)]
     [InlineData("Dispose")]
+    [InlineData("Dispose", true)]
     [InlineData("CanceledRollback")]
-    public async Task BeginSnapshotPinAsync_EachEndPath_ShouldLeaveGaugeAndRatesUnchanged(string end)
+    public async Task BeginSnapshotPinAsync_EachEndPath_ShouldLeaveGaugeAndRatesUnchanged(string end, bool isMarker = false)
     {
         // Arrange
         var source = TransactionEventSource.Log;
@@ -143,7 +145,9 @@ public sealed class TransactionEventSourceTests
         long journalLength = storage.JournalStream.Length;
 
         // Act
-        var pin = await coordinator.BeginSnapshotPinAsync(CancellationToken.None);
+        var pin = isMarker
+            ? await coordinator.BeginVisibilityMarkerAsync(CancellationToken.None)
+            : await coordinator.BeginSnapshotPinAsync(CancellationToken.None);
         pin.IsSnapshotPin.ShouldBeTrue();
         pin.PinStatementSnapshot().IsSnapshotPin.ShouldBeTrue();
         pin.IsolationLevel.ShouldBe(IsolationLevel.Snapshot);
@@ -255,21 +259,21 @@ public sealed class TransactionEventSourceTests
         var registered = new TaskCompletionSource<TransactionContext>(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int observed = 0;
-        coordinator.BeforeContextTrackedAsync = context =>
+        coordinator.BeforeBeginReturnsAsync = context =>
         {
             Interlocked.Increment(ref observed);
             registered.SetResult(context);
             return new ValueTask(resume.Task.WaitAsync(ceiling.Token));
         };
 
-        // Act: finish disposal after manager registration but before coordinator tracking.
+        // Act: finish disposal after the manager registered the pin but before its begin returns.
         var beginning = coordinator.BeginSnapshotPinAsync(ceiling.Token).AsTask();
         TransactionContext pin;
         try
         {
             pin = await registered.Task.WaitAsync(ceiling.Token);
             pin.State.ShouldBe(TransactionState.Active);
-            coordinator.GetOpenContexts().ShouldBeEmpty();
+            coordinator.GetOpenContexts().ShouldHaveSingleItem().ShouldBeSameAs(pin);
             source.CurrentTransactions.ShouldBe(current);
             await coordinator.DisposeAsync().AsTask().WaitAsync(ceiling.Token);
             pin.State.ShouldBe(TransactionState.Faulted);
@@ -281,7 +285,7 @@ public sealed class TransactionEventSourceTests
         var returned = await beginning.WaitAsync(ceiling.Token);
         await Should.ThrowAsync<ObjectDisposedException>(async () => await coordinator.BeginSnapshotPinAsync(ceiling.Token));
 
-        // Assert: the begin that resumed after disposal must untrack its already-ended pin.
+        // Assert: the begin that resumed after disposal returns its already-ended pin, which nothing lists.
         observed.ShouldBe(1);
         returned.ShouldBeSameAs(pin);
         returned.IsSnapshotPin.ShouldBeTrue();
@@ -290,7 +294,7 @@ public sealed class TransactionEventSourceTests
         source.TotalTransactions.ShouldBe(total);
         source.TotalCommits.ShouldBe(commits);
         source.TotalRollbacks.ShouldBe(rollbacks);
-        _output.WriteLine($"Registration/tracking windows crossed by disposal={observed}");
+        _output.WriteLine($"Begins crossed by disposal={observed}");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - TransactionEventSource: Should return the transaction gauge for a transaction the coordinator's disposal aborts")]

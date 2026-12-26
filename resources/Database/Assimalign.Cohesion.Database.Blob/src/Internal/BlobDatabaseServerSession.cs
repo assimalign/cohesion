@@ -62,8 +62,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
         IDuplexConnection connection,
         BlobDatabaseServerOptions options,
         BlobDatabaseEngine engine,
-        DatabaseAuthenticator authenticator)
-        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
+        DatabaseLoginPolicy loginPolicy)
+        : base(engine, server.Opens, loginPolicy, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;
@@ -219,6 +219,14 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
             // the shutdown's abort. An expected outcome (plan D9), which SessionClosed's reason
             // carries; nothing is reported to the peer.
             _closeReason = reason;
+        }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = BlobDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -398,7 +406,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
             }
             return true;
         }
-        catch (Exception exception) when (exception is not (ProtocolException or OperationCanceledException or OutOfMemoryException))
+        catch (Exception exception) when (exception is not (ProtocolException or OperationCanceledException or OutOfMemoryException)
+            && !(exception is ObjectDisposedException && _databaseSession!.Database.IsClosed))
         {
             // A transfer may already be in progress. An error is terminal: no uncertain frame
             // boundary or partially consumed content is returned to the connection pool. The

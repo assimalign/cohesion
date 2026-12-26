@@ -83,7 +83,7 @@ Isolation replacement refuses a context with live savepoint tokens, even at the 
 
 ReplaceIsolationLevel returns an immutable replacement context with the same id, sequence and
 begin snapshot. Earlier handles and statement views share one end/apply lifecycle. Registration
-changes under manager lock before coordinator tracking; those locks are never nested. The context
+changes under the manager lock, which also guards the list of open transactions. The context
 end latch follows manager lock, as in ClaimEnd. Stale and untracked handles, running statement
 applies and ending transactions each have a distinct TransactionAbortedException message.
 Statement views and pins are ArgumentException caller errors. The manager refuses READ COMMITTED
@@ -148,7 +148,7 @@ HNSW index decodes its particular receipt from the key at undo. Graph B-tree
 postings use ordinary encoded keys. Keys can cross chunk boundaries.
 
 The side list holds state that requires an object. This includes Graph merge locks,
-SQL deferred foreign keys and function replacement, and coordinator memory undo.
+SQL constraint modes and function replacement, and coordinator memory undo.
 Empty-key, zero-reference callbacks use side slots unless the adapter recurs.
 Additional identities beyond the table also use side slots. The adapter table and
 the side objects stay in memory, because no file can hold an object of a model.
@@ -157,6 +157,19 @@ Model memory that changes with every row writes its before-image into the stream
 instead. Key-value statistics, SQL row links and the Graph directories do. Each has
 one adapter, or one for each writer, and its record holds only the values that undo
 needs. A record of this kind moves to a file like any other.
+
+A model can also keep a list in the stream. The deferred foreign key checks of SQL are one. Its
+adapter owns no index and undoes nothing, so an index record of it is just an entry of the list:
+18 bytes that move to a file with the rest and go when their statement fails or a savepoint
+takes them back. `ReadIndexEntriesCreated` reads the entries of one adapter type, oldest first,
+64 or so at a time. The adapter table knows the first and the last record of each adapter, and only
+the stretch between them is walked. `GetLedgerPosition` tells the model how far it has read.
+
+Another thread can roll the transaction back while a statement of it runs. A model therefore reads
+its list, and the row versions the entries name, inside `TransactionCoordinator.ReadOwnWrites`. The
+read counts as an apply, so a rollback, a savepoint rollback and the close of the database wait for
+it. It must not wait for a lock, and one call of `ReadIndexEntriesCreated` passes at most 4 MiB of
+other records, so the wait is short. After the end `ReadOwnWrites` refuses.
 
 ### Admission and release
 
@@ -390,8 +403,9 @@ Lock markers use a lazy per-writer grant journal under the lock-table monitor. E
 mode mask remembers its preceding mask and first-grant stamp. Same-mode regrants do no journal
 lookup or append, so journal size follows distinct resources and mode changes.
 Reverse undo restores the exact pre-marker mask, releasing newly acquired resources and key
-locks and reverting upgrades while preserving earlier holdings. Release retains the journal
-when an enclosing marker remains, transferring the child grants to that scope; last release
+locks and reverting upgrades while preserving earlier holdings. A lock that `ReleaseSince` gave
+up after the marker stays free, because another owner can hold it by then. Release retains the
+journal when an enclosing marker remains, transferring the child grants to that scope; last release
 transfers all grants to the root. End drops the journal; the last marked owner's release or end
 resets the journal directory to null and restores the lookup-free grant path. The waits-for graph continues to be
 read from the current table and queue; undo schedules every affected queue before notifying
@@ -485,7 +499,11 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
   context, because phase two must re-read that context's fresh snapshot where a write waited
   for a lock (a Sql cascade's index deletes did, #1363 review, until #1370 matched them by
   their stamps instead). The view keys brackets and stamps by the shared sequence,
-  and a manager refuses to commit or roll back a view. The end claim and the apply admission
+  and a manager refuses to commit or roll back a view. `PinCommittedSnapshot()` returns the same kind
+  of view over what is committed by now: for a Documents statement that begins again after a write
+  conflict, and for a Key-Value or Blob write that holds its locks. An autocommit transaction reads
+  through its begin snapshot otherwise. The versions it can
+  see stay, because the begin snapshot, or the pin of a read-committed statement, is older. The end claim and the apply admission
   live on the transaction's own context only; a view forwards them, so an apply admitted
   through a view is one the transaction's end waits for.
 - **Abstract, for a variant set or an inverted seam:**
@@ -508,7 +526,7 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
 
 `TransactionRecovery.Analyze`, `TransactionCoordinator.AnalyzeAndScrub` and `CompleteRecovery`
 accept cancellation. Verification observes it between frames and checkpoint entries.
-Classification checks each summary and anchor identity. The scrub checks before each
+Classification checks each summary and anchor identity. A scrub checks before each
 page, slot and mutation batch. Once a batch starts, it runs to completion.
 `CompleteRecovery` checks before the atomic checkpoint. Scrub commits may precede
 cancellation. A caller must preserve the classification journal until all recovery stages
@@ -529,6 +547,11 @@ at their own boundary. The short-record rule is tracked separately by #1372.
 
 `TransactionId` is a GUID — a good *external* identity for sessions, diagnostics, and the wire protocol, but unordered. Visibility decisions need a total order, so this project also has `TransactionSequence`, a monotonically increasing `ulong` assigned at begin. Readers and writers both keep storage-counter sequences; no virtual identifier is introduced, and the public session surface remains free of MVCC mechanics.
 
+A context makes its `TransactionId` when somebody first reads it. A random GUID costs a system
+call (about 300 ns on Linux), and an auto-commit read or a statement pin never shows its identity.
+Every handle of a transaction (a statement view, a replacement after `SET TRANSACTION`) reads the
+identity of the context the manager began, and two first reads at once agree on one.
+
 ## Snapshot semantics
 
 `TransactionSnapshot` captures `(owner, minimum, maximum, active-set)` and answers `IsVisible(writer)`:
@@ -540,7 +563,34 @@ at their own boundary. The short-record rule is tracked separately by #1372.
 
 Note the deliberate simplification: a version whose writer *aborted* below `minimum` must never be consulted, so the version store — not the snapshot — is responsible for unlinking aborted versions during rollback/recovery. That keeps the snapshot a pure value object with no commit-log lookup. This duty is a contract member: `VersionStore.PurgeWriterAsync(writer)`, called by the manager on rollback/abort and by recovery for every sequence the journal cannot prove committed.
 
-`ReadCommitted` refreshes the snapshot per statement; `Snapshot` (the default) and `Serializable` fix it at begin. The refresh mechanism: the context's `Snapshot` property re-captures from the manager's live active table on every access while the transaction is active — each statement reads it once. `Serializable` layers conflict detection on top and is a post-MVP feature — the enum member exists so the surface doesn't churn. A lock-protected integrity check can call `TransactionContext.CaptureCommittedSnapshot()` to include committed writers and its own changes under either isolation level.
+**What a snapshot copies.** The active set is the ascending list of the active transactions whose
+sequence somebody can test for visibility (`Internal/ActiveSequences`), kept beside the active
+table under the manager's lock. A visibility check looks a writer up by binary search. Four rules
+hold for it, and the first three keep the copy cheap:
+
+- **A snapshot pin is not in it.** A pin never stamps a version, so no snapshot has to know that
+  it is active. Its begin and end leave the list alone. The prune bound still counts it.
+- **Snapshots share one copy.** The array is made at the first capture after a writer began or
+  ended, and every capture until the next such change keeps the same array. Nobody writes to it.
+- **A capture outside a begin takes no lock while nothing changed.** The first capture after a
+  change publishes the array with the next sequence as one immutable `ActiveWriters`. Later
+  captures read that reference. A writer's begin and end withdraw it under the manager's lock,
+  before they return and before the end releases a lock. A capture that follows a commit or a
+  lock grant therefore never sees the earlier state. The published next sequence can trail the
+  storage counter by the sequences of pins and of non-manager consumers. None of those stamps a
+  version, so the maximum stays a correct bound.
+- **A visibility marker is in it.** `BeginVisibilityMarkerAsync` begins a pin whose own sequence
+  other sessions test: SQL publishes a table rewrite under it, and a snapshot that does not see
+  the marker keeps reading the retired rows. Its begin and end are changes like a writer's. In
+  all else, the gauge and the events included, it is a pin. The sequence of an ordinary pin must
+  never be tested, because a snapshot captured while that pin is active reads it as decided.
+
+PostgreSQL shares the idea: `GetSnapshotDataReuse` returns the last snapshot as long as no
+transaction with an xid completed since (`src/backend/storage/ipc/procarray.c`). A Cohesion
+transaction has its sequence from its begin, not from its first write, so here a reader's begin
+and end are changes too, unless it is a pin.
+
+`ReadCommitted` refreshes the snapshot per statement; `Snapshot` (the default) and `Serializable` fix it at begin. The refresh mechanism: the context's `Snapshot` property captures the writers in flight on every access while the transaction is active — each statement reads it once. `Serializable` layers conflict detection on top and is a post-MVP feature — the enum member exists so the surface doesn't churn. A lock-protected integrity check can call `TransactionContext.CaptureCommittedSnapshot()` to include committed writers and its own changes under either isolation level.
 
 The model can register a cancellable `TransactionContext.BeforeCommit` validation on the shared
 end latch. Explicit commit runs it under the root end gate, after active operations have drained
@@ -573,6 +623,44 @@ internal `PruneBound` also takes the minimum of every active snapshot or seriali
 transaction's snapshot, under the lock the begin holds while it captures that snapshot
 ("Shared per-database composition", below). A manager rejects a
 context begun on a different manager instance (identity check, not just type check).
+
+### Beginning and ending under several clients
+
+Every statement of an auto-commit client begins and ends a transaction, and a READ COMMITTED
+statement begins and ends a pin, so the manager's one lock is what clients meet first. The work
+under it is kept to the table changes themselves:
+
+- **One begin step.** A coordinated manager assigns the sequence, captures the snapshot, enters
+  the context in the active table and counts it in the `current-transactions` gauge in one take
+  of the lock. It makes no log call: only a first apply enrolls a writer in the journal.
+- **One table of open transactions.** `TransactionCoordinator.GetOpenContexts` reads the
+  manager's active table. A context carries a flag that says whether the coordinator still lists
+  it as open. A transaction that left the active table while the coordinator completes its end
+  (the version store takes its tombstones over) waits in a second, small table until then.
+- **A transaction that only read ends in one step.** It applied no statement and made no
+  savepoint, so it has no ledger entry and no record in the coordinator's log. `TryEndReader`
+  claims its end, sets the state, and takes it off the active table and the list of open
+  transactions in one take of the lock, then releases its locks. The ordinary end takes over
+  whenever one of these conditions fails, and it alone decides every refusal.
+
+A transaction has effects once an apply was admitted or a savepoint was made. The context notes the
+first one (`HadEffects`), and the version store is told of a commit only then. A caller that
+registers versions with the version store outside an apply breaks the write-ahead rule and gets
+neither pruning nor undo for them.
+
+**The locks of a reader.** Most readers hold none, so their end asks the lock manager first
+(`LockManager.MayOwn`), without the lock manager's lock. The lock manager counts its owners by
+the low six bits of their sequences. A false yes is possible and costs one release that finds
+nothing. A false no is not possible for a request that finished before the end began. A request
+that runs at the same moment is covered by a pair of full fences. The request raises the count,
+then its caller checks the transaction's state after the grant. The end sets the state, then
+reads the count. One of the two sees the other: the end releases the grant, or the caller gives
+it back ("Ending a transaction under a running statement", rule 3).
+
+**Disposal.** A reader has ended when its end leaves the manager's lock, so disposal has
+nothing to wait for: it finds the transaction active and aborts it, or does not find it. The
+release of the reader's locks can follow the disposal. It touches the lock manager alone, never
+the storage that closes next.
 
 ### A commit record that was written but not made durable
 
@@ -756,7 +844,7 @@ locks are held until then (the factory's remarks say so).
 The cost of that rule is an availability one, and it is a deliberate departure from the
 literal wording of #1226's first acceptance criterion ("always releases the context's
 locks"): while an undo keeps failing, every writer that conflicts with the rolled-back
-one waits. Graph, Documents and Blob take one database writer lock, so there that is every
+one waits. Graph and Documents take one database writer lock, so there that is every
 writer. The alternative, releasing first, trades the wait for reading rolled-back writes as
 committed, which no engine may do.
 
@@ -803,8 +891,9 @@ reopen ended it (reproduced with an explicit transaction holding the lock in all
 `TransactionAbortedException` whose inner exception is the storage's offline error, which the
 engines translate into their coded offline refusal. Every way a storage goes offline raises that
 hook: a failed durable flush (#1243), a failed drain of the journal's append buffer (#1252,
-`StorageOfflineCause.JournalFlush` like the fsync) and a failed header slot write (#1268); the
-coordinator's tests end the waits on both journal failures. A request the lock table can grant
+`StorageOfflineCause.JournalFlush` like the fsync), a failed header slot write (#1268) and a
+rolled-back page that cannot be restored; the coordinator's tests end the waits on both journal
+failures. A request the lock table can grant
 at once is still granted: the coordinator's lock view tries the grant first, so an uncontended request
 costs nothing more, and only a request that has to wait links its token with the abandonment.
 The waits are failed asynchronously (`CancellationTokenSource.CancelAsync`), because the hook
@@ -839,8 +928,8 @@ which covers any grant the transaction received after it ended. The lock manager
 coordinator hands to engine code (`TransactionCoordinator.LockManager`) therefore
 ignores `ReleaseAll` for a transaction the manager still tracks. Engine code calls it
 when an operation of a transaction that ended while the operation waited receives its
-grant late (the Graph, Documents and Blob writer-lock helpers, the graph store, and the
-KeyValuePair key-lock acquisition do; "Ending a transaction under a running statement",
+grant late (the Graph and Documents writer-lock helpers, the graph store, and the
+Blob and KeyValuePair lock acquisitions do; "Ending a transaction under a running statement",
 rule 3). Before that rule, such a call released a deferred writer's database writer
 lock before its undo ran, and the next writer's latest-state snapshot, built from the
 open contexts, read the rolled-back versions as committed. For a transaction the
@@ -874,6 +963,26 @@ storage's checkpoint anchor still does, and the non-idle close leaves the anchor
 checkpoint wrote it. Every engine closes its storage whether or not the
 coordinator's close threw: Graph, Documents and Blob already did; SQL and KeyValuePair
 now do too, where they used to leave their storages open.
+
+**Closing under a background writer.** A database can be closed while its engine runs, and the
+engine's workers then still write to it: the index cleanup, the version purge, the table
+reclamation. The manager knows nothing of them, because they open storage brackets and no
+transactions. When the storage closed under such a bracket, its close failed with "Checkpoint
+requires no active transactions" or "Dirty pages remain pinned". No committed row was lost and
+the files were released, but the caller of the close got the error. So the last step of the
+disposal, after every abort and undo, closes the interlock. Every writer enters it, so one place
+covers all of them. Writers that wait and writers that come later get `ObjectDisposedException`,
+which the workers settle as a closed database, and the disposal waits for the writer inside. That
+is short: a pass holds the interlock for a few pages at a time. Mandatory cleanup that waits when
+the disposal starts still runs. After the disposal it is refused too, so an undo that the purge
+retries at that moment stays for the recovery of the next open. Stopping each worker's queue
+instead would need one stop per queue and per engine, and the next worker would forget it. A new
+coordinator on the same storage opens the interlock again, unless the storage is offline.
+A disposal that its caller starts inside a write of its own does not wait for that write.
+
+A pass confirms its commits after it has left the interlock, so the storage can close in between.
+The close has then flushed them, and a disposed journal confirms what is already durable. Before,
+the worker found a disposed journal and took the storage offline as if the flush had failed.
 
 **The sequence allocator (why an external hook and not a seed).** An engine that
 pairs manager transactions with storage brackets passes the storage's own
@@ -1140,8 +1249,8 @@ else. The kernel's other waits keep to that:
   only for those readers.
 - **Page write locks** never wait: a page another storage transaction has write-locked fails
   the write (`StorageTransactionException`).
-- **The database writer lock** of the Graph, Documents and Blob engines is `LockResource.Database()`
-  in this table, so its waits are in the graph.
+- **The database writer lock** of the Graph and Documents engines is `LockResource.Database()`
+  in this table, so its waits are in the graph. So are the locks that Blob takes on names.
 - An end's drain of its own statement apply, the journal flush of a commit and a rollback's wait
   for the apply gate are bounded, because nothing they wait for waits for a lock.
 
@@ -1219,6 +1328,37 @@ remain retained throughout. This prevents repeated release/rebuild from admittin
 inserters indefinitely; it does not suppress genuine held-lock deadlocks or change victims.
 The shapes above remain the before/after measurement workloads.
 
+**The first requests of a queue look for their grant before they sleep.** Documents, Graph and
+Blob let one writer into a database at a time: every write takes `LockResource.Database()`
+exclusively. A request that slept needs a thread and 10 to 50 µs to run again, about as long as
+one write in memory, and the lock stays unused meanwhile. Two clients together wrote less than
+half of what one wrote. So the first two requests of a queue watch the end of their own wait on
+the caller's thread (`LookForGrant`). The first one does so for up to 150 µs. The second one
+waits for two writes and looks up to 300 µs: with 150 µs three clients kept the gain only in some
+runs. A look of more than 150 µs in the first place would outlast some durable commits, where it
+takes about 40 % more processor time for each write. With one request looking, three clients fell
+back to the old rate: the second request slept, became the first one with the next grant, and
+nobody was awake for the grant after that. A request's place in the queue, the search for cycles,
+the timer and the registrations of the cancellation, the timeout and the offline storage are all
+set before it looks. Nothing changes in the order of the grants or in what ends a wait.
+
+A look costs processor time, so it is bounded. At most two requests of a lock manager look at a
+time, and no more than half of the cores: below four cores one request looks, and with one core
+none does. The bound counts for one database, not for the machine. A look that finds its grant
+adds one to a credit of at most eight, and a look in vain takes one. Without credit one request
+of sixteen looks, then, after each further look in vain, one of 32 and one of 64. The first one
+that finds its grant gives the whole credit back, because one point would not do: a client that
+sleeps makes the wait of the next one longer than a look, so three clients that all slept stayed
+that way, and one run wrote twice as much as the next. Behind a durable commit or a long
+transaction a wait is longer than a look, so the requests of such a database soon sleep at once,
+as before, and look again when the waits get short. With four or more clients that write all the
+time nobody looks: a request arrives behind the first two, and a request that already sleeps does
+not start to look when it moves up. Such a queue works as before. HotSpot's monitors spin in the
+same way before they block, for a time that grows and shrinks with their success. A request that
+looks can be granted while its caller still waits for the task, so `AcquireAsync` may return a
+completed task for a request that waited. `LockWaitLookTests` lets a look last an hour, so a test
+knows which requests look.
+
 **A wait still queued at the threshold is reported (#1390).** `SlowLockWait` is written as a wait
 ends, so a wait that never ended was never reported. A request that queues while a listener takes
 the source's warnings arms a one-shot timer for the slow-lock-wait threshold. If the request is
@@ -1231,22 +1371,39 @@ larger than 64 KB, so it is bounded (#1390 review): at most 16 blockers of the w
 4 queued requests of each, and 4 blockers of each of those, the rest counted (`... (+N more)`,
 `and N more requests`).
 
-**Release visits only the owner's resources (#1363 review).** Beside the table, the lock
-manager lists every resource each owner was granted or queued for, and `ReleaseAll` and
-`AbandonPending` walk that list instead of the whole table. Waking waiters only there loses
-nothing: a request waits only for the grants and the queued requests of its own resource, and
-every grant and queued request of the owner is on a resource the list names, so no waiter
-elsewhere becomes grantable when an owner leaves. Before, every transaction end enumerated the table under the
-lock manager's lock, so its cost grew with every other transaction's locks and with the
-table's high-water mark (a dictionary enumerates every slot it ever used): after one
-transaction deleted 200,000 keys or rows, every later end paid for 200,000 slots with the table
-empty. An auto-commit KeyValuePair `GET` took 158 µs and a Sql primary-key seek 321 µs then,
-and 2.1 and 16 µs with the owner's list (in-memory engine, Release, four alternating process
-pairs pinned to the same cores); with an empty history the two are equal within noise. A resource stays
-listed after the owner's wait for it was canceled; the release then finds no grant or request
-of the owner there. PostgreSQL's `LockReleaseAll` likewise walks the backend's own lock table
-and proc-lock lists, never the shared table (`src/backend/storage/lmgr/lock.c:2338`, `:2377`,
-`:2511-2540`).
+**A lock takes little memory.** A transaction keeps a lock for every key it writes until it ends, so
+a million inserted rows are a million entries. Nearly every entry has one holder and never a queue.
+So an entry stores one holder in place. Its list of further holders and its queue exist from the
+moment somebody needs them. The table is a set of entries that finds an entry by its resource, so
+it stores the resource once. When an owner ends and leaves a table of more than 1,024 places with
+seven of eight free, the table gives them back. What an owner holds is a list of entries, 8 bytes
+for each.
+
+| One transaction, one session | Bytes for each | Time for each |
+| --- | --- | --- |
+| Exclusive lock on one of 1,000,000 keys | 116, of which the entry is 80 | 400 ns to take, 95 ns to release |
+| Row inserted into an SQL table with a primary key | 141, with one lock | |
+| Row updated by SQL | 281, with two locks | |
+| Pair written by Key-Value | 272, with two locks | |
+
+The lock manager never escalates. SQL Server replaces the row locks of a statement by one lock on
+the table once they reach 5,000, and other writers of the table then wait, also those on other rows.
+Here every written key keeps its own lock, so the number of rows a transaction writes never changes
+who waits. PostgreSQL has no such limit either, because it notes a row's lock in the row. The one
+place that takes a single lock after a number of them is Graph's `MERGE`, for its patterns.
+
+**Release visits only the owner's resources (#1363 review).** Beside the table, the lock manager
+lists the entries each owner holds, in the order of their first grants. `ReleaseAll` walks that
+list and the owner's queued requests instead of the whole table, and `AbandonPending` walks the
+queued requests. Waking waiters only there loses nothing: a request waits only for the grants and
+the queued requests of its own resource, and the two lists name every grant and queued request of
+the owner, so no waiter elsewhere becomes grantable when an owner leaves. An end that enumerated
+the table would pay for every other transaction's locks. In a table of 200,000 places, an
+auto-commit KeyValuePair `GET` took 158 µs that way and 2.1 µs with the owner's list, and a Sql
+primary-key seek 321 µs and 16 µs (in-memory engine, Release, four alternating process pairs pinned
+to the same cores). `ReleaseSince` and the rollback to a savepoint take their entries off the end of
+the list. PostgreSQL's `LockReleaseAll` likewise walks the backend's own lock table and proc-lock
+lists, never the shared table (`src/backend/storage/lmgr/lock.c:2338`, `:2377`, `:2511-2540`).
 
 The #1250 timing guard releases ten owned locks beside 1,000 versus 100,000 foreign locks.
 It alternates sizes in one non-parallel process, compares the minima of five rounds, and allows
@@ -1340,7 +1497,7 @@ work items under #862). The integration kept this package exactly as shaped:
 ## Shared per-database composition (#918)
 
 `TransactionCoordinator(storage, journal, records)` owns one manager, lock manager,
-record-space version store, gated transaction log, and statement apply semaphore
+record-space version store, gated transaction log, and statement apply gate
 per database. Pass the journal belonging to that same storage. The caller owns
 the storage/journal lifetime and disposes the coordinator before closing them,
 and closes them even when the coordinator's disposal throws ("Closing with an
@@ -1385,7 +1542,8 @@ deleter before deleting the record. Index undo stays in recorded order.
 
 The queue holds chunks of 512 locations in commit order. Each chunk remembers its oldest
 deleter. The bound can exclude the whole chunk without a visit to each location. There is no
-copy of the backlog. Opening the store adds the surviving tombstones during the recovery scan.
+copy of the backlog. The tombstones of an earlier process are not in the queue. "The search for
+old deletions" below says who adds them.
 
 `RunVersionPurgePass` starts a round with the current queue length. Each of those locations
 gets one turn. Late arrivals and entries put back wait for the next round. The first visit
@@ -1427,6 +1585,47 @@ ledger's reads go through the storage the store brackets, not through
 the free-space map, which the record-space seam does not expose, and every
 record space reads the same slotted record the storage returns.
 
+### The search for old deletions
+
+A row that was deleted before the database was opened still takes space, and only its page says so.
+An open reads all pages for that only when recovery has a writer to undo: one that was unfinished,
+that rolled back after the last checkpoint, or that the checkpoint's writer list names. The records
+of such a writer can be in any page, and no statement may run before they are gone. That scan
+(`ScrubRecovered`) queues the old tombstones too.
+
+Every other open reads no record. This covers a clean close, and a crash that found only committed
+writers. `AnalyzeAndScrub` notes the length of the file and the recovered floor (`StartSearch`), and
+the version purge searches the pages later, while statements run:
+
+- `HasVersionSearchWork` tells the worker that pages are left. The worker begins with its first full
+  pass, one maintenance interval after the open. A visit reads at most 256 pages and starts a round
+  of removals when it found something. The next visit follows after 25 ms. A process that ends
+  before the search does begins again at the first page.
+- `RunVersionPurgePass` ends the search before it removes anything, so its count covers every old
+  version. An undo that fails in the same pass does not stop it. The workers call the pass with
+  `finishSearch: false`.
+- A hold of the apply gate ends after 16 pages, or with the page during which 1 ms has passed. A
+  page that is not in memory is read inside the hold. A client that waits for the gate gets it after
+  at most six more holds, and after the first one that takes longer than 200 µs ("The gate" below).
+  A visit of the worker stops while new writers are paused for a checkpoint.
+- A page is read under the rules of a removal. At that moment it must be allocated and be a data
+  page, and its owner is read with it. The search takes only tombstones below the recovered floor.
+  The deleters above it belong to this process, and their tombstones are in the ledger or the queue.
+  A page that was freed and used again holds nothing below the floor. Pages behind the noted end
+  came after the open.
+
+**Damage.** A damaged data page does not stop an open that has no writer to undo. A read of its rows
+fails with `CK06003`. All other rows stay readable, and new rows go to other pages. The search skips
+such a page and throws the error of the first one. Storage event 16 names every page whose checksum
+fails. The error waits for the next purge when this one is canceled or has a failure of its own. An
+open that has to undo a writer reads every page, so it refuses a damaged one: the page could hold
+versions of that writer.
+
+An I/O error or a page cache in which every frame is pinned may pass. The first three such failures
+of a search each end their visit, which throws the error, and the next visit reads the same page
+again. After that the search skips these pages as well, so a broken sector cannot stop it. The space
+of a skipped page comes back when a later process searches it.
+
 ### Ending a transaction under a running statement
 
 A transaction can end on another thread while one of its statements still runs: a session
@@ -1463,8 +1662,8 @@ The kernel now closes a context to statements when its end begins, with three ru
    so a statement parked on a lock fails at once. A rollback whose undo is deferred fails the
    pending requests the same way but keeps the grants until the undo completes. A request
    queued just after that point is granted later; the engines check the context after every
-   grant they wait for and give back a grant made to an ended transaction (Graph, Documents
-   and Blob for the database writer lock, KeyValuePair for key locks), through the
+   grant they wait for and give back a grant made to an ended transaction (Graph and
+   Documents for the database writer lock, Blob and KeyValuePair for their own locks), through the
    coordinator's lock-manager view, which leaves the release to the manager while the manager
    still tracks the transaction. Setting the state before the release is what makes that check
    sufficient: a grant made after the release always observes the end.
@@ -1482,8 +1681,9 @@ propagates, and when only the bracket's rollback record cannot be appended (the 
 ends, `Database.Storage` DESIGN.md, "Failed appends"), that advisory record's failure is
 dropped rather than thrown in place of the statement's. The engines name the statement's
 failure as the cause of an aborted transaction (`CD04101`, `CB04001`, `CG04007`), so a
-journal error must not take its place. A failure that leaves the bracket active (restoring
-its pages failed) still propagates.
+journal error must not take its place. A bracket whose pages cannot be restored ends too and
+takes the storage offline (`Database.Storage` DESIGN.md, "A page that cannot be restored takes the
+storage offline"); the statement still reports its own error, and the next operation is refused.
 
 Operation-level atomicity stays the engines' job: the kernel guarantees that no bracket lands
 after an end begins, not that a multi-bracket operation commits whole. Documents and Blob
@@ -1603,7 +1803,7 @@ model locks, so lock waiters absorb its flush cost. Blocker diagnostics snapshot
 write after leaving it, including attributions reserved for an asynchronous handoff.
 
 Event 21 CheckpointBlocked accompanies every event-15 CheckpointDeferred with the actual holder
-class and optional owner. A semaphore handoff can reserve a permit before its waiter runs; that
+class and optional owner. A release can give the permit to a waiter before that waiter runs; that
 attribution is published on admission rather than inventing an unknown physical bracket. Storage
 event 19 independently lists every raw physical bracket that refuses truncation. The next worker
 attempt receives the original failure if a deferred checkpoint fails.
@@ -1627,7 +1827,7 @@ and take the database offline at the existing time window (100 s by default, at 
 failed passes), whatever the journal size. The second failed checkpoint with a journal past J
 can take it offline sooner. Blob refuses its failing database while that worker failure is held.
 The offline fence wakes every parked writer with the original error, including physical
-semaphore waiters queued just before the pause; reopening runs recovery.
+gate waiters queued just before the pause; reopening runs recovery.
 The policy follows owner decisions 25, 41 and 42, unchanged by T3-27. Neo4j's scheduler clears
 failures after success and panics after persistent failure (community/kernel/src/main/java/org/
 neo4j/wal/checkpoint/CheckPointScheduler.java:62-79).
@@ -1642,8 +1842,8 @@ entry, so each bracket still checks admission.
 
 Model grants precede the physical gate. The log monitor, storage transaction
 and header locks, then page and pool latches follow it. A SQL waiter may retain
-model grants, a snapshot pin, the DDL metadata lease and a script's apply lease.
-Checkpoint work needs none of these. A waiter holds no admission semaphore,
+model grants, a snapshot pin, the DDL definition lease and a script's apply lease.
+Checkpoint work needs none of these. A waiter holds no permit of the gate,
 catalog writer or image monitor, `TruncateSnapshotGate`, reclamation run lock,
 index directory lock, open storage bracket or page latch.
 
@@ -1669,6 +1869,7 @@ deferred failure's identity. Unconfigure clears failure, busy/request/suppressio
 standalone limit. CloseAdmission is private; the interlock composes the completed model's
 offline hook when the positive limit is armed. Shutdown disables pausing before server/worker
 joins and mandatory database cleanup; accepted cleanup can finish before storage disposal.
+The coordinator's disposal then closes the admission ("Closing under a background writer").
 
 Healthy admission adds volatile reads without allocation. Running and completed episodes both
 contribute to journal-admission-pause-milliseconds. Events are listener-gated and emitted outside
@@ -1685,7 +1886,7 @@ arrive out of order. Counters are maintained without listeners.
 Four-writer load asserts zero pauses during free run. Three repeated blocked episodes record
 each writer's waits and total pause time per checkpoint; enabled peaks stay at or below J with
 no further writes after all four park, and disabled peaks pass J with a progress ceiling.
-Graph, Documents and Blob serialize writers through a retained database grant; their probes
+Graph and Documents serialize writers through a retained database grant; their probes
 cancel only after each recorded wait, finish cleanup and hold that writer outside the engine
 until recovery so
 all four can reach admission. Other models retain their paused kernel waiters.
@@ -1716,10 +1917,11 @@ The recovery sequence preserves the journal until all its consumers finish.
 2. Attach the engine's persisted indexes.
 3. `AnalyzeAndScrub` classifies the verified journal summary together with the storage's
    checkpoint anchor (`Storage.CheckpointActiveTransactions`, the writer list the last
-   checkpoint wrote into the file header before it truncated the journal), removes
-   records created by unproven writers, clears their tombstones, and seeds surviving
-   committed tombstones for pruning. It then reserves a storage sequence as the
-   recovered floor, above every pre-restart stamp.
+   checkpoint wrote into the file header before it truncated the journal). With an unproven
+   writer it reads every page, removes the records that writer created, clears its tombstones
+   and seeds surviving committed tombstones for pruning. Without one it reads no page ("The
+   search for old deletions"). It then reserves a storage sequence as the recovered floor,
+   above every pre-restart stamp.
 4. The engine scrubs its attached indexes with that same plan in a durable
    storage bracket.
 5. `CompleteRecovery` checkpoints after both purges, before sessions can begin.
@@ -1771,11 +1973,11 @@ writer list twice: into a new generation of its file header, made durable before
 and into the checkpoint record appended after it. The header copy survives a lost checkpoint
 record and holds any number of sequences (Storage DESIGN.md, "Checkpoints").
 
-**Lazy enrollment and read-only ends (#1280).** Begin still reserves a storage-counter sequence
-and inserts the context into the manager's active table under its begin lock, capturing exactly
-the same snapshot as before. The journal-bound log's begin call observes cancellation but appends
-nothing and tracks no reader. The first admitted apply calls EnterWriter before opening its
-physical bracket: it appends one logical begin record and adds the sequence to the writer set.
+**Lazy enrollment and read-only ends (#1280).** Begin reserves a storage-counter sequence,
+captures the snapshot and inserts the context into the manager's active table under its begin
+lock. The coordinated manager appends nothing for a begin, and its log tracks no reader. The
+first admitted apply calls EnterWriter before opening its physical bracket: it appends one logical
+begin record and adds the sequence to the writer set.
 An apply remains a writer even if its callback makes no changes or its bracket rolls back; this
 conservative classification avoids inspecting model mutations. Later applies append no second
 logical begin. A commit or abort of a sequence outside that set returns without the log gate: no lifecycle
@@ -1814,7 +2016,7 @@ JournalTransactionLog follows the same rule, enrolled by the manager's apply adm
 not own checkpoints. Its internal callers must admit every stamped write and provide any
 checkpoint's writer list themselves. Public standalone managers use an in-memory log.
 
-The lock order is apply semaphore, log monitor, storage transaction lock for checkpoint,
+The lock order is apply gate, log monitor, storage transaction lock for checkpoint,
 header lock, pool flush gate and pool monitor, then journal medium/append locks. Pool flush
 I/O releases the monitor, and eviction waits on a frame lease with that monitor released.
 Manager and context locks never wait on the checkpoint gates and are released before enrollment. If its begin append
@@ -1836,11 +2038,11 @@ remain anchored. TransactionCoordinatorCheckpointCrashTests cuts power at every 
 write of a checkpoint with 40 writers and a reader. Writer durability and crash classification
 keep the same guarantees.
 
-Statement apply, logical undo, and pruning share one semaphore. Engine conflict
+Statement apply, logical undo, and pruning share one gate. Engine conflict
 locks are acquired before statement apply, keeping genuine lock waits outside
-that semaphore and visible to deadlock detection. **The coordinator's checkpoint takes it
+that gate and visible to deadlock detection. **The coordinator's checkpoint takes it
 too (#1254).** A storage checkpoint runs only while no storage bracket is active, and every
-statement, logical undo and prune bracket runs under the semaphore, so `Checkpoint(CancellationToken)`
+statement, logical undo and prune bracket runs under the gate, so `Checkpoint(CancellationToken)`
 waits for the statement applying now and runs before the next one is admitted. Without it a
 sustained statement load kept a bracket open almost all the time, the engines' checkpoint
 workers were refused as busy on nearly every pass, and the journal grew without bound; the
@@ -1851,19 +2053,19 @@ selects the existing durable DDL/bootstrap path; the logical commit makes earlie
 records durable by journal ordering. Open-time scrub remains ungated because no sessions exist
 yet.
 
-**The engines' checkpoint workers never wait for the semaphore (#1254 review).**
+**The engines' checkpoint workers never wait for the gate (#1254 review).**
 `Checkpoint(CancellationToken)` waits for the statement applying now, and one statement can run
 for minutes (an index build or an `UPDATE` applies in one bracket). Each engine has
 one checkpoint worker that visits its databases in turn, so that wait stopped every other
 database's checkpoints for as long as the statement ran; a review probe grew a second database's
 journal to 130 times a 4 MiB size in six seconds. The workers call
-`TryCheckpoint(TimeSpan.Zero, …)` instead. It checkpoints at once when the semaphore is free.
+`TryCheckpoint(TimeSpan.Zero, …)` instead. It checkpoints at once when the gate is free.
 When a statement holds it, it records a deferred request and returns false, and the statement
 runs the checkpoint as it ends, in `ApplyStatementAsync`'s `finally`, before it releases the
-semaphore: the busy database is checkpointed the moment its statement ends, whatever the
+gate: the busy database is checkpointed the moment its statement ends, whatever the
 statement's length, and the worker moves on to the others at once. The deferred checkpoint never
 fails the statement that runs it, whose outcome is already decided: a storage bracket still open
-outside the semaphore leaves the request for the next statement or the worker's next look, an
+outside the gate leaves the request for the next statement or the worker's next look, an
 offline storage drops it, and any other failure is kept and thrown by the next `TryCheckpoint`,
 so the worker records it (since #1268 the workers catch it per database, report it and retry;
 before, it escaped the worker's loop and ended the worker). A deferred request reported as
@@ -1880,9 +2082,9 @@ Foreign-storage transaction refusals are operational failures (#1277), including
 run by a statement for a deferred request. They are retained for the next worker checkpoint
 call; only ordinary storage-bracket contention is retried as busy.
 
-**Maintenance is refused inside a statement apply.** The semaphore is not reentrant, so a
-checkpoint or version purge asked for from an `ApplyStatementAsync` callback would wait forever for the semaphore
-its own caller holds. The coordinator marks the apply's asynchronous flow (an `AsyncLocal`) and
+**Maintenance is refused inside a statement apply.** The gate is not reentrant, so a
+checkpoint or version purge asked for from an `ApplyStatementAsync` callback would wait forever
+for the gate its own caller holds. The coordinator marks the apply's asynchronous flow (an `AsyncLocal`) and
 `Checkpoint`, `TryCheckpoint` and `RunVersionPurgePass` throw `StorageTransactionException`
 at entry, before undo or pruning work; before the review the purge call hung with an index pruner.
 
@@ -1907,23 +2109,19 @@ the record again against the saved owner and both stamps before mutating it.
 The limits of the undo ledger bound its memory. Only the prune queue holds all committed
 candidates. Its visits use one fixed batch buffer.
 
-The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
-and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured
-while an older writer was active can retain a floor below the current oldest
-active transaction, so using only the oldest active sequence would reclaim visible data.
-`PruneBound` is the minimum of every active sequence and every active snapshot or
-serializable transaction's snapshot `Minimum`, read under the manager lock that `BeginAsync` holds while it
-assigns the sequence, captures the snapshot and enters the active table, so it covers a
-transaction from the moment its snapshot exists. The bound used to start from
-`OldestActive` and take snapshot floors only from the coordinator's open contexts, which a
-transaction joins after the manager's begin returns. A purge pass in that window pruned
-below the new snapshot's floor: the reader then found neither the reclaimed version nor its
-successor, whose writer it saw in flight, and read an existing record as absent. An
-adversarial probe (six readers looking documents up, one writer, a purge loop, 20 seconds)
-read 121 of 5.7 million existing documents as absent with the old bound and none of about
-four million, in each of two runs, with this one
-(`Prune_SnapshotBegunOnTheManagerAlone_ShouldKeepTheVersionItSees` reproduces the window's
-state deterministically). A read-committed transaction adds only its sequence: its
+The safe prune bound starts at the higher of the next sequence and `recoveredSequenceFloor`.
+The manager lowers it, under one take of its lock, to every active sequence, to the snapshot
+`Minimum` of every active snapshot or serializable transaction, and to the begin snapshot's
+`Minimum` of every transaction that left the active table while the coordinator still completes
+its end (`TransactionManager.GetPruneBound`). A snapshot captured while an older writer was
+active can retain a floor below the current oldest active transaction, so using only the oldest
+active sequence would reclaim visible data. The bound is read under the manager lock that
+`BeginAsync` holds while it assigns the sequence, captures the snapshot and enters the active
+table, so it covers a transaction from the moment its snapshot exists. A floor counted any
+later leaves a window in which a purge pass prunes below it: the reader then finds neither the
+reclaimed version nor its successor, whose writer it saw in flight, and reads an existing record
+as absent (`Prune_SnapshotBegunOnTheManagerAlone_ShouldKeepTheVersionItSees` holds this).
+A read-committed transaction adds only its sequence: its
 `Snapshot` is captured afresh on every access, so between statements it holds the bound no
 further back than itself, as a PostgreSQL backend resets its `xmin` once it holds no snapshot
 (`src/backend/utils/time/snapmgr.c:937-955`). A read-committed statement's snapshot keeps the
@@ -1962,6 +2160,52 @@ failure at its end. A writer still deferred stays in the active table, so the bo
 passes its sequence and the prune reaches only committed tombstones older than it; before
 this, one undo that kept failing stopped all reclamation.
 
+### The gate: running clients pass its waiters, a bounded number of times
+
+`ApplyGate` holds the one permit of a storage. A hold in memory takes about 10 µs. A client that
+sleeps needs a thread and 10 to 50 µs to run again. A gate that gives each release to the longest
+waiter, as `SemaphoreSlim` does with its asynchronous waiters, leaves the permit unused while that
+client wakes: in memory two clients wrote a third of what one wrote. So the gate works like this.
+
+- **A release frees the permit, and a client that runs takes it.** PostgreSQL's `LWLockAcquire`
+  does the same and says why (src/backend/storage/lmgr/lwlock.c, "it might seem better to have
+  LWLockRelease actually grant us the lock"): a hand-over costs a switch of the process for every
+  acquisition, and a process has to be able to take the lock many times in one time slice.
+- **The first waiter has its turn after six releases that passed it, or once these took 200 µs.**
+  That release gives it the permit, whether it runs or not, and nobody can take it first.
+  PostgreSQL has no such bound. Go's `sync.Mutex` gives its lock over after a wait of 1 ms, and
+  Linux's `mutex` has a similar hand-over to its first waiter. After a hold of more than 200 µs,
+  such as a checkpoint's or a long statement's, the first release that finds a waiter already
+  gives it the permit.
+- **Waiters keep their order.** A waiter with *n* others before it gets the permit after at most 7
+  × (*n* + 1) holds, besides the one that ends while it queues. A checkpoint waits as a client
+  does and has the same bound, so no load of writers keeps it out.
+- **Halfway to its turn the first waiter is woken**, so that it runs when the permit becomes its
+  own. A release that finds nobody at the gate wakes it too.
+- **A client that comes watches the held permit for up to 200 µs before it queues.** In one
+  storage at most two do at a time, and no more than half of the cores. A waiter that was woken
+  watches as well before it sleeps again. After a hold of more than 200 µs nobody watches, because
+  the next hold may be as long. With one core nobody ever does, and each release gives the permit
+  to the first waiter, as before.
+- **A client that comes makes way for a waiter that needs a thread.** Threads of the pool that
+  wait for a durable flush are blocked. A client that kept its thread to watch the permit could be
+  the reason that the permit's owner does not run. While that owner has not run yet, every client
+  that comes queues at once. For a waiter that was only woken, one client does.
+
+A wait ends as it did with `SemaphoreSlim`: a cancellation, the end of the timeout and a storage
+that closes take the waiter out of the line, unless a release gave it the permit first. Then the
+wait succeeds. Two more things carry over. The caller of a canceled wait goes on with a thread of
+the pool, never with the thread that canceled, which may hold the permit or a lock that the caller
+needs. A thread that is interrupted while it waits leaves the line, and gives the permit back if
+it got it. A waiter that leaves after it was woken wakes the next one. `ApplyGateTests` counts
+releases to prove the bounds, for a waiter that never runs, for waiters in a line, and for a
+checkpoint between writers that leave no gap.
+
+A prune round asked the gate whether it had to wait, and held the permit for more than one batch
+only then. A wait that ends while the client watches completes at once and cannot be told from a
+free gate. The round now holds the permit for as long as it waited, up to its limit, which after a
+free gate is one batch.
+
 ### The coordinator's test hooks (#1257)
 
 The coordinator takes `Storage` and `StorageJournal`, the abstract bases, since the
@@ -1979,7 +2223,7 @@ only through this package's `InternalsVisibleTo` grant to its own tests:
 |---|---|---|
 | `BeforeCheckpoint(long[] writers)` | under the lifecycle append gate, just before `storage.Checkpoint(writers)`, inside the same `try` | the writers a checkpoint lists, a checkpoint held open against a concurrent lifecycle append, a failed checkpoint |
 | `SequenceReserved()` | in the manager's sequence allocator, after the storage reserved the sequence and before the context returns | a begin that reached the coordinator while a checkpoint holds the append gate (the reader may now finish; its first apply waits) |
-| `BeforeContextTrackedAsync(TransactionContext context)` | after manager registration, before coordinator tracking, with neither lock held | pause begin while disposal aborts its context and clears the coordinator table (#1351) |
+| `BeforeBeginReturnsAsync(TransactionContext context)` | after the manager registered the transaction, before its begin returns, with no lock held | pause begin while disposal aborts its context and completes (#1351) |
 | `BeforeCommitRecord(long sequence)` | under the lifecycle monitor just before the commit append | refusal of independent writes and recursive apply during commit |
 | `BeforeAbortRecord(long sequence)` | inside the `try` of the abort record's append, before the journal append; a throw rejects the record | a lost abort record on a storage that stays online |
 | `UndoMarkerValidated()` | after optimistic rollback-to validation, before control admission | release on another flow invalidates the marker before the admitted recheck |
@@ -2055,7 +2299,7 @@ events check `EventKeywords.None`.
 | 11 | `UndoDeferred` | Warning | — | `database`, `transactionSequence`, `exceptionType`, `exceptionMessage` | `TransactionManager`, when an abort's undo failed: the writer keeps its locks until a retry completes it |
 | 12 | `DeferredUndoCompleted` | Informational | — | `database`, `transactionSequence`, `undone` | `TransactionManager`, when a retry completed a deferred undo and released the writer |
 | 13 | `AbortRecordWriteFailed` | Warning | — | `database`, `transactionSequence`, `exceptionType`, `exceptionMessage` | `TransactionManager`, when the advisory abort record could not be appended (swallowed before this source) |
-| 14 | `RecoveryAnalyzed` | Informational | — | `database`, `committed`, `aborted`, `maxSequence` | `TransactionCoordinator.AnalyzeAndScrub`, after the scrub |
+| 14 | `RecoveryAnalyzed` | Informational | — | `database`, `committed`, `aborted`, `maxSequence` | `TransactionCoordinator.AnalyzeAndScrub`, at its end |
 | 15 | `CheckpointDeferred` | Verbose | Checkpoints | `database` | `TransactionCoordinator.TryCheckpoint`, when a statement held the apply gate (owner decision 23) |
 | 16 | `DeferredCheckpointSkipped` | Verbose | Checkpoints | `database`, `reason` (`BracketOpen`: the request stays; `StorageOffline`: it is dropped) | the deferred checkpoint a statement runs as it ends |
 | 17 | `DeferredCheckpointFailed` | Warning | — | `database`, `exceptionType`, `exceptionMessage` | the same, when it failed; the next `TryCheckpoint` throws the failure and its worker reports it (root event 1) |
@@ -2113,7 +2357,7 @@ reads exact values.
 
 | Counter | Kind | Transition |
 | --- | --- | --- |
-| `current-transactions` | gauge | +1 when the coordinator tracks a context (`BeginAsync`, excluding pins); −1 once per context when it stops: `UntrackEnded`, which only the end that removes the context reaches, or `DisposeAsync`, for each context its disposal still held |
+| `current-transactions` | gauge | +1 when the manager registers a context for the coordinator (excluding pins); −1 once per context when it is no longer listed as open: a reader's one-step end, `UntrackEnded` after any other end, or `DisposeAsync` for each context still listed |
 | `transactions-per-second` | rate | a tracked context other than a snapshot pin begins |
 | `commits-per-second` | rate | a context other than a snapshot pin ends `Committed` (an unconfirmed commit included) |
 | `rollbacks-per-second` | rate | a context other than a snapshot pin ends rolled back or aborted, including an aborted commit or disposal's abort |
@@ -2134,14 +2378,12 @@ which is once per autocommit statement (#1343 D6 reads statement throughput from
 together, so the begin and end `Interlocked` operations of every database in the process share
 them (#1343 D6 sanctions these counters).
 
-**A begin racing the coordinator's disposal.** `BeginAsync` tracks the context after the
-manager's begin returns. The coordinator's disposal aborts every active context and then clears
-its table, counting each one out of the gauge. A context the manager's disposal aborted before
-`BeginAsync` added it would be added after that clearing and never counted out, so `BeginAsync`
-runs `UntrackEnded` right after adding it: a context that is no longer active leaves the gauge
-there, and one the later clearing counts is no longer in the table when `UntrackEnded` looks. No
-timing assumption is needed: the internal `BeforeContextTrackedAsync` hook pauses begin after
-manager registration, and a non-parallel test completes disposal before resuming tracking. The
+**A begin racing the coordinator's disposal.** The manager registers a context, lists it as open
+and counts it in the gauge in one take of its lock, which disposal takes to set its flag. A begin
+is therefore refused, or disposal finds its context, aborts it and counts it out. The flag on the
+context decides who counts it out, so an end that completes at the same moment does not count it
+again. The internal `BeforeBeginReturnsAsync` hook pauses a begin after the registration, and a
+non-parallel test completes disposal before the begin returns. The
 test requires one observed crossing of that window; its timeout is only a hang ceiling. The
 gauge must return and all rates stay fixed. Cancellation before begin, a refused
 second end, a canceled rollback followed by disposal, and each successful end path are covered
@@ -2164,7 +2406,8 @@ engine mode). A Debug build also allocates the async state machine, which the co
 class there, so the test checks the bound only in an optimized build; CI tests Release. A wait
 arms the `LockWaitBlocked` timer only while a listener takes the source's warnings.
 Only a listener taking event 18 enables visit timing. `versionsWaiting` counts queued row
-versions, including pinned ones and arrivals for the next round.
+versions, including pinned ones and arrivals for the next round. It does not count old deletions
+on pages that nobody has searched.
 
 ## Version directory of a catalog
 
@@ -2181,10 +2424,11 @@ decides. When the snapshot sees its deleter too, the name is absent, and no olde
 This is the rule of one visible version per chain that PostgreSQL's heap-only tuples follow
 (src/backend/access/heap/README.HOT:171-176, 187-192).
 
-**What the model has to guarantee.** One transaction at a time changes the records of a database: a
-writer holds the model's lock from its first change to its end. The versions of one writer therefore
-lie side by side, and a history is in the order of the commits, even when a ReadCommitted writer
-began before the versions it replaces (#1281). When a writer replaces its own version, nobody can
+**What the model has to guarantee.** One transaction at a time changes the records of a name: a
+writer holds the model's lock from its first change to its end. That lock covers the name in Blob
+and the whole database in Documents. The versions of one writer therefore lie side by side, and a
+history is in the order of the commits, even when a ReadCommitted writer began before the versions
+it replaces (#1281). When a writer replaces its own version, nobody can
 see the old one, and it leaves the history at once. It stays while the writer has a savepoint,
 because the writer can go back to it. `TransactionRecordSpace.OnUndoScopesChangedCore` tells the
 model which writers have one.
@@ -2231,7 +2475,7 @@ with time fill one block after the other.
 
 ## AOT posture
 
-Static composition, contracts and value objects; `FrozenSet<ulong>` for the active
+Static composition, contracts and value objects; a sorted array for the active
 set. The shared composition and engine adapters use ordinary calls and BCL
 synchronization. No reflection, dynamic code generation, or `Microsoft.Extensions.*`.
 Foreign marker tests use owned coordinator savepoint tokens; only the batch-observer setter
@@ -2250,13 +2494,14 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 ## Index pruning in the version-purge pass (#1195)
 
 The four-argument `TransactionCoordinator` constructor retains an index callback for the lifetime
-of the database. `PruneBound` combines manager snapshot minima, the recovered floor and open
-coordinator contexts. The coordinator visits these contexts under its lock. The manager lock
+of the database. `PruneBound` combines the active sequences, the snapshot minima of open
+transactions and the recovered floor, all under the manager lock. The manager lock
 never waits for coordinator apply or log gates.
 
-`RunVersionPurgePass` retries undo and makes the first row visit. It then takes the apply gate
-and calls the index pruner with the safe bound and cancellation token. SQL, KeyValuePair,
-Documents and Graph bind their current manager, including after catalog reattachment.
+`RunVersionPurgePass` retries undo, searches for old deletions and makes the first row visit. It
+then takes the apply gate and calls the index pruner with the safe bound and cancellation token.
+SQL, KeyValuePair, Documents and Graph bind their current manager, including after catalog
+reattachment.
 The sweep looks at up to 64 leaves. Blob has no B+Tree manager. `ContinueVersionPurge`
 works on rows alone. The index maintenance worker processes queued leaves separately.
 

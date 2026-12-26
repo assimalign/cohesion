@@ -63,6 +63,7 @@
   <data name="OfflineExceptionCreateStorageOffline" xml:space="preserve"><value>{0}: The storage is offline: {1} failed ({2}). Records written since the last successful durable flush may or may not have reached stable storage, and a retry could report success for writes the operating system already dropped, so nothing more is written to the journal or the data file. Reopen the storage: its recovery reads the journal and decides the outcome of every commit that was not confirmed.</value></data>
   <data name="ExceptionEngineGaveUpStorageOffline" xml:space="preserve"><value>{0}: The storage is offline: {1} (last failure: {2}). Its engine stopped retrying, so nothing more is written to the journal or the data file. Reopen the storage: its recovery reads the journal and decides the outcome of every commit that was not confirmed.</value></data>
   <data name="HeaderWriteFailedStorageOffline" xml:space="preserve"><value>{0}: The storage is offline: {1} failed after its header slot write was issued ({2}). That slot may already be the newest generation on the media, so no header write may run again in this process, and without one no checkpoint can truncate the journal; nothing more is written to the journal or the data file. Reopen the storage: its recovery reads the journal and decides the outcome of every commit that was not confirmed.</value></data>
+  <data name="PageRestoreFailed" xml:space="preserve"><value>{0}: The storage is offline: {1} kept failing ({2}). The pages in memory still hold a part of the change, so nothing more is written to the journal or the data file. Reopen the storage: its recovery reads the journal and rebuilds the pages without the change.</value></data>
   <data name="BufferPoolValidateCapacityFailure" xml:space="preserve"><value>Buffer pool capacity must be at least one page.</value></data>
   <data name="PoolReserveVictimLockedStorageIO" xml:space="preserve"><value>Buffer pool is full and all pages are pinned.</value></data>
   <data name="StorageBufferPoolEvictStorageIO" xml:space="preserve"><value>Cannot evict page {0}: page is pinned.</value></data>
@@ -107,7 +108,7 @@
   <data name="StorageRecoveryRunFailure" xml:space="preserve"><value>Recovery cannot rebuild page {0}: the committed {1} at LSN {2} has no full page image before it in the journal, so the page's chain of records has a gap.</value></data>
   <data name="StorageRecoveryRunFailure2" xml:space="preserve"><value>Recovery cannot rebuild page {0}: the committed {1} at LSN {2} follows LSN {3}, but the page rebuilt so far carries LSN {4}, so the page's chain of records has a gap.</value></data>
   <data name="StorageRecoveryMalformedFailure" xml:space="preserve"><value>Recovery cannot apply the {0} of page {1} at LSN {2}: {3}.</value></data>
-  <data name="RecoveryProbeReadOnly" xml:space="preserve"><value>A recovered probe is read-only.</value></data>
+  <data name="RecoveredViewReadOnly" xml:space="preserve"><value>The recovered view of a storage is read-only.</value></data>
   <data name="SlottedPageReadSlotFailure" xml:space="preserve"><value>slot {0} addresses bytes {1}..{2}, outside the page body</value></data>
   <data name="SlottedPageTryReadSlotFailure" xml:space="preserve"><value>the header records {0} slots; a page holds at most {1}</value></data>
   <data name="SlottedPageUpdateSlotFailure" xml:space="preserve"><value>slot {0} addresses bytes {1}..{2}, outside the record area that ends at {3}</value></data>
@@ -134,6 +135,7 @@
   <data name="ExceptionDescribeStorageOffline" xml:space="preserve"><value>a write or flush of the journal</value></data>
   <data name="ExceptionDescribeStorageOffline2" xml:space="preserve"><value>a durable flush of the data file</value></data>
   <data name="ExceptionDescribeStorageOffline3" xml:space="preserve"><value>a write of the file header</value></data>
+  <data name="DescribePageRestore" xml:space="preserve"><value>the restore of a rolled-back page</value></data>
   <data name="ExceptionDescribeStorageOffline4" xml:space="preserve"><value>a write</value></data>
   <data name="MixedThreadMutableScopes" xml:space="preserve"><value>Nested mutable scopes for a page must use the same thread. Dispose the existing scopes before opening a writer on another thread.</value></data>
   <data name="PinnedDirtyPages" xml:space="preserve"><value>Dirty pages remain pinned. Release their handles before a full flush or checkpoint.</value></data>

@@ -9,9 +9,9 @@ namespace Assimalign.Cohesion.Database;
 /// <summary>
 /// Thrown by every operation on a database that went offline: a durable flush of its journal
 /// or of one of its data files failed (#1243), a write of a journal's append buffer failed (#1252),
-/// a write of a file header failed after its header slot write was issued (#1268), or its engine
-/// gave up on it because a background worker's work on it kept failing or its journal passed the
-/// engine's cap (owner decision 25). Nothing more is written to the database, and
+/// a write of a file header failed after its header slot write was issued (#1268), restoring a page
+/// of a rolled-back change kept failing, or its engine gave up on it because a background worker's
+/// work on it kept failing or its journal passed the engine's cap (owner decision 25). Nothing more is written to the database, and
 /// every later operation, in process and over every wire server, is refused with this
 /// exception until the database is reopened (<see cref="DatabaseEngine.OpenDatabaseAsync"/>),
 /// whose recovery reads the journal and decides the outcome of every commit that was not
@@ -96,7 +96,7 @@ public sealed class DatabaseOfflineException : DatabaseException
     internal static string DescribeFailure(StorageOfflineException offline)
     {
         string detail = offline.InnerException?.Message ?? offline.Message;
-        return offline.Cause is StorageOfflineCause.JournalFlush or StorageOfflineCause.DataFlush or StorageOfflineCause.HeaderWrite
+        return offline.Cause is StorageOfflineCause.JournalFlush or StorageOfflineCause.DataFlush or StorageOfflineCause.HeaderWrite or StorageOfflineCause.PageRestore
             ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DescribeFailureDatabaseOffline, Describe(offline.Cause), detail)
             : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DescribeFailureDatabaseOffline2, Describe(offline.Cause), detail);
     }
@@ -118,6 +118,7 @@ public sealed class DatabaseOfflineException : DatabaseException
         StorageOfflineCause.JournalFlush => ErrorMessages.ExceptionDescribeDatabaseOffline,
         StorageOfflineCause.DataFlush => ErrorMessages.ExceptionDescribeDatabaseOffline2,
         StorageOfflineCause.HeaderWrite => ErrorMessages.ExceptionDescribeDatabaseOffline3,
+        StorageOfflineCause.PageRestore => ErrorMessages.DescribePageRestore,
         StorageOfflineCause.CheckpointFailures => ErrorMessages.ExceptionDescribeDatabaseOffline4,
         StorageOfflineCause.PageWriteBackFailures => ErrorMessages.ExceptionDescribeDatabaseOffline5,
         StorageOfflineCause.WriteAheadFlushFailures => ErrorMessages.ExceptionDescribeDatabaseOffline6,

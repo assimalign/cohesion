@@ -42,11 +42,13 @@ internal readonly record struct PostingRecord(ulong Reference, ulong Order, ulon
 internal sealed partial class PostingTree
 {
     private const int MaxPayloadLength = PostingIndex.MaxPayloadLength;
-    internal const int InlineLimit = 192;
+    // The dictionary takes no longer value. A list of its own page would leave most of that page empty.
+    internal const int InlineLimit = BTreeIndex.MaxPayloadLength;
     private const uint StateMagic = 0x54534c50; // PLST
     private const uint PageMagic = 0x54534750; // PGST
-    private const byte Version = 1;
+    internal const byte Version = 3;
     private const int StateHeader = 16;
+    private const int UndoFloorBytes = 2 * sizeof(ulong);
     private const int PageHeader = 32;
     private const int EdgeSize = 24;
     private const int PageBytes = Storage.Units.Page.Size - Storage.Units.Page.HeaderSize;
@@ -55,12 +57,16 @@ internal sealed partial class PostingTree
     private const byte Branch = 1;
     private const byte Free = 2;
     private const int DepthLimit = 64;
+    // Pages one maintenance visit returns to storage for an emptied term.
+    internal const int ReleaseLimit = 16;
 
     // Byte 5 in term state distinguishes the compressed inline stream from its tree.
     internal long GetCount(PostingValue value) => OpenState(value).Count;
     internal ulong UndoFloor(PostingValue value) => OpenState(value).UndoFloor;
 
-    private readonly record struct State(long Count, long Root, long FreeHead, ulong UndoFloor);
+    // A new version takes no ordinal below UndoFloor. UndoWriter is the newest writer whose
+    // undo raised it. Both are zero for a term without an undo.
+    private readonly record struct State(long Count, long Root, long FreeHead, ulong UndoFloor, ulong UndoWriter);
     private readonly record struct Edge(PostingPosition Maximum, long Page);
     private readonly record struct Step(long Page, int Slot);
 
@@ -75,27 +81,30 @@ internal sealed partial class PostingTree
         }
         long count = ReadLong(bytes, 8);
         if (count < 0) { throw Corrupt(value.PageId); }
-        int end = bytes.Length - (bytes[6] == 0 ? 0 : sizeof(ulong));
+        int end = bytes.Length - (bytes[6] == 0 ? 0 : UndoFloorBytes);
         if (end < StateHeader) { throw Corrupt(value.PageId); }
         ulong floor = bytes[6] == 0 ? 0 : BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(end));
+        ulong writer = bytes[6] == 0 ? 0 : BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(end + sizeof(ulong)));
         if (bytes[5] == 0)
         {
             if (bytes.Length > InlineLimit || count > (end - StateHeader) / 2) { throw Corrupt(value.PageId); }
-            return new(count, 0, 0, floor);
+            return new(count, 0, 0, floor, writer);
         }
         if (end != 32) { throw Corrupt(value.PageId); }
         long root = ReadLong(bytes, 16);
         long free = ReadLong(bytes, 24);
         if (root <= 0 || free < 0) { throw Corrupt(value.PageId); }
-        return new(count, root, free, floor);
+        return new(count, root, free, floor, writer);
     }
 
     private static ReadOnlyMemory<byte> InlineData(byte[] bytes) => bytes.Length == 0 ? ReadOnlyMemory<byte>.Empty :
-        bytes.AsMemory(StateHeader, bytes.Length - StateHeader - (bytes[6] == 0 ? 0 : sizeof(ulong)));
+        bytes.AsMemory(StateHeader, bytes.Length - StateHeader - (bytes[6] == 0 ? 0 : UndoFloorBytes));
+
+    private static int FloorSize(State state) => state.UndoFloor == 0 ? 0 : UndoFloorBytes;
 
     private static byte[] NewState(State state, int size)
     {
-        var bytes = new byte[size + (state.UndoFloor == 0 ? 0 : sizeof(ulong))];
+        var bytes = new byte[size + FloorSize(state)];
         BinaryPrimitives.WriteUInt32LittleEndian(bytes, StateMagic);
         bytes[4] = Version;
         bytes[5] = state.Root == 0 ? (byte)0 : (byte)1;
@@ -103,6 +112,7 @@ internal sealed partial class PostingTree
         {
             bytes[6] = 1;
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(size), state.UndoFloor);
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(size + sizeof(ulong)), state.UndoWriter);
         }
         WriteLong(bytes, 8, state.Count);
         if (state.Root != 0)
@@ -111,6 +121,20 @@ internal sealed partial class PostingTree
             WriteLong(bytes, 24, state.FreeHead);
         }
         return bytes;
+    }
+
+    // A list that grew keeps an eighth of its length free behind the stream. The next postings then
+    // change a few bytes of the entry in place, and the journal does not carry the whole list again.
+    private static byte[] NewInline(State state, int size, int before)
+    {
+        int floor = FloorSize(state);
+        int length = size + floor;
+        if (length > before)
+        {
+            if (before != 0) { length = Math.Min(InlineLimit, length + length / 8); }
+        }
+        else if (length > before / 2) { length = before; }
+        return NewState(state, length - floor);
     }
 
     private static int NumberSize(ulong value)
@@ -232,6 +256,8 @@ internal sealed partial class PostingTree
 
         internal readonly int Offset => _offset;
         internal readonly PostingPosition Previous => _previous;
+        // The free bytes of an inline list are zero.
+        internal readonly bool HasDataLeft => _bytes[_offset..].ContainsAnyExcept((byte)0);
 
         internal PostingRecord Read(out int payloadStart, out int length)
         {
@@ -275,7 +301,7 @@ internal sealed partial class PostingTree
         }
     }
 
-    private List<PostingRecord> Decode(ReadOnlyMemory<byte> bytes, int count, long page)
+    private List<PostingRecord> Decode(ReadOnlyMemory<byte> bytes, int count, long page, bool inline)
     {
         var decoder = new Decoder(this, page, bytes.Span);
         var records = new List<PostingRecord>(count + 1);
@@ -284,7 +310,8 @@ internal sealed partial class PostingTree
             var record = decoder.Read(out int offset, out int length);
             records.Add(record with { Payload = bytes.Slice(offset, length) });
         }
-        if (decoder.Offset != bytes.Length) { throw Corrupt(page); }
+        // A posting page tells the exact length of its stream. An inline list may have free bytes behind it.
+        if (inline ? decoder.HasDataLeft : decoder.Offset != bytes.Length) { throw Corrupt(page); }
         return records;
     }
 }

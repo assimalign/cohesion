@@ -25,7 +25,8 @@ using static KeyValueTestHarness;
 /// had to read them: a scan skipped those keys, and a write that waited for a key's lock found no
 /// version of the key at all. The session now begins a snapshot transaction before the command
 /// captures its snapshot and ends it with the command, as the Documents, Graph and Blob operations
-/// do; the command itself still runs under the transaction's own context.
+/// do; a read still runs under the transaction's own context, and a write under a newer snapshot
+/// once it holds its locks.
 /// </summary>
 [Collection(KeyValueReadCommittedStressCollection.Name)]
 public sealed class KeyValueReadCommittedSnapshotPinTests
@@ -35,13 +36,13 @@ public sealed class KeyValueReadCommittedSnapshotPinTests
     public KeyValueReadCommittedSnapshotPinTests(ITestOutputHelper output) => _output = output;
 
     /// <summary>
-    /// A delete resolves the key through its snapshot after it waited for the key's lock, so the
-    /// lock holds the command there while the older writer commits and the purge runs. Before the
-    /// fix the pass reclaimed the version the command's snapshot sees, the command found no version
-    /// of a key that exists, and it deleted nothing without reporting the conflict.
+    /// A delete waits for the key's lock while the older writer commits and the purge runs. The pin
+    /// keeps what the snapshot of its start sees. After the wait the delete takes a newer snapshot,
+    /// finds the version the writer left behind, and deletes it. It never finds no version of a key
+    /// that exists.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Read committed: A command that waits for its key's lock keeps the version its snapshot sees while an older writer commits and the purge runs (#1363)")]
-    public async Task Delete_WaitsWhileAnOlderWriterCommitsAndThePurgeRuns_ShouldReportTheConflict()
+    public async Task Delete_WaitsWhileAnOlderWriterCommitsAndThePurgeRuns_ShouldDeleteWhatTheWriterLeft()
     {
         // Arrange: the writer replaces the key and stays in flight; the reader's read-committed
         // transaction begins after it.
@@ -71,7 +72,7 @@ public sealed class KeyValueReadCommittedSnapshotPinTests
         await blockerGranted;
         long prunedWhileWaiting = coordinator.RunVersionPurgePass(CancellationToken.None);
         await coordinator.RollbackAsync(blocker, CancellationToken.None);
-        var failure = await Should.ThrowAsync<Exception>(() => pending);
+        bool deleted = await pending;
         int openAfter = coordinator.GetOpenContexts().Count;
         int retainedRecordsBefore = coordinator.VersionStore.TrackedVersionCount;
         long physicalEntriesBefore = await PhysicalEntriesAsync(database);
@@ -82,28 +83,26 @@ public sealed class KeyValueReadCommittedSnapshotPinTests
         var stateAfter = reader.State;
         await reader.CommitAsync(TestTimeout.Token());
 
-        // Assert: the command still found the version the writer replaced, so it reported the
-        // writer's commit as the conflict it is (first-updater-wins) instead of finding no key;
-        // its pin held that version until it ended, and the transaction, still active, did not
-        // hold it after that.
-        failure.ShouldBeOfType<DatabaseTransactionAbortedException>().Message.ShouldContain("first-updater-wins", Case.Sensitive);
+        // Assert: the pin held the version the writer replaced until the command ended, and the
+        // transaction, still active, did not hold it after that. The version the delete ended stays:
+        // the transaction can still take the delete back.
+        deleted.ShouldBeTrue();
         prunedWhileWaiting.ShouldBe(0);
         openWhileWaiting.ShouldBe(openBefore + 1);
         openAfter.ShouldBe(openBefore - 2);
         // #1195 includes the index entry in the pass total. Prove both independent
         // reclamations, rather than merely relaxing the original record-only count.
-        retainedRecordsBefore.ShouldBe(1);
-        retainedRecordsAfter.ShouldBe(0);
+        (retainedRecordsBefore - retainedRecordsAfter).ShouldBe(1);
         physicalEntriesBefore.ShouldBe(2);
         physicalEntriesAfter.ShouldBe(1);
         prunedAfterTheCommand.ShouldBe(2);
-        Text(refreshed.ShouldNotBeNull().Value).ShouldBe("v2");
+        refreshed.ShouldBeNull();
         stateAfter.ShouldBe(TransactionState.Active);
     }
 
     /// <summary>
     /// The pin ends with the command whether it completes or is canceled, and only a
-    /// read-committed command begins one. (A failed command ends it too: the conflict above.)
+    /// read-committed command begins one.
     /// </summary>
     /// <param name="isolationLevel">The explicit transaction's isolation level.</param>
     /// <param name="canceled">Whether the command is canceled while it waits for the key's lock.</param>

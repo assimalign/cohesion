@@ -135,7 +135,7 @@ public sealed class GraphTypeFixTests
     [Theory(DisplayName = "Cohesion Test [Graph] - Untyped writes: counters equal the comparison base (#1806)")]
     [InlineData("INSERT (a:U)-[:UNKNOWN]->(a)", 0, 0, 0, 3426, false)]
     [InlineData("MATCH (a:U) SET a:Extra", 1, 0, 0, 11510, false)]
-    [InlineData("MERGE (a:U)-[:UNKNOWN]->(a)", 3, 1, 1, 25332, false)]
+    [InlineData("MERGE (a:U)-[:UNKNOWN]->(a)", 3, 1, 1, 25108, false)]
     [InlineData("MATCH (a:U) REMOVE a:Extra", 1, 0, 0, 11722, false)]
     [InlineData("MATCH (a:U) REMOVE a:Extra", 1, 0, 0, 11722, true)]
     public async Task Execute_UntypedWrite_ShouldMatchBaseCountersAsync(string query, long work, long records, long rangeSeeks, long peakBytes, bool typed)
@@ -174,9 +174,10 @@ public sealed class GraphTypeFixTests
         if (typed) { await GraphStatements.RunAsync(session, definition, CancellationToken.None); }
         await session.ExecuteAsync("UNWIND $rows AS i INSERT (:U:Extra)",
             new Dictionary<string, object?> { ["rows"] = Enumerable.Range(0, 100).Select(i => (object?)(long)i).ToArray() }, CancellationToken.None);
-        // The untyped write peaks at 155,522 B at the end of the REMOVE binding loop.
+        // The untyped write peaks at 106,814 B at the end of the REMOVE binding loop. The label strings of the 100
+        // nodes are the same two objects, so the statement is charged for each of them once.
         // The declaration adds 256 (map) + 128 (kind-8 name) + 512 + 32 * 61 (R's record) + 2 * (256 + 2) (A/B) = 3,364 B.
-        long expected = typed ? 155_522 + 3_364 : 155_522;
+        long expected = typed ? 106_814 + 3_364 : 106_814;
         var limits = new GraphQueryLimits { MemoryBytes = expected };
         // Act
         await session.ExecuteAsync(GraphQueryRequest.FromGql("MATCH (a:U) REMOVE a:Extra", null, limits), CancellationToken.None);
@@ -230,8 +231,9 @@ public sealed class GraphTypeFixTests
         // Act
         try { await session.ExecuteAsync("MATCH (a:A) REMOVE a:A:B", cancellationToken: CancellationToken.None); }
         finally { database.Catalog.BeforeRecordRead = null; }
-        // Assert: two token reads, the current-type marker, one map declaration, its type token and one stale check.
-        reads.ShouldBe(6);
+        // Assert: one token read, because the second planning of the statement takes the plan of the first, the
+        // current-type marker, one map declaration, its type token and one stale check.
+        reads.ShouldBe(5);
         (database.Store.IncidentRangeSeeks - seeks).ShouldBe(6);
         (database.Store.IncidentRecordsDecoded - decoded).ShouldBe(0);
     }

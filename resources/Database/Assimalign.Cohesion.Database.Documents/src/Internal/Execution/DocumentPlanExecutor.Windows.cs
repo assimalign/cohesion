@@ -63,7 +63,7 @@ internal static partial class DocumentPlanExecutor
                     Array.Sort(indexes, (a, b) =>
                     {
                         nested.ConsumeWork(cancellationToken);
-                        int comparison = TupleComparer.Instance.Compare(partitions[a], partitions[b]);
+                        int comparison = CompareKeys(partitions[a], partitions[b], cancellationToken);
                         if (comparison != 0) { return comparison; }
                         comparison = ComparePeers(a, b);
                         return comparison != 0 ? comparison : a.CompareTo(b);
@@ -77,7 +77,7 @@ internal static partial class DocumentPlanExecutor
             while (start < indexes.Length)
             {
                 int end = start + 1;
-                while (end < indexes.Length && TupleComparer.Instance.Compare(partitions[indexes[start]], partitions[indexes[end]]) == 0)
+                while (end < indexes.Length && CompareKeys(partitions[indexes[start]], partitions[indexes[end]], cancellationToken) == 0)
                 { nested.ConsumeWork(cancellationToken); end++; }
                 int count = end - start;
                 foreach (var (function, kind, buckets, offset) in prepared)

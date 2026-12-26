@@ -76,17 +76,19 @@ immediately. The 30-second test timeout names the file and last error.
 | CK06104 | Full-text negation has no positive posting operand to supply candidates |
 | CK06105 | Rank normalization unavailable from a posting index (unique-word divisors; cover density with a document-length divisor) |
 | CK06107 | Full-text key is empty, not valid UTF-8, contains a null character or exceeds 1,024 bytes |
-| CK06108 | Sorted posting build input has an invalid length, key, payload, document reference or ordering |
-| CK06109 | Sorted posting build requires a newly created, empty index reserved for this build |
+| CK06108 | Sorted index build input has an invalid length, key, payload, document reference or ordering |
+| CK06109 | Sorted index build requires a newly created, empty index reserved for this build |
 | CK07001 | Diagnostic truncation notice |
 | CK07002 | Transaction status refusal |
 | CK07101 | TCP listener host/address refusal |
 | CK07102 | HTTP health listener bind failure; structured diagnostic retains the socket cause |
-| CK07103 | A listener reports a non-loopback IP address or a DNS name without an explicit authenticator |
+| CK07103 | A listener reports a non-loopback IP address or a DNS name, and the server has no explicit authenticator and accepts no passwords |
 | CK07104 | A TCP listener requires TLS but its options supply no server certificate |
 | CK07105 | The bound listener still reports a file handle. Hand over a listening TCP or Unix domain socket |
 | CK07106 | The request needs a higher role than the session's principal has |
 | CK07107 | The database has no principal for the caller. The server refuses the login |
+| CK07108 | The server accepts passwords and has `DatabaseAuthenticator.AllowAll`, which makes every caller an owner without one |
+| CK07109 | The server accepts passwords on a non-loopback IP address or a DNS name, and its listener does not encrypt connections |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
@@ -104,6 +106,10 @@ exceeds the statement memory budget and no spill headroom remains. For this expo
 engine quota (CK05001), statement quota (CK05002) and free-space reserve (CK05003)
 refusals during materialization report CS05067. Temporary integrity and I/O failures
 keep their own codes.
+
+A large UPDATE or DELETE reports CS05067 when the engine has no temporary files and the places of
+its rows do not fit into the statement memory budget. In an engine with temporary files it reports
+the refusal of these files instead (CK05001, CK05002 or CK05003).
 
 ## Sql
 
@@ -300,7 +306,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03050 | Duplicate definition, including a repeated enum label |
 | CS03053 | Schema/constraints |
 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
-| CS03056 | A dependency prevents a column change, including a generated expression input or a unique index required by a foreign key. |
+| CS03056 | A dependency prevents a column, index or key change, including a generated expression input, a primary key's index, or a primary key or unique index whose columns a foreign key references. |
 | CS03059 | Schema/constraints, including a non-immutable call in an array CHECK |
 | CS03061 | Schema/constraints |
 | CS03065 | Schema/constraints |
@@ -356,8 +362,8 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS04005 | Transactions/locking |
 | CS04006 | Transactions/locking — the transaction's snapshot predates a table replacement; use a new transaction |
 | CS04021 | Transactions/locking |
-| CS04044 | Transactions/locking — lock timeout, including sequence DDL waiting for a definition lease |
-| CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target under Snapshot (#1715) or a changed locking SELECT target at either supported isolation level (40001) |
+| CS04044 | Transactions/locking — lock timeout, including DDL that waits for the definition lease |
+| CS04064 | Transactions/locking — serialization failure, including a concurrently changed MERGE target (#1715) or locking SELECT target in a Snapshot transaction, or after ten tries of a statement outside one (40001) |
 | CS04065 | Transactions/locking — hard deadlock (`40P01`) |
 | CS04066 | Transactions/locking — TRUNCATE inside an explicit transaction (25001) |
 | CS04067 | Transactions/locking — dropped or replaced sequence incarnation (40001) |
@@ -409,11 +415,11 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05091 | Prohibited expression or non-immutable function in a partial-index predicate (42P17) |
 | CS05092 | Non-row-local ON CONFLICT inference predicate |
 | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
-| CS05094 | SQL/JSON path size, statement work, transient result memory, JSONB operator work or memory, array operation work, or per-value JSONB normalization budget exceeded (54000) |
+| CS05094 | SQL/JSON path size, transient result memory or per-value JSONB normalization budget exceeded, or more than 1,000,000 steps in one evaluation of a SQL/JSON path, a JSONB operator or an array comparison (54000) |
 | CS05095 | A streaming COPY consumer was given another statement kind |
 | CS05096 | COPY TO requires the CopyTo consumer API |
 | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
-| CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
+| CS05098 | The history of SET CONSTRAINTS in one transaction exceeds the statement memory budget |
 | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
 | CS05100 | Expression-only TSVECTOR or TSQUERY in a declaration, array or JSON constructor, or collection aggregate (0A000) |
 | CS05101 | Unknown text search configuration (42704) |
@@ -430,7 +436,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 51, checked before any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 54, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -751,7 +757,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04011 | A transaction has reached the supported limit of 65,535 open write streams (#1726) | — |
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
 | CK04013 | The named savepoint does not exist in the current transaction (#1726) | — |
-| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL metadata lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
+| CK04014 | The SQL statement deadline expired while waiting for a journal checkpoint. This wait can retain model grants, a snapshot pin, the DDL definition lease and a script's apply lease. LockTimeout applies only to lock waits (#1283) | 57014 |
 | CK06004 | Database path lookup failed, the directory is unsafe, automatic restart cannot prove exclusive access, or sidecar bytes or foreign entries remain without a data file. | — |
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
@@ -760,18 +766,19 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
+| CK07006 | The database of the session was closed or dropped. The server ends the session | — |
 | CS06059 | Malformed persisted SQL catalog metadata, including a duplicate table id or name, a live table id pending reclamation or a missing, duplicate or invalid script receipt continuation | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
 | CS06062 | Recorded text analyzer or version is unavailable | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
 | CS07001 | A full COPY window waited 30 seconds without delivery progress | — |
 | CS07002 | A COPY acknowledgment is malformed, decreases, exceeds the frames sent or arrives out of order | — |
-| CD04102 | Write conflict with a change committed after the snapshot; the message names the document, the collection, its indexes or its documents | — |
+| CD04102 | Write conflict, in a transaction at SNAPSHOT, with a change committed after the snapshot; the message names the document, the collection, its indexes or its documents | — |
 | CD04103 | Expected document version differs | — |
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |
 | CD05016 | Result byte/frame limit exceeded | — |
-| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808). Also raised when the parameters or the stored document of one request need more memory than the budget (#2317), and when the undo of the transaction found no room in memory or in a temporary file. The message gives the reason | — |
+| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808). Also raised when the parameters or the stored document of one request need more memory than the budget (#2317), and when the undo of the transaction found no room in memory or in a temporary file. The message gives the reason | — |
 | CD05019 | Serialized RETURNING value exceeds 256 levels, including the named projection wrapper (#1727) | — |
 | CD05020 | Shared work budget exhausted in subqueries, expression sources, key joins, MERGE probes, set operations or windows (#1731, #1732, #1804, #1805) | — |
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
@@ -784,7 +791,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CB01002 | Blob is absent | — |
 | CB03001 | Container already exists | — |
 | CB03002 | Blob exists while overwrite is disabled | — |
-| CB04002 | Write conflict with a change committed after the snapshot; the message names the blob, the container, its blobs or the database's containers | — |
+| CB04002 | Write conflict, in a transaction at SNAPSHOT, with a change committed after the snapshot; the message names the blob, the container or its blobs | — |
 | CB09001 | Container handle is stale | — |
 | CB09002 | Engine cannot start the requested server | — |
 | CV05001 | Put execution produced no outcome row | — |

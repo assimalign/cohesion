@@ -14,15 +14,15 @@ public sealed class ProtocolNegotiationTests
     [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Handshake requires a version and capability count in both directions")]
     public void Decode_IncompleteHandshake_ShouldReject()
     {
-        // Version 3.0, empty database and principal, no capability count.
-        byte[] startup = [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        // Version 4.0, empty database and principal, no capability count.
+        byte[] startup = [0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         Should.Throw<ProtocolException>(() => ProtocolStartupMessage.Decode(startup));
         Should.Throw<ProtocolException>(() => new ProtocolStartupMessage(new ProtocolVersion(2, 1), "db", "user").Encode());
         Should.Throw<ProtocolException>(() => ProtocolStartupMessage.Decode([0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
         Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode([]));
-        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode([0, 3, 0, 0]));
+        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode([0, 4, 0, 0]));
         Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode([0, 2, 0, 1, 0, 0]));
-        new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode().ShouldBe(new byte[] { 0, 3, 0, 0, 0, 0 });
+        new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode().ShouldBe(new byte[] { 0, 4, 0, 0, 0, 0 });
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Protocol] - Channel rejects identifiers outside the model range")]
@@ -92,7 +92,7 @@ public sealed class ProtocolNegotiationTests
         byte[] payload = startup.Encode();
         int position = 0;
         // Assert
-        ProtocolPayload.ReadUInt16(payload, ref position).ShouldBe((ushort)3);
+        ProtocolPayload.ReadUInt16(payload, ref position).ShouldBe((ushort)4);
         ProtocolPayload.ReadUInt16(payload, ref position).ShouldBe((ushort)0);
         ProtocolPayload.ReadString(payload, ref position).ShouldBe("db");
         ProtocolPayload.ReadString(payload, ref position).ShouldBe("user");
@@ -107,7 +107,7 @@ public sealed class ProtocolNegotiationTests
     {
         // Arrange / Act / Assert
         Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode(new byte[] {0}));
-        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode(new byte[] {0,3,0,0,0,65}));
+        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode(new byte[] {0,4,0,0,0,65}));
         Should.Throw<ProtocolException>(() => new ProtocolReadyMessage(ProtocolVersion.Current, ["test.extra", "test.extra"]).Encode());
         Should.Throw<ProtocolException>(() => new ProtocolReadyMessage(ProtocolVersion.Current, ["Bad Name"]).Encode());
         Should.Throw<ProtocolException>(() => new ProtocolReadyMessage(ProtocolVersion.Current, [new string('a',129)]).Encode());

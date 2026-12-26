@@ -8,6 +8,8 @@ options on SQL, Documents, Graph, Blob and KeyValuePair. The Database SDK suppli
 Use an absolute URI with an explicit positive port. Both methods accept `localhost`
 and IP literals, including `0.0.0.0` and `[::]`. They reject DNS names and port zero.
 Outside loopback, set `server.Authenticator` before server creation or it fails with `CK07103`.
+A server that listens over TLS can set `server.AcceptPasswords` instead. Over plain TCP that works
+on loopback only (`CK07109`).
 The server owns the listener and disposes it on stop. Give each listener its own address.
 A duplicate bind fails startup with `AddressAlreadyInUse` and the host rolls back the first bind.
 
@@ -16,8 +18,8 @@ A duplicate bind fails startup with `AddressAlreadyInUse` and the host rolls bac
 Reference `Assimalign.Cohesion.Connections.Tcp` and import its namespace and `System.Net`.
 Pass the `ulong` handle of a listening TCP or Unix domain socket to the listener.
 The listener takes ownership at bind. A non-loopback IP address, including `0.0.0.0`
-or `[::]`, requires an explicit authenticator. The server checks the adopted address
-before it accepts a connection.
+or `[::]`, requires an explicit authenticator, or passwords and TLS. The server checks the adopted
+address before it accepts a connection.
 
 ```csharp
 server.Authenticator = authenticator;

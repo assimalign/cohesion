@@ -107,13 +107,19 @@ coordinates use six cube faces with common rays at the antimeridian and poles.
 
 An earlier binding wins first. The ordinary planner compares exact seeks,
 label and type scans by the existing estimates, with exact seeks winning ties
-and a row-dependent MERGE seek retaining its priority. A usable trigram can
+and a seek by a value of the row keeping its place. A usable trigram can
 replace the winning label scan. A point seek then replaces a remaining
 single label or type scan at that position with the same estimate, provided
-the pattern requires that owner. Consider positive top-level AND conjuncts
-in source order and choose the ordinally first point index on a matching
-property. No intersection or scoring is involved. The bounds must be available
-before the path is expanded. Execution evaluates them for each input binding.
+the pattern requires that owner. When the winning scan has no usable point
+index, the planner tries the other single label and type scans of the path,
+cheapest first, up to twice the estimate of the winner. A label and a type
+often have nearly as many entries, so a small difference must not hide the
+index. The limit bounds what the start of the path loses when a region holds
+every point. A winning union of labels keeps its place. Consider positive
+top-level AND conjuncts in source order and choose the ordinally first point
+index on a matching property. No intersection or scoring is involved. The
+bounds must be available before the path is expanded. Execution evaluates
+them for each input binding.
 
 * Equality seeks the single `CellAt` leaf, with identity bounds zero through
   UInt64.MaxValue. Signed zero and horizontal duplicates remain candidates.
@@ -161,8 +167,8 @@ requires a scan. Nonnumeric distance bounds retain ordinary comparison rules.
 Under the writer reservation, create the catalog rule and discover tokens.
 Read label or type postings at the build snapshot and precharge each visit
 and each qualifying insertion. Stage keys with the original creator and
-version reference. The exact-index build loop creates a registered root,
-applies at most 64 entries per checkpoint-admitted durable bracket and
+version reference. The exact-index build creates a registered root, sorts the
+entries, loads the tree in checkpoint-admitted batches of eight leaves and
 publishes the physical definition last. A registration alone supplies no
 query or maintenance access. Both definitions require logical commit for
 other transactions to see them.
@@ -181,7 +187,7 @@ allocated by an aborted bracket under their original owner.
 
 A seek reserves 16 KiB for covering and cursor workspace, charges one unit
 per visible posting and pending element examined, and charges retained identities before growing the
-sort buffer. Backfill also reserves the entry buffer and chunk workspace.
+sort buffer. Backfill also reserves the entry buffer and the pages of a batch.
 Maintenance charges each changed entry and reserves 256 bytes for key and
 undo state. CG05004 and CG05020 fail the statement atomically. Ordinary
 queries without point indexes allocate no point planning or covering state.
@@ -225,8 +231,8 @@ inserts at most 64 qualifying versions per admitted storage transaction. One own
 receipt covers all those transactions. No reader can resolve that generation yet.
 
 Publication changes the signed root to positive and writes the physical definition
-in one bracket. OpenIndexes attaches positive vector registrations to the same
-maintenance directory as the other indexes. A snapshot predating the definition
+in one bracket. The next use of a tree attaches the positive vector registration to
+the maintenance directory of the other indexes. A snapshot predating the definition
 gets CG01026. Failed or cancelled builds retire committed owners. Storage can retain
 pages allocated in an aborted bracket under their original owner. Graph makes no
 allocation repairs.
@@ -381,7 +387,10 @@ work even for small pages.
 
 Builds charge owner and key discovery, candidate visits, an analysis high-water
 mark, 192 KiB for build workspace, 64 bytes per length marker and 192 bytes plus
-encoded key and payload per posting. Maintenance charges each analyzed value,
+encoded key and payload per posting. The build keeps the references of the elements in
+4 KiB steps, about 16 bytes for each record page, while the statement's memory has them
+left. A refusal of these makes the build slower and does not fail it.
+Maintenance charges each analyzed value,
 including old versions, and its lexemes and positions. Work includes Unicode scalar
 visits and term and marker processing. Search charges query scalars, field expansion,
 each visible match on both passes and relationship endpoint reads. Each posting pass
@@ -427,8 +436,8 @@ AnalyzeAndScrub can append to the journal. Exact and text indexes on one pair ha
 
 CREATE TEXT INDEX and DROP INDEX wait for journal admission outside catalog/directory monitors;
 metadata and data reads remain available (#1283). A backfill already admitted when J/2 is crossed
-drains its current 64-entry physical chunk. Later chunks wait outside the apply gate until
-a checkpoint completes. The admitted chunk can exceed J by its bounded work; J is not a per-bracket byte cap. No further physical bracket is admitted
+drains its current batch of at most eight leaves. Later batches wait outside the apply gate until
+a checkpoint completes. The admitted batch can exceed J by its bounded work; J is not a per-bracket byte cap. No further physical bracket is admitted
 during the pause. Ordinary posting maintenance waits and resumes once; a held-checkpoint
 reclamation pass yields through the coordinator's non-waiting IndexPrune admission.
 
@@ -448,37 +457,75 @@ plan while future readers use the replacement. Both commit and rollback are exer
 Planning considers string equality and positive conjunctive CONTAINS, ENDS WITH and STARTS
 WITH on required labels. A per-clause ordinal variable/property table collects text predicates
 once, keeping selection linear in predicates plus index definitions. Exact seeks retain their normal preference. Text seeks enumerate
-only the pattern's first trigram range and mandatorily recheck the stored string, label and
-identity. There is no posting intersection; selectivity is only that of the first trigram.
-Estimates use label cardinality alone, without counting any trigram. Text access only replaces
+one trigram's range of the pattern and mandatorily recheck the stored string, label and
+identity; "Choosing the trigram" below says which. Estimates use label cardinality alone,
+without counting any trigram. Text access only replaces
 the label scan at the node and label chosen without text indexes, after exact seeks and
 relationship anchors compete; it never takes another node's anchor or tie. Each visible anchor
-posting costs one work unit, as a visible label posting does. Extracting the single anchor
-charges no work and retains no pattern-token directory. Recheck preserves position,
+posting costs one work unit, as a visible label posting does. Recheck preserves position,
 multiplicity, order and ordinal case-sensitive semantics. Snapshot and statement-overlay
 versions use the same predicate. Parameter values bind anew for every execution; the anchor
 keeps the bound pattern and execution rechecks its eligibility before cursor open. Fewer
 than three code points uses a plain label scan with no stored or overlay prefilter. Parameters
 retain strict planning validation; in-process lone-surrogate literals retain evaluation-time
-CG02013 when a row evaluates them. As with exact seeks, a real seek can avoid evaluating a
-residual error on excluded rows; DIALECT gives the example. Supplementary pairs count once;
-combining marks remain separate. EXPLAIN exposes TextIndexSeek/LabelScan, parameter and
-execution-decision flags, the first-trigram anchor and recheck. There is no scoring or SEARCH surface.
+CG02013 when a row evaluates them. A seek and a label scan raise the same errors, because an
+error in a WHERE counts only for a row that all other conditions accept (DIALECT, "WHERE
+expressions"). Supplementary pairs count once; combining marks remain separate. EXPLAIN exposes
+TextIndexSeek/LabelScan, parameter and execution-decision flags, the anchor rule with the number
+of distinct trigrams it may count, and recheck. There is no scoring or SEARCH surface.
 
-Extraction consumes one work unit per code point. Before retaining a distinct token it
-reserves 256 bytes covering set capacity, key/change arrays and transaction undo; its set
-header reserves 128 bytes. Backfill separately charges entry capacity and owned keys, and
-text insertion work is charged during extraction, before the allocating bracket. Exact builds
-validate keys in the original label-scan order, then precharge every buffered insertion before
-allocating pages; a point or vector value of the last node therefore retains CG03003 ahead of
-insertion-work refusal. A build costs
-1+L+K per present string, where L is its code-point length and K its distinct trigram count.
+**Choosing the trigram.** The postings of a trigram are sorted by node identity, and every
+trigram of the pattern leads to every match. A seek can therefore leave one trigram and go on
+with another behind the last identity it read, with the same rows in the same order. The
+private `TextPostings` of `GraphStore` starts with the pattern's first trigram. After 16
+postings it counts what is left of a sample of the pattern's trigrams and goes on with the one
+that has the fewest left:
+
+- The sample holds the distinct trigrams at up to 16 evenly spaced positions, always with the
+  first and the last. Counting for a long pattern costs no more than for one of 18 code points.
+- A count is `BTreeIndex.CountRange` over what is left of one trigram. It stops at the fewest
+  postings found so far, at four times the postings read and at 65,536 postings. A posting that
+  the snapshot does not see uses up the limit as well, and a page bound covers empty leaves. A
+  count that stops early is not used.
+- When no other trigram has fewer left, the seek goes on with the same one. It counts again each
+  time it has read four times as many postings. A complete count is at most four times what was
+  read, so at most one more round follows it.
+- The cursor of the chosen trigram replaces the current one, so a seek holds one cursor batch at
+  a time and its reservation stays 8,192 bytes.
+
+What a seek has read pays for its counting: an entry counts in about 15 ns and a posting read
+with its node takes about 2 microseconds, so the 16 counts of a round cost less than the reads
+before it. A search with a `LIMIT` that is reached within 16 postings and one with a rare first
+trigram cost what they would without the choice. Counting charges no work. The replacement has
+fewer postings left than the trigram it replaces, so a seek never reads more postings than the
+pattern's first trigram has, and a statement fits every grant that a seek of the first trigram
+fits.
+
+Merging the postings of the two rarest trigrams before a node is read was measured and is not
+done. It needs a second cursor batch, which can refuse a statement that a label scan of the same
+memory grant answers, and it saved no time. The measurement: 20,000 English paragraphs of 408
+characters on average, one text index, 31 patterns of 3 to 47 characters, warm cache.
+
+| Access | Work units | Time |
+| --- | ---: | ---: |
+| Label scan | 620,000 | 2,012 ms |
+| Seek of the first trigram | 148,856 | 365 ms |
+| Seek with this choice | 50,605 | 188 ms |
+| This choice, merged with the second-rarest trigram | 50,617 | 194 ms |
+
+Extraction consumes one work unit per code point. Before retaining a distinct token it reserves 256
+bytes covering set capacity, key/change arrays and transaction undo; its set header reserves 128
+bytes. These are the charges of a write. A text build charges two units per node, one for the label
+scan and one for its text, whatever the length: collecting a text's trigrams is memory work, and the
+build charges that memory as it grows. Exact builds also charge two units. They validate keys in the
+original label-scan order, then precharge every buffered insertion before allocating pages; a point
+or vector value of the last node therefore retains CG03003 ahead of insertion-work refusal.
 An update pays one label visit plus L_old+L_new per text index, even for an unrelated-property
 change, because the stored version moves. With one p property and default grants, measured
 text/exact first refusals are 82,545/141,133 rows for five-code-point SET (memory),
 12,346 work / 130,817 memory for an unrelated SET over 40-code-point values, and
-25,642/500,001 rows for a 20-code-point build (work). DIALECT records the adjacent boundaries
-and row shapes. Text maintenance is therefore an exception to the 100,000-row envelope.
+500,001 rows for either build over 20-code-point values (work). DIALECT records the adjacent
+boundaries and row shapes. Text maintenance is therefore an exception to the 100,000-row envelope.
 Bounded cursor batches share the same
 statement grant. Existing defaults are 1,000,000 work units and 256 MiB; CG05004/CG05020
 failures roll back all metadata, tokens and data. Typed node creates/deletes lazily start
@@ -492,6 +539,13 @@ GraphTextIndexTests records the 1 KiB unique-trigram page/entry cost and indexes
 524,288 characters. The codec shares its private,
 strict UTF-8 encoding instance, as the catalog codec does, to avoid per-record encoding objects
 while preserving invalid-input refusal and the original ordinary-write allocation ceilings.
+
+`GraphRecordCodec.Decode` reads a record in place (`GraphRecordReader`), so it allocates only what
+the entity keeps. The labels, types and property names of a database repeat in every record. The
+store keeps the last 256 short ones that it read (`GraphRecordNames`) and gives the same string to
+all records, and a statement's memory is charged for a shared string once. Every length and count
+is checked against the bytes that are left, so a damaged record is refused as corrupt and never
+read past its end.
 
 Maintenance retires an index only when all definition versions are absent or have creator and
 deleter stamps below the safe prune bound. An orphan id must also be below that bound. The engine
@@ -526,9 +580,21 @@ writes.
 A membership set prevents duplicate work. The two queues preserve arrival order across rounds. The
 registry lock covers root reads, registration replacement and manager reconstruction. Detaching
 trees requires one rebuild at the end of the batch, even on failure. The lock order is apply gate,
-registry, then directory. Failure rebuilds never wait for apply admission under the registry lock. A
+registry, then directory. A rebuild never waits for apply admission under the registry lock. A
 full pass finishes independent index pruning and relationship-type counts before reporting a release
 failure.
+
+A failed statement can have made trees whose pages its rollback freed, and a full-text or vector
+build publishes a tree that the set in memory does not have. `GraphStore` marks its trees as
+unread then, under the apply gate, so no other writer uses them before that. The next use of a
+tree, by a reader, a writer, an undo or a purge, first reads every registration and root again.
+The failed statement itself reads nothing and reports its own error.
+
+That read can fail, for example when the page cache cannot write out a page to make room. The
+trees then stay unread: each use repeats the read and fails with its error until it succeeds, for
+healthy indexes too, and a rollback waits for the version purge to repeat its undo. Nothing saves
+a registration from an unread set, because it would write every registration a second time and
+the database would not open again.
 
 Tree ids exclude data owners 0, 1 and 2. At open, bounded reads of Storage's recovered index-owner
 directory find owners without a definition or registration. These receive receipts and follow the
@@ -537,7 +603,7 @@ owned page even when the root is gone. This covers allocations from canceled or 
 logical scrub. `IndexOwnerPagesReclaimed` counts reclaimed exact and text pages separately from the
 version count in the version purge event.
 
-Crash boundaries are label discovery, kind-4 catalog publication, property discovery, durable root/registration creation, every durable 64-entry backfill chunk, final tree-definition publication, node/posting replacement or deletion,
+Crash boundaries are label discovery, kind-4 catalog publication, property discovery, durable root/registration creation, every batch of a backfill, the installation of the tree, final tree-definition publication, node/posting replacement or deletion,
 logical commit record before flush confirmation and confirmed commit; drop has catalog and
 physical-definition tombstones plus logical commit. Reclamation boundaries are the committed
 negative-root receipt, owner-page retyping before commit, confirmed page-batch commit,
@@ -564,11 +630,36 @@ added. Existing CG02009, CG05004, CG05020, CG06006 and CG06019 keep their condit
 
 Index builds charge the session’s configured work and retained-memory grants before root allocation.
 
-Exact and trigram text builds use `IndexBuildLoop` with durable chunks of 64 entries. Session builds
-preflight work and memory. The writer reservation and logical creator span the root bracket, chunks
-and final definition publication. A root or registration can outlive an abandoned build. The worker
-retires that orphan below the safe horizon. Durable build brackets use a separate apply helper, so
+Text, exact and point builds sort their entries and load the tree from the leaves up
+([Sorted B-tree build](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md#sorted-b-tree-build)).
+Vector builds use `IndexBuildLoop` with durable chunks of 64 entries. The writer reservation and
+logical creator span the root bracket, the batches and final definition publication. A root or
+registration can outlive an abandoned build. The worker retires that orphan below the safe horizon.
+The bracket of the root and the chunks of a vector build use a separate durable apply helper, so
 ordinary writes keep the signature, the state machine and the allocation guards of theirs.
+
+A text's trigrams lie all over the tree. Inserted text by text, nearly every entry would change
+another page. `GraphTextIndexEntries` therefore collects the whole index first: a table from each
+distinct trigram to its nodes. The label scan returns nodes in ascending id, so every list is in key
+order, and only the distinct trigrams need a sort. The table takes 4 to 5 bytes per entry in place
+of a key of its own, in segments of 16 KiB, so it never copies them to grow. Exact and point builds
+sort their buffered keys. Every charge of work and memory comes before the root is allocated, so a
+refused build writes no page.
+
+Each batch enters the storage gate once, for about 64 KiB of pages, and checkpoints run between
+batches. A batch is no statement of the transaction and leaves nothing to undo, because no reader or
+writer can reach its pages. It commits without waiting. The build waits for the disk while 16 MiB of
+the journal is outstanding, and the statement's commit covers the rest. The tree stays empty until
+its last step installs it, and the definition follows in its own bracket.
+
+Measured on four cores with English paragraphs of 408 characters on average, a 32 MiB buffer pool
+and the default grants, storage on disk:
+
+| Paragraphs | Text index build | Memory charged | Size on disk |
+| ---: | ---: | ---: | ---: |
+| 2,000 | 0.6 s | 4.8 MiB | 50 MB |
+| 20,000 | 3.5 s | 29.4 MiB | 497 MB |
+| 200,000 | 26 s | 255.3 MiB | 2,769 MB |
 
 The first release batch runs under the coordinator's index pruning gate. Each follow-up takes the
 same gate for reclamation alone. The shared page helper assumes the caller holds it. Graph uses
@@ -576,8 +667,10 @@ catalog format 12, record format 8 and B-tree format 3. Build events 16 and 17 i
 and physical object. Event 17 includes the outcome. Event 18 reports a committed page count. Events
 22 to 24 track the release of that object. The events contain no indexed values.
 
-With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
-backfill measured per-checkpoint journal peaks of 379,872 bytes versus 207,780 with 128 shared-loop chunks. These peaks include final publication metadata. Total journal volume can increase as chunks re-journal touched leaves.
+With 8 nodes of 1,022 distinct trigrams each (8,176 entries) and a 64 KiB checkpoint trigger, the
+journal peaked at 119,748 bytes over the six batches of a build, against 379,742 bytes for inserts
+of the same entries in one bracket. With a 256 KiB trigger the build peaked at 297,894 bytes. A peak
+is the trigger plus at most one batch.
 
 ## Journal admission backstop (#1283, EN-C2)
 
@@ -1112,8 +1205,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -1384,7 +1478,8 @@ describes update stages and their targets without executing them.
 
 Autocommit runs at ReadCommitted and pins its statement snapshot. Every mutation entry point,
 including typed creates/deletes and catalog/schema writes, retakes a ReadCommitted snapshot after
-taking the writer lock. A GQL write replans against that snapshot so queued increments serialize.
+taking the writer lock. A GQL write takes its plan again for that snapshot, a kept one when it fits,
+so queued increments serialize.
 Both plans use the same parameter values, even if the caller changes a list during the wait.
 Refresh replaces only the statement view. The earlier pin still protects the newer view from
 pruning without another transaction begin or rollback in the journal. Explicit Snapshot writers
@@ -1577,7 +1672,8 @@ so this cache adds no object size or eager allocation to ordinary writes. This f
 value lookup of transaction-state index additions at
 `community/kernel/src/main/java/org/neo4j/kernel/impl/newapi/TxStateIndexChanges.java:333-345`
 (local clone, behavior consulted; no code copied). Latest probes retain
-the dropped-index fallback to a label scan. Ordinary MATCH anchor selection is unchanged.
+the dropped-index fallback to a label scan. MATCH chooses its own seeks by a value of the row
+([below](#seeks-by-a-value-of-the-row)).
 EXPLAIN describes the probe and both branches; InMemory/TCP conformance and NativeAOT exercise the
 same stage. Ordinary INSERT/SET/DELETE/MATCH retain their existing paths and lock resources. Release fixtures
 retain their base allocation ceilings: the MERGE count box is allocated only in its branch, and
@@ -1818,6 +1914,20 @@ continues to follow the existing Neo4j-style failure contract:
    ended the context, and a `CommitAsync` commits nothing the caller rolled back: it fails with
    `ObjectDisposedException` while the database closes, or reports the `Faulted` state once
    disposal's abort ended the context.
+8. A statement whose transaction ends on another thread returns no result. The rollback, and the
+   close of the database, take the nodes and edges back before the kernel transaction leaves
+   `Active`, so a statement that only reads finds fewer of them, or a part of one. The operation
+   checks when it completes that its transaction has not begun to end, and otherwise fails with
+   `CK04002`, as it does when it notices the end earlier. A closed session gives `CK07004` and a
+   closed database `CG09019`. The same error replaces a failure of the statement itself, such as
+   `CG06006`, which would report the content that was taken back as damage. That failure becomes
+   the inner exception, except a storage or damage failure, which the layers above would find there
+   and report instead, and except for `CG09019`, which names the close as its cause. Damage that is
+   real is reported by the next statement that reads it. A cancellation, a timeout, an abort by the
+   kernel and an offline storage keep their own errors, also when the close of the database has
+   already ended the statement's transaction. `EnsureActive`, which runs for every node, still only looks at the state of the
+   kernel transaction and takes no lock. `GraphResultAfterEndTests` ends the transaction between two
+   nodes.
 
 The session's explicit-transaction lifecycle, where Faulted is the new state:
 
@@ -1887,6 +1997,69 @@ type/NULL failures retain their existing results. Out-of-range value access now 
 ArgumentOutOfRangeException from the base instead of the array's IndexOutOfRangeException.
 The wrapper layout and GetRowsAsync remain unchanged. IsMissing retains its capability-first
 NotSupportedException for every ordinal.
+
+### Repeated statements (#1538)
+
+Each open `GraphDatabase` keeps the statements that its sessions ran, so a repeated text is parsed
+and planned once. Embedded sessions and server sessions look the text up in the same place. The key
+is the whole text by ordinal comparison, so an application gains by passing values as parameters.
+
+| Part of an execution | Repeated statement |
+| --- | --- |
+| Syntax tree and diagnostics | Kept from the first execution |
+| Stages, pattern shapes, projections, grouping, ordering, subplans of EXISTS, comprehensions and CALL | Kept from the first planning that succeeds |
+| Labels, relationship types and properties without data, and the warnings about them | Kept with the state of the catalog that was read |
+| Parameter snapshot and the checks of names and types | Runs again |
+| OFFSET, LIMIT and the LIMIT of SEARCH | Computed again, because they can read a parameter |
+| Anchor of each path and its estimate | Chosen again for the values and the counts of now |
+| Index lookup of SEARCH | Runs again on the snapshot of the operation |
+| EXPLAIN | Planned again from the kept tree |
+
+This is the way of one statement through the store:
+
+```mermaid
+flowchart TD
+    Text["Text of a request"] --> Tree{"Tree kept?"}
+    Tree -->|no| Parse["Parse"]
+    Tree -->|yes| Version{"Does the snapshot see<br/>every catalog change?"}
+    Parse --> Version
+    Version -->|no| Full["Plan in full, keep nothing"]
+    Version -->|yes| Plan{"Plan with the same key?"}
+    Plan -->|yes| Bind["Bind parameters and page,<br/>choose the anchors"]
+    Plan -->|no| Keep["Plan in full, keep a copy<br/>without values and anchors"]
+    Bind --> Run["Execute"]
+    Full --> Run
+    Keep --> Run
+```
+
+The key of a plan is the tree, whether the request returns paths, the state of the catalog, and for
+each parameter its name and its kind (`GraphParameterKind`). The kind is the type of a scalar. For a
+list or a map that the statement reads, it also says at which depths a composite, an unsigned number
+or a missing value can occur, because that is all that planning asks about it. One text can
+therefore have several entries, and they share one tree.
+
+`GraphCatalog.FindVersion` gives the state of the catalog a number. Every change of a label, a type,
+a property name, an index, a constraint or the graph type starts a new number before it is written.
+A snapshot has a number only when it sees every change. While a transaction that changed the catalog
+is open, neither that transaction nor another one reuses or keeps a plan, and a reader with an older
+snapshot plans for itself. A rolled back change also ends in a new number, so the next execution
+plans once more. Permissions are checked by the session at each execution and are no part of a plan.
+
+A plan refers to the nodes of its tree by identity, so a caller that passes a tree of its own
+(`GraphQueryRequest`) takes no part. A text with an error is not kept, and its diagnostics come from
+the parser every time. A statement that has REDUCE and a list or map parameter is planned at every
+execution, because the number of its items counts against the limit of the reduction. A page value
+that binding cannot use sends the statement to the full planning, which reports the error.
+
+Several executions read one entry at the same time, and none of them changes it. Binding copies the
+records of the plan that hold a value, and evaluation caches belong to the execution.
+
+The store is `DatabaseStatementCache<TEntry>` in the root's
+[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538), with
+its limits: 128 entries and 16 MiB of estimated weight for each open database, no entry over 2 MiB
+of weight and no text over 40,960 characters. The weight of an entry is what the parser and the
+planner allocated for it plus its text and the names of its parameters, which is an upper bound for
+what it keeps.
 
 ### Correlated pattern subplans (#1537, GQ-E1)
 
@@ -2199,12 +2372,44 @@ variables and unsatisfiable flag. The planner validates WHERE immediately after 
 declarations and chooses fresh anchors from that clause's predicate only. Nodes bound by earlier
 paths or clauses take precedence over every label scan or index seek at any pattern position;
 otherwise a bound relationship supplies its adjacent endpoint, trying both orientations for an
-undirected pattern. Each input row runs all paths of a clause, then its WHERE; mandatory joins
-discard failures and optional joins preserve exactly
+undirected pattern. Each input row runs all paths of a clause and keeps the matches that its WHERE
+accepts; mandatory joins discard failures and optional joins preserve exactly
 one row with explicit NULL entries for all new variables when none survives. The initial table has
 one empty row, including for a leading OPTIONAL MATCH. Earlier variables are preserved, and
 trail uniqueness resets for every path. The retained-memory and physical-work budgets are shared across clauses. A null-bound node or relationship
 refuses a later pattern before reading candidates, including when it is not the selected anchor.
+
+**Conditions tested during the search.** A row needs every operand of a WHERE's top-level AND, so
+the first operand that is false or unknown decides it. The planner splits the WHERE
+(`GraphMatchConditions`), and the executor tests each operand at the first place where its
+variables have their values (`GraphMatchFilter`):
+
+| The operand | Tested |
+| --- | --- |
+| names no variable that the clause declares | once for an input row, before the first path |
+| names only nodes and relationships outside repeated segments | where the search binds the last of them, before it copies a state for the element, and for a relationship before it reads the node behind it |
+| names a path variable or a variable of a repeated segment | at the end of the last path that it names |
+| contains a subquery or a function of the application | at the end of the last path that it names, because it can cost more than the search that it saves |
+
+`MATCH (a:A), (b:B) WHERE a.k = 1` thus reads B once for each accepted A. The split changes no
+order: the paths run in source order, and an anchor is chosen as before. The 64-hop cap comes
+before the operands of a relationship, so a WHERE never hides it.
+
+An operand that raises an error is postponed: the row goes on, and from then on this execution
+tests that operand at the end of a match, after the others. The error is raised when all of them
+accept the row. Which operand comes first, which element is the anchor and whether an index serves
+an operand therefore never decide between rows and an error. A subquery that reaches the hop cap
+or the limit of the statement's memory is postponed in the same way.
+
+A clause with a path selector keeps its WHERE whole, because it filters the paths that the selector
+chose. A write needs no such exception: the rows of a MATCH are complete before the next stage
+writes, a CALL that writes included, so an early test and a test at the end read the same values.
+
+**A pattern of one node.** `(a:A)` has no hop to come back to, so `SearchNodeStreamAsync` keeps no
+frontier and builds no state for a candidate. One set of bindings serves all of them. The bindings
+of a match belong to its search until the next advance, in every search: a stage that keeps a match
+copies it. Rows copy their values into slots, and the branch of a MERGE copies its bindings. The
+charge to the statement's memory is that of the path search.
 
 Property access and RETURN expressions over null-extended variables yield NULL using #1140/#1141's
 existing three-valued and exact numeric rules. DELETE ignores NULL and does not count it. INSERT
@@ -2307,10 +2512,12 @@ Typed and query parameters follow the same [numeric store assignment](#numeric-s
 when written to a property. Comparisons use their exact numeric values.
 
 Non-null parameters in inline maps or either side of a WHERE property equality supply index
-anchors, just as literals do; null supplies no anchor. Plans are rebuilt on every execution.
-Any future plan cache must recompute anchors that depend on parameter values. Execute and
-ExecutePaths bind the existing named scalar map on the wire without changing frame encoding;
-unbound parameters return ExecutionFailure carrying CG05001 and leave the connection ready.
+anchors, just as literals do; null and a value that no exact index holds, such as a vector, supply
+no anchor. Every execution chooses its anchors for its
+own values, also when it runs a kept plan ([Repeated statements](#repeated-statements-1538)).
+Execute and ExecutePaths bind the existing named scalar map on the wire without changing frame
+encoding; unbound parameters return ExecutionFailure carrying CG05001 and leave the connection
+ready.
 
 Label expressions (#1139, #1245) supply required labels from a pattern's pure conjunction (`:A`,
 `:A&B`, `:A:B`) and from non-negated labeled predicates in the clause's top-level `AND` chain
@@ -2477,6 +2684,42 @@ Cancellation is observed during expansion and materialization. Repeated node/rel
 variables enforce identity equality, and conflicting variable kinds fail before execution.
 
 
+### Seeks by a value of the row
+
+An equality can also take its value from the row that reaches the path: `x`, `e.from` or `e[0]`
+after UNWIND, `b.k` of an earlier clause or path, or an expression over them. Without this seek,
+the usual statement that loads edges,
+`UNWIND $edges AS e MATCH (a:N {k: e.from}) MATCH (b:N {k: e.to}) INSERT (a)-[:R]->(b)`,
+reads every `N` twice for each edge.
+
+```mermaid
+flowchart TD
+    Equality["a.k = expression"] --> Known{"Does the row supply<br/>all its variables?"}
+    Known -->|no| Residual["Checked for each candidate"]
+    Known -->|yes| Compare{"One entry in 200 of the label:<br/>fewer than other anchors?"}
+    Compare -->|no| Residual
+    Compare -->|yes| Row["Read the value of each row"]
+    Row -->|NULL| None["No match"]
+    Row -->|"No exact index holds it,<br/>or it cannot be read"| Scan["The best other anchor"]
+    Row -->|"Any other value"| Seek["Index seek"]
+```
+
+- **The planner chooses the seek once.** The row supplies the variables of earlier clauses, of
+  earlier paths of the same MATCH and of the statement around a subquery. A variable that the same
+  or a later path binds has no value yet, so its equality is only tested, where that variable is
+  bound.
+- **The count is assumed.** The planner does not know the value, so it takes one entry in 200 of the
+  label, at least 1. PostgreSQL does the same without statistics (`DEFAULT_EQ_SEL` in
+  `src/include/utils/selfuncs.h`; behavior consulted, no code copied). A label, a union or a type
+  with fewer entries stays the anchor. The seek of a constant wins a tie, because its count is
+  known. EXPLAIN shows the expression and leaves the estimate NULL.
+- **The executor reads the value once per row**, before it opens the index. NULL equals nothing. For
+  a value that no exact index holds (a list, a map, a point, a vector) and for an expression that
+  fails, it starts at the best other anchor, which the plan keeps in `GraphRowAnchor.Otherwise`. The
+  statement then gives the rows or the error that it gives without this seek.
+- **MERGE keeps its own rule**: its seek goes ahead of every scan, because the nodes that it creates
+  are in no published count.
+
 ### GQL path modes (#1733)
 
 The outer `GqlPathPattern.Mode` flows into `GraphPathPlan.Mode`, resolving an omitted mode to
@@ -2577,31 +2820,62 @@ use CG05020 under the existing configurable statement ceilings (defaults: 1,000,
 is retained. No claim of memory independent of path histories or output is made.
 
 SP3 executes selectors and inline WHERE in scalar and path requests, including source-free
-ASTs, empty input and LIMIT 0. Selected searches anchor at the source boundary and run per
-ordered endpoint pair and incoming row. A budgeted finite topology pass, using a safe union of the pattern's directions/types, excludes
-disconnected pairs; it never substitutes vertex-visited state for accepting path histories.
-ANY SHORTEST and counted SHORTEST use reverse breadth-first distances for element-local
-searches (types, directions, node/edge properties and predicates, plus incoming/end bindings).
-The filtered transition graph retains vertices and edges, rather than predecessor histories.
-A homogeneous repeated hop has exact distances; unions of position-specific steps provide a
-safe lower bound, with the matcher enforcing the original pattern. On the shortest-path DAG,
-ordered DFS lazily chooses the smallest relationship identity, then node identity, that can
-still reach the target in the remaining hops. A shortest path between distinct vertices has
-no repeated node, so every mode admits it. No accepting tie buffer is built for a path quota.
-Fixed chains and a single fixed-body repetition have unique decompositions. Adjacent quantifiers
-instead enumerate physical identities in that same order and validate only the first accepting
-source-ordered decomposition, preserving group bindings without counting duplicates.
+ASTs, empty input and LIMIT 0. Selected searches anchor at the source boundary and select
+per ordered endpoint pair and incoming row. The start and a known end are first checked against
+their own labels, properties and WHERE, so a node that no path can use costs no search.
 
-If k exceeds the number of shortest paths, exact-length reachability layers prune subsequent
-lengths and output stops at k. Lengths beyond the graph distance, including unsatisfied pattern
-or quantifier minimums, retain the accounted matcher history for TRAIL, SIMPLE and ACYCLIC;
-vertex reachability alone cannot prove their admissibility. Graph state costs O(V+E), and layers
-for longer lengths cost O(L*V) retained state and O(L*E) work, with L at most 64, in addition to
-the mode history and selected output. Path predicates and correlations outside the current
-hop/endpoints retain iterative deepening and identity sorting. ALL SHORTEST and counted length
-groups also retain exhaustive tie handling: combinatorial output can still refuse cleanly.
-Directed n-by-n grid regressions bound one witness by 5E+128 work units and three witnesses
-at n=20 by 6E+128 (E=2*n*(n-1)); ALL SHORTEST on that grid still refuses with CG05004.
+**One search for every end of a start.** A shortest selector (ANY SHORTEST, ALL SHORTEST, SHORTEST k
+and SHORTEST k GROUPS) judges a hop alone where the pattern allows it. The pattern becomes states,
+the positions between its hops. A single repetition has one state for each hop of its body, and any
+other pattern has one for each hop of each iteration. One breadth-first search runs from the start
+over pairs of a node and a state:
+
+```mermaid
+flowchart TD
+    Start["Start node, first state"] --> Search["Breadth-first search over (node, state)"]
+    Search --> Ends["Ends: nodes in an accepting state"]
+    Ends --> Back["Per end: read the hops of its shortest paths back"]
+    Back --> Matcher["Matcher walks those hops: mode, predicates, bindings"]
+    Matcher -->|"count not reached"| Longer["Next length: exact-length layers"]
+    Longer --> Matcher
+```
+
+- **The search keeps nodes and accepted hops**, never path histories. Its cost is the relationships
+  of the nodes it reaches, once for each state. The ends share it. A hop that reads a variable of
+  the end is the exception: each pair then has its own search, after a topology pass that excludes
+  disconnected pairs.
+- **It stops early**: at the last hop that the pattern allows, and at a known end once every
+  shortest path to it is known. One path needs only the first arrival.
+- **The matcher decides.** It walks the hops that lead to the end with the original pattern, so
+  modes, predicates and group bindings have one implementation. It takes relationships in ascending
+  order, so paths of one length arrive in identity order and nothing is buffered, not even for ALL
+  SHORTEST.
+- **A sequence of relationships counts once.** A pattern of several quantifiers can split one
+  sequence in more than one way. The engine then lists the sequences first, each once, and the
+  matcher takes the first split in source order for the bindings.
+- **An expression that fails does not fail the search.** The search keeps the hop, and the statement
+  reports the error only when a path takes it.
+
+A path predicate, or a hop that reads a variable of another hop, needs the whole path. Those
+patterns keep iterative deepening for each pair, with a buffer that is sorted by identity.
+
+A shortest path between distinct vertices has no repeated node when the pattern has one state, so
+every mode admits it. If the shortest length does not fill the count, exact-length reachability
+layers prune each longer length. Those lengths, including unsatisfied quantifier minimums, keep the
+history that TRAIL, SIMPLE and ACYCLIC need, because reachability alone cannot prove them. A walk
+can go on where such a mode cannot: the search ends at the number of nodes or relationships that
+lead to the end, or earlier when no path of the mode has the next length.
+
+An unbounded pattern can reach 64 relationships before its count, or the shortest walk can be longer
+than that. The engine then reads further lengths, without the matcher, until one of them has a path,
+which is CG05004, or none can have one, which ends the search. Length 65 alone does not tell: in a
+cycle of two nodes every second length has no path. The mode counts too: a walk that must repeat a
+relationship is no path of TRAIL.
+
+With S states the graph costs O(S*(V+E)), and the layers cost O(L*S*V) retained state and O(L*S*E)
+work for a longest length L. Directed n-by-n grid regressions bound one witness by 5E+128 work units
+and three witnesses at n=20 by 6E+128 (E=2*n*(n-1)). ALL SHORTEST on that grid has more than 10^10
+paths and still refuses with CG05004.
 The independent bounded oracle covers 3,240 selector/mode/pattern/graph cases, checking both
 bags and order, including longer paths, cycles, filters, bound endpoints and decompositions.
 ALL enumerates the pattern's
@@ -3177,7 +3451,7 @@ with both count fields null in T1.
 | `Match`, `Insert`, `Delete`, `DetachDelete` | Statement intent; details include residual filtering and an unsatisfiable-match flag |
 | `Match`, `OptionalMatch` below the root | Ordered matching clauses when there are several clauses or an optional; details include the local filter, unsatisfiable flag and new bindings null-extended on optional failure |
 | `ExpandPath` | One chosen finite MATCH pattern |
-| `NodeScan`, `LabelScan`, `IndexSeek` | Its actual anchor node ordinal, label, property and equality value; a seek reports the catalog index name (or physical label/property identity if catalog metadata is absent) |
+| `NodeScan`, `LabelScan`, `IndexSeek` | Its actual anchor node ordinal, label, property and equality value. A value of the row is shown as its expression, and the estimate is NULL. A seek reports the catalog index name (or physical label/property identity if catalog metadata is absent) |
 | `PointIndexSeek` | Selected node label or relationship type, index name, property and predicate kind (distance, box or equality). Execution checks the bound cover and retains the WHERE residual |
 | `RelationshipTypeScan` | Its anchor edge ordinal, direction and selected type names; postings tuple, union combination and physical/viable counting rules; no adjacency expansion for the posting edge |
 | `Expand` | One relationship expansion, in executor order: right of the anchor, then left; includes edge ordinal, direction and type/label expression |
@@ -3388,7 +3662,8 @@ An accompanying storage/index/I/O failure takes precedence over disposal or a re
 Kernel transaction outcomes take precedence over disposal in their causes, preserving an
 unconfirmed commit's durability warning and a confirmed abort's retry semantics.
 The wire statement handler also maps ObjectDisposedException from the early lifetime guards
-to that code. Each is an ExecutionFailure and keeps the authenticated session ready. An
+to that code, unless the database is closed: then the server ends the session with `CK07006`.
+Each `CG09019` is an ExecutionFailure and keeps the authenticated session ready. An
 explicit transaction aborts on a failed admitted statement and must be rolled back.
 The per-catalog internal record-read hook exercises these engine-to-wire boundaries without
 changing stored bytes or exposing a fault-injection API.
@@ -3472,8 +3747,8 @@ operation is refused with `CG06012`, its lock waits end, nothing more is written
 engine lists it in `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's
 application reopens it with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a database already offline or closed is not counted.
 `GraphWorkerResilienceTests` pins it: a checkpoint failure that persists takes only its
@@ -3491,23 +3766,19 @@ they keep a database failing on purpose.
 **A database closed outside the engine is skipped, then forgotten** (owner decision 33 of
 2026-10-06, #1289). A database its holder disposed (directly; `session.Database` is the same
 instance) stays registered only until its close ends. The close then tells the engine
-(`GraphDatabaseEngine.ForgetClosedDatabaseCore`, through the root's shared
-`DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens it again
+(`GraphDatabaseEngine.ForgetClosedDatabaseCore`), which stops tracking it, so a later
+`OpenDatabaseAsync` opens it again
 from its files: a new instance with every committed node and relationship. An in-memory database
 reopens with its graph too, because the engine keeps each in-memory file set's streams until its
 own disposal releases them (`DatabaseMemoryFiles`) and the open copies the closed streams' bytes
 and runs the same recovery over them (#1272); before #1272 an in-memory reopen got empty storage.
 While the close runs, an open waits for it (the root `DatabaseEngine.OpenDatabaseAsync`),
 `TryGetDatabase` does not report the database, a create of its name is refused as existing, and a drop or the engine's
-disposal waits for the close, so nothing reuses the files under it. Before decision 33 the
-database stayed registered until it was dropped, and the open refused it with
-`ObjectDisposedException`. The forget reads the engine's lock-free instance snapshot and takes the
-engine's lock only through a bounded `Monitor.TryEnter` loop: a drop, an offline reopen and the
-engine's disposal dispose a database while holding that lock, and that disposal waits for a close
-a holder started, so a forget that blocked on the lock would deadlock with them. The same wait
-means a holder's close that stalls (a fsync that does not answer) stalls the engine's other
-registry operations until it ends, and a drop's token is not observed meanwhile (root
-`DESIGN.md`, "A stalled close stalls the engine's registry").
+disposal waits for the close, so nothing reuses the files under it. The forget removes the
+instance under the lock of the registry, and only when the registry still holds that same
+instance. A holder's close that stalls (a fsync that does not answer) holds back the creates,
+opens and drops of this database and the engine's disposal, and no other database (root
+`DESIGN.md`, "A stalled close holds back its own database").
 
 For the window between the close and the forget the workers skip the database:
 `GraphDatabase.IsClosed` reads the base's disposed flag, `GraphDatabaseEngine.IsOpen` is false
@@ -3824,7 +4095,7 @@ all request/result payloads. The endpoint selects Graph before startup. No model
 added to startup, and a connection or client pool cannot change families. Other endpoints may use
 the same model-scoped bytes for other meanings. Shared codes are 1–4 and 10–14.
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication. The wire envelope is unsigned 32-bit big-endian payload
 length, one type byte, then the payload. The length excludes the five-byte header and cannot exceed
@@ -4169,7 +4440,7 @@ four servers.
 | 14 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details, what was wrong with a password, or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -4208,9 +4479,11 @@ including suppressed reports and failures while nobody listens.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
-not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
+not Startup, an answer that is not AuthenticateResponse and a malformed login message, with
+`UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
 still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
 database stands for. `SessionFaulted` is the catch-all that used to leave only an
@@ -4760,10 +5033,10 @@ upgrade path or legacy reader.
 Open attaches the persisted trees and reads the index definitions. A posting holds the catalog
 identity of a label or type but not its name, so open reads one live record for each identity in
 use, and that record names every label it carries. Open reads no other element. An element with
-damaged bytes therefore fails where a query reads it, with `CK06003` and its page and slot. It does
-not stop the database from opening, with three exceptions: a page whose checksum fails, because
-recovery reads every page, a record that open reads for a name, and an unknown format in the first
-element.
+damaged bytes, or on a page whose checksum fails, therefore fails where a query reads it, with
+`CK06003` and its page. It does not stop the database from opening, with three exceptions: a damaged
+page when recovery has a writer to undo, because it then reads every page, a record that open reads
+for a name, and an unknown format in the first element.
 
 Owner-one physical registration records are exactly 34 bytes: a zero stamp prefix,
 kind `4` (B-tree), `5` (posting) or `6` (vector), version `8`, UInt64 object ID and Int64 root page ID. Every tree is named
@@ -4938,7 +5211,7 @@ Opening follows this order:
 
 1. `GraphStorage.Open(..., checkpointOnOpen: false)` runs shared physical recovery.
 2. The engine constructs the coordinator and calls `GraphStore.EnsureIndexFormat` before logical recovery writes.
-3. `AnalyzeAndScrub()` undoes unproven record writers.
+3. `AnalyzeAndScrub()` undoes unproven record writers. It reads the records only when there are any.
 4. `GraphStore.Open` loads the index definitions, attaches the trees of the owner-one registrations
    and names the labels and types in use.
 5. `RecoverIndexesAsync(plan.Aborted)` scrubs aborted index writers and deleters, the entries of the
@@ -4956,8 +5229,9 @@ No query runs before step 6, so none can read the directory before its entries a
 after open does not grow with the number of elements: the store keeps the trees' roots, one
 location for each index definition and the names in use. The page cache holds the pages of the
 trees and elements that queries touch, up to its configured size. The time to open still grows with
-the pages of the file, because Storage reads the header of every page and recovery reads the stamps
-of every record (`RecordSpaceVersionStore.ScrubRecovered`).
+the pages of the file, because Storage reads the header of every page. Recovery reads the stamps of
+every record only when it has a writer to undo. After any other open the version purge searches for
+the records deleted earlier while the database is in use.
 
 Label scans visit the selected ranges in key order and decode visible references. Unfiltered
 scans read the node directory. The Graph root owns and documents traversal path enumeration
@@ -5006,6 +5280,9 @@ The full version purge pass sweeps up to 64 leaves through the current manager u
 apply gate. The index maintenance worker processes leaves reported by deletes, undo, recovery
 and visits to neighboring leaves. Each run takes the gate at most 16 times for up to 16 leaves
 each. A failure costs space and leaves the database online.
+
+A full-text or vector index with a tenth of dead entries waits for the worker as a whole, and it
+walks the index in turns with the leaves.
 
 Both paths use the coordinator's safe `PruneBound`. An entry with a deleter at or above that
 bound stays visible to snapshots that need it. A visit unlinks an empty leaf and returns its
@@ -5085,7 +5362,8 @@ community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/transition/ready
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
-Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
+Listener, Authenticator, AcceptPasswords (off by default), MaxSessions, AuthenticationTimeout,
+IdleTimeout and ShutdownDrainTimeout.
 Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
 for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
 still snapshots every value before validation and owns the transferred listener through stop.
@@ -5177,7 +5455,7 @@ retains the original abort cause.
 | Code | Failure |
 | --- | --- |
 | `CK04001` | Unsupported transaction isolation |
-| `CK04002` | Statement/operation transaction is no longer active |
+| `CK04002` | The transaction of the statement or operation has ended, or its rollback has begun |
 | `CK07003` | Another statement/operation already holds the session |
 | `CK02001` | Result field does not support the requested byte accessor |
 | `CK02002` | Required result field is NULL |
@@ -5303,7 +5581,11 @@ including Boolean and list aliases referenced beneath shadowing collection itera
 
 Reduce result kinds form a conservative seed/body union closed over accumulator feedback.
 NULL adds no non-NULL kind; unknown absorbs the union. Predicates and list sources with a
-provably incompatible union fail planning even on empty inputs and under EXPLAIN. Shape
+provably incompatible union fail planning even on empty inputs and under EXPLAIN. Every check of a
+kind goes through `GraphPlanner.CanBe`: a union is incompatible only when none of its kinds is
+accepted, and a kind that is NULL alone is never incompatible. CAST once refused a union with one
+list in it, and a column that was NULL in every operand of a composite was refused by functions
+although the literal NULL was accepted. Shape
 closures memoize invariant seeds and sources and share depth results using a dependency work
 queue. Binary body result shapes have no accumulator feedback, so scalar folds avoid
 closure allocation. Nested body closures are recomputed when their incoming accumulator facts change.
@@ -5331,7 +5613,9 @@ retries.
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 
-The journal bound is also checked with a 256 KiB trigger above the largest chunk delta, requiring a window that accumulates multiple chunks. The original 64 KiB comparison still measures the reduction from the former whole-build bracket.
+The journal bound of a text build is checked with 64 KiB and 256 KiB triggers. The second is above
+the size of a batch, so a window accumulates several batches. The first compares the peak with the
+inserts of the same entries in one bracket.
 
 Exact property keys count UTF-16BE bytes and zero escapes before encoding, and builds reserve their temporary prefix and composite buffers before allocation through a high-water mark. Ordinary INSERT, SET and DELETE do not reserve exact-key workspace, with any text index, including one on the same label and property. Text extraction already walks the original string and reserves each fixed nine-byte trigram before yielding it. Planner enum validation uses allocation-free comparisons; GC eviction of reflection enum caches must not alter ordinary-write allocation floors or ceilings.
 

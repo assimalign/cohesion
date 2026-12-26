@@ -109,8 +109,8 @@ public sealed partial class StorageCompactionTests
         pin.Page.AsSpan().Slice(Page.HeaderSize).SequenceEqual(before).ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Compaction: rejected layouts release the selection pin and mutable scope (#1161)")]
-    public void InsertRecord_CorruptCompactionPlan_ShouldReleaseItsPin()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Compaction: a rejected layout releases the selection pin and the record goes to another page (#1161)")]
+    public void InsertRecord_CorruptCompactionPlan_ShouldReleaseItsPinAndUseAnotherPage()
     {
         // Arrange
         using var storage = RecordStorage.Create();
@@ -133,9 +133,10 @@ public sealed partial class StorageCompactionTests
         int before = pin.Entry.PinCount;
 
         // Act
-        Should.Throw<StorageCorruptionException>(() => storage.Insert(transaction, ownerValue, Filled(1500, 0x77)));
+        var inserted = storage.Insert(transaction, ownerValue, Filled(1500, 0x77));
 
         // Assert: disposal of the active transaction later repairs the injected damage.
+        inserted.PageId.ShouldNotBe(kept.PageId);
         pin.Entry.PinCount.ShouldBe(before);
     }
 

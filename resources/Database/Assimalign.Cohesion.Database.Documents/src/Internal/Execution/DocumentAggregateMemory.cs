@@ -15,6 +15,8 @@ internal sealed class DocumentAggregateMemory
     private readonly long _limit;
     private readonly CancellationToken _cancellationToken;
     private long _bytes;
+    private long _spare;
+    private EntryList? _lists;
     private int _generation;
     private int _windowRestartVisits;
 
@@ -26,11 +28,17 @@ internal sealed class DocumentAggregateMemory
     // not be read or has no room here: the predicate walks it.
     internal System.Collections.Generic.Dictionary<OqlInExpression, DocumentInList?>? InLists { get; set; }
 
-    internal int WindowRestartVisits => _windowRestartVisits;
+    internal int WindowRestartVisits { get => _windowRestartVisits; set => _windowRestartVisits = value; }
 
+    // Without the documents that a join looked up and the lists of an index. They only save reading and may go
+    // at any time, also between the two readings of a caller that releases what it has added in between.
     internal long Bytes => _bytes;
-    internal long Remaining => _limit - _bytes;
+    internal long Remaining => _limit - _bytes - _spare;
     internal int Generation => _generation;
+
+    // Drops the document that a join has not used for the longest time. False when it keeps none.
+    internal Func<bool>? EvictLookup { get; set; }
+
     internal long PeakBytes { get; private set; }
 
     // Internal retained-heap probe; absent in ordinary execution.
@@ -59,21 +67,41 @@ internal sealed class DocumentAggregateMemory
 
     internal void Charge(long bytes)
     {
-        if (!TryCharge(bytes))
-        { throw new DocumentPlanningException("CD05018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, _limit)); }
+        if (!TryCharge(bytes)) { throw Exceeded(); }
     }
+
+    internal DocumentPlanningException Exceeded()
+        => new("CD05018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, _limit));
 
     internal bool TryCharge(long bytes)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (bytes > _limit - _bytes) { return false; }
+        while (bytes > Remaining)
+        {
+            // What only saves reading makes room. A document is looked up again sooner than a list is replaced.
+            if (EvictLookup?.Invoke() != true && !DropList()) { return false; }
+        }
         _bytes += bytes;
-        PeakBytes = Math.Max(PeakBytes, _bytes);
+        PeakBytes = Math.Max(PeakBytes, _bytes + _spare);
         RetentionObserved?.Invoke();
         return true;
     }
 
     internal void Release(long bytes) => _bytes -= bytes;
+
+    // Moves charged memory to what only saves reading.
+    internal void MarkSpare(long bytes) { _bytes -= bytes; _spare += bytes; }
+
+    internal void ReleaseSpare(long bytes) => _spare -= bytes;
+
+    private bool DropList()
+    {
+        var list = _lists;
+        while (list is { Bytes: 0 }) { list = list.Outer; }
+        list?.Drop();
+        return list is not null;
+    }
 
     internal void CountWindowRestart(OqlWindowExpression window)
     {
@@ -82,7 +110,16 @@ internal sealed class DocumentAggregateMemory
         _windowRestartVisits++;
     }
 
-    internal void Clear() { SpatialShapes = null; InLists = null; _bytes = 0; _windowRestartVisits = 0; _generation++; }
+    internal void Clear()
+    {
+        SpatialShapes = null;
+        InLists = null;
+        _lists = null;
+        _bytes = 0;
+        _spare = 0;
+        _windowRestartVisits = 0;
+        _generation++;
+    }
 
     internal void ReleaseResult(long bytes, int generation)
     { if (generation == _generation) { Release(bytes); } }
@@ -127,6 +164,61 @@ internal sealed class DocumentAggregateMemory
         private sealed class DebugView
         {
             public DebugView(Reservation value) { _ = value; }
+        }
+    }
+
+    // Keeps the documents that an index found until they are read.
+    internal EntryList Keep(DocumentCatalogEntry[][] blocks) => new(this, blocks);
+
+    // A list goes as a whole when the rows of the statement need its memory. Its reader goes on without it.
+    [global::System.Diagnostics.DebuggerDisplay("EntryList")]
+    [global::System.Diagnostics.DebuggerTypeProxy(typeof(EntryList.DebugView))]
+    internal sealed class EntryList : IDisposable
+    {
+        private readonly DocumentAggregateMemory _memory;
+        private readonly DocumentCatalogEntry[][] _blocks;
+
+        internal EntryList? Outer { get; }
+
+        // The memory of the documents that are still to be read.
+        internal long Bytes { get; private set; }
+
+        internal bool IsDropped { get; private set; }
+
+        internal EntryList(DocumentAggregateMemory memory, DocumentCatalogEntry[][] blocks)
+        {
+            long bytes = 0;
+            foreach (var block in blocks)
+            {
+                foreach (var entry in block) { bytes += entry.ListedBytes; }
+            }
+            memory.Charge(bytes);
+            memory.MarkSpare(bytes);
+            _memory = memory;
+            _blocks = blocks;
+            Bytes = bytes;
+            Outer = memory._lists;
+            memory._lists = this;
+        }
+
+        internal void Release(long bytes) { _memory.ReleaseSpare(bytes); Bytes -= bytes; }
+
+        internal void Drop()
+        {
+            Array.Clear(_blocks);
+            Release(Bytes);
+            IsDropped = true;
+        }
+
+        public void Dispose()
+        {
+            Release(Bytes);
+            while (_memory._lists is { Bytes: 0 } list) { _memory._lists = list.Outer; }
+        }
+
+        private sealed class DebugView
+        {
+            public DebugView(EntryList value) { _ = value; }
         }
     }
 

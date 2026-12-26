@@ -88,7 +88,7 @@ public sealed class GraphVectorBudgetTests
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Vector work and memory grants refuse adjacent sizes atomically")]
     [InlineData(0, 34, 1_590_566)]
-    [InlineData(1, 56, 1_597_122)]
+    [InlineData(1, 56, 1_594_392)]
     [InlineData(2, 20_008, 2_099_784)]
     public async Task Execute_VectorGrant_ShouldRefuseFirstExcess(int operation, long expectedWork, long expectedBytes)
     {

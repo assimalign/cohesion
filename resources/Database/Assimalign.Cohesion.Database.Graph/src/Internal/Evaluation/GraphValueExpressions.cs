@@ -66,6 +66,36 @@ internal static partial class GraphValueExpressions
         return false;
     }
 
+    // Adds the candidates that an expression names. An iterator with the name of a candidate counts as a use of it, so
+    // the result can hold too many names, never too few. Returns whether the expression runs a subquery or a function
+    // of the application.
+    internal static bool CollectNames(GqlExpression root, IReadOnlySet<string> candidates, HashSet<string> found, CancellationToken token)
+    {
+        bool costly = false;
+        var pending = new Stack<GqlExpression>();
+        pending.Push(root);
+        while (pending.TryPop(out var expression))
+        {
+            token.ThrowIfCancellationRequested();
+            string? name = expression switch
+            {
+                GqlVariableExpression variable => variable.Variable,
+                GqlPropertyExpression property => property.Variable,
+                GqlLabeledPredicate labeled => labeled.Variable,
+                _ => null,
+            };
+            if (name is not null)
+            {
+                if (candidates.Contains(name)) { found.Add(name); }
+                continue;
+            }
+            bool subquery = expression is GqlExistsExpression or GqlPatternComprehensionExpression;
+            costly |= subquery || expression is GqlNamedFunctionCallExpression;
+            foreach (var child in subquery ? CorrelatedInputs(expression) : Children(expression)) { pending.Push(child); }
+        }
+        return costly;
+    }
+
     internal static bool ReferencesUnbound(GqlExpression root, IReadOnlyDictionary<string, object?> bindings, GraphCorrelatedBindings? correlated = null)
     {
         // The common inline literal/parameter/property cases need no traversal allocation.

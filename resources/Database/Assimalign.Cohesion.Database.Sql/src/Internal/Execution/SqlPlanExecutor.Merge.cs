@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +21,23 @@ internal sealed partial class SqlPlanExecutor
     private sealed record MergeCandidate(DmlAssociation? Target, object?[] Values, SqlMergeMatchKind MatchKind);
     private sealed record MergeWrite(MergeCandidate Candidate, SqlMergeActionPlan Action, object?[]? Values);
 
+    private static List<DmlAssociation> TargetRows(List<MergeWrite> writes)
+    {
+        var targets = new List<DmlAssociation>(writes.Count);
+        foreach (var write in writes)
+        {
+            if (write.Candidate.Target is { } target) { targets.Add(target); }
+        }
+        return targets;
+    }
+
+    private static List<(PageId PageId, int SlotIndex)> RowLocations(List<DmlAssociation> rows)
+    {
+        var locations = new List<(PageId PageId, int SlotIndex)>(rows.Count);
+        foreach (var row in rows) { locations.Add((row.PageId, row.SlotIndex)); }
+        return locations;
+    }
+
     private async Task<DatabaseResult> ExecuteMergeAsync(SqlMergePlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
@@ -30,7 +46,7 @@ internal sealed partial class SqlPlanExecutor
         var retryMark = scope.Mark;
         int refusals = 0;
         List<MergeWrite>? writes = null;
-        var frames = plan.Actions.Select(action => action.Queries.Count == 0 ? null : CreateSubqueryFrame(action.Queries, deferred: true)).ToArray();
+        var frames = plan.Actions.MapToArray(action => action.Queries.Count == 0 ? null : CreateSubqueryFrame(action.Queries, deferred: true));
         try
         {
             while (true)
@@ -79,7 +95,7 @@ internal sealed partial class SqlPlanExecutor
             (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] =
                 await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
         }
-        if (plan.Bindings.Any(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
+        if (plan.Bindings.Exists(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
         var identities = new Dictionary<object?[], DmlAssociation>(ReferenceEqualityComparer.Instance);
         foreach (var (location, values, writer) in EnumerateDmlTargetRows(merge.Table,
             plan.Inputs[merge.Source.TargetBinding].Access, statement, cancellationToken))
@@ -92,7 +108,7 @@ internal sealed partial class SqlPlanExecutor
         }
         var candidates = new List<MergeCandidate>();
         await foreach (var row in EnumerateJoinRowsAsync(plan, statement, new bool[plan.Columns.Count], cancellationToken,
-            derivedRows, (merge.Source.TargetBinding, identities.Keys.ToArray())).ConfigureAwait(false))
+            derivedRows, (merge.Source.TargetBinding, [.. identities.Keys])).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var target = row[^2] is object?[] identity ? identities[identity] : null;
@@ -115,7 +131,7 @@ internal sealed partial class SqlPlanExecutor
         var parent = _subqueryValues;
         var writes = new List<MergeWrite>();
         var bound = _definitions.Get(plan.Table, cancellationToken);
-        var shared = Enumerable.Repeat(true, plan.Source.Associations.Columns.Count + 2).ToArray();
+        var shared = AllShared(plan.Source.Associations.Columns.Count + 2);
         try
         {
             foreach (var candidate in candidates)
@@ -143,7 +159,7 @@ internal sealed partial class SqlPlanExecutor
                                 : CoerceInput(evaluator.Evaluate(expression, candidate.Values, copySharedBinary: true), plan.Table, ordinal);
                         }
                         if (bound.Generated is not null) { ComputeGenerated(bound, values, evaluator); }
-                        CheckDomains(bound, values, evaluator, action.Assignments.Select(assignment => assignment.Ordinal).ToArray());
+                        CheckDomains(bound, values, evaluator, action.Assignments.MapToArray(static assignment => assignment.Ordinal));
                     }
                     else if (action.Action == SqlMergeAction.Insert)
                     {
@@ -204,9 +220,7 @@ internal sealed partial class SqlPlanExecutor
         // successor rows and referential rows, parent rows, unique keys, coordinator apply
         // gate, storage/index latches. All scans dispose before waits. Row grants use the
         // cascade release/retry policy; no wait holds the lineage monitor, gate or latch.
-        await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId,
-            writes.Where(write => write.Candidate.Target is not null)
-                .Select(write => (write.Candidate.Target!.PageId, write.Candidate.Target.SlotIndex)).ToList(),
+        await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, RowLocations(TargetRows(writes)),
             cancellationToken, cascade: true).ConfigureAwait(false);
         for (int index = 0; index < writes.Count; index++)
         {
@@ -231,10 +245,8 @@ internal sealed partial class SqlPlanExecutor
                     _definitions.Get(plan.Table, cancellationToken).MissingValues, out var writer, out _);
                 if (writer != deleter)
                 {
-                    var conflict = new TransactionAbortedException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.DmlTargetVersionChanged, plan.Table.Schema, plan.Table.Name));
-                    throw new DatabaseTransactionAbortedException(conflict.Message,
-                        [new Diagnostic { Code = SqlExecutionException.SerializationFailureCode, Severity = DiagnosticSeverity.Error, Message = conflict.Message }], conflict);
+                    throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.DmlTargetVersionChanged, plan.Table.Schema, plan.Table.Name)));
                 }
                 target = new(location.PageId, location.SlotIndex, writer, values, values);
                 var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
@@ -321,20 +333,25 @@ internal sealed partial class SqlPlanExecutor
     private async Task<DatabaseResult> ApplyMergeCoreAsync(SqlMergePlan plan, List<MergeWrite> writes,
         SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        var targets = writes.Where(write => write.Candidate.Target is not null).Select(write => write.Candidate.Target!).ToArray();
-        await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, targets.Select(row => (row.PageId, row.SlotIndex)).ToList(),
+        var targets = TargetRows(writes);
+        await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, RowLocations(targets),
             cancellationToken, cascade: true).ConfigureAwait(false);
         // Row-local constraints precede AFTER-style referential actions, even if a
         // cascade subsequently removes the proposed row (nodeModifyTable.c:2327).
-        ValidateRows(plan.Table, writes.Where(write => write.Values is not null).Select(write => write.Values!).ToList(),
-            statement, cancellationToken, checksOnly: true);
+        var proposals = new List<object?[]>(writes.Count);
+        foreach (var write in writes)
+        {
+            if (write.Values is { } proposal) { proposals.Add(proposal); }
+        }
+        ValidateRows(plan.Table, proposals, statement, cancellationToken, checksOnly: true);
         foreach (var write in writes)
         { if (write.Values is { } values) { _ = SqlRowCodec.Encode(plan.Table, values, statement.Transaction.Sequence); } }
         var deletions = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>();
         var updates = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate>();
         int insertion = 0;
-        foreach (var write in writes.Where(write => write.Values is not null))
+        foreach (var write in writes)
         {
+            if (write.Values is null) { continue; }
             var target = write.Candidate.Target;
             // Negative pages are statement-local insert identities, never storage or lock
             // resources. Packing is injective over this budget-bounded statement's rows.
@@ -342,7 +359,7 @@ internal sealed partial class SqlPlanExecutor
             var values = (object?[])write.Values!.Clone();
             updates.Add((plan.Table.ObjectId, SqlRecordLocation.Pack(location.PageId, location.SlotIndex)),
                 new(plan.Table, location, target?.TargetValues ?? [], values,
-                    write.Action.Assignments.Select(assignment => assignment.Ordinal).ToHashSet()));
+                    AssignedOrdinals(write.Action.Assignments)));
             var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
             memory.Retain(values);
             memory.Reserve(256L + 32L * write.Action.Assignments.Count);
@@ -351,8 +368,9 @@ internal sealed partial class SqlPlanExecutor
         SqlConstraintUpdates pending = initialPending;
         var scanned = new HashSet<ulong>();
         var released = new List<SqlParentReference>();
-        foreach (var write in writes.Where(write => write.Action.Action == SqlMergeAction.Delete))
+        foreach (var write in writes)
         {
+            if (write.Action.Action != SqlMergeAction.Delete) { continue; }
             var target = write.Candidate.Target!;
             await CollectCascadeDeletesAsync(plan.Table, (target.PageId, target.SlotIndex), target.TargetValues,
                 deletions, scanned, released, statement, cancellationToken, pending).ConfigureAwait(false);
@@ -389,14 +407,15 @@ internal sealed partial class SqlPlanExecutor
                 ValidateParentUpdate(update.Table, update.OldValues, update.NewValues,
                     statement, cancellationToken, deletions, pending);
             }
-            foreach (var group in updates.Values.GroupBy(update => update.Table))
+            foreach (var (table, rows) in GroupByTable(updates))
             {
-                var table = group.Key;
-                foreach (var update in group)
+                var replacements = new List<object?[]>(rows.Count);
+                foreach (var update in rows)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    replacements.Add(update.NewValues);
                     CheckDomains(_definitions.Get(table, cancellationToken), update.NewValues, ExecutionEvaluator(null, cancellationToken),
-                        update.Location.PageId.Value < 0 ? null : update.Assigned.ToArray());
+                        update.Location.PageId.Value < 0 ? null : [.. update.Assigned]);
                     if (update.Location.PageId.Value >= 0)
                     {
                         ValidateParentUpdate(table, update.OldValues, update.NewValues, statement, cancellationToken, deletions, pending);
@@ -405,7 +424,7 @@ internal sealed partial class SqlPlanExecutor
                     update.NewVersion = SqlRowCodec.Encode(table, update.NewValues, statement.Transaction.Sequence);
                     statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!.Retain(update.NewVersion);
                 }
-                ValidateRows(table, group.Select(update => update.NewValues).ToList(), statement, cancellationToken,
+                ValidateRows(table, replacements, statement, cancellationToken,
                     references: references, deletions: deletions, updates: pending,
                     foreignKeySnapshot: statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? statement.Transaction.Snapshot : null);
             }
@@ -433,17 +452,24 @@ internal sealed partial class SqlPlanExecutor
         {
             await AcquireParentRowLocksAsync(references, statement, cancellationToken, cascade: true).ConfigureAwait(false);
             await AcquireParentRowLocksAsync(released, statement, cancellationToken, validate: false, cascade: true).ConfigureAwait(false);
-            await LockConstraintDeletesAsync(deletions.Values.Where(deletion => deletion.Location.PageId.Value >= 0), statement, cancellationToken).ConfigureAwait(false);
-            foreach (var group in updates.Values.GroupBy(update => update.Table).OrderBy(group => group.Key.ObjectId))
+            var stored = new List<SqlConstraintDelete>(deletions.Count);
+            foreach (var deletion in deletions.Values)
+            {
+                if (deletion.Location.PageId.Value >= 0) { stored.Add(deletion); }
+            }
+            await LockConstraintDeletesAsync(stored, statement, cancellationToken).ConfigureAwait(false);
+            var tables = GroupByTable(updates);
+            tables.Sort(static (left, right) => left.Table.ObjectId.CompareTo(right.Table.ObjectId));
+            foreach (var (table, rows) in tables)
             {
                 var hashes = new List<ulong>();
-                var live = GetLiveIndexes(group.Key, statement);
-                foreach (var update in group)
+                var live = GetLiveIndexes(table, statement);
+                foreach (var update in rows)
                 {
-                    if (update.Location.PageId.Value >= 0) { CollectUniqueKeyHashes(live, group.Key, update.OldValues, hashes, cancellationToken); }
-                    ValidateIndexKeysAndCollectUniqueHashes(live, group.Key, update.NewValues, hashes, cancellationToken);
+                    if (update.Location.PageId.Value >= 0) { CollectUniqueKeyHashes(live, table, update.OldValues, hashes, cancellationToken); }
+                    ValidateIndexKeysAndCollectUniqueHashes(live, table, update.NewValues, hashes, cancellationToken);
                 }
-                await AcquireUniqueKeyLocksAsync(statement, group.Key.ObjectId, hashes, cancellationToken, cascade: true).ConfigureAwait(false);
+                await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken, cascade: true).ConfigureAwait(false);
             }
         }
         var directIndexes = GetLiveIndexes(plan.Table, statement);
@@ -456,10 +482,10 @@ internal sealed partial class SqlPlanExecutor
         await AcquireUniqueKeyLocksAsync(statement, plan.Table.ObjectId, directHashes, cancellationToken, cascade: true).ConfigureAwait(false);
         var returned = plan.Returning is null ? null : new List<object?[]>(writes.Count);
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken,
-            Enumerable.Repeat(true, plan.ReturningActionOrdinal + 1).ToArray());
+            AllShared(plan.ReturningActionOrdinal + 1));
         if (HasSequenceProjection(plan.Returning))
         {
-            foreach (var write in writes) { returned!.Add(ProjectRow(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken)); }
+            foreach (var write in writes) { returned!.Add(ProjectReturning(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken)); }
         }
         try
         {
@@ -468,13 +494,15 @@ internal sealed partial class SqlPlanExecutor
                 // Immediate unique constraints see every direct proposal, including rows
                 // that an AFTER-style cascade will remove. Direct UPDATE key swaps retain
                 // the existing statement-level unique discipline shared with UPDATE FROM.
-                var removed = targets.Select(target => SqlRecordLocation.Pack(target.PageId, target.SlotIndex)).ToHashSet();
+                var removed = new HashSet<ulong>(targets.Count);
+                foreach (var target in targets) { removed.Add(SqlRecordLocation.Pack(target.PageId, target.SlotIndex)); }
                 var proposedKeys = new HashSet<(string Index, IndexKey Key)>();
                 foreach (var write in writes)
                 {
                     if (write.Values is not { } values) { continue; }
-                    foreach (var live in directIndexes.Where(index => index.Metadata.IsUnique))
+                    foreach (var live in directIndexes)
                     {
+                        if (!live.Metadata.IsUnique) { continue; }
                         cancellationToken.ThrowIfCancellationRequested();
                         if (!MatchesIndex(plan.Table, live.Metadata, values, prepared: true) || PartialNullKey(live.Metadata, live.KeyOrdinals, values)) { continue; }
                         var key = BuildIndexKey(plan.Table, live.KeyOrdinals, values, live.Metadata.KeyOrders);
@@ -486,31 +514,33 @@ internal sealed partial class SqlPlanExecutor
                 }
                 referentialFailure?.Throw();
                 foreach (var target in targets) { EnsureLatestVersion(plan.Table, target.PageId, target.SlotIndex, statement.Transaction.Sequence, codeSerialization: true); }
-                foreach (var deletion in deletions.Values.Where(deletion => deletion.Location.PageId.Value >= 0))
+                foreach (var deletion in deletions.Values)
                 {
+                    if (deletion.Location.PageId.Value < 0) { continue; }
                     cancellationToken.ThrowIfCancellationRequested();
                     EnsureLatestVersion(deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, statement.Transaction.Sequence, codeSerialization: true);
-                    TombstoneVersion(statement, bracket, deletion.Location.PageId, deletion.Location.SlotIndex);
+                    TombstoneVersion(statement, bracket, deletion.Table, deletion.Location.PageId, deletion.Location.SlotIndex, replacement: null);
                     await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(deletion.Table, statement), deletion.Table, deletion.Values,
                         SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex), cancellationToken).ConfigureAwait(false);
                 }
                 // Release old mappings before publishing replacements, as in joined UPDATE.
-                foreach (var update in updates.Values.Where(update => update.Location.PageId.Value >= 0))
+                foreach (var update in updates.Values)
                 {
+                    if (update.Location.PageId.Value < 0) { continue; }
                     cancellationToken.ThrowIfCancellationRequested();
                     EnsureLatestVersion(update.Table, update.Location.PageId, update.Location.SlotIndex, statement.Transaction.Sequence, codeSerialization: true);
-                    TombstoneVersion(statement, bracket, update.Location.PageId, update.Location.SlotIndex);
+                    TombstoneVersion(statement, bracket, update.Table, update.Location.PageId, update.Location.SlotIndex, update.NewVersion);
                     await TombstoneIndexEntriesAsync(statement, GetLiveIndexes(update.Table, statement), update.Table, update.OldValues,
                         SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex), cancellationToken, update.NewValues).ConfigureAwait(false);
                 }
                 foreach (var update in updates.Values)
                 {
+                    statement.Metrics.Spill?.Kept?.Forget();
                     cancellationToken.ThrowIfCancellationRequested();
-                    var location = _storage.InsertRow(bracket, update.Table.ObjectId, update.NewVersion);
+                    var location = _storage.InsertVersion(bracket, update.Table.ObjectId, update.NewVersion, statement.Coordinator.VersionStore);
                     if (update.Location.PageId.Value >= 0)
                     { _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex),
                         SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence); }
-                    statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
                     try
                     {
                         await InsertIndexEntriesAsync(statement, bracket, GetLiveIndexes(update.Table, statement), update.Table, update.NewValues,
@@ -523,7 +553,7 @@ internal sealed partial class SqlPlanExecutor
                     cancellationToken.ThrowIfCancellationRequested();
                     if (returned is not null && !HasSequenceProjection(plan.Returning))
                     {
-                        returned.Add(ProjectRow(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken));
+                        returned.Add(ProjectReturning(MergeReturningRow(plan, write), plan.Returning!, evaluator, cancellationToken));
                     }
                 }
                 return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, writes.Count)

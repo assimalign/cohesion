@@ -138,7 +138,8 @@ public sealed partial class SqlSelectMemoryTests
             measured.Code.ShouldBeNull();
             peaks.Add(measured.Peak);
             _output.WriteLine($"CORRELATED_SCALE|base={forceBase}|{count}|{measured.Peak}|records={measured.Records}");
-            measured.Records.ShouldBe(count * 3L);
+            // The first run of the subquery scans u, the second one keeps its two rows.
+            measured.Records.ShouldBe(count + 4L);
         }
 
         // Assert

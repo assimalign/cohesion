@@ -33,12 +33,10 @@ internal static class DocumentTextAnalysis
     internal static string Term(int paths, int ordinal, string text)
         => paths == 1 ? text : (char)(ordinal + 1) + text;
 
-    internal static DocumentText Read(ReadOnlyMemory<byte> content, DocumentIndexMetadata index,
+    internal static DocumentText Read(JsonElement root, DocumentIndexMetadata index,
         CancellationToken token, Action<long>? reserve)
     {
-        if (reserve is not null)
-        { DocumentIndexKeys.ReserveDom(content, index.Paths.Sum(path => (long)path.Length), token, reserve); }
-        using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
+        reserve?.Invoke(DocumentIndexKeys.PathBytes(index.Paths.Sum(path => (long)path.Length)));
         var analyzer = Analyzer(index.AnalyzerId);
         try
         {
@@ -53,7 +51,7 @@ internal static class DocumentTextAnalysis
             int offset = 0;
             for (int i = 0; i < index.Paths.Count; i++)
             {
-                var value = DocumentIndexKeys.NavigateStored(document.RootElement, DocumentIndexKeys.ParsePath(index.Paths[i]));
+                var value = DocumentIndexKeys.NavigateStored(root, DocumentIndexKeys.ParsePath(index.Paths[i]));
                 foreach (var item in Strings(value))
                 {
                     token.ThrowIfCancellationRequested();

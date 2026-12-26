@@ -83,7 +83,6 @@ a numeric measure such as `position <-> ST_Point(0,0)` instead.
 | CS00005 | Bad subtype, SRID or type modifier |
 | CS02022 | Invalid spatial input, including a codec reason |
 | CS02055 | Wrong subtype, mixed SRIDs or incompatible operands |
-| CS05042 | Encoded row exceeds the page limit |
 | CS05057 | Unsupported dimensions, kind pair, comparison or key |
 
 ### Differences from PostGIS
@@ -100,9 +99,11 @@ Cohesion matches PostGIS in assigning SRID 4326 to geography with SRID 0.
 - PostGIS limits several accessors and predicates to geometry. Cohesion also supports geography point access, kind, validity, contains, within and disjoint.
 - PostGIS can implicitly convert between some argument types. Cohesion requires one family per pair and an explicit cast to change families.
 - PostGIS geography `<->` uses the sphere. Cohesion uses the same WGS84 spheroid as two-argument geography distance.
+- PostGIS reads the nearest rows from an index only for `<->`, for an origin of any shape and
+  without a LIMIT too. Cohesion also reads them for `ST_Distance`, but needs one point, a LIMIT
+  and an ascending order. See [nearest rows](#nearest-rows).
 - PostGIS computes geocentric boxes for geography. Cohesion refuses nonempty non-point geography pairs for `&&` because the shared library has no such envelope.
 - PostGIS supports spatial comparisons and grouping. Cohesion refuses them and spatial B-tree keys.
-- PostGIS can store large shapes out of line. Cohesion limits each complete SQL row to 8092 bytes.
 
 ## Spatial indexes
 
@@ -118,6 +119,12 @@ NULLS, INCLUDE, WHERE and unknown, duplicate or nonliteral options are syntax
 errors (CS00003). Specify all four finite numeric bounds in any order, with
 xmin < xmax and ymin < ymax. A partial, nonfinite or inverted box also fails
 with CS00003.
+
+Rows of any number can be indexed. When the index entries exceed
+StatementMemoryBudget, CREATE INDEX sorts them in temporary files. It refuses
+with CS05067 only where the engine has no temporary space, which an in-memory
+engine gets from an explicit TempDirectory. FULLTEXT indexes and ALTER TABLE
+statements that rewrite the table build these indexes the same way.
 
 GEOMETRY requires a declared SRID (CS05112). Zero counts. The closed extent
 is required except at SRID 4326, where omission means (-180 -90, 180 90).
@@ -152,9 +159,46 @@ invalid inputs, a negative or nonfinite distance, an invalid spheroid option,
 a whole-domain covering, a query that could exceed the ST_Covers collection
 budget, an unavailable snapshot or a conjunct that might otherwise hide a
 row error. Existing binding errors still apply. Geography `&&` always uses
-exact evaluation, including the unsupported non-point case. Neither
-`ORDER BY col <-> shape LIMIT k` nor `ORDER BY ST_Distance(col, shape) LIMIT k`
-uses a nearest-neighbour lookup. Both sort exact distances.
+exact evaluation, including the unsupported non-point case.
+
+### Nearest rows
+
+```sql
+SELECT name FROM places WHERE open ORDER BY position <-> @here LIMIT 10
+```
+
+This reads the rows nearest to an origin from the spatial index. `origin <-> col`,
+`ST_Distance(col, origin)` with two arguments, and an output alias or position for
+one of them are the same order. The rows and their order are those of the sort. Equal
+distances keep the order that they have without the index. NULL and empty shapes
+have no distance and take the place of NULL, first unless `NULLS LAST` says otherwise.
+
+The index serves a SELECT from one table when all of these hold:
+
+- The distance is the only ORDER BY key and it ascends.
+- The origin has only literals and parameters. It is one point with the SRID of the
+  column. For GEOMETRY it lies inside the extent of the index.
+- LIMIT is at least 1. LIMIT and OFFSET are literals or parameters, and their sum is
+  at most 4,096.
+- The SELECT has no DISTINCT, grouping, row lock, subquery, outer reference or
+  volatile expression.
+- WHERE does not bind a unique key and does not use a full-text index.
+- The index is visible to the statement. A SNAPSHOT transaction does not see an index
+  that was created after it began.
+- The table is large for the page. A scan of about 730 rows is enough for LIMIT 1,
+  1,200 for LIMIT 10, 5,500 for LIMIT 100 and 49,000 for LIMIT 1000. A WHERE that
+  uses another index counts the rows of that index, and needs fewer unless the
+  index covers the statement.
+
+WHERE is checked for each row that the search reads. An error that WHERE or an output
+would raise for another row does not show. If WHERE refuses most rows near the origin,
+the search stops early and the statement sorts. The search uses at most a quarter of
+the estimated work of the sort. It also stops when the statement has no memory for it.
+
+EXPLAIN shows SpatialNearestScan with `nearest`, the number of rows, and `work_limit`.
+Otherwise the row of the access path gives the reason after `NEAREST unused:`. EXPLAIN
+ANALYZE adds `candidates`, the postings read, or says that the search gave up. The
+rows that it read then count for the access path too.
 
 `COHESION_SCHEMA.INDEXES` shows `SPATIAL` for geography or
 `SPATIAL (xmin ymin, xmax ymax)` with the effective geometry bounds in
@@ -191,7 +235,7 @@ ANALYZE adds spill bytes and runs only when a stage actually spills.
 | INTERSECT/EXCEPT counts and representatives | Both sides partition by comparison hash; bounded local counts/seen sets; survivors return to left ordinal order |
 | Nested-loop reader | One live allowance of 8,192 + L + 256 + 2D bytes per staged buffer, for largest record L and decoded row cost D; each pass opens a fresh independent page and record destination |
 | Stage handoff | Fixed workspace; at most 65,536 bytes beyond the statement grant |
-| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or insufficient workspace, reference-observing catalogs, excluded window ledgers, SQL/JSON and joined DML keep their existing refusals |
+| Excluded values and contexts | Deferred collations, mixed comparison families per set column, unsupported codec cells or insufficient workspace, reference-observing catalogs, excluded window ledgers and joined DML keep their existing refusals |
 
 The value-identity exclusion covers catalogs with reference-bearing or pseudo-type
 application/SQL parameters, application casts or checked domains, including unused
@@ -266,7 +310,7 @@ and non-FULL builds in multi-join plans,
 can vary by process. Rows, order, JoinCandidatePairs, RecordsExamined, calls and the first
 evaluation error retain fitting semantics.
 Residual ON terms, WHERE and projections remain in the caller. Correlated/lateral inputs,
-deferred collations, SQL/JSON, application binary build cells and joined DML retain their existing
+deferred collations, application binary build cells and joined DML retain their existing
 join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool. Probing does not encode payloads.
 Retained left inputs and intermediate outputs of a normalized join tree use the same
 chained row format when they spill. An application-produced binary probe cell
@@ -293,8 +337,9 @@ prefix. Physical fields do not count cumulative I/O. Joins do not report batches
 passes. Aggregation's hash_spill_batches and hash_spill_passes keep their meanings when an
 aggregation also spills. Fitting joins keep base representation, charges and allocations.
 Each analyzed hash build reports hash_budget=spill_on_refusal or no_spill from its executed
-permission, and hash_status=fitting or spilled. Plain EXPLAIN uses spill_on_refusal_if_eligible
-for configured spilling.
+permission, and hash_status=fitting, spilled or not_used (a hash on derived text or CHAR
+whose step ran as a nested loop). Plain EXPLAIN uses spill_on_refusal_if_eligible for
+configured spilling.
 An unbuilt analyzed hash step still reports its executed permission; zero-candidate hash actuals remain NULL.
 Non-hash steps keep hash_budget=no_spill. Fitting descriptions keep base text apart from the hash_budget value, which reports the step's permission, and the added hash_status field. A spilled JoinPlan uses "bounded hash" in place of "bounded in-memory hash".
 
@@ -353,9 +398,15 @@ results; a further spill refuses CS05067 until one is disposed. Active reader wo
 result, including one row of decoding overlap, cannot exceed its sort grant. A new reader that would exceed it refuses CS05067 at
 its first MoveNextAsync, reporting live and requested bytes without affecting other readers.
 
+A statement with an array operation, SQL/JSON or a regular expression sets 1/8 of
+StatementMemoryBudget aside for these expressions if it may use temporary files. The other
+operators then move to files at 7/8 of the budget. State that cannot move, such as the values
+of STRING_AGG and ARRAY_AGG, gives CS05067 at 7/8. An expression that needs more than this
+share for one row can give CS05067 or CS05094. Nothing is set aside without a temporary
+directory or with a StatementTempSpaceQuota of zero.
+
 CS05067 remains for excluded correlated frames,
-recursion, grouping sets, SQL/JSON statements, inferred SQL/JSON domain checks
-during CTAS assignment (a conservative exclusion using a private expression scope), deferred subqueries,
+recursion, grouping sets, deferred subqueries,
 ordered aggregates, ordered sequence deferral, and
 buffers belonging to operators preceding the root sort that have no handoff.
 Window and SQL/JSON owners keep their specific grant codes when they fill first.
@@ -570,7 +621,8 @@ are syntax errors (CS00003). Both index and function configurations accept
 `simple` and `english` without accent folding. The default is fixed at
 `english`, matching pg_catalog.english on the PostgreSQL 16.15 reference
 server. There is no session setting. An unknown name reports CS05101 and a
-nonconstant function configuration reports CS05102.
+nonconstant function configuration reports CS05102. A build whose entries exceed
+the memory budget uses temporary files, as a [spatial index](#spatial-indexes) does.
 
 `COHESION_SCHEMA.INDEXES` reports one row per key with DIRECTION
 `FULLTEXT (english)` or `FULLTEXT (simple)` and NULL in NULL_PLACEMENT.
@@ -703,7 +755,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 51 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 54 stores each key’s effective order in B-tree index extension 4.
 Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -789,11 +841,12 @@ A top-level SELECT can read one index without fetching the table when all these 
 - The physical tree matches the bound table and index. Its key, included-column and predicate
   inputs must be independent of a non-NULL missing-value literal for historical rows.
 
-Reversible keys include BOOLEAN, signed integers of all four widths, DECIMAL/NUMERIC,
-binary strings, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also qualify with
-binary collation. Folded text, CHAR, floating-point values and both timestamp types need an
-included value to return their full representation. A JSONB comparison key also discards numeric
-display scale. Returning a JSONB key column requires its heap value. An index on a different
+Reversible keys include BOOLEAN, signed integers of all four widths, DECIMAL/NUMERIC with
+a declared scale, binary strings, DATE, TIME, INTERVAL and UUID. TEXT/VARCHAR and JSON also
+qualify with binary collation. Folded text, CHAR, floating-point values and both timestamp types need an
+included value to return their full representation. The key of a JSONB value and of a DECIMAL
+without a declared scale omits [trailing zeros](#digits-after-the-decimal-point). Returning
+such a key column requires its heap value. An index on a different
 column can carry the full JSONB value in INCLUDE. INCLUDE cannot repeat a key of the same
 index. All supported stored types can be supplied by an included column.
 
@@ -889,7 +942,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 51 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 54 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -967,7 +1020,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 51 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 54 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -983,7 +1036,9 @@ Actions match child keys after the statement's own assignments. A directly assig
 still matches the old parent receives the action; a key assigned elsewhere keeps that value.
 A later proposal from the same parent row and constraint replaces that origin's earlier proposal.
 Different action origins proposing different values for one column report CS05085, independent
-of traversal order. An unchanged cell adds no proposal; conflicts compare completed values after
+of traversal order. The same number with other [digits](#digits-after-the-decimal-point) is no
+conflict, and the column gets the digits of one of them. An unchanged cell adds no proposal;
+conflicts compare completed values after
 same-origin revisions converge. First-pass ON DELETE SET writes participate with their origins:
 different DELETE/UPDATE replacements raise CS05085, while equal replacements converge. This mixed
 action rule is explicit rather than depending on PostgreSQL trigger order.
@@ -1063,7 +1118,7 @@ existing refusal. CTAS and INSERT SELECT use the same source path.
 | Stage input and sort handoff | At most 131,072 fixed bytes beyond the grant |
 | Indexed partition evaluation | Row and index readers, aggregate caches and ordered frames share the grant. The live-heap guard allows 65,536 bytes beyond it |
 | Deferred collation, unsupported key family or unencodable cell | Refusals follow the rule below; no approximate encoding or spilled-stage restart |
-| Non-membership correlated/deferred frames and SQL/JSON | Existing ownership and refusal |
+| Non-membership correlated/deferred frames | Existing ownership and refusal |
 | DML source | In-memory window state and SELECT buffers share the statement grant |
 | Statement reaching application or SQL-defined reference/pseudo-type parameters, application casts or checked application/SQL domains | Keeps the existing window owner because callbacks can observe reference identity. Binding includes nested calls, views, writes and unevaluated branches. Uncertain calls and conversions count as reachable. Unused registrations have no effect |
 | Statement reaching a SQL-defined function taking only value-type parameters | Keeps batch 6 spill for explicit partitions that fit. Unpartitioned windows retain their original path and partitions needing indexed rows retain their refusal |
@@ -1077,13 +1132,13 @@ size and budget. Exhausting the statement quota after admitting a chain reports
 CK05002. Neither case repeats an expression.
 
 Fitting statements use the existing charges. A later refusal restarts only when no
-restart-sensitive expression can be repeated, restoring its visit count; otherwise it keeps
-the original refusal. If an ordinary memory/quota/floor fallback cannot finish, it preserves
-that original memory code/message, with its temp cause retained as diagnostic exception data.
-The 1,000,000-visit cap and CS05084/CS05094 are unchanged. EXPLAIN ANALYZE includes the stage's
-spilled bytes, runs and merge passes. Stage runs close on completion and every failure or
-owner termination; consumed-run cleanup cannot replace the computed outcome. Startup sweeping
-removes crash leftovers. No persistent or wire format changes.
+restart-sensitive expression can be repeated, restoring its visit count; otherwise it keeps the
+original refusal. If an ordinary memory/quota/floor fallback cannot finish, it preserves that
+original memory code/message, with its temp cause retained as diagnostic exception data. The
+recomputation of frames keeps its limit of 1,000,000 visits (CS05084). EXPLAIN ANALYZE includes
+the stage's spilled bytes, runs and merge passes. Stage runs close on completion and every
+failure or owner termination; consumed-run cleanup cannot replace the computed outcome. Startup
+sweeping removes crash leftovers. No persistent or wire format changes.
 
 Views render, compare and reload window expressions and named definitions through canonical SQL;
 no disk or wire version changes. Reference semantics were re-derived from PostgreSQL
@@ -1352,10 +1407,19 @@ instead acquires its transaction snapshot at the first query. READ COMMITTED ref
 per statement. A temporary begin-horizon pin starts before the truncate gate; the transaction
 context and catalog capture still share the gate with publication. The pin lasts until the first
 admitted data statement or transaction end, protecting an early switch to Snapshot. READ COMMITTED
-releases its begin catalog reference at that first statement. Even a DDL interlock refusal closes
+releases its begin catalog reference at that first statement. Even a refused DDL statement closes
 configuration. SET acquires no data locks and creates no further pins. Default BEGIN, auto-commit,
 DISCARD ALL and pooled reuse retain Snapshot. Typed isolation APIs still accept Snapshot and
 ReadCommitted and refuse Serializable.
+
+At REPEATABLE READ a write of a unique key is refused with CS04005, to be retried, when another
+transaction has freed that key since the snapshot: the snapshot still shows the old row. PostgreSQL
+inserts and then shows both rows. READ COMMITTED and single statements take the key.
+
+A statement at REPEATABLE READ that deletes or changes a parent key is refused with CS04005 in the
+same way when the snapshot still shows a child that another transaction has deleted or moved to
+another parent. PostgreSQL takes the parent away and then shows the child without it. A deferred
+foreign key looks only at the state at COMMIT.
 
 Reference behavior: PostgreSQL `src/backend/commands/variable.c:576-604` (early changes and
 subtransactions) and `src/backend/utils/time/snapmgr.c:293-337` (first-query snapshot).
@@ -1487,10 +1551,11 @@ literal or parameter names to limit blocking to their referenced objects.
 ALTER, RESTART, DROP and DROP SCHEMA CASCADE take conflicting Exclusive grants and
 wait until every holder commits, rolls back or closes. ALTER/DROP also wait for unrelated definition
 DDL, including CREATE VIEW and DROP SCHEMA, within the session lock timeout (CS04044).
-Sequence object grants precede their metadata lease. DROP SCHEMA takes sequence grants,
-table grants, then its definition lease; definition holders never wait for object grants.
-Compatible non-definition table/CTAS leases may precede object grants without blocking sequence
-metadata admission. Descriptions are resolved after locking and metadata admission;
+Sequence object grants precede their shared definition lease. DROP SCHEMA takes sequence grants,
+table grants, then its exclusive definition lease. Definition statements never wait for object
+grants under the lease. A transaction that has replaced a function keeps the lease until it
+ends, and a deadlock with it is reported as CS04065. Shared table/CTAS leases may precede object
+grants without blocking sequence DDL. Descriptions are resolved after locking and the lease;
 a concurrent ALTER cannot fail a running nextval. Deadlock detection,
 lock timeouts and cancellation use the ordinary engine paths. An explicit transaction
 retains sequence locks after a failed statement under the existing lock contract.
@@ -1514,8 +1579,9 @@ following Microsoft's cited contract. Each remaining projected or VALUES row own
 disposable cache scope; nested executions save and restore the outer cache. INSERT SELECT
 assigns a distinct value to each row while sharing repeated standard occurrences within it.
 RETURNING lists containing sequence calls evaluate before the global apply gate, keeping
-durable reservation and setval commits outside that gate. INSERT SELECT keeps one batch for
-such a list so all target defaults run first. Sequence effects remain nontransactional.
+durable reservation and setval commits outside that gate. INSERT SELECT reads its source to the
+end before such a list runs, and keeps one batch if a target default draws from a sequence or
+the statement has DO UPDATE, so those calls run first. Sequence effects remain nontransactional.
 
 ## Generated columns
 
@@ -1774,9 +1840,9 @@ source associations for one UPDATE target fail with structured CS05068 before an
 even for equal source values. DELETE deduplicates physical targets and retains one source association
 for RETURNING; which source is retained and result order are unspecified. Unkeyed equal target rows
 remain distinct. UPDATE RETURNING sees new target values and collected source values; DELETE sees
-old target values and collected source values. Concurrent committed target changes fail through the
-existing first-updater-wins conflict, preserving the original physical identity rather than following
-a replacement row. Constraint and statement-rollback behavior is the same as plain UPDATE/DELETE.
+old target values and collected source values. After a concurrent committed target change the
+statement begins again and collects the associations anew; in a transaction at SNAPSHOT the change is
+the first-updater-wins conflict. Constraint and statement-rollback behavior is the same as plain UPDATE/DELETE.
 This deliberately differs from PostgreSQL's first-update behavior at
 `src/backend/executor/nodeModifyTable.c:2599-2608`.
 
@@ -1879,12 +1945,13 @@ DO UPDATE takes live conflicting rows without waiting during arbitration, before
 WHERE; a false/UNKNOWN filter retains the row lock without changing it. Old/new replacement
 keys follow in a sorted batch. DO NOTHING takes no conflicting-row lock, checking visibility
 under its arbiter key instead (PostgreSQL nodeModifyTable.c:1207-1211). When every proposal
-conflicts and DO NOTHING writes nothing, new arbitration grants are released after visibility
-checks. Keeping that transaction open therefore blocks neither UPDATE of the parent nor a
+of the statement conflicts and DO NOTHING writes nothing, new arbitration grants are released after
+visibility checks. Keeping that transaction open therefore blocks neither UPDATE of the parent nor a
 child INSERT referencing it; locks from earlier transaction work stay held.
 Upserts hold only table IX, allowing different-key defaulted upserts and plain INSERTs to
-progress independently. Reversed multi-row proposal orders can deadlock; the detected victim
-must roll back and retry its entire transaction. Consistent input row ordering reduces
+progress independently. Reversed multi-row proposal orders can deadlock. The victim begins again
+where a write conflict would begin again. At SNAPSHOT, or when a lock of an earlier statement keeps
+the cycle closed, its entire transaction must roll back and retry. Consistent row ordering reduces
 this exposure, as [PostgreSQL advises](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-DEADLOCKS)
 (doc/src/sgml/mvcc.sgml:1546-1555).
 A latest-state lookup under that key lock sees committed or own entries. **Snapshot**
@@ -2003,8 +2070,7 @@ Unordered and ordered index source output (primary or secondary) spool on refusa
 report CS05067 and leave no table. Temp quota and I/O failures retain CK05 codes and leave
 the database online; a declared script keeps its completed prefix and resumes at the failed
 CTAS on a later Build. After a completed copy, a counted temporary close failure does
-not prevent commit/publication; any leftover file is swept at the next open. Oversized
-records refuse CS05042 in row encoding before batch admission at both grants. WITH NO DATA
+not prevent commit/publication; any leftover file is swept at the next open. WITH NO DATA
 executes no sort and creates no temp files.
 The destination remains absent until its entire data build and dedicated writer transaction
 are durable. Ordinary snapshot isolation follows the builder's single commit: a snapshot taken
@@ -2016,22 +2082,33 @@ row set. Conversion, domain, budget, cancellation and storage failures before
 publication leave no table. Crash recovery sees no table or the complete table, and reclaims
 abandoned owners. SQL remains format 29; existing kind-14 reclamation records suffice.
 
-CTAS holds the shared metadata lease for its entire source query and build, following CREATE
-INDEX's precedent. Other sessions' CREATE/DROP of views, functions, domains and schemas fail
-immediately during that lease. Its statement epoch also delays reclamation of owners retired
+CTAS holds the shared definition lease for its entire source query and build, following CREATE
+INDEX's precedent. Other sessions' CREATE/DROP of views, functions, domains and schemas wait
+until that lease ends. Its statement epoch also delays reclamation of owners retired
 meanwhile. Source reads retain their single statement snapshot while table DML/DDL runs concurrently.
 References: local PostgreSQL src/backend/commands/createas.c:90-109,167-185,242-283,342-349
 (SELECT n completion), src/backend/rewrite/rewriteHandler.c:1301-1312 (domain default fallback)
 and src/backend/nodes/makefuncs.c:565-582 (CTAS creates columns without source constraints).
 
 A snapshot captured before publication can read the same old rows after TRUNCATE commits,
-in process and over InMemory/TCP. Tables receive fresh physical owner identities; pinned
-storage descriptions, index seeks and dependent view bindings retain the retired owners.
+in process and over InMemory/TCP. Tables receive fresh physical owner identities. A statement
+uses the names of the catalog as it is when the statement is bound and reads the rows of its
+snapshot (#2315). After `TRUNCATE t` and `ALTER TABLE t RENAME TO u` an older transaction finds
+its rows under `u`, and `t` is unknown (CS01014). After `RENAME COLUMN a TO b` it reads the old
+values under `b`, and `a` is unknown (CS01015). A name another table took means that table,
+which is empty for the older snapshot. A table dropped after its replacement is unknown. A view
+or function with the new text reads the old rows, and index seeks use the retired indexes.
+The same holds after a table rewrite: RewriteTableAsync, ALTER COLUMN TYPE, or an identity or
+stored generated ADD COLUMN. A column whose values were made by a rewrite is not known to a
+transaction older than the rewrite, and neither is a virtual column added after it. A column
+dropped since is unknown, a column added since reads the value it was added with, and after
+ALTER COLUMN TYPE the older transaction reads the stored type.
 Direct joins, joining views and joins with untouched tables use that same snapshot. A statement snapshot
 retains its owner even when auto-commit or ReadCommitted binding starts after publication.
 DML rebinds before writing. This includes INSERT SELECT and joins inside subqueries, views
-and WITH bodies. A fixed snapshot that still needs a retired table reports CS04006. Run the
-statement in a new transaction. Current readers see empty replacements. Deferred
+and WITH bodies. A fixed snapshot that still needs a retired table reports CS04006, under the
+old name or a new one. Run the statement in a new transaction. Current readers see empty
+replacements. Deferred
 reclamation frees old rows and indexes only after all older transaction and statement pins end.
 Prepared storage is also durably reclaimable if cancellation, an exception or a crash prevents
 publication; recovery sees either the complete original set or the complete replacement set.
@@ -2137,14 +2214,15 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `START TRANSACTION` / `BEGIN [WORK\|TRANSACTION]` / `COMMIT [WORK\|TRANSACTION]` / `END` / `ROLLBACK [WORK\|TRANSACTION]` | Supported | Spellings map to the existing BEGIN/COMMIT/ROLLBACK session commands (+0 clauses). Like every SQL statement, a valid spelling without `;` receives informational CS00009, with no error or warning; with `;` it has no parser diagnostics. START and WORK are contextual, so columns named start/work remain valid. END takes no suffix; without a transaction its CS04002 message names COMMIT. Commit and rollback observe caller cancellation only before their end starts (#1246); a pre-canceled explicit end leaves the transaction usable. Once execution completes, automatic commit ignores caller cancellation and delivers the committed result; real append and durability failures retain their normal errors. Catalog DDL that self-committed finishes mandatory cleanup with CancellationToken.None and delivers its committed result even if the caller canceled; a successful CREATE TABLE requires no retry and exists once after reopen. `SqlCommitCancellationConformanceTests` covers the end boundary and committed rows after reopen. END WORK/TRANSACTION, AND [NO] CHAIN, BEGIN TRAN/named transactions and COMMIT PREPARED stay CS00003. ABORT [WORK\|TRANSACTION] and PREPARE TRANSACTION stay CS00002; TRANSACTION alone is not a statement. |
 | `DEFERRABLE` / `SET CONSTRAINTS` | Supported for foreign keys (+2 clauses) | Column and table declarations set the initial mode. SET CONSTRAINTS changes the selected modes and IMMEDIATE checks outstanding references. A failed COMMIT reports CS03039 and rolls back. |
 | `BEGIN` / `START TRANSACTION ... ISOLATION LEVEL` and `SET TRANSACTION ISOLATION LEVEL` | Supported (+2 clauses) | READ COMMITTED, READ UNCOMMITTED and REPEATABLE READ execute; SERIALIZABLE is CS04073. SET is early-block-only, with an outside-block CS04071 warning/no-op and CS04072 late-state refusals. See Transaction isolation (#1012) for mode lists, timing and begin-snapshot semantics. |
-| `MERGE` | Ordered actions, BY SOURCE and RETURNING, ReadCommitted target rechecks and mixed-action final-state foreign keys | Existing constraint/action codes; CS04064 for Snapshot target conflicts |
+| `MERGE` | Ordered actions, BY SOURCE and RETURNING, ReadCommitted target rechecks and mixed-action final-state foreign keys | Existing constraint/action codes; CS04064 for target conflicts in a Snapshot transaction |
 | `GRANT` | Not in the dialect | `CS00002` |
 
 CREATE INDEX and constraint backing builds retain the table lock and statement snapshot while
-committing at most 64 source rows per physical bracket (#1808). Metadata publishes once after
-all chunks succeed; a failed build leaves the previous schema available. Buffered build rows
-charge the existing statement memory grant. DROP INDEX retains pages for old snapshots and
-statement handles, then reclaims only that index's physical owner.
+committing at most 64 index entries per physical bracket (#1808). A build sorts its entries in runs
+that take up to half of the statement memory grant, so it needs no temporary space and refuses
+CS05067 only when one entry does not fit. Metadata publishes once after all chunks succeed; a failed
+build leaves the previous schema available. DROP INDEX retains pages for old snapshots and statement
+handles, then reclaims only that index's physical owner.
 
 ## SELECT locking clauses
 
@@ -2178,9 +2256,9 @@ detection (CS04065) and the lock timeout (CS04044). NOWAIT fails immediately
 with CS04077 (PostgreSQL 55P03). SKIP LOCKED drops the candidate and continues
 until LIMIT is satisfied or the input ends. The resulting subset depends on
 other transactions and is suitable for queues. A concurrent commit that changed
-or deleted a selected version causes a retryable CS04064 (40001) after the lock
-is granted, even at READ COMMITTED. The executor checks the original version
-instead of following its successor and reapplying the predicate.
+or deleted a selected version makes the statement begin again after the lock is
+granted: it reads the new state, and applies the predicate and the order to it. In
+a transaction at SNAPSHOT the change causes a retryable CS04064 (40001).
 
 All locks and version checks complete before the first result row is delivered.
 A conflict partway through the statement returns an error with no result prefix.
@@ -2344,7 +2422,7 @@ and external child ownership are checked before commit using the existing owners
 with operation `DROP SCHEMA`. Both schema statements are self-committing DDL and receive
 `CS04003` inside an explicit transaction.
 
-DROP SCHEMA acquires table locks before its definition metadata lease and revalidates the
+DROP SCHEMA acquires table locks before its exclusive definition lease and revalidates the
 namespace contents before publication. If they changed, it starts again with the current contents.
 
 After DROP SCHEMA/TABLE/INDEX or ALTER TABLE commits its catalog change, caller cancellation
@@ -2392,6 +2470,8 @@ SET and VALUES show each scalar child under Subqueries or CorrelatedSubqueries, 
 the mutation and its normal inputs. MERGE keeps action subqueries under MergeAction. Each
 count child carries its LIMIT, OFFSET, FETCH or TOP clause in its plan detail. Plain EXPLAIN
 does not execute volatile functions in these children.
+An index bound that comes from an enclosing row prints as `outer.column`, and so does the key of a
+table whose rows the statement keeps for its subqueries (`KeyedTableScan`).
 Rows travel unchanged in existing SQL header/row/complete frames.
 
 ## Referential actions
@@ -2444,6 +2524,8 @@ lexes as `TokenType.Unrecognized` and reports one `CS00003` at the character
 statement now keeps only its command type: no alias, column or `NULL` placeholder
 is built around the character. An operand `?` receives the shared supported-form
 message, as does `:name`. A trailing stray `?` retains the generic character message.
+A text with more than 256 lexical errors reports the first 256 and one more `CS00003` that
+counts the others and spans them. A syntax error between those others is not reported by itself.
 Infix `?` tests JSONB existence.
 A non-ASCII decimal digit, such as Arabic-Indic `٣` or fullwidth `１`, is a character
 outside the dialect too:
@@ -2918,7 +3000,7 @@ A single ALTER COLUMN TYPE publishes its replacement atomically. A script with s
 such statements can stop between them. The schema add-on uses the same statement
 boundaries. It can drop and re-add a foreign key around a change to both sides.
 
-Current format 51 stores multi-record script receipts in kind 12 and one
+Current format 54 stores multi-record script receipts in kind 12 and one
 registration per index in kind 3. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
@@ -3429,9 +3511,9 @@ between the two inputs. In SELECT a single equality may use typed expressions
 that can fail or call an application function. Each operand must reference only
 its own input. Compound conditions still require the non-throwing proof.
 CS05070 refuses unsupported physical conditions before either input is read.
-Inequality-only or OR-only conditions, CHAR-only keys, subqueries and unvalidated
-derived text are excluded. Safe merged USING COALESCE keys and widening casts
-can join later inputs. The written right subtree builds even when the left is empty. Every
+Inequality-only or OR-only conditions and subqueries are excluded. Safe merged
+USING COALESCE keys and widening casts can join later inputs. The written right
+subtree builds even when the left is empty. Every
 build row, including NULL keys and duplicates, has its own match flag; only TRUE ON marks it.
 Unmatched rows from both sides receive NULL for all columns of the opposite subtree.
 WHERE filters after null extension. EXPLAIN JoinStep names FullHashJoin and unmatched=both;
@@ -3487,9 +3569,10 @@ WHERE predicates after null extension; nullable-side ON predicates may filter be
 Only predicates whose entire evaluation is proven unable to raise an error may move:
 comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE over columns, constants and supplied
 parameters with compatible operand types and fixed collations (index-backed for text).
-LIKE also requires a validated constant/parameter pattern and escape. Text predicates
-over derived outputs remain residual because those values lack stored rows' valid-Unicode
-guarantee; unknown column types likewise provide no safety proof. Standard identity
+LIKE also requires a validated constant/parameter pattern and escape. A text predicate
+over a derived input moves only when the engine finds no invalid Unicode text in the
+derived inputs of the join, and never for the columns of JSON_TABLE or a LATERAL input.
+Unknown column types provide no safety proof. Standard identity
 and widening numeric casts qualify only without target modifiers; narrowing,
 text-to-number, domain and application casts remain at their original level.
 Predicate pushdown admits only text LENGTH/CHAR_LENGTH/CHARACTER_LENGTH and the six
@@ -3501,6 +3584,39 @@ divisor on a row discarded by the join or an earlier WHERE/ON term still raises 
 Complete ON/WHERE residuals retain
 NULL, duplicate-key and mixed-numeric comparison semantics, including scan fallback
 when a planned index is detached or replaced.
+
+A comparison in the WHERE can also limit what a join reads from the table that it starts at:
+
+```sql
+SELECT l.*
+FROM lines l
+LEFT JOIN orders o ON o.id = l.order_id
+LEFT JOIN customers c ON c.id = o.customer
+WHERE c.name = 'Ada'
+```
+
+An index on `customers.name` finds the customer, one on `orders.customer` finds the orders, and one
+on `lines.order_id` finds the lines. The join then reads only these lines. In the same way
+`customers c LEFT JOIN orders o ON o.customer = c.id WHERE o.id = 7` reads only the customer of that
+order. This needs four things:
+
+- The WHERE compares a column of the joined table with a constant or a parameter, by `=`, `<`, `<=`,
+  `>`, `>=` or BETWEEN, and an index serves the comparison. It stands alone or below AND.
+  `c.name IS NULL` and a comparison below OR can keep an order without a customer, so they limit
+  nothing.
+- The joins are INNER or LEFT, and each one on the way compares columns by `=`. An index of the
+  table that comes next on the way serves this comparison.
+- The way ends at the first table, or at the second one when an INNER JOIN names the referenced
+  table first: `customers c JOIN orders o ON o.customer = c.id`. When neither of these two has a
+  unique key for the other, as two orders of one customer, a comparison with the second one leads
+  nowhere. The engine then chooses by cost which of the two is read first.
+- The way costs less than what the join reads without it.
+
+The rows of the result are the same. Without an ORDER BY their order can change, and a row that is
+not read cannot raise an error. With `10 / l.amount > 1` in the WHERE, a line of another customer no
+longer fails the statement when its amount is 0. EXPLAIN shows a `KeyListSeek` for each table on the
+way and below them the `IndexSeek` that finds the first rows. The engine follows the way while it
+compares costs, so a plain EXPLAIN reads the rows on it too.
 
 Only TRUE matches ON or the implicit USING equalities; FALSE and UNKNOWN do not.
 LEFT supplies NULL for every right column when no candidate matches; RIGHT supplies NULL for every column of its written left subtree. A predicate in
@@ -3615,7 +3731,8 @@ SQ-M3 locks the latest version of a concurrently changed modifying target under 
 and reevaluates the original ON predicate and ordered WHEN clauses against it, retaining the
 original source. A broken match produces both unmatched directions; a deleted MATCHED target
 produces BY TARGET only. BY SOURCE never becomes MATCHED and a concurrently deleted BY SOURCE
-row disappears. Snapshot retains a retryable serialization refusal with CS04064. Competing INSERTs
+row disappears. A transaction at Snapshot retains a retryable serialization refusal with CS04064, and a
+MERGE outside a transaction begins again. Competing INSERTs
 use ordinary uniqueness enforcement. Independent action subqueries remain cached per statement;
 scalar assignments reevaluate on a target recheck.
 
@@ -3659,7 +3776,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog payload can hold **8,076 encoded bytes**. The following limits
-apply in SQL storage format 51. Name lengths, quoting, expressions and other
+apply in SQL storage format 54. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3694,7 +3811,9 @@ comparison decides the result even when the other bound is NULL. For example,
 `3 BETWEEN NULL AND 2` is false and its negation is true. A CHECK accepts an
 unknown result. A WHERE clause or partial index includes only true results.
 `BETWEEN SYMMETRIC` accepts either ordering of the bounds. With a NULL bound,
-both `BETWEEN SYMMETRIC` and `NOT BETWEEN SYMMETRIC` return NULL.
+both `BETWEEN SYMMETRIC` and `NOT BETWEEN SYMMETRIC` return NULL. Each of its
+three operands is evaluated once. An index gives it no range: it filters the
+rows that the other predicates leave.
 
 - **Binary:** unsigned byte-by-byte lexicographic order. The first differing
   byte decides; a proper prefix sorts before its extension. Equality requires
@@ -3792,22 +3911,23 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 51 with an error that names
-the database, the format it found and the format it supports. When the journal
-needs replay, the engine checks the catalog marker and index roots in Storage's
-read-only recovered view before writing to the database. A format refusal leaves
-all three files byte-identical. B-tree page format 3 (#1809) is required. An
+open a database on any format except 54 with an error that names
+the database, the format it found and the format it supports. The engine checks
+the catalog marker and index roots in Storage's recovered view before it writes
+to the database. A format refusal leaves all three files byte-identical. B-tree
+page format 3 (#1809) is required. An
 unsupported tree format is refused with CK06101. An established database
 requires its format marker. Only a declaration can finish an interrupted creation.
 Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE
 default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use
-format 51, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
+format 54, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
 owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling;
 earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse
 its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C#
-maintenance operation; it adds no SQL statement. Read-only snapshots retain the original layout
-until they end. Writers replan if a table changes during a lock wait. A fixed snapshot that still
-requires a retired owner for DML or a parent probe gets CS04006, including after a parent rename.
+maintenance operation; it adds no SQL statement. Read-only snapshots read the original owner
+and layout, under the names a statement binds, until they end. Writers replan if a table changes
+during a lock wait. A fixed snapshot that still requires a retired owner for DML or a parent probe
+gets CS04006, including after a parent rename.
 Run the statement in a new transaction. Empty DML input, MATCH SIMPLE null keys and self-keys
 satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON
 CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal
@@ -4068,6 +4188,19 @@ SqlInvalidStatementConformanceTests corpus exercises these refusals in process a
 CREATE TABLE IF NOT EXISTS succeeds without validating key declarations when the table already
 exists and leaves it unchanged, matching PostgreSQL parse_utilcmd.c:202 (without its NOTICE).
 Refusing repeated FOREIGN KEY child columns is stricter than PostgreSQL.
+
+`ALTER TABLE t DROP CONSTRAINT name` drops a primary key (#2266). The key and its index go in
+one catalog commit, so after a crash the table has its old key or none. The key's columns stay
+NOT NULL, as in PostgreSQL; `ALTER COLUMN c DROP NOT NULL` removes that afterwards. A foreign
+key whose referenced columns are the key's, on another table or on the table itself, refuses
+the drop with CS03056, and the message names the foreign key and its table. DROP INDEX and
+DROP CONSTRAINT on a unique index that a foreign key uses give the same message. The refusal
+stands even when another unique index covers the same columns. DROP INDEX on a primary key's
+index stays refused with CS03056, and the message names the DROP CONSTRAINT statement. A new
+primary key can be added afterwards, on other columns or under the old name. Statements bound
+after the drop do not use the key: ON CONFLICT without a target arbitrates on the remaining
+unique indexes, and a cached plan binds again. CASCADE or RESTRICT after the constraint name is
+a syntax error (CS00003).
 
 ## Grouping and aggregate functions (#1020)
 
@@ -4476,8 +4609,10 @@ ANY and SOME remain contextual identifier spellings and keep their canonical quo
 
 Subqueries are separate planned queries. An uncorrelated assignment or projection child materializes once
 per occurrence under the statement snapshot; a child referencing an enclosing scope executes for
-each outer row. Supported forms are correlated and uncorrelated
-`IN (SELECT ...)`, `NOT IN (SELECT ...)`, `EXISTS (SELECT ...)`,
+each outer row. When its condition compares a column with a value of the outer row, the child finds
+its rows by an index, or the statement keeps the rows by that column if its memory budget allows
+it. Neither changes the rows, their order or an error. Supported forms are correlated and
+uncorrelated `IN (SELECT ...)`, `NOT IN (SELECT ...)`, `EXISTS (SELECT ...)`,
 `NOT EXISTS (SELECT ...)`, and scalar `(SELECT ...)` expressions. They compose
 with the supported SELECT projection, WHERE, INNER JOIN/ON, GROUP BY/HAVING,
 ORDER BY, LIMIT, and OFFSET surface, including nested queries and wire execution.
@@ -4485,7 +4620,10 @@ A SELECT without FROM reads one implicit row (#1373), so SELECT 1 and SELECT f(1
 return one row. WHERE FALSE or NULL and LIMIT 0/OFFSET 1 can remove it; aggregates,
 ordering, DISTINCT, set operands, derived tables and views use ordinary query semantics.
 A wildcard without FROM fails with CS05013. Scalar and IN queries must return
-exactly one column; EXISTS accepts any valid select list.
+exactly one column; EXISTS accepts any valid select list. Its columns and functions must exist, but
+its expressions do not run, and the query ends at its first row. So EXISTS (SELECT 1/0 FROM t) is
+TRUE for a table with rows, as in PostgreSQL. With OFFSET, grouping, windows or a set operation, the
+expressions run.
 
 | Form | Result semantics |
 |---|---|
@@ -4514,10 +4652,19 @@ continue across batches. A constraint in an early batch can fail before a later 
 A failed statement can consume identity and sequence values.
 
 Each batch takes up to 1,024 rows and aims for 1/64 of the statement memory budget. It can
-always take its first row. Key locks are ordered per batch. Overlapping inserts can deadlock.
-Roll back the victim transaction and retry. ON CONFLICT, an immediate self-reference and a
-RETURNING list with a sequence call each require one batch for the whole statement. Such a
-batch must fit the grant. All RETURNING rows share one result and count against the grant
+always take its first row. Key locks are ordered per batch and stay until the transaction ends.
+Overlapping inserts and upserts can deadlock. The victim begins again where a write conflict would
+begin again. When it reports `CS04065`, roll back its transaction and retry.
+ON CONFLICT works in batches too, and a row may refer to one of its own table that a later batch
+brings. Such a key, and the place of each row that DO UPDATE wrote, count against the grant until
+the statement ends. Two kinds of statement need one batch for all rows:
+
+- DO UPDATE, if it assigns a column of a unique index, if the table has a partial unique index or
+  a unique generated column, or if the clause or RETURNING calls a function that may read the table.
+- A sequence call in RETURNING, if the statement has DO UPDATE, if a column default draws from a
+  sequence, or if RETURNING calls a function that may read the table.
+
+Such a batch must fit the grant. All RETURNING rows share one result and count against the grant
 until delivery. Either limit can refuse the statement with CS05067.
 
 Names resolve in the innermost FROM/JOIN scope first, then through enclosing
@@ -4700,10 +4847,10 @@ scanned row and at each iteration. All grants unwind on completion, early stop,
 refusal or cancellation. EXPLAIN shows RecursiveUnion and WorkTableScan;
 EXPLAIN ANALYZE adds iteration, accepted-row and candidate counters.
 
-Binding still defers count/seek and constant-fold evaluation once recursion is
-identified. Ordinary CREATE VIEW definitions containing WITH RECURSIVE freeze the
-anchor metadata, execute on demand and rebind after reopen. CREATE RECURSIVE VIEW
-remains excluded. No catalog, storage or wire format changes are needed.
+A table or query that reads no recursive entry keeps the plan it has without the WITH; an input of a
+statement that reads one keeps its restrictions and index seeks. Ordinary CREATE VIEW definitions
+containing WITH RECURSIVE freeze the anchor metadata, execute on demand and rebind after reopen.
+CREATE RECURSIVE VIEW remains excluded. No catalog, storage or wire format changes are needed.
 
 IsRecursiveScope records the list modifier on each AST definition, independently
 of whether it self-references. Binding retains the existing case-insensitive name
@@ -4944,11 +5091,11 @@ that would refuse the same text as a statement. `SqlExpressionRenderer` refuses 
 tree deeper than 4096 levels with `NotSupportedException`, because no parser would
 read its text back. An `AND`/`OR` chain renders term by term to the text the nested
 binary form rendered (`a AND b AND c`, `a AND (b AND c)`), so canonical text stored
-before chains were n-ary reads back to the same chain and renders unchanged. A
-database opened on a thread too small to read its deepest definition back fails to
-open with an error that says so, that the catalog is not damaged, and to open it on
-a thread with a larger stack. A statement that reads a definition back on such a
-thread, such as a DDL proving its canonical text, fails with `CS05004` instead.
+before chains were n-ary reads back to the same chain and renders unchanged. An
+engine opens a database on a thread of its own with a large stack. If even that is too
+small for the deepest definition, the open fails with an error that says so and that
+the catalog is not damaged. A statement that reads a definition back on a thread that
+is too small, such as a DDL proving its canonical text, fails with `CS05004` instead.
 
 **The engine checks its stack too.** Every recursive walk over a statement (the
 session's system-relation scan, planning, evaluation, CHECK validation, and
@@ -5519,7 +5666,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 51 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 54 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5741,7 +5888,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 51
+in the search value. The structural key cannot reconstruct display scale. SQL format 54
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -5803,9 +5950,10 @@ functions that return JSONB. The operators evaluate as residual predicates.
 An identical bound predicate can establish
 partial-index membership when an ordinary key comparison supplies seek bounds.
 A stronger containment condition supplies no implication proof.
-Cohesion charges document reading and each search to the statement work and
-memory budgets (CS05094), observes cancellation during traversal and applies
-the JSONB admission limit of 128 levels.
+One use of an operator may take 1,000,000 steps to read its documents and to
+search them. Its memory counts for the statement. CS05094 reports both limits.
+The search observes cancellation, and the JSONB admission limit of 128 levels
+applies.
 
 ### IS JSON
 
@@ -6036,7 +6184,7 @@ misses within a descent, such as a missing member or an incompatible
 container for an accessor. Other method errors still apply. Lax unwrapping
 may select an item both from a parent and from a descendant. For example,
 `lax $.**.a` on `[{"a":1}]` produces two copies of 1. Each inspected item
-counts toward the statement visit cap, including items outside the requested
+counts toward the visit limit of the path, including items outside the requested
 levels.
 
 #### PASSING
@@ -6093,8 +6241,11 @@ existential and exposes neither match positions nor subexpression selection.
 CS02086 reports the existing pattern length, depth, repetition, class and
 automaton limits.
 
-Paths and window-frame recomputation share a 1,000,000-visit statement cap.
-Each predicate, pair, inspected item and regex work estimate is charged.
+One evaluation of a path takes at most 1,000,000 visits. Each predicate, pair,
+inspected item and regex work estimate counts. The count starts again with each
+call of a function, each row and each path of JSON_TABLE, so a long table never
+reaches the limit with paths that are cheap for one row. The timeout of the
+statement and its cancellation token end a statement that takes too long.
 Transient sequences, PASSING values and encoded regex subjects use
 StatementMemoryBudget. CS05094 reports those limits and the 65,536 UTF-16-unit
 path and 256-level path grammar limits. The regex compiler shares the statement
@@ -6214,8 +6365,7 @@ finite dates and timestamps only. The INTERVAL type stores one duration. For exa
 `24:00:00` and `1 day` both format as `1 day`. PostgreSQL preserves a separate
 clock field, calendar months and years, and can change its text with IntervalStyle. SQL NUMERIC arguments use the engine's finite Decimal domain. Its 96-bit
 coefficient and 28-place scale can retain fewer trailing zeros than PostgreSQL's
-unconstrained numeric, including for pre-existing values whose input scale was
-discarded. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
+unconstrained numeric. PostgreSQL has SMALLINT as its smallest signed integer type. Cohesion's TINYINT
 uses the same JSON representation. TIME WITH TIME ZONE and vector values
 are outside the constructor surface. Existing Cohesion JSON depth, Unicode
 and JSONB numeric admission rules apply. The legacy text routines
@@ -6349,8 +6499,9 @@ engine reuses the prepared argument values for columns. In this case
 PostgreSQL can evaluate volatile arguments more often. The forward cursor can stop at
 LIMIT before evaluating later columns or sibling paths. PostgreSQL's
 TableFuncScan fills a tuplestore first. Each requested row path still
-finishes before its first row. The statement memory and work limits above
-cover retained sequences, nested expansion and output evaluation.
+finishes before its first row. The statement memory limit above covers
+retained sequences, nested expansion and output evaluation. The visit limit
+above holds for each row path and for each typed column by itself.
 Views and SQL functions store the same canonical query text as for other
 table functions.
 
@@ -6529,7 +6680,8 @@ use that order. An ordinary string literal or a text parameter takes the
 enum type in an assignment or comparison. Use `CAST(text_expression AS mood)`
 for typed text and `state::text` for the label. Unknown labels, including
 wrong case, raise CS02022 (22P02). Comparisons with a different enum type,
-numeric operand or typed text raise CS02055. A common type cannot combine
+numeric operand or typed text raise CS02055, and so does a foreign key between
+columns of two enum types or of an enum and text (42804). A common type cannot combine
 an enum with a number (CS02080). CASE branches, COALESCE, GREATEST,
 LEAST, VALUES and set operations can combine one enum type with untyped
 labels and NULL. GREATEST and LEAST ignore NULL arguments and return NULL
@@ -6698,7 +6850,7 @@ bound is 1. The optional size has no effect. Elements may be any stored SQL
 scalar including JSON and JSONB. Length, scale, precision and a character
 collation apply to elements. For example, `VARCHAR(4)[] COLLATE case_insensitive`
 allows any number of strings up to four characters each, subject to the
-65,535 element limit and the row size limit.
+65,535 element limit and the statement memory budget.
 
 `ARRAY[1,NULL,3]` infers a common element type. `ARRAY[]::INT[]` is empty,
 `ARRAY[NULL]::INT[]` has one null element and `NULL::INT[]` is a null array.
@@ -6749,6 +6901,8 @@ under the effective collation. Duplicates are ignored. A NULL element matches
 nothing, including another NULL element. Each predicate propagates a NULL array.
 `@>` and `<@` also accept pairs of JSONB values. A mix of JSONB and SQL arrays,
 or incompatible SQL operands, raises CS02055.
+The three operators compare elements in pairs, and one comparison of two arrays
+takes at most 1,000,000 steps (CS05094).
 
 Concatenation resolves compatible types to a common element type. Given an array
 operand, an untyped string on the other side is array input and an untyped NULL
@@ -6788,7 +6942,7 @@ input and output, collation precedence and element formatting follow the
 existing Cohesion scalar dialect. String splitting uses ordinal delimiter and
 placeholder matching. Cohesion also exposes TINYINT arrays and the JSONB-array
 key-operator form. Array creation is limited to 65,535 elements (CK02007) and
-the available statement grant (CS05067). A stored row remains subject to CS05042.
+the available statement grant (CS05067).
 
 Partial indexes require an identical bound predicate. They infer no
 containment, overlap or quantified relationships. A CHECK supplies no evidence
@@ -7097,7 +7251,8 @@ lengths can compare equal under the index's collation.
   and a leading `+` or `-` are accepted; exponent notation such as `'1.5e2'`,
   grouping, and a decimal point without digits on both sides are rejected.
   Unquoted SQL numeric literals retain their separate lexical rules.
-  Declared scale does not promise display padding or arbitrary precision.
+  The stored value has exactly the declared number of
+  [digits after the decimal point](#digits-after-the-decimal-point).
   Scale 28 needs no rounding of a value Decimal can hold. Declaration validation
   rejects precision outside 1..28 or scale outside 0..precision.
 
@@ -7108,6 +7263,43 @@ client's `SqlClientException` retains `ConnectionUsable = true`. Earlier success
 statements of an explicit transaction remain available to commit or roll back.
 The shared rule corrects the earlier CAST, DEFAULT and domain behavior too: CAST
 now truncates character values, and all four paths round NUMERIC to its scale.
+
+## Digits after the decimal point
+
+A NUMERIC value has a number of digits after its decimal point, its scale. `7`, `7.0` and `7.00`
+are the same number with different digits. A result shows the digits of the value, in process,
+in messages to a client and as text.
+
+- A column, an array element or a CAST with a declared scale has exactly that many digits.
+  NUMERIC(10,2) returns `0.50` for `0.5`, and NUMERIC(20) returns `7`.
+- A column without a declared scale returns the digits that were written: `7.0` stays `7.0`.
+- Comparisons ignore the digits. `1.5` and `1.50` are equal in WHERE, joins, GROUP BY, DISTINCT,
+  primary and unique keys, foreign keys and index lookups. GROUP BY and DISTINCT return the digits
+  of one of the equal values.
+- An UPDATE that changes only the digits of a referenced key runs the ON UPDATE action. CASCADE
+  writes the new digits to the referencing rows, and RESTRICT refuses the statement.
+
+These rules are PostgreSQL's. The digits of a calculated NUMERIC value:
+
+| Expression | Digits after the decimal point | PostgreSQL 16 |
+| --- | --- | --- |
+| A literal, or CAST of text to NUMERIC | As written | Same |
+| `a + b`, `a - b`, `a % b`, MOD | The larger number of the two operands | Same |
+| `a * b` | The sum of both operands | Same |
+| `-a`, ABS, MIN, MAX, GREATEST, LEAST, COALESCE, CASE | Those of the returned value | Same |
+| SUM | The largest number of all inputs | Same |
+| ROUND(a), CEIL, FLOOR | None | Same |
+| ROUND(a, s) with s from 0 | s, at most 28 | s |
+| `a / b`, AVG | As many as the exact quotient needs, up to 28: `1.00 / 4` is `0.25` | At least 16 significant digits: `0.25000000000000000000` |
+| POWER with an integer exponent | Those of the repeated product: `POWER(1.50, 2)` is `2.2500` | At least 16 significant digits: `2.2500000000000000` |
+| VAR_POP, VAR_SAMP, STDDEV_POP, STDDEV_SAMP | As many as fit, up to 28 | At least 16 significant digits |
+| EXTRACT of SECOND or EPOCH | As many as the value needs, up to 7: `30` | 6: `30.000000` |
+
+A quotient keeps at least the difference between the digits of `a` and `b`, so `7.00 / 7` is
+`1.00`. PostgreSQL rounds `n / 3` for 7 to `2.3333333333333333`, and Cohesion returns
+`2.3333333333333333333333333333`. A result with more than 28 digits after the decimal point, or
+more digits than [NUMERIC](#declared-bounds-on-writes-1418) holds, is rounded to those that fit.
+SQRT, EXP and LN return DOUBLE PRECISION.
 
 ## Explicit conversion (`CAST`, #1022, E3)
 
@@ -7256,7 +7448,7 @@ supply a floating operand, cast text to REAL or DOUBLE first.
   Decimal's own precision limit. If the rounded text still cannot fit Decimal
   exactly, or unscaled text cannot fit it exactly, conversion fails with the same
   `CS02002` code.
-  The output does not promise padding to the declared scale.
+  The result has exactly s digits after the decimal point.
 - **Strings:** CHAR/CHARACTER and VARCHAR/TEXT permit an optional length
   n from 1 through 10485760; bare CHAR is CHAR(1), while bare VARCHAR/TEXT have no CAST length limit.
   Length counts Unicode scalar values. Longer results truncate at a character boundary; CHAR pads shorter results. The
@@ -7354,7 +7546,7 @@ use ordinal Unicode scalar matching.
 | RPAD(text, integer [, fill]) | TEXT | Strict | I | PG; nonpositive length gives empty text; default space |
 | REVERSE(text) | TEXT | Strict | I | PG; reverses Unicode scalars |
 | ABS(TINYINT), ABS(SMALLINT), ABS(INTEGER), ABS(BIGINT), ABS(REAL), ABS(DOUBLE), ABS(NUMERIC) | Input type | Strict | I | A signed integer minimum raises CS02002 |
-| ROUND(numeric); ROUND(exact_numeric, integer_scale) | Numeric result | Strict | I | ISO / PG; exact halves away from zero, approximate halves to even; negative exact scale decides once from the exact discarded remainder, without division rounding (#1661) |
+| ROUND(numeric); ROUND(exact_numeric, integer_scale) | Numeric result | Strict | I | ISO / PG; exact halves away from zero, approximate halves to even; a nonnegative integer_scale is the number of digits after the decimal point, at most 28; negative exact scale decides once from the exact discarded remainder, without division rounding (#1661) |
 | FLOOR(numeric) | Numeric result | Strict | I | ISO / PG |
 | CEILING(numeric) | Numeric result | Strict | I | ISO / PG |
 | CEIL(numeric) | Numeric result | Strict | I | PG alias of CEILING |
@@ -7595,8 +7787,17 @@ in the diagnostic carrier. NOT NULL remains CS03024 (23502). The live constraint
 in SqlLanguageConformanceTests and both-transport SqlConstraintDiagnosticWireTests pin the
 codes, locations, statement rollback and continued use of the session/transaction.
 
-**Row and index-key limits (#1266).** Every encoded row, including its MVCC header and
-physical column layout, must fit the storage record limit (currently 8,092 bytes).
+**Row and index-key limits (#1266, #2156).** A row can be longer than a page. When its encoded form,
+including the MVCC header, passes 8,092 bytes, its largest TEXT, VARCHAR, CHAR, JSON, JSONB, BYTEA,
+array, GEOMETRY and GEOGRAPHY values are stored outside it and the row keeps 36 bytes for each.
+One value is limited by StatementMemoryBudget: three times its encoded length must fit in the
+budget, to store it and to read it, about 21 MB of value at the default of 64 MB. The same holds for
+all values of one result row together and for all values that one INSERT, UPDATE or MERGE stores
+(CS05067). A SELECT whose result does not fit in memory needs five times the length of one row, for
+the temporary file, and DISTINCT and GROUP BY on the value itself need seven and ten times. A
+network client also needs each result row to fit in one 16 MiB frame (CS05045). What is left of the
+row must fit in 8,092 bytes (CS05042); a table's own definition record keeps the number of columns
+below that.
 INSERT VALUES, INSERT SELECT, UPDATE, ON CONFLICT DO UPDATE and referential SET NULL/SET DEFAULT
 check final replacement records before physical apply. Encoded index keys, including collation
 transforms and component delimiters, are limited to 1,024 bytes for both unique and nonunique
@@ -7628,7 +7829,7 @@ transaction and TCP session remain usable (JournalAdmissionPauseTests and
 SqlJournalAdmissionWireTests, #1283).
 
 Self-committing statements check catalog admission before taking locks. A pause that starts
-later can leave the statement holding model grants, a snapshot pin, the DDL metadata lease
+later can leave the statement holding model grants, a snapshot pin, the DDL definition lease
 and a script's apply lease. It holds neither the apply gate nor catalog locks while waiting.
 Completed chunks stay in place. Reads retain ordinary snapshot and locking behavior.
 Paused engines report Degraded health with CK06006. A pending pause alone leaves the database online.
@@ -7803,8 +8004,10 @@ An explicit transaction may stage one replacement of an existing SQL function. Q
 in that transaction see the staged body. COMMIT publishes it to other sessions.
 ROLLBACK or ROLLBACK TO a savepoint preceding the replacement discards it.
 Data changes, SET CONSTRAINTS and other definition changes must run separately
-(`CS04003`). A conflicting catalog change reports `CS04064`. Retry the replacement
-in a new transaction.
+(`CS04003`). Staging takes the database's exclusive definition lease, which the transaction
+keeps until it ends, so other sessions' DDL waits for it and cannot change the catalog under
+the staged body. A deadlock on the lease reports `CS04065`; retry the replacement in a new
+transaction.
 
 **Scalar queries** use `RETURN (SELECT ...)` as the complete body. CREATE binds the
 query to its relations and columns and resolves calls to specific overloads. An aggregate
@@ -7854,7 +8057,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 51, with no compatibility reader.
+The current record-space format is 54, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7928,8 +8131,8 @@ An earlier target passes through the destructive-change gate (CS03105).
 Verify compares the target to the record (CS03103). The engine tracks only scripts.
 SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
 
-The add-on can add a named primary key to a table without one. SQL cannot drop or
-replace a primary key, redefine a domain in place, or declare principals and grants.
+The add-on can add, drop or replace a named primary key, as a destructive change.
+SQL cannot redefine a domain in place or declare principals and grants.
 The add-on refuses those plans before any script runs in that database. SQL has no
 column-reorder operation. The add-on ignores declaration order for surviving columns
 and appends new columns. A pure reorder records a revision with no table change.
@@ -8007,12 +8210,12 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS02062` | INTERVAL duration overflow in assignment, DEFAULT or CAST | 22015 (`interval_field_overflow`) |
 | `CS02063` | FOREIGN KEY columns have incompatible collations | 42P21 (`collation_mismatch`) |
 | `CS02064` | ALTER COLUMN TYPE old value, USING result or dependent DEFAULT has no assignment cast | 42804 (`datatype_mismatch`) |
-| `CS04064` | Retryable conflict when a selected row changed before its lock was granted, or the catalog changed before a pending function replacement could commit | 40001 (`serialization_failure`) |
+| `CS04064` | Retryable conflict when a row that a Snapshot transaction selects or merges changed before its lock was granted (elsewhere the statement begins again, and reports this only after ten tries), or the catalog changed before a pending function replacement could commit | 40001 (`serialization_failure`) |
 | `CS04066` | TRUNCATE inside an explicit transaction | 25001 (`active_sql_transaction`) |
 | `CS04071` | SET TRANSACTION outside a transaction block | 25000 (`invalid_transaction_state`) |
 | `CS04072` | SET TRANSACTION after data or during an operation | 25001 (`active_sql_transaction`) |
 | `CS04073` | SERIALIZABLE text isolation is unsupported | 0A000 (`feature_not_supported`) |
-| `CS04065` | Hard lock deadlock; roll back the victim transaction before retrying | 40P01 (`deadlock_detected`) |
+| `CS04065` | Hard lock deadlock that the statement could not end by beginning again; roll back the victim transaction before retrying | 40P01 (`deadlock_detected`) |
 | `CS03065` | Function signature already exists | 42723 (`duplicate_function`) |
 | `CS03067` | TRUNCATE omits a required referencing table | 0A000 (`feature_not_supported`) |
 | `CS03066` | Compiled-schema ownership refuses session DDL | 42501 (`insufficient_privilege`) |
@@ -8049,7 +8252,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 51 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 54 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,
@@ -8086,9 +8289,10 @@ diagnostic code, wire contract or on-disk format.
 
 ## Storage decode failures (#1372)
 
-A malformed confirmed stored record fails execution with the existing corruption diagnostic
-and physical page/slot context. It is not a missing row, document or graph element. D1 confirms
-the copy before decoding; this adds no syntax, SQLSTATE or format version. Valid data retains the same language results.
+A malformed confirmed stored record that a statement decodes fails execution with the existing
+corruption diagnostic and physical page/slot context. It is not a missing row, document or graph
+element. D1 confirms the copy before decoding; this adds no syntax, SQLSTATE or format version.
+Valid data retains the same language results.
 
 ## Cascading DELETE lock retries (#1420)
 
@@ -8103,7 +8307,8 @@ an offline owner or started physical apply keeps its existing lock
 ownership. The statement deadline spans all retries. Fixed snapshots and first-updater-wins
 remain enforced, so rebuilding an undone child candidate can instead expose the direct parent's
 committed-replacement conflict. Soft queue cycles may be reordered without a victim; genuine
-held-lock cycles remain retryable deadlocks. Hard deadlocks carry structured `CS04065`, mapped
+held-lock cycles make the victim begin again or remain retryable deadlocks. Hard deadlocks carry
+structured `CS04065`, mapped
 to SQLSTATE `40P01` (PostgreSQL `src/backend/utils/errcodes.txt:334`). Under statement atomicity,
 the explicit victim transaction remains active with earlier work and locks; its caller must
 roll it back before retrying so surviving waiters can progress. Auto-commit rolls back its
@@ -8118,7 +8323,9 @@ Invisible entries and the stopping key consume physical work. An unfinished coun
 bound, explicitly labelled in EXPLAIN. A selected index range of at most 16 candidates needs
 no base-table count. Join estimates are collected only for hash or competing index choices;
 complete unique probes need none. Counting uses the tree read latch and validates catalog
-identities without taking transaction object locks. Unindexed equijoins can use HashJoin
+identities without taking transaction object locks. A join whose WHERE leads to the rows of its
+first table also reads the rows on that way here (see [Joins](#joins-1019-1525)). It gives up as
+soon as they cost more than the way saves. Unindexed equijoins can use HashJoin
 regardless of actual size: an unknown input estimate is 4096, including an empty or tiny input
 without a countable index. Full ON/WHERE residuals, duplicate keys, NULL and LEFT semantics remain.
 An ON condition referencing any derived String/Json/Character column retains nested loops to

@@ -247,6 +247,7 @@ internal static class KeyComponentEncoding
     private const byte decimalZero = 1;
     private const byte decimalPositive = 2;
     private const int decimalExponentBias = 64;
+    private const int maximumDecimalDigits = 29;
 
     /// <summary>
     /// Writes an order-preserving decimal encoding: a sign byte, then for non-zero
@@ -281,7 +282,7 @@ internal static class KeyComponentEncoding
     }
 
     /// <summary>
-    /// Reads a decimal written by <see cref="WriteDecimal"/>.
+    /// Reads a decimal written by <see cref="WriteDecimal"/>. The result has the smallest scale for the number.
     /// </summary>
     internal static decimal ReadDecimal(ReadOnlySpan<byte> source, ref int position)
     {
@@ -312,7 +313,8 @@ internal static class KeyComponentEncoding
         byte exponentByte = source[position++];
         int exponent = (negative ? (byte)~exponentByte : exponentByte) - decimalExponentBias;
 
-        var digits = new System.Text.StringBuilder();
+        UInt128 coefficient = 0;
+        int digits = 0;
 
         while (true)
         {
@@ -334,17 +336,24 @@ internal static class KeyComponentEncoding
                 throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EncodingSkipDecimalDatabaseType5, raw));
             }
 
-            digits.Append((char)('0' + encoded - 1));
+            coefficient = coefficient * 10 + (uint)(encoded - 1);
+            digits++;
         }
 
-        if (digits.Length == 0)
+        if (digits == 0)
         {
             throw new DatabaseTypeException(ErrorMessages.EncodingSkipDecimalDatabaseType6);
         }
 
-        string text = string.Create(CultureInfo.InvariantCulture, $"{digits[0]}.{(digits.Length > 1 ? digits.ToString(1, digits.Length - 1) : "0")}E{exponent}");
-        decimal magnitude = decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-        return negative ? -magnitude : magnitude;
+        int scale = digits - 1 - exponent;
+        for (int i = scale; i < 0; i++, digits++) { coefficient *= 10; }
+        if (digits > maximumDecimalDigits || scale > DecimalValueEncoding.MaximumScale || coefficient > (UInt128)decimal.MaxValue)
+        {
+            throw new DatabaseTypeException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.KeyComponentOutOfRange, DatabaseType.Decimal));
+        }
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits((decimal)coefficient, bits);
+        return new decimal(bits[0], bits[1], bits[2], negative, (byte)Math.Max(scale, 0));
     }
 
     /// <summary>

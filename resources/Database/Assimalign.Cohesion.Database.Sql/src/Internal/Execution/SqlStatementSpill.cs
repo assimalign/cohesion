@@ -17,9 +17,15 @@ internal sealed class SqlStatementSpill
     internal Dictionary<object, (long Bytes, long Partitions, int Passes)>? Indexed;
     internal HashSet<SqlMembershipVector>? Membership;
     internal Dictionary<SqlSetOperationPlan, SqlPlanExecutor.SetStages>? Sets;
+    internal SqlKeptRows? Kept;
     internal SqlExecutionException? FirstRefusal;
     internal SqlExecutionException? LastRefusal;
     internal bool Chained;
+    internal SqlLargeValueSources? LargeValues;
+    // What the statement keeps free of sort and hash workspace for its expressions,
+    // and the part of it that no expression uses now.
+    internal long ExpressionReserve;
+    internal long ExpressionRoom;
 
     private sealed class DebugView { public DebugView(SqlStatementSpill value) { } }
 }

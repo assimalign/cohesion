@@ -19,13 +19,13 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlPhysicalMaintenanceTests
 {
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_gate")]
-    private static extern ref SemaphoreSlim AdmissionSemaphore(TransactionCheckpointInterlock interlock);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IsHeld")]
+    private static extern bool IsAdmissionHeld(TransactionCheckpointInterlock interlock);
 
     [Fact(DisplayName = "Cohesion Test [Sql] - A full reclamation batch waits outside statement admission (#1283)")]
     public async Task RunBatch_DurabilityFlush_ShouldLeaveStatementAdmissionFree()
     {
-        // Arrange: inspect the real semaphore during the journal's synchronous fsync.
+        // Arrange: inspect the real admission gate during the journal's synchronous fsync.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var storage = new CrashCaptureSqlStorageStrategy();
         var builder = Builder(storage);
@@ -47,7 +47,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             {
                 if (batchThread != Environment.CurrentManagedThreadId) { return; }
                 Interlocked.Increment(ref observations);
-                if (AdmissionSemaphore(TransactionCheckpointInterlock.ForStorage(database.DataStorage)).CurrentCount == 1)
+                if (!IsAdmissionHeld(TransactionCheckpointInterlock.ForStorage(database.DataStorage)))
                 { Interlocked.Increment(ref admissions); }
             };
             try

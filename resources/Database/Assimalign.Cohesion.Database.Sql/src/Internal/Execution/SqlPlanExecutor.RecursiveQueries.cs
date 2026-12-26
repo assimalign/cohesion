@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,7 +34,7 @@ internal sealed partial class SqlPlanExecutor
         { SqlSubqueryPlan p => p.Queries, SqlCorrelatedSubqueryPlan p => p.Queries, _ => null };
         if (queries is not null)
         {
-            var child = new SqlSubqueryValues(frame, queries[0].ScopeId, queries, lazy: queries.Any(q => q.IsDeferred));
+            var child = new SqlSubqueryValues(frame, queries[0].ScopeId, queries, lazy: queries.Exists(q => q.IsDeferred));
             var parent = _subqueryValues;
             _subqueryValues = child;
             try
@@ -112,8 +111,9 @@ internal sealed partial class SqlPlanExecutor
             SqlJoinPlan p => (p.Projections, p.Where, p.OrderBy, p.Limit, p.Offset, p.IsDistinct, p.OrderByProjections),
             _ => throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.QuerySourceRequired),
         };
-        await foreach (var row in ReadRecursiveSelectAsync(plan, ReadRecursiveSourcesAsync(plan, frame, statement, cancellationToken),
-            parts.Projections, parts.Where, parts.OrderBy, parts.Limit, parts.Offset, parts.IsDistinct, parts.OrderByProjections,
+        var sources = plan is SqlSelectPlan stored ? ReadRecursiveStoredAsync(stored, frame, statement, out parts.OrderBy, cancellationToken)
+            : ReadRecursiveSourcesAsync(plan, frame, statement, cancellationToken);
+        await foreach (var row in ReadRecursiveSelectAsync(plan, sources, parts.Projections, parts.Where, parts.OrderBy, parts.Limit, parts.Offset, parts.IsDistinct, parts.OrderByProjections,
             frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
     }
 
@@ -147,7 +147,7 @@ internal sealed partial class SqlPlanExecutor
         long skip = offset?.Count ?? 0;
         if (remaining == 0) { yield break; }
         using var seen = distinct ? new RecursiveDistinct(RecursiveState!.Memory,
-            () => new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(frame)).ToArray())) : null;
+            () => new GroupKeyComparer(projections.MapToArray(p => p.Collation.Resolve(frame)))) : null;
         // Sorting is blocking; a separate owner releases its scratch at this query's
         // end instead of retaining successive iterations' sort state.
         using var sortMemory = ordering.Count == 0 ? null : new SqlWindowMemory(statement.Metrics,
@@ -156,8 +156,8 @@ internal sealed partial class SqlPlanExecutor
             distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget);
         bool deferred = collector is not null && !distinct && ordering is not SqlDistinctOnOrdering &&
             (HasSequenceProjection(projections) && !OrderingUsesSequence(projections, outputSlots?.Values) ||
-                outputSlots is not { Count: > 0 } && projections.Any(projection => ContainsVolatileCall(projection.Value)));
-        var completed = deferred ? outputSlots?.Values.ToHashSet() : null;
+                outputSlots is not { Count: > 0 } && projections.Exists(projection => ContainsVolatileCall(projection.Value)));
+        var completed = deferred ? OutputSlots(outputSlots) : null;
         await foreach (var input in source.ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -344,7 +344,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var evaluator = ExecutionEvaluator(frame, cancellationToken);
         using var seen = plan.IsAll ? null : new RecursiveDistinct(RecursiveState!.Memory,
-            new GroupKeyComparer(plan.Projections.Select(p => p.Collation.Resolve(frame)).ToArray()));
+            new GroupKeyComparer(plan.Projections.MapToArray(p => p.Collation.Resolve(frame))));
         await foreach (var row in ReadRecursiveSelectAsync(plan, Operands(), plan.Projections, null, plan.OrderBy,
             plan.Limit, plan.Offset, false, null, frame, statement, cancellationToken).ConfigureAwait(false)) { yield return row; }
 
@@ -375,10 +375,38 @@ internal sealed partial class SqlPlanExecutor
         IEnumerable<object?[]> rows = plan switch
         {
             SqlConstantPlan => new[] { Array.Empty<object?>() },
-            SqlSelectPlan select => EnumerateRows(select.Table, select.Access, statement, cancellationToken).Select(row => row.Values),
             SqlSystemViewPlan system => ReadCorrelatedSystemRelation(system.View, statement, cancellationToken),
             _ => [],
         };
         foreach (var row in rows) { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
+    }
+
+    // A path that reads the rows in the order of the query leaves no keys to sort by.
+    private IAsyncEnumerable<object?[]> ReadRecursiveStoredAsync(SqlSelectPlan plan, SqlSubqueryValues? frame,
+        SqlStatementContext statement, out IReadOnlyList<SqlBoundOrdering> ordering, CancellationToken cancellationToken)
+    {
+        ordering = [];
+        if (plan.Access is SqlOrderedIndexPath ordered && TryResolveOrderedTree(plan, ordered, statement, out var tree))
+        { return Read(RowValues(SeekRows(plan.Table, ordered, tree, statement, cancellationToken))); }
+        if (plan.Access is SqlFullTextPath { TopK: true } text && plan.Limit is { Expression: null, Count: <= int.MaxValue } limit &&
+            TryTopPostings(plan.Table, text, (int)limit.Count, ExecutionEvaluator(frame, cancellationToken), statement, cancellationToken) is { } best)
+        {
+            statement.Metrics.AccessPath = "fulltext-top:" + text.Index.Name;
+            return Read(best);
+        }
+        if (plan is SqlNearestSelectPlan { Path: { } path } nearest &&
+            TryNearest(nearest, path, ExecutionEvaluator(frame, cancellationToken), statement, cancellationToken) is { } closest)
+        {
+            statement.Metrics.AccessPath = "spatial-nearest:" + path.Index.Name;
+            return Read(closest);
+        }
+        ordering = plan.OrderBy;
+        return Read(RowValues(EnumerateRows(plan.Table, plan.Access, frame, statement, cancellationToken)));
+
+        async IAsyncEnumerable<object?[]> Read(IEnumerable<object?[]> rows)
+        {
+            await Task.CompletedTask.ConfigureAwait(false);
+            foreach (var row in rows) { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
+        }
     }
 }

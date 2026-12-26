@@ -11,11 +11,13 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>SQL's component order transform over the shared ascending, self-delimiting codec.</summary>
 internal static class SqlIndexKeyEncoding
 {
-    internal static bool CanReconstruct(DatabaseType type, Collation collation) => type switch
+    internal static bool CanReconstruct(DatabaseTypeInfo type, Collation collation) => type.Type switch
     {
+        // A key holds the number and no scale.
+        DatabaseType.Decimal => type.Scale is not null,
         DatabaseType.String or DatabaseType.Json => collation == Collation.Binary,
         DatabaseType.Boolean or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
-            or DatabaseType.Decimal or DatabaseType.Binary or DatabaseType.Guid
+            or DatabaseType.Binary or DatabaseType.Guid
             or DatabaseType.Date or DatabaseType.Time or DatabaseType.TimeSpan => true,
         _ => false,
     };
@@ -64,8 +66,9 @@ internal static class SqlIndexKeyEncoding
             int length = i == keyOrdinals.Length - 1 ? component.Length : SqlRowCodec.ComponentLength(component);
             var reader = new DatabaseKeyReader(component[..length]);
             if (column.Enum is { } definition) { values[ordinal] = definition.ReadKey(reader.ReadBinary()); }
-            else if (CanReconstruct(type, collation)) { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
-            else { reader.Skip(); }
+            else if (!CanReconstruct(column.Type, collation)) { reader.Skip(); }
+            else if (type == DatabaseType.Decimal) { values[ordinal] = SqlCastConverter.AtScale(reader.ReadDecimal(), column.Type.Scale!.Value); }
+            else { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
             if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
             offset += length;
         }
@@ -104,6 +107,37 @@ internal static class SqlIndexKeyEncoding
         }
     }
 
+    // Encodes an index key or its first columns. Positions gives the place of each column's value;
+    // without it the values stand in the index's own order.
+    internal static byte[] EncodeKey(DatabaseKeyWriter writer, SqlCatalogTable table, IReadOnlyList<SqlCatalogIndexKeyOrder>? orders,
+        int[] indexOrdinals, IReadOnlyList<object?> values, int[]? positions, Collation defaultCollation)
+    {
+        int count = positions?.Length ?? values.Count;
+        int[]? rented = null;
+        Span<int> ends = count <= 64 ? stackalloc int[count] : (rented = ArrayPool<int>.Shared.Rent(count));
+        writer.Reset();
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var column = table.Columns[indexOrdinals[i]];
+                SqlRowCodec.AppendKeyValue(writer, column.Type.Type, values[positions?[i] ?? i], column.Collation ?? defaultCollation);
+                ends[i] = writer.Length;
+            }
+
+            byte[] key = writer.ToArray();
+            for (int i = 0, offset = 0; i < count; offset = ends[i++])
+            {
+                Transform(key.AsSpan(offset, ends[i] - offset), orders?[i] ?? default);
+            }
+            return key;
+        }
+        finally
+        {
+            if (rented is not null) { ArrayPool<int>.Shared.Return(rented); }
+        }
+    }
+
     // Logical bounds are ascending SQL comparisons. Translate them to physical
     // order only after encoding every equality-prefix component.
     internal static IndexKeyRange BuildSeekRange(SqlCatalogTable table, SqlIndexSeekPath seek, int[] indexOrdinals, Collation defaultCollation)
@@ -111,32 +145,7 @@ internal static class SqlIndexKeyEncoding
         // A proven partial-index subset scan (#1630, SQ-P2) has no prefix and no bounds:
         // it reads the whole tree, NULL keys included.
         if (seek.EqualityValues.Count == 0 && seek.Lower is null && seek.Upper is null) { return IndexKeyRange.All; }
-        var prefixWriter = new DatabaseKeyWriter();
-        int[]? rented = null;
-        Span<int> ends = seek.EqualityValues.Count <= 64 ? stackalloc int[seek.EqualityValues.Count]
-            : (rented = ArrayPool<int>.Shared.Rent(seek.EqualityValues.Count));
-        byte[] prefix;
-        try
-        {
-            for (int i = 0; i < seek.EqualityValues.Count; i++)
-            {
-                int ordinal = indexOrdinals[i];
-                SqlRowCodec.AppendKeyValue(prefixWriter, table.Columns[ordinal].Type.Type, seek.EqualityValues[i],
-                    table.Columns[ordinal].Collation ?? defaultCollation);
-                ends[i] = prefixWriter.Length;
-            }
-
-            prefix = prefixWriter.ToArray();
-            for (int i = 0, offset = 0; i < seek.EqualityValues.Count; offset = ends[i++])
-            {
-                Transform(prefix.AsSpan(offset, ends[i] - offset), seek.Index.KeyOrders[i]);
-            }
-        }
-        finally
-        {
-            if (rented is not null) { ArrayPool<int>.Shared.Return(rented); }
-        }
-
+        byte[] prefix = EncodeKey(new DatabaseKeyWriter(), table, seek.Index.KeyOrders, indexOrdinals, seek.EqualityValues, null, defaultCollation);
         if (seek.Lower is null && seek.Upper is null)
         {
             return new IndexKeyRange(

@@ -38,7 +38,7 @@ public sealed partial class PostingIndex
     /// <summary>
     /// Gets the supported posting format.
     /// </summary>
-    public static int FormatVersion => 1;
+    public static int FormatVersion => PostingTree.Version;
 
     private readonly BTreeIndexManagerOptions _options;
     private readonly BTreeIndex _dictionary;
@@ -228,6 +228,7 @@ public sealed partial class PostingIndex
         // Slot zero is the private document marker. Validate the entire public
         // term set before the metadata page or any user term can change.
         var undo = new PostingUndo.Entry[terms.Count + 1];
+        long documents = 0;
         Span<byte> document = stackalloc byte[sizeof(int)];
         BinaryPrimitives.WriteInt32LittleEndian(document, length.GetValueOrDefault());
         for (int i = 0; i < undo.Length; i++)
@@ -263,6 +264,7 @@ public sealed partial class PostingIndex
                     writer = latest.Writer;
                     editing = true;
                     next = _tree.SetDeleter(bracket, state, reference, order, writer, 0, snapshot.Owner.Value, deleteOrder, out _);
+                    if (i == 0) { documents = ReadDocumentCount(); }
                 }
                 _dictionary.WriteDictionaryValue(bracket, term.Term, state, next);
                 undo[i] = new PostingUndo.Entry(new IndexKey(term.Term.Encoded.ToArray()), order, writer, deleteOrder);
@@ -274,6 +276,7 @@ public sealed partial class PostingIndex
             }
             finally { Latch.ExitWrite(); }
         }
+        if (!length.HasValue) { _options.PruneQueue?.AddDead(Registration.OwnerId, Name, snapshot.Owner.Value, documents); }
         return new PostingUndo(this, reference, snapshot.Owner.Value, length.HasValue, length.GetValueOrDefault(), undo);
     }
 
@@ -346,6 +349,13 @@ public sealed partial class PostingIndex
             throw new IndexCorruptionException(Name, Registration.RootPageId, version, FormatVersion);
         }
         return body;
+    }
+
+    // Counts deleted documents until a prune removes them. The caller holds the write latch.
+    private long ReadDocumentCount()
+    {
+        using var handle = Storage.PageManager.GetPage((PageId)Registration.RootPageId);
+        return BinaryPrimitives.ReadInt64LittleEndian(MetadataBody(handle)[16..]);
     }
 
     private void AdjustCounters(StorageTransaction bracket, long entries, long length)

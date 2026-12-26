@@ -143,15 +143,17 @@ public sealed class SqlSelectLockConcurrencyTests
         }
 
         await using var waiter = await reader.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
-        var changed = await Should.ThrowAsync<DatabaseTransactionAbortedException>(() =>
-            BlockedAsync(database, reader, ordered + " FOR SHARE OF t", LockMode.Shared, async _ =>
-            {
-                Probe(database, keys[1], LockMode.Exclusive).ShouldBeFalse();
-                (await writer.ExecuteAsync("UPDATE t SET v=20 WHERE id=2", cancellationToken: token)).AffectedCount.ShouldBe(1);
-                await holder.CommitAsync(token);
-            }, token));
-        changed.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
-        waiter.State.ShouldBe(TransactionState.Active);
+        var changed = await BlockedAsync(database, reader, ordered + " FOR SHARE OF t", LockMode.Shared, async _ =>
+        {
+            Probe(database, keys[1], LockMode.Exclusive).ShouldBeFalse();
+            (await writer.ExecuteAsync("UPDATE t SET v=20 WHERE id=2", cancellationToken: token)).AffectedCount.ShouldBe(1);
+            await holder.CommitAsync(token);
+        }, token);
+        (await ReadIdsAsync((DatabaseResultSet)changed, token)).ShouldBe([1, 2, 3]);
+        var updated = RowKeys(database, updated: true)[2];
+        updated.ShouldNotBe(keys[2]);
+        Probe(database, updated, LockMode.Exclusive).ShouldBeFalse();
+        await waiter.RollbackAsync(token);
         AssertUncharged(reader);
         AssertReleased(database, keys);
     }
@@ -297,10 +299,10 @@ public sealed class SqlSelectLockConcurrencyTests
         AssertReleased(database, rows);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - The locked page and slot must still be current after a seek or a late lock wait")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - A row that moved or went away during a seek or a late lock wait: SNAPSHOT refuses it, READ COMMITTED reads again")]
     [InlineData(IsolationLevel.Snapshot)]
     [InlineData(IsolationLevel.ReadCommitted)]
-    public async Task ExecuteAsync_CommittedMoveOrDelete_ShouldFailBeforePublishingAnyRows(IsolationLevel isolation)
+    public async Task ExecuteAsync_CommittedMoveOrDelete_ShouldFollowIsolation(IsolationLevel isolation)
     {
         using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = ceiling.Token;
@@ -319,8 +321,7 @@ public sealed class SqlSelectLockConcurrencyTests
             string sql = seek ? "SELECT id FROM t WHERE id=1 FOR UPDATE" : "SELECT id FROM t ORDER BY id FOR SHARE";
             var mode = seek ? LockMode.Exclusive : LockMode.Shared;
 
-            var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () =>
-                await BlockedAsync(database, reader, sql, mode, async _ =>
+            var reading = BlockedAsync(database, reader, sql, mode, async _ =>
                 {
                     if (seek)
                     {
@@ -339,8 +340,18 @@ public sealed class SqlSelectLockConcurrencyTests
                             .AffectedCount.ShouldBe(1);
                     }
                     await holder.CommitAsync(token);
-                }, token));
+                }, token);
 
+            if (isolation == IsolationLevel.ReadCommitted)
+            {
+                var ids = await ReadIdsAsync((DatabaseResultSet)await reading, token);
+                ids.Length.ShouldBe(seek ? 0 : 999);
+                ids.ShouldNotContain(id);
+                await waiter.RollbackAsync(token);
+                AssertReleased(database, rows);
+                continue;
+            }
+            var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await reading);
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04064");
             waiter.State.ShouldBe(TransactionState.Active);
             AssertUncharged(reader);
@@ -689,7 +700,7 @@ public sealed class SqlSelectLockConcurrencyTests
         return await statement.WaitAsync(token);
     }
 
-    private static Dictionary<int, LockResource> RowKeys(SqlDatabase database, string name = "t")
+    private static Dictionary<int, LockResource> RowKeys(SqlDatabase database, string name = "t", bool updated = false)
     {
         database.Catalog.TryGetTable("dbo", name, out var table).ShouldBeTrue();
         var rows = new Dictionary<int, LockResource>();
@@ -698,7 +709,9 @@ public sealed class SqlSelectLockConcurrencyTests
         {
             var unit = units.Current;
             var id = (int)SqlRowCodec.Decode(unit.Data.Span, table, out _, out _, out _)[0]!;
-            rows.Add(id, LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex)));
+            var key = LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(unit.PageId, unit.SlotIndex));
+            // An update writes the new version behind the old one.
+            if (updated) { rows[id] = key; } else { rows.Add(id, key); }
         }
         return rows;
     }

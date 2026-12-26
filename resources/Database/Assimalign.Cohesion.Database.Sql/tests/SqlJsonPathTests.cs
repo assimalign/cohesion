@@ -304,18 +304,19 @@ public sealed class SqlJsonPathTests
         cancelled.Reserved.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - SQL/JSON: path visits share the existing window statement work budget (#1722)")]
-    public void Evaluate_CombinedWindowWork_ShouldShareBudget()
+    [Fact(DisplayName = "Cohesion Test [Sql] - SQL/JSON: path visits and window frame recomputation have a limit each (#1722)")]
+    public void Evaluate_CombinedWindowWork_ShouldCountApart()
     {
         // Arrange
         var metrics = new SqlStatementMetrics();
         using var work = SqlJsonPathExecution.ForStatement(metrics, 64 * 1024 * 1024, CancellationToken.None);
         // Act
+        work.Visit(SqlJsonPathExecution.EvaluationVisitLimit - 1);
+        for (int visit = 0; visit < SqlStatementMetrics.StatementWorkVisitLimit; visit++) { metrics.RecordWindowFrameRecomputation(); }
         work.Visit();
-        for (int visit = 1; visit < SqlStatementMetrics.StatementWorkVisitLimit; visit++) { metrics.RecordWindowFrameRecomputation(); }
         // Assert
         Should.Throw<SqlExecutionException>(work.Visit).Diagnostics[0].Code.ShouldBe("CS05094");
-        Should.Throw<SqlExecutionException>(metrics.RecordWindowFrameRecomputation).Diagnostics[0].Code.ShouldBe("CS05094");
+        Should.Throw<SqlExecutionException>(metrics.RecordWindowFrameRecomputation).Diagnostics[0].Code.ShouldBe("CS05084");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - SQL/JSON: cached binary defaults detach every delivered value (#1722)")]
@@ -345,10 +346,11 @@ public sealed class SqlJsonPathTests
         var innerMetrics = new SqlStatementMetrics();
         using var outer = SqlJsonPathExecution.ForStatement(outerMetrics, 4096, CancellationToken.None);
         outer.Enter(); outer.Visit();
+        SqlJsonPathExecution inner;
         // Act
         using (SqlJsonPathExecution.BeginPlanning(innerMetrics, 8192, CancellationToken.None))
         {
-            var inner = SqlJsonPathExecution.ForExpression(CancellationToken.None);
+            inner = SqlJsonPathExecution.ForExpression(CancellationToken.None);
             inner.ShouldNotBeSameAs(outer); inner.Visit();
             using (inner) { inner.Enter(); inner.Reserve(128); SqlJsonPathExecution.IsStatement(innerMetrics).ShouldBeTrue(); }
         }
@@ -356,7 +358,7 @@ public sealed class SqlJsonPathTests
         SqlJsonPathExecution.Current.ShouldBeSameAs(outer);
         SqlJsonPathExecution.IsStatement(outerMetrics).ShouldBeTrue();
         outer.Visits.ShouldBe(1); innerMetrics.HashMemoryBytes.ShouldBe(0);
-        SqlJsonPathExecution.VisitsFor(innerMetrics).ShouldBe(1);
+        inner.Visits.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - SQL/JSON: statement memory and RETURNING domains share execution rules (#1722)")]
@@ -429,7 +431,7 @@ public sealed class SqlJsonPathTests
         await using var reopened = SqlDatabaseEngine.Create("json-format", new() { StorageStrategy = storage.CaptureDurableImages() });
         // Act / Assert
         var refusal = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
-        refusal.Message.ShouldContain("supports only format 51", Case.Sensitive);
+        refusal.Message.ShouldContain("supports only format 54", Case.Sensitive);
     }
 
     private static SqlExpression Expression(string source)

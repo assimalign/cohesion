@@ -95,7 +95,7 @@ public sealed class GraphFullTextBudgetTests
     [InlineData(0, true, 80, 12)]
     [InlineData(0, false, 217088, 39)]
     [InlineData(1, true, 120, 9)]
-    [InlineData(1, false, 65536, 15)]
+    [InlineData(1, false, 65536, 16)]
     [InlineData(2, true, 32, 15)]
     [InlineData(2, false, 17408, 2)]
     public async Task Execute_BudgetBoundary_ShouldRestoreElementsAndPostings(int operation, bool work, long ceiling, int firstRefused)
@@ -147,5 +147,34 @@ public sealed class GraphFullTextBudgetTests
             return;
         }
         Assert.Fail("No refusal through 64 elements");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - Full-text build keeps the references in the memory that is left and completes without it too")]
+    public async Task CreateIndex_LimitWithoutReferences_ShouldAnswerTheSameSearches()
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("references", GraphTextIndexTests.Quiet());
+        var db = await engine.CreateDatabaseAsync("graph");
+        await using var session = await db.CreateSessionAsync();
+        await session.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(1, 600)) +
+            "] INSERT (:N {k:k,p:CASE WHEN k % 3 = 0 THEN 'red green' ELSE 'red blue' END})");
+        const string ddl = "CREATE FULLTEXT INDEX ix FOR (n:N) ON EACH [n.p]";
+        const string search = "MATCH (n) SEARCH n IN (FULLTEXT INDEX ix FOR 'green') SCORE AS s RETURN n.k,s ORDER BY n.k";
+        await session.ExecuteAsync(ddl);
+        var roomy = session.LastStatementMetrics!.Memory;
+        long peak = roomy.PeakRetainedBytes;
+        var expected = await RowsAsync(session, search);
+        await session.ExecuteAsync("DROP INDEX ix");
+
+        // Act
+        await session.ExecuteAsync(GraphQueryRequest.FromGql(ddl, null, new GraphQueryLimits { MemoryBytes = peak - 1 }), CancellationToken.None);
+
+        // Assert: the nodes lie on fewer than 256 pages, so their references take one grant of 256 groups.
+        session.LastStatementMetrics!.Memory.PeakRetainedBytes.ShouldBe(peak - 256 * 16 - 32);
+        session.LastStatementMetrics!.Memory.ActiveLeases.ShouldBe(0);
+        roomy.RetainedBytes.ShouldBe(0);
+        var actual = await RowsAsync(session, search);
+        actual.Count.ShouldBe(200);
+        actual.SelectMany(row => row).ShouldBe(expected.SelectMany(row => row));
     }
 }

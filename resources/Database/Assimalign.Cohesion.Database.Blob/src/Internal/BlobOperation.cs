@@ -59,6 +59,64 @@ internal sealed class BlobOperation
 
     internal void MarkUpload() => _isUpload = true;
 
+    /// <summary>
+    /// Gets whether the operation keeps the snapshot its explicit transaction took at its begin. It then has to
+    /// check that nobody else changed what it writes since, after it took the lock.
+    /// </summary>
+    internal bool KeepsSnapshot => _transaction is not null && _transaction.IsolationLevel != IsolationLevel.ReadCommitted;
+
+    /// <summary>
+    /// Locks a blob that the operation writes or deletes, and sees what is committed by then.
+    /// </summary>
+    /// <param name="container">The name of the container.</param>
+    /// <param name="blob">The name of the blob.</param>
+    /// <param name="cancellationToken">Observed while the operation waits.</param>
+    /// <returns>A task that completes once the operation holds the lock.</returns>
+    internal async ValueTask LockBlobAsync(string container, string blob, CancellationToken cancellationToken)
+    {
+        await _database.LockBlobAsync(Context, container, blob, cancellationToken).ConfigureAwait(false);
+        SeeCommitted();
+    }
+
+    /// <summary>
+    /// Locks a container that the operation creates or drops, and sees what is committed by then.
+    /// </summary>
+    /// <param name="container">The name of the container.</param>
+    /// <param name="cancellationToken">Observed while the operation waits.</param>
+    /// <returns>A task that completes once the operation holds the lock.</returns>
+    internal async ValueTask LockContainerAsync(string container, CancellationToken cancellationToken)
+    {
+        await _database.LockContainerAsync(Context, container, cancellationToken).ConfigureAwait(false);
+        SeeCommitted();
+    }
+
+    /// <summary>
+    /// Locks the database, and sees what is committed by then.
+    /// </summary>
+    /// <param name="cancellationToken">Observed while the operation waits.</param>
+    /// <returns>A task that completes once the operation holds the lock.</returns>
+    internal async ValueTask LockDatabaseAsync(CancellationToken cancellationToken)
+    {
+        await _database.LockDatabaseAsync(Context, cancellationToken).ConfigureAwait(false);
+        SeeCommitted();
+    }
+
+    // The writer this operation waited for has committed after the operation began. The operation has read
+    // nothing yet, and nobody can change what it locked until it ends, so with this snapshot it cannot meet a
+    // version it does not see. The snapshot of the begin, or the pin, still keeps every version this one needs.
+    private void SeeCommitted()
+    {
+        if (!KeepsSnapshot) { Context = _context.PinCommittedSnapshot(); }
+    }
+
+    /// <summary>
+    /// Gets whether the operation or its transaction has ended, also on another thread. An explicit transaction
+    /// and the disposal of the database count from their start: the kernel keeps a transaction active while it
+    /// takes back what the transaction wrote.
+    /// </summary>
+    internal bool HasEnded => _transaction is { AcceptsOperations: false } || _database.IsClosed
+        || Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0;
+
     internal void EnsureActive()
     {
         _database.EnsureNotDisposed();
@@ -67,7 +125,7 @@ internal sealed class BlobOperation
         // completion: an offline database refuses them with its coded error (#1243).
         _database.ThrowIfOffline();
         _session.ThrowIfNotOpen();
-        if (Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0)
+        if (HasEnded)
         {
             if (_isUpload) { throw _database.TranslateFailure(new BlobUploadException(ErrorMessages.UploadTransactionInactive)); }
             throw DatabaseException.CreateBlobFailure("CK04002", ErrorMessages.OperationTransactionInactive);
@@ -126,7 +184,7 @@ internal sealed class BlobOperation
                 if (_transaction is not null)
                 {
                     // Blob storage cannot undo one operation of a transaction (an upload writes a
-                    // physical bracket per chunk), so a failed operation aborts its whole explicit
+                    // physical bracket per 16 chunks), so a failed operation aborts its whole explicit
                     // transaction, which records the cause and refuses later operations until the
                     // caller rolls back (#1225).
                     await _transaction.AbortForFailedOperationAsync(cause).ConfigureAwait(false);

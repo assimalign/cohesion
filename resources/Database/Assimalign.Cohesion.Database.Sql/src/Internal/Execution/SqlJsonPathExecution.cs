@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -11,6 +12,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlJsonPathExecution : IDisposable
 {
+    // The limit stops one path, containment or overlap that runs away. It says nothing about a statement
+    // with many rows: that one ends with its cancellation token, which every visit checks.
+    internal const int EvaluationVisitLimit = 1_000_000;
     private static readonly AsyncLocal<SqlJsonPathExecution?> _current = new();
     private static readonly ConditionalWeakTable<SqlStatementMetrics, SqlJsonPathExecution> _statements = new();
     [ThreadStatic] private static SqlStatementMetrics? _planningMetrics;
@@ -25,13 +29,14 @@ internal sealed class SqlJsonPathExecution : IDisposable
     private readonly CancellationToken _cancellationToken;
     private long _reserved;
     private long _retained;
-    private long _visits;
+    private int _visits;
+    private int _evaluations;
 
     internal static void CheckArraySize(long bytes)
     {
         long budget = _planningMetrics is not null ? _planningBudget : Current?._budget ?? long.MaxValue;
         var metrics = _planningMetrics ?? Current?.Metrics;
-        if (bytes > budget - (metrics?.HashMemoryBytes ?? 0))
+        if (bytes > budget - (metrics?.HashMemoryBytes ?? 0) + (metrics?.Spill?.ExpressionRoom ?? 0))
         {
             throw SqlExecutionException.StatementMemoryBudget(budget);
         }
@@ -61,8 +66,6 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal static bool IsStatement(SqlStatementMetrics metrics) => Current?.Metrics == metrics;
     internal static SqlJsonPathExecution ForStatement(SqlStatementMetrics metrics, long budget, CancellationToken token)
         => _statements.GetValue(metrics, key => new SqlJsonPathExecution(key, budget, token));
-    internal static long VisitsFor(SqlStatementMetrics metrics)
-        => _statements.TryGetValue(metrics, out var work) ? work._visits : 0;
     internal static SqlJsonPathExecution ForExpression(CancellationToken token)
         => _planningMetrics is { } metrics ? ForStatement(metrics, _planningBudget, _planningToken)
             : Current ?? new SqlJsonPathExecution(cancellationToken: token);
@@ -70,6 +73,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     // planning without an AsyncLocal allocation on ordinary statements.
     internal static PlanningScope BeginPlanning(SqlStatementMetrics metrics, long budget, CancellationToken token)
         => new(metrics, budget, token);
+    // Of the running evaluation, or of the last one.
     internal long Visits => _visits;
     internal long Reserved => _reserved;
     internal long Retained => _retained;
@@ -80,25 +84,58 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal void Visit(long units)
     {
         CheckCancellation();
-        // Like window recomputation, path work has one statement-wide cap.
-        if (units > SqlStatementMetrics.StatementWorkVisitLimit - (Metrics?.WindowFrameWorkVisits ?? 0) - _visits)
-        { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
-        _visits += units;
+        if (units > EvaluationVisitLimit - _visits)
+        {
+            throw new SqlExecutionException("CS05094", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.JsonEvaluationWorkLimit, EvaluationVisitLimit));
+        }
+        _visits += (int)units;
     }
+    // An evaluation inside another one, such as a PASSING argument, counts for itself.
+    internal EvaluationScope BeginEvaluation() => new(this);
     internal void Reserve(long bytes)
     {
-        if (bytes < 0 || bytes > _budget - (Metrics is { } metrics ? metrics.HashMemoryBytes - metrics.PlainSelectMemoryBytes : _reserved + _retained))
+        if (bytes < 0 || bytes > _budget - (Metrics is { } metrics
+            ? metrics.HashMemoryBytes - metrics.PlainSelectMemoryBytes - (metrics.Spill?.ExpressionRoom ?? 0) : _reserved + _retained))
         { throw new SqlExecutionException("CS05094", ErrorMessages.JsonPathBudget); }
         if (_ledger is SqlJsonPathExecution statement) { statement.ReserveConstructor(bytes); }
-        else { Metrics?.ReserveHashMemory(bytes, _budget); }
+        else if (Metrics is { } target) { Charge(target, bytes, _budget); }
         _reserved += bytes;
+    }
+
+    // Sort and hash workspace takes what the budget has left. A statement that may use
+    // temporary files therefore sets a share aside before it reads a row: a full collector
+    // moves to disk while the expressions of the next row still have room.
+    internal static void SetAside(SqlStatementMetrics metrics, SqlDatabaseSession owner)
+    {
+        if (!IsStatement(metrics) || metrics.Spill?.ExpressionReserve > 0 || owner.Database.Engine.StatementTempSpaceQuota == 0) { return; }
+        long budget = Current!._budget, bytes = Math.Min(budget / 8, budget - metrics.HashMemoryBytes);
+        if (bytes <= 0) { return; }
+        metrics.ReserveHashMemory(bytes, budget);
+        var spill = metrics.BeginSpill();
+        spill.ExpressionReserve = bytes;
+        spill.ExpressionRoom = bytes;
+    }
+
+    internal static void Charge(SqlStatementMetrics metrics, long bytes, long budget)
+    {
+        long room = metrics.Spill is { } spill ? Math.Min(bytes, spill.ExpressionRoom) : 0;
+        metrics.ReserveHashMemory(bytes - room, budget);
+        if (room != 0) { metrics.Spill!.ExpressionRoom -= room; }
+    }
+
+    internal static void Credit(SqlStatementMetrics metrics, long bytes)
+    {
+        long room = metrics.Spill is { } spill ? Math.Min(bytes, spill.ExpressionReserve - spill.ExpressionRoom) : 0;
+        metrics.ReleaseHashMemory(bytes - room);
+        if (room != 0) { metrics.Spill!.ExpressionRoom += room; }
     }
 
     internal void ReserveArray(long bytes)
     {
-        if (bytes > _budget - (Metrics?.HashMemoryBytes ?? _reserved + _retained))
+        if (bytes > _budget - (Metrics?.HashMemoryBytes ?? _reserved + _retained) + (Metrics?.Spill?.ExpressionRoom ?? 0))
         { throw SqlExecutionException.StatementMemoryBudget(_budget); }
-        Metrics?.ReserveHashMemory(bytes, _budget);
+        if (Metrics is { } metrics) { Charge(metrics, bytes, _budget); }
         _reserved += bytes;
     }
 
@@ -107,7 +144,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal void ReserveConstructor(long bytes)
     {
         if (bytes == 0) { return; }
-        Metrics?.ReserveHashMemory(bytes, _budget);
+        if (Metrics is { } metrics) { Charge(metrics, bytes, _budget); }
         _retained += bytes;
     }
     internal void ReleaseConstructor(long bytes)
@@ -128,7 +165,7 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal void ReleaseTo(long reserved)
     {
         if (_ledger is SqlJsonPathExecution statement) { statement.ReleaseConstructor(_reserved - reserved); }
-        else { Metrics?.ReleaseHashMemory(_reserved - reserved); }
+        else if (Metrics is { } metrics) { Credit(metrics, _reserved - reserved); }
         _reserved = reserved;
     }
     internal void Release(long bytes) => ReleaseTo(_reserved - bytes);
@@ -136,12 +173,20 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal void RetainSince(long reserved)
     { _retained += _reserved - reserved; _reserved = reserved; }
     internal void ReleaseRetainedTo(long retained)
-    { Metrics?.ReleaseHashMemory(_retained - retained); _retained = retained; }
+    {
+        if (Metrics is { } metrics) { Credit(metrics, _retained - retained); }
+        _retained = retained;
+    }
     public void Dispose()
     {
         (_ledger as SqlRegexCache)?.Dispose();
         ReleaseTo(0);
         ReleaseRetainedTo(0);
+        if (Metrics?.Spill is { ExpressionReserve: > 0 } spill)
+        {
+            Metrics.ReleaseHashMemory(spill.ExpressionRoom);
+            spill.ExpressionReserve = spill.ExpressionRoom = 0;
+        }
         if (ReferenceEquals(Current, this)) { _current.Value = _previous; }
     }
     [System.Diagnostics.DebuggerDisplay("SQL/JSON planning scope")]
@@ -159,6 +204,18 @@ internal sealed class SqlJsonPathExecution : IDisposable
         public void Dispose()
         { _planningMetrics = _previousMetrics; _planningBudget = _previousBudget; _planningToken = _previousToken; }
         private sealed class DebugView { public DebugView(PlanningScope value) { _ = value; } }
+    }
+    [System.Diagnostics.DebuggerDisplay("SQL/JSON evaluation scope")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(EvaluationScope.DebugView))]
+    internal readonly struct EvaluationScope : IDisposable
+    {
+        private readonly SqlJsonPathExecution _work;
+        private readonly int _outerVisits;
+        internal EvaluationScope(SqlJsonPathExecution work)
+        { _work = work; _outerVisits = work._visits; work._visits = 0; work._evaluations++; }
+        public void Dispose()
+        { if (--_work._evaluations != 0) { _work._visits = _outerVisits; } }
+        private sealed class DebugView { public DebugView(EvaluationScope value) { _ = value; } }
     }
     private sealed class DebugView { public DebugView(SqlJsonPathExecution value) { _ = value; } }
 }

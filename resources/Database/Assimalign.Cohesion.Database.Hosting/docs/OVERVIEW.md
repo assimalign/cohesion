@@ -31,10 +31,11 @@ await app.RunAsync();                                      // services start, th
 
 The example accepts any claimed principal on loopback (`localhost`, `127.0.0.0/8`
 or `::1`). To listen on a different TCP address, including `0.0.0.0` or `[::]`,
-set `server.Authenticator` in the `AddServer` callback. Otherwise `Build()` fails
-with `CK07103` before binding. Set `server.Authenticator = DatabaseAuthenticator.AllowAll`
+set `server.Authenticator` in the `AddServer` callback, or `server.AcceptPasswords` with a TLS
+listener. Otherwise `Build()` fails with `CK07103` before binding.
+Set `server.Authenticator = DatabaseAuthenticator.AllowAll`
 only if you intend to accept every caller without verifying their identity: each of them is an owner
-of the database. With another authenticator, declare who may use the database with
+of the database. With another authenticator or with passwords, declare who may use the database with
 [`database.AddPrincipal(...)`](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
 in the `AddDatabase` callback. A caller without a principal is refused.
 
@@ -70,7 +71,7 @@ A factory can call `services.GetRequiredService<DatabaseApplicationContext>()` t
 access the final engine and server registries. Services start in registration order
 before servers. Servers drain first at shutdown.
 
-The application's own health contribution is unhealthy while any engine reports an offline database (`DatabaseEngine.OfflineDatabases`: a failed durable flush, #1243, drain of a journal's append buffer, #1252, or file header write, #1268, or an engine that gave up on a database after a background worker kept failing on it, owner decision 25), naming each with its `StorageOfflineCause` and its reopen attempts, until it is open again, degraded while an engine reports a worker that keeps failing (the description names each failing worker and the type of its last failure, never its message, since the health endpoint is unauthenticated and a message can carry file paths; the data carries `engine.N.worker.M.fault`, `.consecutiveFailures` and `.failureCount`, #1268), and unhealthy for a disposed engine.
+The application's own health contribution is unhealthy while any engine reports an offline database (`DatabaseEngine.OfflineDatabases`: a failed durable flush, #1243, drain of a journal's append buffer, #1252, or file header write, #1268, a page of a rolled-back change that could not be restored, or an engine that gave up on a database after a background worker kept failing on it, owner decision 25), naming each with its `StorageOfflineCause` and its reopen attempts, until it is open again, degraded while an engine reports a worker that keeps failing (the description names each failing worker and the type of its last failure, never its message, since the health endpoint is unauthenticated and a message can carry file paths; the data carries `engine.N.worker.M.fault`, `.consecutiveFailures` and `.failureCount`, #1268), and unhealthy for a disposed engine.
 
 Journal admission pauses also report Degraded while the database stays online (#1283),
 with journalAdmissionPauseCode=CK06006 and the paused database count and names. A checkpoint

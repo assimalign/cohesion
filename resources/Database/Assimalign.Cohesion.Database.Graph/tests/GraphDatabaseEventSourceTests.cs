@@ -56,6 +56,20 @@ public sealed class GraphDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(GraphDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - The log says why a password was refused, which the client does not hear")]
+    public Task HandshakeRefused_Password_ShouldNameTheReason()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordRefusalEventAsync(GraphDatabaseEventSource.Log, GraphDatabaseEventSource.Log.ResetThrottlesForTest, 3);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - No event and no file has a password or what logs in instead of it")]
+    public Task Password_EventsAndFiles_ShouldNotHaveIt()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordStaysSecretAsync();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each way a handshake ends sends its bytes and writes its events")]
     public Task Handshake_EachEnd_ShouldHaveItsRecord()
     {
@@ -82,6 +96,13 @@ public sealed class GraphDatabaseEventSourceTests
             timestamp => source.SessionProtocolViolation(session, "violation", timestamp));
         EventThrottleAssertions.Verify(source, 12, EventLevel.Error, () => source.TotalStatementParseFailures,
             timestamp => source.StatementParseFailed(session, database, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(GraphDatabaseEventSource.Log, 5, 7);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each unexpected session fault remains visible")]

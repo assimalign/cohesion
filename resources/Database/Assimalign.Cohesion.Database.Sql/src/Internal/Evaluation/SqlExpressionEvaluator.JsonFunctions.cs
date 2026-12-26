@@ -35,7 +35,6 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindJsonFunction(SqlJsonFunctionExpression json, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        SqlWindowBinding.Include(SqlWindowUsage.Json);
         var path = BindJsonPath(json, _parameters);
         var types = new Dictionary<SqlExpression, DatabaseType>();
         var contextType = JsonOperandType(json.Context, types: types);
@@ -85,6 +84,7 @@ internal sealed partial class SqlExpressionEvaluator
             if (syntax is SqlLiteralExpression { LiteralType: SqlLiteralType.String } literal && target.Storage.Type == DatabaseType.JsonBinary)
             {
                 var work = SqlJsonPathExecution.ForExpression(_cancellationToken);
+                using var evaluation = work.BeginEvaluation();
                 long reserved = work.Reserved;
                 try
                 {
@@ -136,6 +136,7 @@ internal sealed partial class SqlExpressionEvaluator
         var input = table is null ? EvaluateCore(bound.Context, row) : null;
         if (table is null && input is null && !bound.Conversion.Target.IsDomain) { return null; }
         var work = SqlJsonPathExecution.ForExpression(_cancellationToken);
+        using var evaluation = work.BeginEvaluation();
         long reserved = work.Reserved;
         long retained = work.Retained;
         try
@@ -311,6 +312,7 @@ internal sealed partial class SqlExpressionEvaluator
         // A correlated PASSING query can execute SQL before the synchronous
         // path evaluator runs. Admit the context before starting that query.
         var work = SqlJsonPathExecution.ForExpression(token);
+        using var evaluation = work.BeginEvaluation();
         long mark = work.Reserved;
         try { using var source = ReadJsonPathContext(input, work); }
         catch (SqlExecutionException failure) { throw failure.At(json.Syntax.Location); }

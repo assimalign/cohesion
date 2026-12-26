@@ -92,7 +92,7 @@ public sealed partial class DatabaseContractTests
         public override DocumentStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
             => throw new NotSupportedException();
         public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability)
-            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, durability));
+            => OpenFiles((data, journal, backup) => OpenExisting(databaseName, data, journal, backup, durability));
         public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
         public override bool StorageExists(DatabaseName databaseName) => true;
         public override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];

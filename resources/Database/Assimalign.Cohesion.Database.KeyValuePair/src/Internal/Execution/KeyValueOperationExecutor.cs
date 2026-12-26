@@ -34,10 +34,12 @@ using Assimalign.Cohesion.Database.Types;
 /// phases. Phase one — no physical bracket: acquire each key's exclusive lock
 /// through the lock manager (<c>LockResource.Entry(keySpace, key.Hash())</c>, the
 /// same identity the B+Tree's unique enforcement locks internally, so its in-gate
-/// acquisition is a same-owner re-grant), then resolve the key's visible version
-/// and re-validate it against its <em>current</em> stamps — the latest-state check
-/// under the lock: a version tombstoned by a concurrently committed transaction
-/// fails the command with the retryable first-updater-wins conflict. Key-grain
+/// acquisition is a same-owner re-grant), then take the snapshot of the write
+/// (<see cref="KeyValueStatementContext.AfterLocks"/>) and resolve the key's visible
+/// version. A transaction that keeps its snapshot re-validates that version against its
+/// <em>current</em> stamps — the latest-state check under the lock: a version tombstoned
+/// by a concurrently committed transaction fails the command with the retryable
+/// first-updater-wins conflict. Key-grain
 /// locks are the model's <em>only</em> user-visible conflict surface: every
 /// mutation is keyed by exactly one key, so the key lock subsumes the SQL engine's
 /// separate per-row location locks (a genuine composition difference, recorded in
@@ -302,6 +304,7 @@ internal sealed class KeyValueOperationExecutor
         {
             await AcquireKeyLockAsync(context, write.Key, cancellationToken).ConfigureAwait(false);
         }
+        context = context.AfterLocks();
 
         // Conditional decisions happen under the locks, before any mutation: a
         // miss is a first-class not-applied outcome, never an exception.
@@ -312,7 +315,7 @@ internal sealed class KeyValueOperationExecutor
 
             // Re-validate the visible version as latest under the lock: a set
             // deleter from another transaction is a concurrently committed
-            // change our snapshot cannot see — first-updater-wins.
+            // change that only a fixed snapshot cannot see — first-updater-wins.
             if (current is not null)
             {
                 EnsureLatestVersion(current.Value.Location, context.Transaction.Sequence);
@@ -460,6 +463,7 @@ internal sealed class KeyValueOperationExecutor
     private ResolvedVersion? ReadVisibleVersion(ulong entryReference, TransactionSnapshot snapshot)
     {
         var (pageId, slotIndex) = KeyValueRecordLocation.Unpack(entryReference);
+        _storage.EntryReading?.Invoke();
 
         if (!_storage.TryReadRecord(pageId, slotIndex, KeySpaceObjectId, out var record))
         {

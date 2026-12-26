@@ -113,7 +113,15 @@ internal sealed class GraphExecuteExchange
                 if (tag != 0) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
             }
             int length = ScalarLength(payload);
-            values[index] = DatabaseValueCodec.DecodeComponent(payload[..length]); payload = payload[length..];
+            try
+            {
+                values[index] = DatabaseValueCodec.DecodeComponent(payload[..length]);
+            }
+            catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException or FormatException)
+            {
+                throw new ProtocolException(ErrorMessages.CompositeRowMalformed, exception);
+            }
+            payload = payload[length..];
         }
         if (!payload.IsEmpty) { throw new ProtocolException(ErrorMessages.GraphExecuteExchangeDecodeRowProtocol); }
         return values;
@@ -143,16 +151,8 @@ internal sealed class GraphExecuteExchange
                 if (payload[i] != 255) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
             }
         }
-        if (length == 0 && type == DatabaseType.Decimal && payload.Length >= 2)
-        {
-            byte sign = payload[1];
-            if (sign == 1) { length = 2; }
-            else if (sign is 0 or 2)
-            {
-                byte terminator = sign == 0 ? (byte)255 : (byte)0;
-                for (int i = 3; i < payload.Length; i++) { if (payload[i] == terminator) { length = i + 1; break; } }
-            }
-        }
+        // Sign and scale, the length of the coefficient, and the coefficient.
+        if (type == DatabaseType.Decimal && payload.Length >= 3) { length = 3 + payload[2]; }
         if (length == 0 || length > payload.Length) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
         return length;
     }

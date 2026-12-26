@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -10,14 +9,25 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanner
 {
+    // Grows with every read of a relation whose rows come from a recursive query, so a query
+    // that is bound between two equal values reads none.
+    private int RecursiveReads => _commonTableState?.RecursiveReads ?? 0;
+
+    private SqlRelationSource CountRecursiveRead(SqlRelationSource source)
+    {
+        if (source.Derived is { ReadsRecursiveQuery: true })
+        { (_commonTableState ??= new CommonTableState(new(ReferenceEqualityComparer.Instance))).RecursiveReads++; }
+        return source;
+    }
+
     private IReadOnlyList<SqlCommonTableExpression> OrderRecursiveDefinitions(
         IReadOnlyList<SqlCommonTableExpression> definitions, out HashSet<SqlCommonTableExpression> recursive)
     {
         // PostgreSQL src/backend/parser/parse_cte.c:648-725,863-906: ignore self
         // edges for sorting, but remember them for recursive form validation.
         recursive = new(ReferenceEqualityComparer.Instance);
-        var names = definitions.Select((definition, index) => (definition.Name, index))
-            .ToDictionary(item => item.Name, item => item.index, StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, int>(definitions.Count, StringComparer.OrdinalIgnoreCase);
+        for (int index = 0; index < definitions.Count; index++) { names.Add(definitions[index].Name, index); }
         var dependencies = new HashSet<int>[definitions.Count];
         var dependents = new List<int>[definitions.Count];
         for (int index = 0; index < definitions.Count; index++) { dependents[index] = []; }
@@ -50,9 +60,12 @@ internal sealed partial class SqlPlanner
         if (ordered.Count != definitions.Count)
         {
             throw new SqlUnsupportedQueryException(ErrorMessages.CteMutualRecursion,
-                location: definitions.First(definition => !ordered.Contains(definition)).Location);
+                location: definitions.Find(definition => !ordered.Contains(definition))!.Location);
         }
-        foreach (var definition in ordered.Where(recursive.Contains)) { ValidateRecursiveDefinition(definition); }
+        foreach (var definition in ordered)
+        {
+            if (recursive.Contains(definition)) { ValidateRecursiveDefinition(definition); }
+        }
         return ordered;
     }
 
@@ -94,8 +107,13 @@ internal sealed partial class SqlPlanner
                 if (++references > 1) { throw RecursiveError("CS01060", ErrorMessages.CteRecursiveReferenceCount, definition, reference.Select); }
                 // parse_agg.c:1327-1334 refuses aggregates at the level containing
                 // the self-reference; independent subquery aggregates remain legal.
-                if (reference.Select is { } select && SqlViewQuery.Expressions(select).Any(ContainsAggregate))
-                { throw RecursiveError("CS01061", ErrorMessages.CteRecursiveAggregate, definition, select); }
+                if (reference.Select is { } select)
+                {
+                    foreach (var expression in SqlViewQuery.Expressions(select))
+                    {
+                        if (ContainsAggregate(expression)) { throw RecursiveError("CS01061", ErrorMessages.CteRecursiveAggregate, definition, select); }
+                    }
+                }
             }
             return references;
         }
@@ -110,13 +128,14 @@ internal sealed partial class SqlPlanner
         if (definition.Columns.Count > 0 && definition.Columns.Count != output.Projections.Count)
         { throw RecursiveError("CS02065", ErrorMessages.CteRecursiveColumnCount, definition); }
         var columns = BindDerivedOutput(anchor, definition.Name, definition.Columns, union.Left).Columns
-            .Select(column => new SqlCatalogColumn(column.Name,
+            .MapToArray(column => new SqlCatalogColumn(column.Name,
                 column.Type.Type == DatabaseType.Null ? new DatabaseTypeInfo(DatabaseType.String) : column.Type,
                 true, collation: column.Collation, domainName: column.DomainName)
-            { HasSynthesizedName = column.HasSynthesizedName, Spatial = column.Spatial }).ToArray();
+            { HasSynthesizedName = column.HasSynthesizedName, Spatial = column.Spatial });
         // parse_cte.c:580-632 resolves unknown anchor output to text before publishing
         // the self-reference. Its identity binds the executor's working-table scan.
-        var relation = new SqlDerivedRelation(definition.Name, anchor, columns) { IsCommonTable = true, IsRecursiveReference = true };
+        var relation = new SqlDerivedRelation(definition.Name, anchor, columns)
+        { IsCommonTable = true, IsRecursiveReference = true, ReadsRecursiveQuery = true };
         state.Relations![definition.Name] = relation;
         var recursive = PlanQuery(union.Right);
         var conversions = new List<SqlBoundExpression>();
@@ -167,13 +186,13 @@ internal sealed partial class SqlPlanner
         state.Dependencies!.Remove(relation);
         // Later WITH entries and the main query read the completed CTE; their
         // aggregates are not aggregates of this definition's recursive term.
-        var projections = columns.Select((column, index) => new SqlProjection(column.Name, null, null, column.Type.Type)
+        var projections = columns.MapToArray((column, index) => new SqlProjection(column.Name, null, null, column.Type.Type)
         {
             Value = new SqlBoundSlot(index), Collation = new SqlBoundCollation(column.Collation ?? _catalog.DefaultCollation),
             IsNullable = true, HasOutputName = true, ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength,
             HasSynthesizedName = column.HasSynthesizedName,
             Metadata = new SqlProjectionMetadata(output.Projections[index].Metadata?.Collation ?? default, null, column.Type, column.DomainName),
-        }).ToArray();
+        });
         return relation with { IsRecursiveReference = false, Query = new SqlRecursiveUnionPlan(
             relation, new(anchor, anchorConversions), new(recursive, conversions), union.IsAll, projections, columns) };
 

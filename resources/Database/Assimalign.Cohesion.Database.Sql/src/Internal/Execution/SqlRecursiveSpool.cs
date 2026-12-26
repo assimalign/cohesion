@@ -73,7 +73,7 @@ internal sealed class SqlRecursiveSpool : IDisposable
         using var reader = keys.OpenReader(StorageTempSpace.PageSize);
         while (reader.TryRead(_buffer, out int size, _token))
         {
-            if (!SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, size), out var row)) { throw Damage(); }
+            if (!SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, size), _metrics.LargeValueSources, out var row)) { throw Damage(); }
             Seen.AppendDistinct(row);
         }
     }
@@ -111,7 +111,7 @@ internal sealed class SqlRecursiveSpool : IDisposable
         SqlTempRowCodec.TryGetLength(row, out int size);
         if (_reserved != 0) { ReserveWorkspace(Math.Max(_buffer.Length, size), _maximumDecoded); }
         if (_buffer.Length < size) { _buffer = new byte[size]; }
-        if (!SqlTempRowCodec.TryWrite(row, _buffer, out size)) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
+        if (!SqlTempRowCodec.TryWrite(row, _metrics, _buffer, out size)) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         long before = _statement.PhysicalBytes;
         try { run.Append(_buffer.AsSpan(0, size), _token); }
         finally { _physical += _statement.PhysicalBytes - before; }
@@ -150,7 +150,7 @@ internal sealed class SqlRecursiveSpool : IDisposable
             long position = BinaryPrimitives.ReadInt64LittleEndian(address);
             if (position < 0 || position >= _readEnd) { throw Damage(); }
             _rowReader.Seek(position);
-            if (!_rowReader.TryRead(_buffer, out length, _token) || !SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, length), out var row))
+            if (!_rowReader.TryRead(_buffer, out length, _token) || !SqlTempRowCodec.TryDecode(_buffer.AsSpan(0, length), _metrics.LargeValueSources, out var row))
             { throw Damage(); }
             return row;
         }
@@ -172,7 +172,7 @@ internal sealed class SqlRecursiveSpool : IDisposable
         {
             SqlSortSpillMetrics.RecordOutput(_metrics, _statement);
             var spilled = new SqlSpilledResultSet(columns, _statement, _rows, 0, -1, _owner, _budget,
-                _maximumDecoded, ownsStatement: false, internalResult: _metrics.IsInternalResult);
+                _maximumDecoded, _metrics.LargeValueSources, ownsStatement: false, internalResult: _metrics.IsInternalResult);
             spilled.CaptureMetrics(_metrics);
             result = spilled;
         }

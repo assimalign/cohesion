@@ -4,10 +4,10 @@ namespace Assimalign.Cohesion.Database.Storage;
 
 /// <summary>
 /// Raised when a storage, or its journal, is offline: a durable flush of its journal or of its
-/// data file failed (#1243), a write of the journal's append buffer did (#1252), or a write of its
-/// file header failed after the header slot write was issued (#1268), and nothing may be written to
-/// either file again until the storage is reopened, whose recovery reads the journal and decides
-/// what it holds.
+/// data file failed (#1243), a write of the journal's append buffer did (#1252), a write of its
+/// file header failed after the header slot write was issued (#1268), or a page of a rolled-back
+/// transaction could not be restored, and nothing may be written to either file again until the
+/// storage is reopened, whose recovery reads the journal and decides what it holds.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -32,6 +32,11 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// (<c>src/common/controldata_utils.c:245-265</c>).
 /// </para>
 /// <para>
+/// A rolled-back page that cannot be restored leaves a part of the change in memory. No later
+/// operation takes it back, and a reader could take it for data, so the storage stops until
+/// recovery rebuilt the page.
+/// </para>
+/// <para>
 /// An engine takes a storage offline too, when it gives up on it (owner decision 25 of
 /// 2026-10-06): a background worker's work on the storage failed as many times in a row as the
 /// engine allows, or the journal grew past the engine's hard cap while its checkpoints kept
@@ -49,8 +54,8 @@ public sealed class StorageOfflineException : StorageException
 {
     /// <summary>
     /// The code that leads the message: the storage is offline (a write or flush of the journal, a
-    /// durable flush of the data file or a write of the file header failed, or its engine gave up
-    /// on it; see <see cref="Cause"/>).
+    /// durable flush of the data file, a write of the file header or the restore of a rolled-back
+    /// page failed, or its engine gave up on it; see <see cref="Cause"/>).
     /// </summary>
     public const string ErrorCode = "CK06002";
 
@@ -69,8 +74,8 @@ public sealed class StorageOfflineException : StorageException
     /// <summary>
     /// Gets what failed and took the storage offline: getting the journal onto its file (a drain
     /// of its append buffer or a flush, durable or not), a durable flush of the data file, a write
-    /// of the file header, or, when its engine gave up on it, the background worker whose work kept
-    /// failing or the journal cap. An engine's offline refusal names it; a caller that tells the
+    /// of the file header, the restore of a rolled-back page, or, when its engine gave up on it, the
+    /// background worker whose work kept failing or the journal cap. An engine's offline refusal names it; a caller that tells the
     /// causes apart reads this, never the message.
     /// </summary>
     public StorageOfflineCause Cause { get; }
@@ -160,6 +165,7 @@ public sealed class StorageOfflineException : StorageException
         StorageOfflineCause.JournalFlush => ErrorMessages.ExceptionDescribeStorageOffline,
         StorageOfflineCause.DataFlush => ErrorMessages.ExceptionDescribeStorageOffline2,
         StorageOfflineCause.HeaderWrite => ErrorMessages.ExceptionDescribeStorageOffline3,
+        StorageOfflineCause.PageRestore => ErrorMessages.DescribePageRestore,
         _ => ErrorMessages.ExceptionDescribeStorageOffline4,
     };
 
@@ -197,6 +203,17 @@ public sealed class StorageOfflineException : StorageException
         => new(
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.HeaderWriteFailedStorageOffline, ErrorCode, Describe(StorageOfflineCause.HeaderWrite), cause.Message),
             StorageOfflineCause.HeaderWrite,
+            cause);
+
+    /// <summary>
+    /// Creates the exception a rollback throws once restoring a page kept failing: the pages in
+    /// memory still hold a part of the change, so the storage stops until recovery rebuilt them.
+    /// </summary>
+    /// <param name="cause">The last failure of the restore.</param>
+    internal static StorageOfflineException PageRestoreFailed(Exception cause)
+        => new(
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PageRestoreFailed, ErrorCode, Describe(StorageOfflineCause.PageRestore), cause.Message),
+            StorageOfflineCause.PageRestore,
             cause);
 
     /// <summary>

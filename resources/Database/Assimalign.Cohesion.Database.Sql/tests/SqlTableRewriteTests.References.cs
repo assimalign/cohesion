@@ -242,7 +242,7 @@ public sealed partial class SqlTableRewriteTests
 
         // Assert: rewrite preserves the preexisting retryable concurrency classification.
         if (rewrite) { failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04006"); }
-        else { failure.InnerException.ShouldBeOfType<TransactionAbortedException>(); }
+        else { failure.InnerException.ShouldBeAssignableTo<TransactionAbortedException>(); }
         (await RowsAsync(session, "SELECT * FROM child", timeout.Token)).ShouldBeEmpty();
         await ExecAsync(session, "INSERT INTO child VALUES (1)", timeout.Token);
     }

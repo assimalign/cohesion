@@ -28,6 +28,10 @@ public sealed partial class PostingIndex
     /// <param name="postings">The postings of those documents, in ascending unsigned term-byte order and then
     /// strictly increasing unsigned reference order within each term. The caller supplies at most
     /// <see cref="MaxTerms"/> distinct terms per document. Payload bytes use the caller's encoding.</param>
+    /// <param name="reserveMemory">Grants bytes beyond the fixed workspace of a build, or returns false. The
+    /// build asks for 4 KiB at a time, about 16 bytes for each page of documents, to keep the references of
+    /// <paramref name="documents"/>. Without them it looks the document of each posting up in the pages it has
+    /// written, which is several times slower for references with gaps. The bytes are in use until the build ends.</param>
     /// <param name="cancellationToken">Cancels enumeration, batch processing or final installation.</param>
     /// <returns>A sequence of committed batch sizes that can be enumerated once. The caller can checkpoint
     /// after each yielded batch. Advance until the enumerator returns false to install the completed index.</returns>
@@ -56,32 +60,35 @@ public sealed partial class PostingIndex
     public IEnumerable<int> BulkBuild(TransactionSnapshot snapshot,
         IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
         IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings,
-        CancellationToken cancellationToken = default)
-        => BulkBuild(snapshot, documents, postings, confirmationBytes, cancellationToken);
+        Func<long, bool>? reserveMemory = null, CancellationToken cancellationToken = default)
+        => BulkBuild(snapshot, documents, postings, confirmationBytes, reserveMemory, cancellationToken);
 
     // The crash tests exercise the same confirmation path at a smaller byte limit.
     internal IEnumerable<int> BulkBuild(TransactionSnapshot snapshot,
         IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
         IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings,
-        int byteLimit, CancellationToken cancellationToken)
+        int byteLimit, Func<long, bool>? reserveMemory, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(documents);
         ArgumentNullException.ThrowIfNull(postings);
         ArgumentOutOfRangeException.ThrowIfZero(snapshot.Owner.Value);
-        return BuildBatches(snapshot.Owner.Value, ReadBulkInput(documents, postings, cancellationToken), byteLimit, cancellationToken);
+        return BuildBatches(snapshot.Owner.Value, ReadBulkInput(documents, postings, reserveMemory, cancellationToken), byteLimit, cancellationToken);
     }
 
     private static IEnumerable<BulkEntry> ReadBulkInput(IEnumerable<(ulong EntryReference, int DocumentLength)> documents,
-        IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings, CancellationToken token)
+        IEnumerable<(IndexKey Term, ulong EntryReference, ReadOnlyMemory<byte> Payload)> postings,
+        Func<long, bool>? reserveMemory, CancellationToken token)
     {
+        var references = new PostingReferenceSet(reserveMemory);
         ulong previous = 0;
         bool first = true;
         foreach (var (reference, length) in documents)
         {
             token.ThrowIfCancellationRequested();
-            if (length < 0 || (!first && reference <= previous)) { throw new IndexException(ErrorMessages.PostingBuildInput); }
-            yield return new(default, reference, default, length);
+            if (length < 0 || (!first && reference <= previous)) { throw new IndexException(ErrorMessages.SortedBuildInput); }
+            references.Add(reference);
+            yield return new(default, reference, default, length, true);
             previous = reference;
             first = false;
         }
@@ -91,14 +98,14 @@ public sealed partial class PostingIndex
         {
             token.ThrowIfCancellationRequested();
             if (term.Length is 0 or > MaxTermLength || payload.Length > MaxPayloadLength)
-            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            { throw new IndexException(ErrorMessages.SortedBuildInput); }
             int order = term.CompareTo(lastTerm);
             if (order < 0 || (order == 0 && reference <= previous))
-            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            { throw new IndexException(ErrorMessages.SortedBuildInput); }
             // The source may reuse its key and payload buffers on the next MoveNext.
             if (order != 0) { lastTerm = new IndexKey(term.Encoded.ToArray()); }
             previous = reference;
-            yield return new(lastTerm, reference, payload.ToArray(), 0);
+            yield return new(lastTerm, reference, payload.ToArray(), 0, references.Contains(reference));
         }
     }
 
@@ -108,25 +115,25 @@ public sealed partial class PostingIndex
         Latch.EnterWrite();
         try
         {
-            if (!_bulkBuildAvailable) { throw new IndexException(ErrorMessages.PostingBuildTarget); }
+            if (!_bulkBuildAvailable) { throw new IndexException(ErrorMessages.SortedBuildTarget); }
             RequireEmptyDictionary();
             _bulkBuildAvailable = false;
         }
         finally { Latch.ExitWrite(); }
 
         var terms = new PostingTree.BulkWriter(_tree);
-        var dictionary = new PostingDictionaryBulkWriter(Storage, Latch, Registration.OwnerId);
+        var dictionary = new BTreeBulkWriter(Storage, Latch, Registration.OwnerId);
         var lengthBytes = new byte[sizeof(int)];
         PostingValue markers = default;
         IndexKey activeTerm = default;
         long documents = 0, totalLength = 0;
-        ulong firstReference = 0, lastReference = 0;
 
         void FinishTerm(StorageTransaction bracket)
         {
             if (documents == 0) { return; }
             byte[] state = terms.Finish(bracket);
-            dictionary.Append(bracket, activeTerm, state);
+            if (!dictionary.TryAppend(activeTerm.Encoded.Span, 0, 0, state)) { throw new IndexException(ErrorMessages.SortedBuildInput); }
+            dictionary.Write(bracket);
             if (activeTerm.Length == 0) { markers = new PostingValue(Registration.RootPageId, state); }
         }
 
@@ -144,8 +151,6 @@ public sealed partial class PostingIndex
                         var payload = entry.Payload;
                         if (entry.Term.Length == 0)
                         {
-                            if (documents == 0) { firstReference = entry.Reference; }
-                            lastReference = entry.Reference;
                             documents++;
                             totalLength = checked(totalLength + entry.Length);
                             BinaryPrimitives.WriteInt32LittleEndian(lengthBytes, entry.Length);
@@ -158,12 +163,10 @@ public sealed partial class PostingIndex
                                 FinishTerm(bracket);
                                 activeTerm = entry.Term;
                             }
-                            // A consecutive marker range proves membership directly. Sparse ranges use the same
-                            // bounded on-page seek as a subsequent mutation, even before the dictionary is installed.
-                            if (documents == 0 || entry.Reference < firstReference || entry.Reference > lastReference ||
-                                (lastReference - firstReference != (ulong)(documents - 1) &&
-                                 !_tree.TryGetLatest(markers, entry.Reference, out _)))
-                            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+                            // A reference that the set does not hold uses the same bounded on-page seek as a
+                            // subsequent mutation, even before the dictionary is installed.
+                            if (!entry.Known && !_tree.TryGetLatest(markers, entry.Reference, out _))
+                            { throw new IndexException(ErrorMessages.SortedBuildInput); }
                         }
                         terms.Append(bracket, new PostingRecord(entry.Reference, 0, writer, 0, payload));
                     }
@@ -198,8 +201,9 @@ public sealed partial class PostingIndex
     {
         // Includes the private document key and retained physical entries whose live count is zero.
         if (_dictionary.TryGetDictionaryKey(default, true, out _))
-        { throw new IndexException(ErrorMessages.PostingBuildTarget); }
+        { throw new IndexException(ErrorMessages.SortedBuildTarget); }
     }
 
-    private readonly record struct BulkEntry(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload, int Length);
+    // Known says that the entry is a document or that the reference set holds the document of the posting.
+    private readonly record struct BulkEntry(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload, int Length, bool Known);
 }

@@ -1,0 +1,148 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Types;
+
+namespace Assimalign.Cohesion.Database.Sql.Internal;
+
+internal sealed partial class SqlPlanExecutor
+{
+    // Rows whose key is NULL while a later term of the condition may still fail. Every lookup gets them.
+    private const int unknownKey = 0;
+
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadKeyedRows(SqlCatalogTable table,
+        SqlKeyedRowsPath path, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
+    {
+        var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
+        if (kept.Begin(path, table) is not { } scan)
+        {
+            statement.Metrics.AccessPath = "scan";
+            return Scan(table, statement, token);
+        }
+        statement.Metrics.AccessPath = "rows-by-key";
+        return LookUpRows(scan, frame, statement, token);
+    }
+
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> LookUpRows(SqlKeptScan scan,
+        SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
+    {
+        // A frame remembers what the condition computed for its row. A term is computed here for other
+        // rows, so the evaluator of the kept rows has no frame.
+        var evaluator = ExecutionEvaluator(null, token);
+        int passed = 0;
+        if (TryHashOuterKey(scan.Path, ExecutionEvaluator(frame, token), token, out int? key))
+        {
+            if (key is not { } hash) { yield break; }
+            var rows = scan.Open(Scan(scan.Table, statement, token));
+            int match = -1, unknown = -1;
+            while (ReferenceEquals(scan.Rows, rows))
+            {
+                token.ThrowIfCancellationRequested();
+                int nextMatch = Next(rows, hash, match);
+                int nextUnknown = scan.Path.IsWholeCondition || hash == unknownKey ? -1 : Next(rows, unknownKey, unknown);
+                int entry;
+                if (nextMatch >= 0 && (nextUnknown < 0 || nextMatch < nextUnknown)) { entry = match = nextMatch; }
+                else if (nextUnknown >= 0) { entry = unknown = nextUnknown; }
+                else if (ReadToKey(scan, evaluator, hash, token)) { continue; }
+                else if (ReferenceEquals(scan.Rows, rows)) { yield break; }
+                else { break; }
+                passed = entry + 1;
+                yield return (default, rows.RowAt(entry));
+            }
+        }
+
+        // The key gives no lookup, or the kept rows were dropped. The scan passes the rows that were
+        // kept up to the last one this run returned, and goes on with all that follow.
+        foreach (var row in Scan(scan.Table, statement, token))
+        {
+            if (passed == 0) { yield return row; }
+            else if (TryHashRow(scan, row.Values, evaluator, out _)) { passed--; }
+        }
+
+        static int Next(SqlKeyedRows rows, int hash, int entry) => entry < 0 ? rows.First(hash) : rows.Next(entry);
+    }
+
+    // Reads on until a row came that the lookup returns, or the whole table without a hash. False at
+    // the end of the table, and when a row is not kept.
+    private static bool ReadToKey(SqlKeptScan scan, SqlExpressionEvaluator evaluator, int? hash, CancellationToken token)
+    {
+        while (scan.TryRead(out var row))
+        {
+            token.ThrowIfCancellationRequested();
+            int key;
+            try
+            {
+                if (!TryHashRow(scan, row, evaluator, out key)) { continue; }
+            }
+            catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
+            {
+                // The planner admits no term that can fail. Should one fail, the condition reports it.
+                scan.Refuse();
+                return false;
+            }
+            if (!scan.TryKeep(row, key)) { return false; }
+            if (hash is not null && (key == hash || key == unknownKey && !scan.Path.IsWholeCondition)) { return true; }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Computes the hash under which a row is kept. A row that the condition cannot admit has none.
+    /// </summary>
+    private static bool TryHashRow(SqlKeptScan scan, object?[] row, SqlExpressionEvaluator evaluator, out int hash)
+    {
+        var path = scan.Path;
+        row = scan.JoinedRow(row);
+        hash = unknownKey;
+        foreach (var filter in path.Filters)
+        {
+            object? result = evaluator.Evaluate(filter, row);
+            if (result is false || result is null && path.IsWholeCondition) { return false; }
+        }
+        var code = new HashCode();
+        bool isUnknown = false;
+        foreach (var key in path.Keys)
+        {
+            object? value = evaluator.Evaluate(key.Inner, row);
+            if (value is null && !key.MatchesNull)
+            {
+                if (path.IsWholeCondition) { return false; }
+                isUnknown = true;
+            }
+            code.Add(SqlValueComparer.GetHashCode(value, key.Collation));
+        }
+        if (!isUnknown) { hash = code.ToHashCode(); }
+        return true;
+    }
+
+    /// <summary>
+    /// Computes the hash that a run looks up. It is null when no row can match.
+    /// </summary>
+    /// <returns>
+    /// <see langword="false"/> when the run must read the table: the value fails, no comparison accepts
+    /// it, or it is NULL and a later term of the condition may still fail.
+    /// </returns>
+    private static bool TryHashOuterKey(SqlKeyedRowsPath path, SqlExpressionEvaluator evaluator, CancellationToken token, out int? hash)
+    {
+        hash = null;
+        var code = new HashCode();
+        bool isUnknown = false;
+        try
+        {
+            // Every value, also after a NULL: one that fails is reported only by the condition.
+            foreach (var key in path.Keys)
+            {
+                object? value = evaluator.Evaluate(key.Outer, []);
+                if (value is string or SqlCharacter && !IsValidText(value, token)) { return false; }
+                isUnknown |= value is null && !key.MatchesNull;
+                code.Add(SqlValueComparer.GetHashCode(value, key.Collation));
+            }
+        }
+        catch (DatabaseException) { return false; }
+        if (isUnknown) { return path.IsWholeCondition; }
+        hash = code.ToHashCode();
+        return true;
+    }
+}

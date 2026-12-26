@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -86,16 +85,17 @@ internal sealed partial class SqlPlanExecutor
         })
             && CanPipelineSelectRetention() && RetentionEligible(plan, RetentionCheck.Distinct);
 
-    private bool CanPipelineSelectRetention(SqlPlan? input = null)
+    private bool CanPipelineSelectRetention(SqlPlan? input = null, bool setsAside = false)
         => !_definitions.ForceSelectRetentionBasePath // Differential tests use the unchanged collectors.
             && RecursiveState is null // Recursive scratch retains its existing ownership and charges.
             && CanPipelineSource
             && SqlWindowMemory.For(_metrics) is null // A window's owner keeps its existing charges.
             // A JSON_TABLE cursor already owns a grant across each yield. Its
             // consumer can charge the same ledger as other streaming functions.
-            // Keep the existing staging rule for scalar-only JSON statements.
-            && (_metrics is null || !SqlJsonPathExecution.IsStatement(_metrics) ||
-                input is SqlJoinPlan join && join.Bindings.Any(binding => binding.Source.Derived?.Query is SqlRowScanPlan { JsonTable: not null }))
+            // A statement that set a share aside for its expressions keeps their room
+            // beside the retained output. Without one, scalar-only JSON statements stage.
+            && (_metrics is null || !SqlJsonPathExecution.IsStatement(_metrics) || setsAside || _metrics.Spill?.ExpressionReserve > 0 ||
+                input is SqlJoinPlan join && join.Bindings.Exists(binding => binding.Source.Derived?.Query is SqlRowScanPlan { JsonTable: not null }))
             && _subqueryValues is not { HasCorrelatedQueries: true }; // Row preparation must remain staged.
 
     private bool InspectGroupInput(SqlGroupPlan plan)
@@ -176,7 +176,7 @@ internal sealed partial class SqlPlanExecutor
             return plan is SqlSelectPlan or SqlJoinPlan
                 && !HasRetentionSubquery(plan) // Includes independent children; call traversal omits their bodies.
                 && !(RetentionInputIsVolatile(plan) && ((SqlRelationPlan)plan).OutputProjections
-                    .Any(projection => RetentionHasVolatileCall(projection.Value))) // Preserve staged call order.
+                    .Exists(projection => RetentionHasVolatileCall(projection.Value))) // Preserve staged call order.
                 && plan switch
                 {
                     SqlSelectPlan scan => !scan.IsDistinct && scan.OrderBy.Count == 0,
@@ -214,7 +214,7 @@ internal sealed partial class SqlPlanExecutor
                 _ => false
             })
                 && plan is SqlRelationPlan relation && !HasRetentionSubquery(plan)
-                && !(RetentionInputIsVolatile(plan) && relation.OutputProjections.Any(projection => RetentionHasVolatileCall(projection.Value)))
+                && !(RetentionInputIsVolatile(plan) && relation.OutputProjections.Exists(projection => RetentionHasVolatileCall(projection.Value)))
                 && plan switch
                 {
                     SqlSelectPlan p => p.IsDistinct && InspectUnorderedDistinct(p.Projections, orderedInput ? [] : p.OrderBy),
@@ -249,14 +249,14 @@ internal sealed partial class SqlPlanExecutor
         SqlSelectPlan p => RetentionHasVolatileCall(p.Where),
         SqlSystemViewPlan p => RetentionHasVolatileCall(p.Where),
         SqlConstantPlan p => RetentionHasVolatileCall(p.Where),
-        SqlJoinPlan p => RetentionHasVolatileCall(p.Where) || p.Steps.Any(step => RetentionHasVolatileCall(step.Condition)) ||
-            p.Inputs.Any(input => RetentionHasVolatileCall(input.Filter)),
+        SqlJoinPlan p => RetentionHasVolatileCall(p.Where) || p.Steps.Exists(step => RetentionHasVolatileCall(step.Condition)) ||
+            p.Inputs.Exists(input => RetentionHasVolatileCall(input.Filter)),
         _ => true,
     };
 
     private static bool RetentionOutputIsVolatile(SqlJoinPlan plan)
-        => plan.Projections.Any(projection => RetentionHasVolatileCall(projection.Value)) ||
-            plan.OrderBy.Any(order => RetentionHasVolatileCall(order.Key));
+        => plan.Projections.Exists(projection => RetentionHasVolatileCall(projection.Value)) ||
+            plan.OrderBy.Exists(order => RetentionHasVolatileCall(order.Key));
 
     private static bool HasRetentionSubquery(SqlPlan plan)
     {
@@ -265,11 +265,11 @@ internal sealed partial class SqlPlanExecutor
         { if (HasRetentionSubquery(projection.Value)) { return true; } }
         return plan switch
         {
-            SqlSelectPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Any(order => HasRetentionSubquery(order.Key)),
-            SqlConstantPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Any(order => HasRetentionSubquery(order.Key)),
-            SqlSystemViewPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Any(order => HasRetentionSubquery(order.Key)),
-            SqlJoinPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Any(order => HasRetentionSubquery(order.Key)) ||
-                p.Steps.Any(step => HasRetentionSubquery(step.Condition)) || p.Inputs.Any(input => HasRetentionSubquery(input.Filter)),
+            SqlSelectPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Exists(order => HasRetentionSubquery(order.Key)),
+            SqlConstantPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Exists(order => HasRetentionSubquery(order.Key)),
+            SqlSystemViewPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Exists(order => HasRetentionSubquery(order.Key)),
+            SqlJoinPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Exists(order => HasRetentionSubquery(order.Key)) ||
+                p.Steps.Exists(step => HasRetentionSubquery(step.Condition)) || p.Inputs.Exists(input => HasRetentionSubquery(input.Filter)),
             _ => true,
         };
     }
@@ -286,9 +286,9 @@ internal sealed partial class SqlPlanExecutor
             { if (RetentionHasVolatileCall(when.Condition) || RetentionHasVolatileCall(when.Result)) { return true; } }
             return false;
         }
-        if (expression is SqlBoundLogical logical) { return logical.Operands.Any(RetentionHasVolatileCall); }
-        if (expression is SqlBoundCoalesce coalesce) { return coalesce.Arguments.Any(RetentionHasVolatileCall); }
-        return BoundChildren(expression).Any(RetentionHasVolatileCall);
+        if (expression is SqlBoundLogical logical) { return logical.Operands.Exists(RetentionHasVolatileCall); }
+        if (expression is SqlBoundCoalesce coalesce) { return coalesce.Arguments.Exists(RetentionHasVolatileCall); }
+        return AnyChild(expression, RetentionHasVolatileCall);
     }
 
     private static bool IsRetentionLeaf(SqlBoundExpression? expression)
@@ -306,9 +306,9 @@ internal sealed partial class SqlPlanExecutor
             foreach (var when in choice.Whens)
             { if (HasRetentionSubquery(when.Condition) || HasRetentionSubquery(when.Result)) { return true; } }
         }
-        if (expression is SqlBoundLogical logical) { return logical.Operands.Any(HasRetentionSubquery); }
-        if (expression is SqlBoundCoalesce coalesce) { return coalesce.Arguments.Any(HasRetentionSubquery); }
-        return BoundChildren(expression).Any(HasRetentionSubquery);
+        if (expression is SqlBoundLogical logical) { return logical.Operands.Exists(HasRetentionSubquery); }
+        if (expression is SqlBoundCoalesce coalesce) { return coalesce.Arguments.Exists(HasRetentionSubquery); }
+        return AnyChild(expression, HasRetentionSubquery);
     }
 
     private async Task<DatabaseResult> ExecuteBoundedSubqueryBodyAsync(SqlPlan plan, SqlStatementContext statement,
@@ -363,7 +363,7 @@ internal sealed partial class SqlPlanExecutor
                 var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
                 var candidates = input switch
                 {
-                    SqlSelectPlan scan => EnumerateRows(scan.Table, scan.Access, statement, cancellationToken).Select(row => row.Values),
+                    SqlSelectPlan scan => RowValues(EnumerateRows(scan.Table, scan.Access, statement, cancellationToken)),
                     SqlSystemViewPlan view => ReadCorrelatedSystemRelation(view.View, statement, cancellationToken),
                     _ => new[] { Array.Empty<object?>() },
                 };
@@ -434,7 +434,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             _definitions.ObserveSelectRetention?.Invoke("distinct", true, 0);
-            var collations = projections.Select(projection => projection.Collation.Resolve(evaluator.SubqueryValues)).ToArray();
+            var collations = projections.MapToArray(projection => projection.Collation.Resolve(evaluator.SubqueryValues));
             var seen = new HashSet<object?[]>(new GroupKeyComparer(collations));
             var rows = new List<object?[]>();
             ExceptionDispatchInfo? distinctFailure = null;
@@ -537,7 +537,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             var seen = plan.IsDistinct ? new HashSet<object?[]>(new GroupKeyComparer(plan.Projections
-                .Select(projection => projection.Collation.Resolve(_subqueryValues)).ToArray())) : null;
+                .MapToArray(projection => projection.Collation.Resolve(_subqueryValues)))) : null;
             // Eligibility excludes window owners. Base did not create its collector until input
             // succeeded, so publish the ordered-row peak only after the complete input drain.
             collection = plan.OrderBy.Count == 0 ? null : new SqlRowCollector(plan.OrderBy, _subqueryValues,
@@ -554,7 +554,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 // Existing joins drain all predicates. A function cursor closes immediately
-                // at the requested row count or on a consumer failure.
+                // at the requested row count or on a consumer failure, and EXISTS at its first row.
                 if (plan.Tree is null && !evaluator.Matches(plan.Where, source)) { continue; }
                 if (projectionFailure is not null) { continue; }
                 try
@@ -602,7 +602,8 @@ internal sealed partial class SqlPlanExecutor
                             { rows.Add(output); }
                         }
                         remaining--;
-                        if ((remaining == 0 || rows.Count == retainRows) && HasStreamingFunction(plan)) { break; }
+                        if ((remaining == 0 || rows.Count == retainRows) &&
+                            (ReferenceEquals(plan.Limit, SqlRowCount.FirstRow) || HasStreamingFunction(plan))) { break; }
                     }
                     else
                     {

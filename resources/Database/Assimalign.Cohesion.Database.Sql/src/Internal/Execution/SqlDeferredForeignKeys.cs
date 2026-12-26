@@ -1,37 +1,42 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-// Each distinct key has one indexed parent check and a set of live referencing row versions.
-// Key and row changes publish in the physical statement bracket. The same before-images
-// compensate failed result preparation, ROLLBACK TO and full rollback.
+// A write under a deferred constraint leaves a check in the transaction's undo ledger: the location of
+// the child row, or of the parent row that lost its key. The ledger moves old checks to a temporary file
+// with the undo and drops the checks of a failed statement and of ROLLBACK TO. This object holds the
+// modes. COMMIT and SET CONSTRAINTS IMMEDIATE read the checks back, the location says what each
+// one asks for.
 [DebuggerDisplay("SqlDeferredForeignKeys")]
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlDeferredForeignKeys
 {
-    // A marker may consume every key while retaining a mode override. Its undo record
-    // owns the queue until transaction end. A weak value lets an ended transaction handle
-    // remain reachable without retaining any keys, catalog bindings, or mode history.
+    // Finds the object of a transaction. The undo record of a mode change keeps it alive until the
+    // first check arms BeforeCommit. A weak value lets an ended transaction handle remain reachable
+    // without its catalog bindings and mode history.
     private static ConditionalWeakTable<TransactionContext, WeakReference<SqlDeferredForeignKeys>>? _registrations;
+    private const int batchSize = 64;
     private readonly Func<CancellationToken, ValueTask> _validate;
     private readonly long _budget;
     private long _charged;
-    private Dictionary<SqlCatalogConstraint, bool> _modes = [];
-    private bool? _all;
-    private readonly Dictionary<(SqlCatalogConstraint, IndexKey), Entry> _pending = [];
+    private Dictionary<SqlCatalogConstraint, Mode> _modes = [];
+    private Mode? _all;
+    // The adapter of each constraint and side. A rollback leaves it, and another session can then change a
+    // table, so a check of the new version gets a new adapter.
+    private readonly Dictionary<(SqlCatalogConstraint Constraint, bool IsParentRemoval), SqlDeferredForeignKeyCheck> _checks = [];
 
     private readonly SqlPlanExecutor _executor;
     private readonly TransactionContext _transaction;
+    // The snapshot of the latest check. A statement that began again has a newer one than its transaction.
+    private TransactionSnapshot? _snapshot;
     private readonly TransactionCoordinator _coordinator;
 
     internal SqlDeferredForeignKeys(long budget, SqlPlanExecutor executor, TransactionContext transaction,
@@ -66,84 +71,77 @@ internal sealed class SqlDeferredForeignKeys
     // a write statement's executor here would retain its subqueries and staged results.
     private async ValueTask ValidateBeforeCommitAsync(CancellationToken cancellationToken)
     {
-        if (!HasPending) { return; }
         try
         {
-            await ValidateAsync(_executor, new SqlStatementContext(_transaction.Current ?? _transaction, _coordinator),
+            await ValidateAsync(_executor, new SqlStatementContext(_transaction.Current ?? _transaction, _coordinator, snapshot: _snapshot),
                 null, cancellationToken).ConfigureAwait(false);
         }
         catch (TransactionDeadlockException error) { throw SqlExecutionException.Deadlock(error); }
         catch (TransactionAbortedException error) { throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, error); }
     }
 
-    internal bool HasPending => _pending.Count != 0;
-    internal int PendingKeyCount => _pending.Count;
     internal bool SkipRecordingForTest { get; set; }
     internal bool SkipChargeForTest { get; set; }
 
     internal bool IsDeferred(SqlCatalogConstraint constraint)
-        => constraint.IsDeferrable && (_modes.TryGetValue(constraint, out bool value) ? value : _all ?? constraint.InitiallyDeferred);
+        => constraint.IsDeferrable && (_modes.TryGetValue(constraint, out var mode) ? mode.IsDeferred : _all?.IsDeferred ?? constraint.InitiallyDeferred);
 
-    private void CheckBudget(SqlStatementContext statement, long additional)
+    // Every check of the constraint before this position in the ledger has passed.
+    private long PassedTo(SqlCatalogConstraint constraint)
+        => _modes.TryGetValue(constraint, out var mode) ? mode.PassedTo : _all?.PassedTo ?? 0;
+
+    internal void Record(SqlStatementContext statement, SqlBoundReference reference, bool isParentRemoval, ulong location)
     {
-        if (SkipChargeForTest) { return; }
-        if (additional > _budget - _charged ||
-            _charged + additional > statement.Metrics.RemainingHashMemory(_budget, _charged + additional))
-        {
-            throw SqlExecutionException.DeferredForeignKeyBudget(_budget);
-        }
-    }
-
-    internal bool ChangeWitness(SqlStatementContext statement, SqlBoundReference reference, SqlLiveIndex index,
-        IndexKey key, object? offendingValue, ulong location, bool add, CancellationToken cancellationToken)
-    {
-        if (SkipRecordingForTest) { return false; }
-        var identity = (reference.Constraint, key);
-        _pending.TryGetValue(identity, out var found);
-        if ((found?.Rows.Contains(location) ?? false) == add) { return false; }
-
-        // Before-images remain in the transaction ledger until rollback or end, even after
-        // IMMEDIATE consumes a group. Charge the ledger, hash-table growth and key ownership.
-        long cost = 256L + key.Length + (found is null ? 512L : 0);
-        CheckBudget(statement, cost);
-        var entry = found ?? new Entry(reference, index, key, offendingValue);
-        Change(statement, cost, () => Set(!add), () => Set(add), cancellationToken);
-        return true;
-
-        void Set(bool present)
-        {
-            if (present)
-            {
-                entry.Rows.Add(location);
-                _pending[identity] = entry;
-            }
-            else
-            {
-                entry.Rows.Remove(location);
-                if (entry.Rows.Count == 0) { _pending.Remove(identity); }
-            }
-        }
+        if (SkipRecordingForTest) { return; }
+        var identity = (reference.Constraint, isParentRemoval);
+        if (!_checks.TryGetValue(identity, out var check) || !ReferenceEquals(check.Reference.Child, reference.Child) ||
+            !ReferenceEquals(check.Reference.Parent, reference.Parent))
+        { _checks[identity] = check = new SqlDeferredForeignKeyCheck(reference, isParentRemoval); }
+        _snapshot = statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? null : statement.Snapshot;
+        statement.Coordinator.VersionStore.RecordIndexEntryCreated(statement.Transaction.Sequence, check, default, location);
+        _transaction.BeforeCommit = _validate;
     }
 
     internal async ValueTask ValidateAsync(SqlPlanExecutor executor, SqlStatementContext statement,
-        IReadOnlyCollection<SqlCatalogConstraint>? selected, CancellationToken cancellationToken = default)
+        HashSet<SqlCatalogConstraint>? selected, CancellationToken cancellationToken = default)
     {
+        long position = FindFirst(selected);
+        if (position == long.MaxValue) { return; }
         // A read-committed transaction holds the purge horizon at its own sequence. If an
         // older writer is still active, keep its versions through discovery and the row wait.
         // A fixed snapshot already holds that floor. The pin supplies no visibility rules.
-        var pin = HasPending && statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted &&
+        var pin = statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted &&
             statement.Snapshot.Minimum < statement.Transaction.Sequence
             ? await statement.Coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false)
             : null;
         try
         {
-            foreach (var entry in _pending.Values)
+            var parents = new Dictionary<SqlCatalogConstraint, SqlDeferredParentKeys>();
+            var checks = new (SqlDeferredForeignKeyCheck Index, ulong Location, long Position)[batchSize];
+            var rows = new List<SqlDeferredForeignKeyRow>(batchSize);
+            for (long end = GetEnd(statement.Transaction); position < end;)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (selected is null || selected.Contains(entry.Reference.Constraint))
+                // Another thread can roll the transaction back at any time. It waits for this read, which
+                // takes the checks and the keys of their rows out. The search for the parents can wait
+                // for a lock, so it comes after.
+                rows.Clear();
+                statement.Coordinator.ReadOwnWrites(statement.Transaction, () =>
                 {
-                    await executor.ValidateDeferredKeyAsync(entry.Reference, entry.Index, entry.Key,
-                        entry.OffendingValue, statement, cancellationToken).ConfigureAwait(false);
+                    int count = Read(statement.Transaction, ref position, checks);
+                    foreach (var (check, location, recorded) in checks.AsSpan(0, count))
+                    {
+                        var constraint = check.Reference.Constraint;
+                        if (!IsPending(constraint, recorded, selected)) { continue; }
+                        if (!parents.TryGetValue(constraint, out var parent))
+                        { parents.Add(constraint, parent = executor.BindDeferredParent(check.Reference, statement)); }
+                        if (executor.ReadDeferredRow(parent, check.IsParentRemoval, location, cancellationToken) is { } row) { rows.Add(row); }
+                    }
+                    return count;
+                }, cancellationToken);
+                foreach (var row in rows)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await executor.ValidateDeferredAsync(row, statement, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
@@ -156,73 +154,97 @@ internal sealed class SqlDeferredForeignKeys
         }
     }
 
+    // A constraint in immediate mode has nothing pending: its checks ran when the mode changed.
+    private bool IsPending(SqlCatalogConstraint constraint, long recorded, HashSet<SqlCatalogConstraint>? selected)
+        => recorded >= PassedTo(constraint) && IsDeferred(constraint) && (selected is null || selected.Contains(constraint));
+
+    // Where the oldest check can be that a validation has to read.
+    private long FindFirst(HashSet<SqlCatalogConstraint>? selected)
+    {
+        long first = long.MaxValue;
+        foreach (var (constraint, _) in _checks.Keys)
+        {
+            if (IsPending(constraint, long.MaxValue, selected)) { first = Math.Min(first, PassedTo(constraint)); }
+        }
+        return first;
+    }
+
+    private long GetEnd(TransactionContext transaction) => _coordinator.VersionStore.GetLedgerPosition(transaction.Sequence);
+
+    private int Read(TransactionContext transaction, ref long position,
+        Span<(SqlDeferredForeignKeyCheck Index, ulong Location, long Position)> checks)
+    {
+        try { return _coordinator.VersionStore.ReadIndexEntriesCreated(transaction.Sequence, ref position, checks); }
+        catch (StorageTempException exception) { throw SqlSpilledResultSet.Translate(exception); }
+    }
+
+    internal int CountPendingForTest()
+    {
+        int pending = 0;
+        long position = FindFirst(null);
+        var checks = new (SqlDeferredForeignKeyCheck Index, ulong Location, long Position)[batchSize];
+        var transaction = _transaction.Current ?? _transaction;
+        while (position < GetEnd(transaction))
+        {
+            foreach (var (check, _, recorded) in checks[..Read(transaction, ref position, checks)])
+            {
+                if (IsPending(check.Reference.Constraint, recorded, null)) { pending++; }
+            }
+        }
+        return pending;
+    }
+
     internal async ValueTask SetModeAsync(SqlStatementContext statement,
-        IReadOnlyCollection<SqlCatalogConstraint>? selected, bool deferred, CancellationToken cancellationToken = default)
+        HashSet<SqlCatalogConstraint>? selected, bool deferred, CancellationToken cancellationToken = default)
     {
         if (!deferred) { await ValidateAsync(_executor, statement, selected, cancellationToken).ConfigureAwait(false); }
         cancellationToken.ThrowIfCancellationRequested();
-        // Compute the grant before allocating a before-image proportional to named modes
-        // or pending entries. Repeated identical SET commands retain no history.
-        if (selected is null ? _all == deferred && _modes.Count == 0 :
-            selected.All(constraint => !constraint.IsDeferrable || IsDeferred(constraint) == deferred))
-        { return; }
-        int removedCount = deferred ? 0 : _pending.Count(pair => selected is null || selected.Contains(pair.Key.Item1));
-        long cost = 320L + 96L * (_modes.Count + (selected?.Count ?? 0)) + 96L * removedCount;
-        CheckBudget(statement, cost);
-        var previous = _modes;
-        bool? priorAll = _all;
-        var next = selected is null ? [] : new Dictionary<SqlCatalogConstraint, bool>(_modes);
-        if (selected is not null)
+        // Compute the grant before allocating a before-image proportional to named modes.
+        // Repeated identical SET commands retain no history.
+        bool unchanged = selected is not null || _all?.IsDeferred == deferred;
+        if (selected is null)
         {
-            foreach (var constraint in selected) { if (constraint.IsDeferrable) { next[constraint] = deferred; } }
+            foreach (var mode in _modes.Values) { unchanged &= mode.IsDeferred == deferred; }
         }
-        var removed = deferred ? [] : _pending.Where(pair => selected is null || selected.Contains(pair.Key.Item1)).ToArray();
-        Change(statement, cost, () =>
+        else
         {
-            _all = priorAll;
-            _modes = previous;
-            foreach (var pair in removed) { _pending[pair.Key] = pair.Value; }
-        }, () =>
+            foreach (var constraint in selected) { unchanged &= !constraint.IsDeferrable || IsDeferred(constraint) == deferred; }
+        }
+        if (unchanged) { return; }
+        long cost = 320L + 96L * (_modes.Count + (selected?.Count ?? 0));
+        CheckBudget(statement, cost);
+        var modes = _modes;
+        var all = _all;
+        long charged = _charged;
+        // Checks that passed never run again. A constraint that becomes deferred keeps its position,
+        // because immediate mode left no check since.
+        long passed = GetEnd(statement.Transaction);
+        var next = selected is null && !deferred ? [] : new Dictionary<SqlCatalogConstraint, Mode>(modes);
+        foreach (var constraint in selected ?? [.. next.Keys])
         {
-            if (selected is null) { _all = deferred; }
-            _modes = next;
-            foreach (var pair in removed) { _pending.Remove(pair.Key); }
-        }, cancellationToken);
-    }
+            if (constraint.IsDeferrable) { next[constraint] = new Mode(deferred, deferred ? PassedTo(constraint) : passed); }
+        }
 
-    private void Change(SqlStatementContext statement, long cost, Action restore, Action apply, CancellationToken cancellationToken)
-    {
-        long previous = _charged;
-        statement.Coordinator.ApplyMemoryChange(statement.Transaction, new BeforeImage(() =>
-        {
-            restore();
-            _charged = previous;
-            _transaction.BeforeCommit = HasPending ? _validate : null;
-        }), () =>
+        statement.Coordinator.ApplyMemoryChange(statement.Transaction, new BeforeImage(() => (_all, _modes, _charged) = (all, modes, charged)), () =>
         {
             if (!SkipChargeForTest) { _charged += cost; }
-            apply();
-            _transaction.BeforeCommit = HasPending ? _validate : null;
+            if (selected is null) { _all = new Mode(deferred, deferred ? all?.PassedTo ?? 0 : passed); }
+            _modes = next;
             return true;
         }, cancellationToken);
     }
 
-    private sealed class Entry
+    private void CheckBudget(SqlStatementContext statement, long additional)
     {
-        public Entry(SqlBoundReference reference, SqlLiveIndex index, IndexKey key, object? offendingValue)
+        if (SkipChargeForTest) { return; }
+        if (additional > _budget - _charged ||
+            _charged + additional > statement.Metrics.RemainingHashMemory(_budget, _charged + additional))
         {
-            Reference = reference;
-            Index = index;
-            Key = key;
-            OffendingValue = offendingValue;
+            throw SqlExecutionException.ConstraintModeBudget(_budget);
         }
-
-        public SqlBoundReference Reference { get; }
-        public SqlLiveIndex Index { get; }
-        public IndexKey Key { get; }
-        public object? OffendingValue { get; }
-        public HashSet<ulong> Rows { get; } = [];
     }
+
+    private readonly record struct Mode(bool IsDeferred, long PassedTo);
 
     [DebuggerDisplay("Deferred foreign key before-image")]
     [DebuggerTypeProxy(typeof(DebugView))]

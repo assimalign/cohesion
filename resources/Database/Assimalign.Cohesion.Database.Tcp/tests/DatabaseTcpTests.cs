@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Connections;
+using Assimalign.Cohesion.Connections.Security;
 using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Hosting;
 using Assimalign.Cohesion.Database.Protocol;
@@ -28,43 +30,52 @@ namespace Assimalign.Cohesion.Database.Tcp.Tests;
 
 public sealed class DatabaseTcpTests
 {
-    public enum Authentication { Unset, AllowAll, Custom }
+    public enum Authentication { Unset, AllowAll, Custom, Passwords, CustomAndPasswords }
 
-    public static TheoryData<int, string, Authentication, bool> AuthenticationCases()
+    public static TheoryData<int, string, Authentication, string?> AuthenticationCases()
     {
         (string Host, bool Loopback)[] endpoints =
         [
             ("127.0.0.1", true), ("127.42.0.7", true), ("[::1]", true), ("localhost", true),
             ("0.0.0.0", false), ("[::]", false), ("192.0.2.10", false), ("[2001:db8::10]", false),
         ];
-        var cases = new TheoryData<int, string, Authentication, bool>();
+        var cases = new TheoryData<int, string, Authentication, string?>();
         for (int model = 0; model < TcpServerSmoke.Models.Length; model++)
         {
             foreach (var (host, loopback) in endpoints)
             {
-                cases.Add(model, host, Authentication.Unset, !loopback);
-                cases.Add(model, host, Authentication.AllowAll, false);
-                cases.Add(model, host, Authentication.Custom, false);
+                foreach (var authentication in Enum.GetValues<Authentication>())
+                {
+                    cases.Add(model, host, authentication, loopback ? null : GetRefusal(authentication));
+                }
             }
         }
         return cases;
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Create: Non-loopback listeners require an explicit authenticator before bind")]
+    // The code that refuses these options off loopback without TLS.
+    internal static string? GetRefusal(Authentication authentication) => authentication switch
+    {
+        Authentication.Unset => "CK07103",
+        Authentication.Passwords or Authentication.CustomAndPasswords => "CK07109",
+        _ => null,
+    };
+
+    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Create: Non-loopback listeners require an authenticator, and TLS for passwords, before bind")]
     [MemberData(nameof(AuthenticationCases))]
-    public async Task Create_TcpAuthentication_ShouldValidateBeforeBind(int model, string host, Authentication authentication, bool refused)
+    public async Task Create_TcpAuthentication_ShouldValidateBeforeBind(int model, string host, Authentication authentication, string? refusal)
     {
         // Arrange a directly supplied listener. A bind would replace port zero with the assigned port.
         await using var engine = NewEngine(model);
         var address = host == "localhost" ? IPAddress.Loopback : IPAddress.Parse(host);
         var endpoint = new IPEndPoint(address, 0);
         await using var listener = TcpConnectionListener.Create(tcp => tcp.EndPoint = endpoint);
-        DatabaseServer Create() => NewServer(model, engine, listener, 100, authenticator: GetAuthenticator(authentication));
+        DatabaseServer Create() => NewServer(model, engine, listener, 100, authentication: authentication);
 
         // Act and assert
-        if (refused)
+        if (refusal is not null)
         {
-            AssertRefusal(Should.Throw<DatabaseException>(() => Create()), model, endpoint);
+            AssertRefusal(Should.Throw<DatabaseException>(() => Create()), model, endpoint, refusal);
         }
         else
         {
@@ -74,11 +85,11 @@ public sealed class DatabaseTcpTests
         listener.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBe(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Build: Hosted listeners require an explicit authenticator off loopback before bind")]
+    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Build: Hosted listeners require an authenticator, and TLS for passwords, off loopback before bind")]
     [MemberData(nameof(AuthenticationCases))]
-    public async Task Build_TcpAuthentication_ShouldValidateBeforeBind(int model, string host, Authentication authentication, bool refused)
+    public async Task Build_TcpAuthentication_ShouldValidateBeforeBind(int model, string host, Authentication authentication, string? refusal)
     {
-        // Arrange. Set the authenticator after Listen, while the options are still being configured.
+        // Arrange. Set how clients log in after Listen, while the options are still being configured.
         var builder = DatabaseApplication.CreateBuilder();
         BindTrackingListener? listener = null;
         void Configure(DatabaseServerOptions options)
@@ -86,10 +97,7 @@ public sealed class DatabaseTcpTests
             options.Listen(new Uri($"cohesion-db://{host}:5740"));
             listener = new BindTrackingListener(options.Listener!);
             options.Listener = listener;
-            if (authentication != Authentication.Unset)
-            {
-                options.Authenticator = GetAuthenticator(authentication);
-            }
+            SetAuthentication(options, authentication);
         }
         switch (model)
         {
@@ -102,10 +110,10 @@ public sealed class DatabaseTcpTests
         }
 
         // Act and assert
-        if (refused)
+        if (refusal is not null)
         {
             var failure = Should.Throw<DatabaseException>(() => builder.Build());
-            AssertRefusal(failure, model, listener.ShouldNotBeNull().EndPoint);
+            AssertRefusal(failure, model, listener.ShouldNotBeNull().EndPoint, refusal);
         }
         else
         {
@@ -116,45 +124,93 @@ public sealed class DatabaseTcpTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Start: Changing a loopback address after creation cannot enable an implicit wildcard bind")]
-    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
-    public async Task Start_TcpAddressChangedAfterCreation_ShouldRefuseBeforeBind(int model)
+    [InlineData(0, Authentication.Unset)] [InlineData(1, Authentication.Unset)] [InlineData(2, Authentication.Unset)]
+    [InlineData(3, Authentication.Unset)] [InlineData(4, Authentication.Unset)]
+    [InlineData(0, Authentication.Passwords)] [InlineData(1, Authentication.Passwords)] [InlineData(2, Authentication.Passwords)]
+    [InlineData(3, Authentication.Passwords)] [InlineData(4, Authentication.Passwords)]
+    public async Task Start_TcpAddressChangedAfterCreation_ShouldRefuseBeforeBind(int model, Authentication authentication)
     {
         // Arrange
         await using var engine = NewEngine(model);
         var endpoint = new IPEndPoint(IPAddress.Loopback, 0);
         var listener = new BindTrackingListener(TcpConnectionListener.Create(tcp => tcp.EndPoint = endpoint));
-        await using var server = NewServer(model, engine, listener, 100);
+        await using var server = NewServer(model, engine, listener, 100, authentication: authentication);
         endpoint.Address = IPAddress.Any;
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(() => server.StartAsync(CancellationToken.None));
 
         // Assert
-        AssertRefusal(failure, model, endpoint);
+        AssertRefusal(failure, model, endpoint, GetRefusal(authentication)!);
         listener.BindCount.ShouldBe(0);
         server.EndPoint.ShouldBeNull();
     }
 
-    private static void AssertRefusal(DatabaseException failure, int model, EndPoint endpoint)
+    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - Create: Passwords beside AllowAll are refused on every address, with or without TLS")]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
+    public async Task Create_PasswordsBesideAllowAll_ShouldRefuse(int model)
+    {
+        // Arrange
+        await using var engine = NewEngine(model);
+        using var certificate = TcpTestCertificate.Create();
+        foreach (var address in new[] { IPAddress.Loopback, IPAddress.Any })
+        {
+            foreach (bool tls in new[] { false, true })
+            {
+                await using var listener = NewListener(address, tls ? certificate : null);
+
+                // Act
+                var failure = Should.Throw<DatabaseException>(() => NewServer(model, engine, listener, 100,
+                    authenticator: DatabaseAuthenticator.AllowAll, acceptPasswords: true));
+
+                // Assert
+                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07108");
+                failure.Message.ShouldBe($"The {TcpServerSmoke.Models[model]} server for engine '{engine.Name}' has AcceptPasswords and " +
+                    "DatabaseAuthenticator.AllowAll. AllowAll makes every caller an owner without a password. Remove one of the two.");
+            }
+        }
+    }
+
+    internal static IDuplexConnectionListener NewListener(IPAddress address, X509Certificate2? certificate)
+    {
+        IDuplexConnectionListener listener = TcpConnectionListener.Create(tcp => tcp.EndPoint = new IPEndPoint(address, 0));
+        return certificate is null
+            ? listener
+            : listener.UseTls(new TlsServerOptions { AuthenticationOptions = { ServerCertificate = certificate } });
+    }
+
+    private static void AssertRefusal(DatabaseException failure, int model, EndPoint endpoint, string code)
     {
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
-        diagnostic.Code.ShouldBe("CK07103");
+        diagnostic.Code.ShouldBe(code);
         diagnostic.Message.ShouldBe(failure.Message);
         failure.Message.ShouldContain(TcpServerSmoke.Models[model], Case.Sensitive);
         failure.Message.ShouldContain(endpoint.ToString()!, Case.Sensitive);
         failure.Message.ShouldContain("listen on loopback");
+        if (code == "CK07109")
+        {
+            failure.Message.ShouldContain("cannot accept passwords");
+            failure.Message.ShouldContain("without TLS", Case.Sensitive);
+            return;
+        }
+
         failure.Message.ShouldContain("set an authenticator");
+        failure.Message.ShouldContain("AcceptPasswords", Case.Sensitive);
         failure.Message.ShouldContain("accept every caller");
         failure.Message.ShouldContain("DatabaseAuthenticator.AllowAll", Case.Sensitive);
     }
 
-    internal static DatabaseAuthenticator? GetAuthenticator(Authentication authentication) => authentication switch
+    private static void SetAuthentication(DatabaseServerOptions options, Authentication authentication)
     {
-        Authentication.Unset => null,
-        Authentication.AllowAll => DatabaseAuthenticator.AllowAll,
-        Authentication.Custom => new RejectingAuthenticator(),
-        _ => throw new ArgumentOutOfRangeException(nameof(authentication)),
-    };
+        options.AcceptPasswords = authentication is Authentication.Passwords or Authentication.CustomAndPasswords;
+        options.Authenticator = authentication switch
+        {
+            Authentication.Unset or Authentication.Passwords => null,
+            Authentication.AllowAll => DatabaseAuthenticator.AllowAll,
+            Authentication.Custom or Authentication.CustomAndPasswords => new RejectingAuthenticator(),
+            _ => throw new ArgumentOutOfRangeException(nameof(authentication)),
+        };
+    }
 
     private sealed class RejectingAuthenticator : DatabaseAuthenticator
     {
@@ -338,15 +394,33 @@ public sealed class DatabaseTcpTests
     };
 
     internal static DatabaseServer NewServer(int model, DatabaseEngine engine, IDuplexConnectionListener? listener,
-        int max, TimeSpan? drain = null, DatabaseAuthenticator? authenticator = null)
-    {
-        T Options<T>() where T : DatabaseServerOptions, new() => new()
+        int max, TimeSpan? drain = null, DatabaseAuthenticator? authenticator = null, bool acceptPasswords = false)
+        => NewServer(model, engine, options =>
         {
-            Listener = listener,
-            Authenticator = authenticator,
-            MaxSessions = max,
-            ShutdownDrainTimeout = drain ?? TimeSpan.FromSeconds(30),
-        };
+            options.Listener = listener;
+            options.Authenticator = authenticator;
+            options.AcceptPasswords = acceptPasswords;
+            options.MaxSessions = max;
+            options.ShutdownDrainTimeout = drain ?? TimeSpan.FromSeconds(30);
+        });
+
+    internal static DatabaseServer NewServer(int model, DatabaseEngine engine, IDuplexConnectionListener listener,
+        int max, Authentication authentication)
+        => NewServer(model, engine, options =>
+        {
+            options.Listener = listener;
+            options.MaxSessions = max;
+            SetAuthentication(options, authentication);
+        });
+
+    private static DatabaseServer NewServer(int model, DatabaseEngine engine, Action<DatabaseServerOptions> configure)
+    {
+        T Options<T>() where T : DatabaseServerOptions, new()
+        {
+            var options = new T();
+            configure(options);
+            return options;
+        }
         return model switch
         {
             0 => SqlDatabaseServer.Create((SqlDatabaseEngine)engine, Options<SqlDatabaseServerOptions>()),

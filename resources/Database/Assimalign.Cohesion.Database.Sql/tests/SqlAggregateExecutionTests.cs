@@ -256,6 +256,8 @@ public sealed partial class SqlAggregateExecutionTests
     [InlineData("SELECT category, SUM(amount) FROM metrics GROUP BY category ORDER BY amount;")]
     [InlineData("SELECT category, SUM(amount) FROM metrics GROUP BY category HAVING amount > 1;")]
     [InlineData("SELECT amount FROM metrics GROUP BY amount + 1;")]
+    [InlineData("SELECT (amount = 1 AND id = 2), COUNT(*) FROM metrics GROUP BY (amount = 1 AND id = 2 AND region = 'x');")]
+    [InlineData("SELECT (amount = 1 AND id = 2 AND region = 'x'), COUNT(*) FROM metrics GROUP BY (amount = 1 AND id = 2);")]
     public async Task Aggregates_UngroupedColumn_ShouldRejectBeforeReadingRows(string statement)
     {
         // Arrange

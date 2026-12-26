@@ -69,8 +69,12 @@ await transaction.CommitAsync();
 ```
 
 Session operations use the active explicit transaction when present; otherwise each uses an
-automatic transaction. The engine has one writer at a time, so a write from one session while
-another session's explicit transaction has written waits for that transaction to end.
+automatic transaction. Sessions write different blobs at the same time. A write of a blob that
+another session's open transaction has written waits for that transaction to end, and so does the
+drop of its container. Two explicit transactions that change the same blobs or containers in
+different orders can wait for each other: one of them is then refused with
+`DatabaseTransactionDeadlockException`, and the caller can run it again. An operation outside an
+explicit transaction is never refused this way.
 An operation that fails inside an explicit transaction aborts the whole transaction: the session
 refuses further operations and BEGIN with `CB04001` until the caller rolls back, and a commit
 fails without committing.
@@ -93,8 +97,9 @@ The package also supplies `BlobDatabaseServer`, created with the engine and a
 `StartAsync` to bind and accept, then `StopAsync` to drain and terminally release the
 listener. The composition root retains engine ownership. Startup binds each authenticated
 session to one database; requests identify only containers and objects in that database.
-The default authenticator trusts every principal; configure `Authenticator` for authenticated
-access. Session limits, authentication deadlines, idle eviction, and bounded two-phase shutdown
+The default authenticator trusts every principal; configure `Authenticator` or
+`AcceptPasswords` for authenticated access.
+Session limits, authentication deadlines, idle eviction, and bounded two-phase shutdown
 are configurable. While a background worker fails on one database, the server refuses only that
 database's handshakes and exchanges (`Unavailable`, `CB06003`) and serves the others; an
 offline database is refused as offline (`CB06002`). Only a disposed engine, or one that has
@@ -193,10 +198,12 @@ The engine creates or opens one `BlobStorage` file set. It binds the coordinator
 Catalog records and chunks share the file set and logical transaction. Metadata uses owner-zero pages, so catalog
 listing does not scan blob content.
 
-`OpenWrite` returns a forward-only stream holding one chunk buffer. Its completion
-callback receives the chain head, length, and CRC-32C for atomic metadata
-publication. `OpenRead` follows that reference one chunk at a time. An optional
-disposal callback keeps the caller's snapshot pinned until the download closes.
+`OpenWrite` returns a forward-only stream holding one chunk buffer, and up to 16 chunks during a
+write. Its completion callback receives the length, the CRC-32C, the chain head (zero while nothing
+is stored) and the write of the last chunks. The callback runs that write in the bracket of the
+metadata, which publishes both together, and takes the head of the chain from it.
+`OpenRead` follows that reference one chunk at a time. An optional disposal callback keeps the
+caller's snapshot pinned until the download closes.
 Cancellation and failed uploads invoke the abort callback with the failure and cannot publish.
 
 The [design](DESIGN.md) specifies the binary format and recovery invariants.
@@ -247,11 +254,12 @@ standard .NET argument guards retain their own contracts.
 
 ## Write conflicts (#1470)
 
-A write that finds a change another transaction committed after the write's own snapshot is refused
-with `DatabaseTransactionAbortedException` and `CB04002`. The message names what changed: the blob,
-the container or its blobs. Run the transaction again, after a rollback when it is explicit: the new
-attempt reads the new state. [DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses
-which write.
+A write in an explicit transaction at `Snapshot` that finds a change another transaction committed
+after its snapshot is refused with `DatabaseTransactionAbortedException` and `CB04002`. The message
+names what changed: the blob, the container or its blobs. Roll back and run the transaction again:
+the new attempt reads the new state. A write outside an explicit transaction, or in one at
+`ReadCommitted`, waits for the other writer and then works on what it left.
+[DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses which write.
 
 
 ## Shared validation message completion (#1470)

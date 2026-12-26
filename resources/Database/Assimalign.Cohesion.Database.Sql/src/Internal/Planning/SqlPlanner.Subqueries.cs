@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -109,7 +108,7 @@ internal sealed partial class SqlPlanner
         List<SqlSubqueryBinding> queries, SqlSelectExpression? owner, SqlTableReference? dml,
         ref SqlCorrelationScope? scope, bool deferred, string? countClause = null)
     {
-        if (deferred) { SqlWindowBinding.Include(SqlWindowUsage.UnknownRead); }
+        if (deferred) { SqlWindowBinding.Include(SqlWindowUsage.DeferredRead); }
         if (source is SqlSubqueryExpression { IsArray: true }) { kind = SqlSubqueryKind.Array; }
         if (_subqueryDepth >= 32)
         {
@@ -118,7 +117,8 @@ internal sealed partial class SqlPlanner
         scope ??= CreateCorrelationScope(owner, dml);
         var parent = OuterScope;
         var parentDependencies = OuterDependencies;
-        var dependencies = new HashSet<int>();
+        var dependencies = kind == SqlSubqueryKind.Exists && query is SqlSelectExpression existence && IgnoresOutput(existence)
+            ? new SqlExistenceDependencies(existence) : new HashSet<int>();
         if (owner is not null)
         {
             if (IsCountSource(owner.Offset, source)) { countClause = "OFFSET"; }
@@ -207,6 +207,24 @@ internal sealed partial class SqlPlanner
         queries.Add(binding);
     }
 
+    // EXISTS asks only for a row. As in PostgreSQL (simplify_EXISTS_query), its output, order and DISTINCT
+    // then have no effect, unless OFFSET counts the rows. A subquery there keeps its slot and its output.
+    private bool IgnoresOutput(SqlSelectExpression query)
+    {
+        if (query.From.Count == 0 || query.Offset is not null || query.DistinctOn.Count > 0 || query.Locking is not null ||
+            ViewDefinitionBinding is not null) { return false; }
+        foreach (var column in query.Columns) { if (HoldsSubquery(column.Expression)) { return false; } }
+        foreach (var key in query.OrderBy) { if (HoldsSubquery(key.Expression)) { return false; } }
+        return true;
+
+        static bool HoldsSubquery(SqlExpression expression)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return expression is SqlSubqueryExpression or SqlExistsExpression or SqlQuantifiedComparisonExpression or
+                SqlInExpression { Subquery: not null } || AnyChild(expression, HoldsSubquery);
+        }
+    }
+
     private static bool IsCountSource(SqlExpression? count, SqlExpression source)
         => count is not (null or SqlLiteralExpression or SqlParameterExpression or SqlColumnReferenceExpression) &&
             ContainsNode(count, source);
@@ -247,9 +265,14 @@ internal sealed partial class SqlPlanner
     }
 
     private static IEnumerable<SqlExpression> SubqueryRoots(SqlSelectExpression select)
-        => select.DistinctOn.Count > 0 ? OrdinarySubqueryRoots(select).Concat(select.DistinctOn).Concat(WindowDefinitionRoots(select))
-            : select.Windows.Count == 0 ? OrdinarySubqueryRoots(select)
-            : OrdinarySubqueryRoots(select).Concat(WindowDefinitionRoots(select));
+        => select.DistinctOn.Count == 0 && select.Windows.Count == 0 ? OrdinarySubqueryRoots(select) : AllSubqueryRoots(select);
+
+    private static IEnumerable<SqlExpression> AllSubqueryRoots(SqlSelectExpression select)
+    {
+        foreach (var root in OrdinarySubqueryRoots(select)) { yield return root; }
+        foreach (var key in select.DistinctOn) { yield return key; }
+        foreach (var root in WindowDefinitionRoots(select)) { yield return root; }
+    }
 
     private static IEnumerable<SqlExpression> WindowDefinitionRoots(SqlSelectExpression select)
     {
@@ -300,6 +323,27 @@ internal sealed partial class SqlPlanner
         if (select.Offset is not null)
         {
             yield return select.Offset;
+        }
+    }
+
+    private static IEnumerable<SqlExpression> CellsOf(IReadOnlyList<IReadOnlyList<SqlExpression>> rows)
+    {
+        for (int i = 0; i < rows.Count; i++)
+        {
+            for (int j = 0; j < rows[i].Count; j++) { yield return rows[i][j]; }
+        }
+    }
+
+    private static IEnumerable<SqlExpression> ScalarSubqueries(IEnumerable<SqlExpression> nodes)
+    {
+        foreach (var node in nodes) { if (node is SqlSubqueryExpression) { yield return node; } }
+    }
+
+    private static IEnumerable<SqlExpression> WalkSubqueries(IEnumerable<SqlExpression> roots)
+    {
+        foreach (var root in roots)
+        {
+            foreach (var node in WalkSubqueries(root)) { yield return node; }
         }
     }
 

@@ -302,7 +302,7 @@ public sealed partial class SqlSelectMemoryTests
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: wide grouped DML preserves its original ledger (#1776)")]
     [InlineData("UPDATE a SET note=g.note FROM (SELECT note,COUNT(*) n FROM a GROUP BY note) g WHERE a.note=g.note", 6480)]
     [InlineData("DELETE FROM a USING (SELECT note,COUNT(*) n FROM a GROUP BY note) g WHERE a.note=g.note", 4912)]
-    [InlineData("MERGE INTO a USING (SELECT note,COUNT(*) n FROM a GROUP BY note) g ON a.note=g.note WHEN MATCHED THEN UPDATE SET note=g.note", 8168)]
+    [InlineData("MERGE INTO a USING (SELECT note,COUNT(*) n FROM a GROUP BY note) g ON a.note=g.note WHEN MATCHED THEN UPDATE SET note=g.note", 7904)]
     public async Task ExecuteAsync_WideGroupedDml_ShouldKeepWorkOwner(string sql, long expectedPeak)
     {
         // Arrange

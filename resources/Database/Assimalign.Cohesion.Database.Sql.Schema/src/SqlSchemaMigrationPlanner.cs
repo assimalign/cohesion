@@ -36,7 +36,7 @@ public static class SqlSchemaMigrationPlanner
         Action<SqlSchemaMigrationOperation, string>? emit = null)
     {
         var plan = PlanCore(current, desired, forScript: true);
-        SqlSchemaScriptRenderer.Render(plan, emit);
+        SqlSchemaScriptRenderer.Render(current, plan, emit);
         return plan;
     }
 
@@ -83,6 +83,15 @@ public static class SqlSchemaMigrationPlanner
             operation => operation.Safety == SqlSchemaMigrationSafety.Destructive);
         if (destructive is not null && !desired.AllowsDestructiveChanges)
         {
+            var previous = (current?.Tables ?? []).ToDictionary(table => table.Name, identifiers);
+            foreach (SqlSchemaMigrationOperation operation in operations)
+            {
+                if (ChangedKey(operation, previous, identifiers) is { } changed)
+                {
+                    throw PolicyRefusal(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.PrimaryKeyChangeRefused, changed.Key, changed.Table));
+                }
+            }
             string qualifiedName = destructive.ParentName is null
                 ? destructive.ObjectName
                 : $"{destructive.ParentName}.{destructive.ObjectName}";
@@ -143,6 +152,18 @@ public static class SqlSchemaMigrationPlanner
                         oldTable.Name));
                 }
             }
+
+            // A script drops a changed key as its index, which the renderer writes as ALTER TABLE
+            // DROP CONSTRAINT. SqlSchemaScriptOrder puts it after the foreign keys that reference it
+            // and before the column changes and the new key.
+            if (forScript && oldTable.PrimaryKey is { } key && !KeyEquals(key, newTable.PrimaryKey, identifiers))
+            {
+                operations.Add(new SqlSchemaMigrationOperation(
+                    SqlSchemaMigrationOperationKind.DropIndex,
+                    SqlSchemaMigrationSafety.Destructive,
+                    key.Name,
+                    oldTable.Name));
+            }
         }
 
         foreach (CompiledSchemaTable newTable in desired.OrderBy(table => table.Name, StringComparer.Ordinal))
@@ -168,8 +189,10 @@ public static class SqlSchemaMigrationPlanner
                 continue;
             }
 
-            var oldColumns = oldTable.Columns.Select(column => EffectiveColumn(column, oldDomains)).ToDictionary(column => column.Name, identifiers);
-            var newColumns = newTable.Columns.Select(column => EffectiveColumn(column, newDomains)).ToDictionary(column => column.Name, identifiers);
+            var oldColumns = oldTable.Columns.Select(column => KeyColumn(EffectiveColumn(column, oldDomains), oldTable.PrimaryKey, identifiers))
+                .ToDictionary(column => column.Name, identifiers);
+            var newColumns = newTable.Columns.Select(column => KeyColumn(EffectiveColumn(column, newDomains), newTable.PrimaryKey, identifiers))
+                .ToDictionary(column => column.Name, identifiers);
             foreach (CompiledSchemaColumn declaredColumn in newTable.Columns)
             {
                 var column = newColumns[declaredColumn.Name];
@@ -204,12 +227,7 @@ public static class SqlSchemaMigrationPlanner
                 newTable.Columns.Select(column => column.Name),
                 identifiers);
             bool keyChanged = !KeyEquals(oldTable.PrimaryKey, newTable.PrimaryKey, identifiers);
-            if (forScript && keyChanged && oldTable.PrimaryKey is { } key)
-            {
-                throw PolicyRefusal(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    ErrorMessages.ScriptPrimaryKeyUnsupported, oldTable.Name, key.Name));
-            }
-            if (columnOrderChanged || keyChanged)
+            if (columnOrderChanged || keyChanged && (!forScript || newTable.PrimaryKey is not null))
             {
                 operations.Add(new SqlSchemaMigrationOperation(
                     SqlSchemaMigrationOperationKind.AlterTable,
@@ -430,6 +448,31 @@ public static class SqlSchemaMigrationPlanner
         && left.Scale == right.Scale
         && string.Equals(left.CustomType, right.CustomType, StringComparison.OrdinalIgnoreCase)
         && string.Equals(left.DefaultLiteral, right.DefaultLiteral, StringComparison.Ordinal);
+
+    // The engine keeps a key column NOT NULL whatever the document declares: CREATE TABLE and ADD
+    // PRIMARY KEY make it so, and dropping the key keeps it. Diffing that state gives a column that
+    // joins a new key SET NOT NULL before the key is added, and a column that leaves the key DROP NOT
+    // NULL only when the desired schema declares it nullable.
+    private static CompiledSchemaColumn KeyColumn(CompiledSchemaColumn column, CompiledSchemaKey? key, StringComparer identifiers)
+        => column.IsNullable && key is not null && key.Columns.Contains(column.Name, identifiers)
+            ? column with { IsNullable = false }
+            : column;
+
+    // The key a refused operation changes: the current key a script drops, or the key an
+    // AlterTable adds, removes or replaces.
+    private static (string Table, string Key)? ChangedKey(SqlSchemaMigrationOperation operation,
+        IReadOnlyDictionary<string, CompiledSchemaTable> current, StringComparer identifiers)
+    {
+        if (operation.Kind == SqlSchemaMigrationOperationKind.DropIndex)
+        {
+            return current.TryGetValue(operation.ParentName!, out var table) && table.PrimaryKey is { } key &&
+                identifiers.Equals(key.Name, operation.ObjectName) ? (table.Name, key.Name) : null;
+        }
+        if (operation.Kind != SqlSchemaMigrationOperationKind.AlterTable) { return null; }
+        CompiledSchemaKey? previous = current.TryGetValue(operation.ObjectName, out var old) ? old.PrimaryKey : null;
+        CompiledSchemaKey? next = operation.Table!.PrimaryKey;
+        return KeyEquals(previous, next, identifiers) ? null : (operation.ObjectName, (previous ?? next)!.Name);
+    }
 
     private static bool KeyEquals(
         CompiledSchemaKey? left,

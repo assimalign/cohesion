@@ -97,6 +97,36 @@ public sealed partial class DatabaseContractTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    // The clock stands still, so the purge pass never runs. What goes away is the worker's doing.
+    private static async Task CheckIndexSweepAsync<T>(Func<T, Task> seed, Func<T, BTreePruneQueue> findQueue,
+        Func<T, Task> delete, Func<T, Task<long>> countLeft) where T : DatabaseInstance
+    {
+        // Arrange
+        var builder = CreateBuilder();
+        builder.Options.TimeProvider = new ManualTimeProvider();
+        builder.Options.MaintenanceInterval = TimeSpan.FromHours(1);
+        await using var engine = await builder.BuildAsync(default);
+        var database = await engine.CreateDatabaseAsync("sweep", default);
+        var worker = engine.Workers.OfType<DatabaseMaintenanceWorker<T, DatabaseWriteResult>>()
+            .Single(item => item.Kind == DatabaseEngineWorkerKind.IndexMaintenance);
+        T target = (T)(DatabaseInstance)database;
+        await seed(target);
+        var queue = findQueue(target);
+        var pin = await database.Coordinator.BeginSnapshotPinAsync(default);
+
+        // Act: the snapshot can read every deleted entry until it ends.
+        await delete(target);
+        queue.Count.ShouldBeGreaterThan(0);
+        queue.HasWork.ShouldBeFalse();
+        await database.Coordinator.RollbackAsync(pin, default);
+
+        // Assert
+        SpinWait.SpinUntil(() => queue.Count == 0, TimeSpan.FromSeconds(30)).ShouldBeTrue();
+        worker.WaitForLanes(TimeSpan.FromSeconds(10)).ShouldBeTrue();
+        worker.FailureCount.ShouldBe(0);
+        (await countLeft(target)).ShouldBe(0);
+    }
+
     private static async Task CheckIndexFailureAsync<T>() where T : DatabaseInstance
     {
         // Arrange

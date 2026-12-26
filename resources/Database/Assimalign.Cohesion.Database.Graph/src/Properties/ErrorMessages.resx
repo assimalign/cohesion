@@ -252,6 +252,7 @@
   <data name="SessionWritePathsAsyncGraphPlanning" xml:space="preserve"><value>A path request did not produce a graph path result.</value></data>
   <data name="ServerSessionWriteResultAsyncDatabase" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="StoreCreateRelationshipAsyncFailure" xml:space="preserve"><value>A relationship requires two visible existing endpoints.</value></data>
@@ -351,7 +352,7 @@
   <data name="StatementKeyMissing" xml:space="preserve">
     <value>An internal statement lookup could not find its expected key.</value>
   </data>
-  <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="RecoveredViewRequired" xml:space="preserve"><value>A format check reads the recovered view of a storage, and this storage can write its files.</value></data>
   <data name="GraphTypeLabelOverlap" xml:space="preserve"><value>Label '{0}' is both an identifying and an implied label.</value></data>
   <data name="RootForeignEntry" xml:space="preserve">
     <value>Engine root directory '{0}' has mode {1} and holds the foreign entry '{2}'. The engine will not change the mode of a directory holding it. Use 0700 or 0750, with no group write and no access to others. If the directory belongs to this engine, run chmod 700 "{0}", or point RootPath at a new subdirectory, which the engine creates with mode 0700.</value>
@@ -409,8 +410,15 @@
   <data name="ScriptStatementFailure" xml:space="preserve"><value>Graph engine '{0}', database '{1}', statement {2} failed. {3} Statement: {4}</value></data>
   <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
   <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
-  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal, FromExternalGroup or FromPassword.</value></data>
   <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="LoginMethodMissing" xml:space="preserve"><value>The client chose no login method. The server accepts {0}.</value></data>
+  <data name="LoginMethodRefused" xml:space="preserve"><value>The server does not accept the login method '{0}'. It accepts {1}.</value></data>
+  <data name="LoginMessageMalformed" xml:space="preserve"><value>The login message is malformed.</value></data>
+  <data name="PasswordsUnavailable" xml:space="preserve"><value>Database '{0}' is not open, so the server cannot check a password. Try again later.</value></data>
+  <data name="PrincipalUnknown" xml:space="preserve"><value>Database '{0}' has no principal '{1}'.</value></data>
+  <data name="PrincipalWithoutPassword" xml:space="preserve"><value>Principal '{1}' of database '{0}' has no password.</value></data>
+  <data name="PasswordUnproven" xml:space="preserve"><value>The caller did not prove the password of principal '{1}' of database '{0}'.</value></data>
   <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
   <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

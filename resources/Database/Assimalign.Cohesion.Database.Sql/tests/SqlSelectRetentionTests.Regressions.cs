@@ -218,7 +218,7 @@ public sealed partial class SqlSelectRetentionTests
             ("COUNT", "SELECT COUNT(*) FROM t WHERE sample_memory(k)>0", "group-input", -1),
             ("GROUP", "SELECT k,COUNT(*) FROM t WHERE sample_memory(k)>0 GROUP BY k", "group-input", -1),
             ("DISTINCT", "SELECT DISTINCT k FROM t WHERE sample_memory(k)>0", "distinct", 4),
-            ("EXISTS", "SELECT EXISTS(SELECT sample_memory(k) FROM t)", "subquery-body", 2),
+            ("EXISTS", "SELECT EXISTS(SELECT sample_memory(k) FROM t OFFSET 0)", "subquery-body", 2),
             ("scalar aggregate", "SELECT (SELECT SUM(k) FROM t WHERE sample_memory(k)>0)", "group-input", -1),
             ("join LIMIT", "SELECT t.k FROM t CROSS JOIN one WHERE sample_memory(t.k)>0 LIMIT 10", "join-matches", -1),
         })

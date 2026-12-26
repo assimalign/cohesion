@@ -185,7 +185,8 @@ public sealed class DatabaseKeyWriter
     }
 
     /// <summary>
-    /// Appends a decimal component.
+    /// Appends a decimal component. Equal numbers give equal bytes, so the scale is lost.
+    /// <see cref="DatabaseValueCodec"/> keeps it.
     /// </summary>
     /// <param name="value">The value to append.</param>
     /// <returns>This writer.</returns>

@@ -22,7 +22,7 @@ internal sealed partial class DocumentExpressionEvaluator
         private readonly DocumentNestedExecutionContext? _nested;
         private readonly DocumentAggregateMemory.Reservation _retained;
         private readonly GroupAggregate[] _aggregates;
-        private readonly Comparer<object?>? _comparer;
+        private readonly DocumentValueEquality? _equality;
         private readonly long _stateBytes;
 
         internal GroupFold(DocumentExpressionEvaluator evaluator, DocumentGrouping grouping, DocumentNestedExecutionContext? nested,
@@ -47,7 +47,7 @@ internal sealed partial class DocumentExpressionEvaluator
 
                 // A registered function has an accumulator, a deviation its moments and DISTINCT a set.
                 _stateBytes += 64L + (builtin is null || name is "STDDEV" or "VARIANCE" ? 256L : 0L) + (isDistinct ? 128L : 0L);
-                if (isDistinct) { _comparer ??= evaluator.ValueOrder(); }
+                if (isDistinct) { _equality ??= new DocumentValueEquality(evaluator._cancellationToken); }
             }
         }
 
@@ -68,7 +68,7 @@ internal sealed partial class DocumentExpressionEvaluator
             for (int index = 0; index < states.Length; index++)
             {
                 var aggregate = _aggregates[index];
-                if (aggregate.IsDistinct) { states[index].Seen = new SortedSet<object?>(_comparer); }
+                if (aggregate.IsDistinct) { states[index].Seen = new HashSet<object?>(_equality); }
                 if (aggregate.Builtin is not null) { continue; }
                 try { states[index].Value = aggregate.Function.CreateAccumulator(CreateContext()); }
                 catch (DocumentPlanningException error) { states[index].Failure = error; }
@@ -108,7 +108,12 @@ internal sealed partial class DocumentExpressionEvaluator
         internal bool TryRead(DocumentGroup group, OqlExpression expression, out object? value)
         {
             if (!_grouping.TryFind(expression, out int slot)) { value = null; return false; }
-            value = slot < _grouping.KeyCount ? group.Keys[slot] : Read(ref group.States[slot - _grouping.KeyCount], _aggregates[slot - _grouping.KeyCount]);
+            if (slot >= _grouping.KeyCount) { value = Read(ref group.States[slot - _grouping.KeyCount], _aggregates[slot - _grouping.KeyCount]); }
+            else
+            {
+                value = group.Keys[slot];
+                if (_grouping.TryFindPart(expression, out int start)) { value = ReadSteps(value, (OqlPathExpression)expression, start); }
+            }
             return true;
         }
 

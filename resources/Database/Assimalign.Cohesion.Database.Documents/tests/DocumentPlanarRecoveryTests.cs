@@ -123,7 +123,8 @@ public sealed class DocumentPlanarRecoveryTests
         }
         finally { database.Catalog.AfterIndexPostingApplied = null; }
         changes.ShouldBe(0);
-        await DocumentSearchTests.RefuseAsync(session, query.Replace("LIMIT 2", "LIMIT 4096"), "CD05018");
+        // The search for the nearest has no room, and the documents are read and sorted.
+        (await DocumentSubqueryTests.RowsAsync(session, query.Replace("LIMIT 2", "LIMIT 4096"))).Single().GetString(0).ShouldBe("a");
         var rows = await DocumentSubqueryTests.RowsAsync(session, "SELECT PLANAR_DISTANCE(p,[0,0]) AS dist FROM items");
         rows.Single().GetValue(0).ShouldBe(2m);
         database.IsOffline.ShouldBeFalse();

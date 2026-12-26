@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 
@@ -18,7 +17,7 @@ internal sealed partial class SqlPlanner
         {
             if (column.Expression is SqlQualifiedStarExpression star) { QualifiedStarColumns(evaluator, star, out _); }
         }
-        if (select.Columns.Any(column => column.Expression is SqlStarExpression))
+        if (select.Columns.Exists(column => column.Expression is SqlStarExpression))
         {
             throw new SqlPlanningException("CS05013", ErrorMessages.ConstantQueryWildcard, select.Location);
         }
@@ -81,6 +80,7 @@ internal sealed partial class SqlPlanner
         var dependencies = new Dictionary<SqlDerivedRelation, HashSet<SqlDerivedRelation>>(ReferenceEqualityComparer.Instance);
         Dictionary<SqlDerivedRelation, HashSet<string>>? reads = null;
         var ordered = new List<SqlDerivedRelation>();
+        int statementReads = state.RecursiveReads;
         try
         {
             foreach (var definition in definitions)
@@ -93,12 +93,6 @@ internal sealed partial class SqlPlanner
             }
             HashSet<SqlCommonTableExpression>? recursive = null;
             var bindingOrder = definitions[0].IsRecursiveScope ? OrderRecursiveDefinitions(definitions, out recursive) : definitions;
-            if (recursive?.Count > 0)
-            {
-                state.HasRecursion = true;
-                (_queryScopes ??= new()).DeferQueryEvaluation = true;
-                CachedScopelessEvaluator = null;
-            }
             // PostgreSQL parse_cte.c:214-229 analyzes non-recursive definitions in
             // declaration order and publishes each only after its body is bound.
             foreach (var definition in bindingOrder)
@@ -111,12 +105,15 @@ internal sealed partial class SqlPlanner
                 // closure below contributes to the statement's spill decision.
                 using var window = new SqlWindowBinding(_functions, SqlWindowBinding.CollectTables);
                 ValidateFunctionCalls(definition.Body, allowNextValue: false);
+                int before = state.RecursiveReads;
                 SqlDerivedRelation relation;
                 if (recursive?.Contains(definition) == true) { relation = BindRecursiveDefinition(definition); }
                 else
                 {
                     var query = PlanQuery(definition.Body);
-                    relation = BindDerivedOutput(query, definition.Name, definition.Columns, definition.Body).Derived! with { IsCommonTable = true };
+                    relation = BindDerivedOutput(query, definition.Name, definition.Columns, definition.Body).Derived! with
+                    { IsCommonTable = true, ReadsRecursiveQuery = state.RecursiveReads != before };
+                    KeepLargeValues(query);
                 }
                 relation.Query.WindowUsage = window.Usage;
                 dependencies.Add(relation, state.Dependencies);
@@ -127,6 +124,8 @@ internal sealed partial class SqlPlanner
             state.BindingOperands = null;
             state.BindingUnused = previous.BindingUnused;
             state.Dependencies = new(ReferenceEqualityComparer.Instance);
+            // A definition is read where the statement below names it, not where it is defined.
+            state.RecursiveReads = statementReads;
             var input = statement is SqlQueryBodyExpression body ? PlanQueryBody(body) : PlanStatementCore(statement);
             var reachable = new HashSet<SqlDerivedRelation>(ReferenceEqualityComparer.Instance);
             var pending = new Stack<SqlDerivedRelation>(state.Dependencies);
@@ -140,7 +139,7 @@ internal sealed partial class SqlPlanner
                 }
                 else { previous.Dependencies?.Add(relation); }
             }
-            var relations = ordered.Where(reachable.Contains).ToArray();
+            var relations = ordered.FindAll(reachable.Contains);
             // Keep WITH outside the source when ON CONFLICT may also read its relations.
             return input is SqlInsertSelectPlan { OnConflict: null } insert
                 ? insert with { Source = new SqlWithPlan(insert.Source, relations) } : new SqlWithPlan(input, relations);
@@ -180,7 +179,7 @@ internal sealed partial class SqlPlanner
         internal HashSet<SqlDerivedRelation>? Dependencies { get; set; }
         internal HashSet<SqlSelectExpression>? BindingOperands { get; set; }
         internal bool BindingUnused { get; set; }
-        internal bool HasRecursion { get; set; }
+        internal int RecursiveReads { get; set; }
 
         private sealed class DebugView
         {

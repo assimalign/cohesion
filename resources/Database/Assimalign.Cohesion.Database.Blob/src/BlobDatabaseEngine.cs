@@ -112,7 +112,7 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
         {
             DatabaseRootDirectory.Prepare(_rootPath, BlobDatabaseEventSource.Log.RootPermissionsTightened);
         }
-        TempSpace = DatabaseTempSpace.Create(_rootPath, DataFileSet, options.BufferPoolCapacity + JournalSizeLimit,
+        TempSpace = DatabaseTempSpace.Create(_rootPath, DataFileSet, options.BufferPoolCapacity, JournalSizeLimit,
             () => GetInstanceSnapshot().Length);
 
         // Attach the built-in workers last, after every field they observe is initialized: the
@@ -347,7 +347,10 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     /// Creates a new logical blob database with the specified name.
     /// </summary>
     /// <param name="name">The name of the database to create; every spelling of it, ignoring case, names one database.</param>
-    /// <param name="cancellationToken">Observed before the database is created.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is created, and while the call waits for another create, open or
+    /// drop of the same name.
+    /// </param>
     /// <returns>The newly created database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
@@ -365,7 +368,12 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     /// again from its files.
     /// </summary>
     /// <param name="name">The name of the database to open; every spelling of it, ignoring case, names one database.</param>
-    /// <param name="cancellationToken">Observed before the database is opened, and while the open waits for a holder's close of it.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is opened, and while the call waits. When other callers wait
+    /// for the same open, the open goes on without this one. Otherwise the open is cancelled, and
+    /// the call ends when the open has let go of the files. It returns the database when the open
+    /// succeeds in spite of the cancellation.
+    /// </param>
     /// <returns>The opened database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
@@ -452,33 +460,39 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
             throw DatabaseDeclarations.RefuseDrop(ModelName, Name, declared, nameof(BlobDatabaseEngineBuilder));
         }
 
+        // The engine lets the database go before it closes it. The close waits for one that a holder
+        // started, so the files are dropped only once nothing holds them. The base runs one
+        // operation of a name at a time, so no open of this name comes between.
+        BlobDatabase? database;
         lock (_sync)
         {
             ThrowIfDisposed();
-            var directory = GetDirectory(name);
-            bool open = _databases.Remove(name, out var database);
-            if (!open && !StorageExists(name, directory))
+            if (_databases.Remove(name, out database))
             {
-                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineDropDatabaseCoreAsyncFailure, name));
-            }
-
-            // The engine lets the database go before it closes it, and the close waits for one a
-            // holder started, so the files are dropped only once nothing holds them.
-            RebuildSnapshot();
-            database?.Dispose();
-            if (_options.StorageStrategy is { } strategy)
-            {
-                strategy.DropStorage(name);
-            }
-            else if (directory is not null)
-            {
-                DatabaseFileLease.Drop(name, directory, DataFileSet);
-            }
-            else
-            {
-                _memory?.Drop(name);
+                RebuildSnapshot();
             }
         }
+
+        var directory = GetDirectory(name);
+        if (database is null && !StorageExists(name, directory))
+        {
+            throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineDropDatabaseCoreAsyncFailure, name));
+        }
+
+        database?.Dispose();
+        if (_options.StorageStrategy is { } strategy)
+        {
+            strategy.DropStorage(name);
+        }
+        else if (directory is not null)
+        {
+            DatabaseFileLease.Drop(name, directory, DataFileSet);
+        }
+        else
+        {
+            _memory?.Drop(name);
+        }
+
         return default;
     }
 
@@ -522,10 +536,20 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
 
     /// <inheritdoc />
     protected override void ForgetClosedDatabaseCore(DatabaseInstance database)
-        => DatabaseRegistry.Forget((BlobDatabase)database, _sync, GetInstanceSnapshot, ForgetLocked);
+    {
+        lock (_sync)
+        {
+            // A drop or a reopen let the database go before it closed it, and the name may have a
+            // new instance.
+            if (_databases.TryGetValue(database.Name, out var tracked) && ReferenceEquals(tracked, database))
+            {
+                _databases.Remove(database.Name);
+                RebuildSnapshot();
+            }
+        }
+    }
 
-    // The open database of that name in the published snapshot, or null: lock-free, so a worker
-    // that gives up on a database never waits for a create, open or drop holding the lock.
+    // The open database of that name in the published snapshot, or null.
     private BlobDatabase? FindOpen(DatabaseName name)
     {
         foreach (var database in GetInstanceSnapshot())
@@ -611,10 +635,9 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     private ValueTask<DatabaseInstance> GetDatabaseFiles(DatabaseName name, bool create)
     {
         ValidateName(name);
+        BlobDatabase? offline = null;
         lock (_sync)
         {
-            // Under the engine's lock: a create or open that passed the base's check while
-            // disposal began must not add a database after the disposal closed them all.
             ThrowIfDisposed();
             if (_databases.TryGetValue(name, out var existing))
             {
@@ -630,73 +653,81 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
                     return new ValueTask<DatabaseInstance>(existing);
                 }
 
-                // The database went offline after a failed durable flush (#1243): reopening it
-                // is the one way back. Its close writes nothing, and the open below runs
-                // recovery, which decides the outcome of every commit that was not confirmed.
-                // The engine lets it go before it closes it, and the close waits for one a holder
-                // started meanwhile, so the open below never races it for the files.
+                // The database went offline after a failed durable flush (#1243): reopening it is the
+                // one way back.
                 _databases.Remove(name);
                 RebuildSnapshot();
-                existing.Dispose();
+                offline = existing;
             }
-            var directory = GetDirectory(name);
-            if (_options.StorageStrategy is null && directory is not null)
-            {
-                DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
-                    DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _), unfinishedGeneration: 0, RefuseInterruptedCreation);
-            }
-            if (create && StorageExists(name, directory))
-            {
-                throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseEngineGetDatabaseDatabase, name));
-            }
+        }
 
-            if (!create && !HasDatabase(name, directory))
+        // The close writes nothing, and it waits for one that a holder started, so the open below
+        // never meets the old instance on the files. Its recovery decides the outcome of every
+        // commit that was not confirmed.
+        offline?.Dispose();
+        var directory = GetDirectory(name);
+        if (_options.StorageStrategy is null && directory is not null)
+        {
+            DatabaseCreation.CheckFiles(name, directory, DataFileSet, create,
+                DatabaseDeclarations.TryFind(DeclaredDatabases, name, out _), unfinishedGeneration: 0, RefuseInterruptedCreation);
+        }
+        if (create && StorageExists(name, directory))
+        {
+            throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseEngineGetDatabaseDatabase, name));
+        }
+
+        if (!create && !HasDatabase(name, directory))
+        {
+            throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineDropDatabaseCoreAsyncFailure, name));
+        }
+
+        if (directory is not null && create)
+        {
+            Directory.CreateDirectory(directory);
+        }
+        BlobStorage? storage = null;
+        try
+        {
+            storage = _options.StorageStrategy is { } strategy
+                ? create ? strategy.CreateStorage(name, _options.Durability) : strategy.OpenStorage(name, _options.Durability)
+                : OpenStorage(directory, _memory, name, create, _options.Durability);
+            if (storage is null)
             {
-                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineDropDatabaseCoreAsyncFailure, name));
+                throw new InvalidOperationException(ErrorMessages.BlobDatabaseEngineGetDatabaseFailure);
             }
+            // Recovery may retain a partial tail described only by uncommitted work.
+            // Storage ignores it until the next allocation overwrites it.
+            storage.GroupCommitWindow = _options.GroupCommitWindow;
+            storage.OnCommitPending = _commitPending.Set;
 
-            if (directory is not null && create)
+            // The engine sizes the pool and arms the checkpoint trigger on whatever storage
+            // the strategy returned, so a custom strategy needs no knowledge of them (#1254).
+            storage.BufferPoolCapacity = Assimalign.Cohesion.Database.Storage.Storage.GetBufferPoolPageCount(_options.BufferPoolCapacity, nameof(_options.BufferPoolCapacity));
+            storage.CheckpointJournalSize = _options.CheckpointJournalSize;
+            storage.OnCheckpointNeeded = _checkpointNeeded.Set;
+
+            // A created database reports the name it was created with; an opened one the
+            // spelling its storage header kept from its creation, whatever spelling opened it.
+            var database = new BlobDatabase(create ? name : DatabaseFileNames.GetOpenedName(name, storage.Name), this, storage, recover: !create);
+            ConfigureJournalAdmission(database, JournalSizeLimit, storage);
+
+            // The engine's disposal waits for this operation, and then closes what is registered.
+            lock (_sync)
             {
-                Directory.CreateDirectory(directory);
-            }
-            BlobStorage? storage = null;
-            try
-            {
-                storage = _options.StorageStrategy is { } strategy
-                    ? create ? strategy.CreateStorage(name, _options.Durability) : strategy.OpenStorage(name, _options.Durability)
-                    : OpenStorage(directory, _memory, name, create, _options.Durability);
-                if (storage is null)
-                {
-                    throw new InvalidOperationException(ErrorMessages.BlobDatabaseEngineGetDatabaseFailure);
-                }
-                // Recovery may retain a partial tail described only by uncommitted work.
-                // Storage ignores it until the next allocation overwrites it.
-                storage.GroupCommitWindow = _options.GroupCommitWindow;
-                storage.OnCommitPending = _commitPending.Set;
-
-                // The engine sizes the pool and arms the checkpoint trigger on whatever storage
-                // the strategy returned, so a custom strategy needs no knowledge of them (#1254).
-                storage.BufferPoolCapacity = Assimalign.Cohesion.Database.Storage.Storage.GetBufferPoolPageCount(_options.BufferPoolCapacity, nameof(_options.BufferPoolCapacity));
-                storage.CheckpointJournalSize = _options.CheckpointJournalSize;
-                storage.OnCheckpointNeeded = _checkpointNeeded.Set;
-
-                // A created database reports the name it was created with; an opened one the
-                // spelling its storage header kept from its creation, whatever spelling opened it.
-                var database = new BlobDatabase(create ? name : DatabaseFileNames.GetOpenedName(name, storage.Name), this, storage, recover: !create);
-                ConfigureJournalAdmission(database, JournalSizeLimit, storage);
                 _databases.Add(name, database);
-                return new ValueTask<DatabaseInstance>(database);
+                RebuildSnapshot();
             }
-            catch (Exception failure)
+
+            return new ValueTask<DatabaseInstance>(database);
+        }
+        catch (Exception failure)
+        {
+            if (storage is not null)
             {
-                if (storage is not null)
-                {
-                    DatabaseFiles.CloseAfterFailure(storage,
-                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseInitializationInterrupted, name), failure);
-                }
-                throw;
+                DatabaseFiles.CloseAfterFailure(storage,
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseInitializationInterrupted, name), failure);
             }
-            finally { RebuildSnapshot(); }
+            throw;
         }
     }
 
@@ -721,7 +752,7 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
             }
             else
             {
-                DatabaseFiles.Open(name, directory, DataFileSet, create, readOnly: false, out data, out journal, out backup);
+                DatabaseFiles.Open(name, directory, DataFileSet, create, out data, out journal, out backup);
             }
 
             return create
@@ -769,15 +800,17 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     // each reports the spelling it was created with, not the lower-case directory it was found in.
     private async IAsyncEnumerable<BlobDatabase> EnumerateDatabasesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        string[] names;
+        string[] open;
         lock (_sync)
         {
             ThrowIfDisposed();
-            var stored = _options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString())
-                : _rootPath is null ? _memory?.Names ?? [] : DatabaseFileLease.FindDatabases(_rootPath, DataFileSet);
-            names = _databases.Keys.Concat(stored)
-                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            open = [.. _databases.Keys];
         }
+
+        var stored = _options.StorageStrategy is { } strategy ? strategy.GetDatabaseNames().Select(name => name.ToString())
+            : _rootPath is null ? _memory?.Names ?? [] : DatabaseFileLease.FindDatabases(_rootPath, DataFileSet);
+        string[] names = open.Concat(stored)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         foreach (string name in names)
         {
             BlobDatabase database;
@@ -805,17 +838,8 @@ public sealed class BlobDatabaseEngine : DatabaseEngine
     // every model (DatabaseFileNames, #1392), and the builder checks it when a database is declared.
     private static void ValidateName(string name) => DatabaseFileNames.ThrowIfInvalid(name);
 
-    // Under the engine lock: removes a database whose close ended, when the registry still holds
-    // that instance (a reopen may have registered a new one of the same name).
-    private void ForgetLocked(BlobDatabase database)
-    {
-        if (_databases.TryGetValue(database.Name, out var tracked) && ReferenceEquals(tracked, database))
-        {
-            _databases.Remove(database.Name);
-            RebuildSnapshot();
-        }
-    }
-
+    // Under the lock of the registry, which covers a lookup or a change of the set and nothing else:
+    // no file is opened, read or closed under it.
     private void RebuildSnapshot()
     {
         Volatile.Write(ref _instances, [.. _databases.Values]);

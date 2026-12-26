@@ -72,7 +72,7 @@ public sealed class SqlTableReclamationWireTests
             }
             StorageStream Open(string file) => new(File.Open(Path.Combine(path, "app", file), FileMode.Open, FileAccess.ReadWrite));
             using var storage = (Storage.Storage)OpenSql(null, Open("sql.dat"), Open("sql.log"), Open("sql.bak"),
-                checkpointOnOpen: true, durability: null, CancellationToken.None);
+                checkpointOnOpen: true, durability: null, CancellationToken.None, validate: null);
             storage.FreeSpaceMap.FreePageCount.ShouldBe(reclaimed);
         }
         finally { if (Directory.Exists(path)) { Directory.Delete(path, recursive: true); } }
@@ -84,7 +84,8 @@ public sealed class SqlTableReclamationWireTests
     [return: UnsafeAccessorType(sqlStorageType)]
     private static extern object OpenSql([UnsafeAccessorType(sqlStorageType)] object? type,
         StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen,
-        StorageCommitDurability? durability, CancellationToken cancellationToken);
+        StorageCommitDurability? durability, CancellationToken cancellationToken,
+        [UnsafeAccessorType($"System.Action`1[[{sqlStorageType}]]")] object? validate);
 
     private static async Task FillAsync(SqlConnection connection, CancellationToken cancellationToken)
     {

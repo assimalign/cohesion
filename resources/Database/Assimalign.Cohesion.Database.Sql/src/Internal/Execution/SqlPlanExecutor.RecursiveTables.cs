@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -38,8 +37,15 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken)
     {
         using var rows = new RecursiveRows(RecursiveState!.Memory);
-        await foreach (var row in ReadRecursiveQueryAsync(plan, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
-        { AddRecursiveRow(rows, row, plan, statement, cancellationToken); }
+        // The consumer takes this query's rows. A subquery or a LATERAL query below it has its own.
+        byte consumer = RecursiveConsumer;
+        RecursiveConsumer = 0;
+        try
+        {
+            await foreach (var row in ReadRecursiveQueryAsync(plan, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
+            { AddRecursiveRow(rows, row, plan, statement, cancellationToken, canSpill: consumer != excludedWindowInput); }
+        }
+        finally { RecursiveConsumer = consumer; }
         while (true)
         {
             if (plan is SqlWithPlan with) { plan = with.Input; }
@@ -152,14 +158,14 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private void AddRecursiveRow(RecursiveRows rows, object?[] row, SqlPlan plan, SqlStatementContext statement,
-        CancellationToken token, RecursiveDistinct? seen = null)
+        CancellationToken token, RecursiveDistinct? seen = null, bool canSpill = true)
     {
         var spool = rows.Spool;
         if (spool is null)
         {
             try { rows.Add(row); return; }
             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode &&
-                CanSpillRecursive(statement) && (plan is SqlRecursiveUnionPlan || RecursiveConsumer != excludedWindowInput))
+                canSpill && CanSpillRecursive(statement))
             { spool = SpillRecursiveRows(rows, row, plan, statement, token, seen, failure); }
         }
         try { rows.Append(spool, row); }
@@ -194,7 +200,8 @@ internal sealed partial class SqlPlanExecutor
             // Stop suspended operators before releasing any working/shared rows.
             try
             {
-                foreach (var table in Tables.Values.Reverse()) { await table.CloseAsync().ConfigureAwait(false); }
+                var tables = new List<RecursiveTable>(Tables.Values);
+                for (int i = tables.Count - 1; i >= 0; i--) { await tables[i].CloseAsync().ConfigureAwait(false); }
             }
             finally
             {
@@ -239,7 +246,7 @@ internal sealed partial class SqlPlanExecutor
             if (readers > 0) { _readers = []; }
             Rows = new(memory);
             if (relation.Query is SqlRecursiveUnionPlan { IsAll: false } plan)
-            { Seen = new(memory, new GroupKeyComparer(plan.Projections.Select(p => p.Collation.Resolve(frame)).ToArray())); }
+            { Seen = new(memory, new GroupKeyComparer(plan.Projections.MapToArray(p => p.Collation.Resolve(frame)))); }
         }
         internal RecursiveRows Rows { get; }
         internal RecursiveDistinct? Seen { get; }

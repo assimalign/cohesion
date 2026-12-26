@@ -128,6 +128,8 @@ internal static class Program
             await FindAsync(c => c.Id != _ada),
             await FindAsync(c => known.Contains(c.Id)),
             await FindAsync(c => names.Contains(c.Name)),
+            await FindAsync(c => names.Contains("Ada") || c.Name == "Grace"),
+            await FindAsync(c => c.Level == levels.Max()),
             await FindAsync(c => levels.Contains(c.Level) && c.Level > CustomerLevel.Basic),
             await FindAsync(c => c.Email!.Value == "ada@example.org"),
             await FindAsync(c => c.Home!.Street.Contains(street, StringComparison.OrdinalIgnoreCase) && c.Home.City!.StartsWith("Lon")),
@@ -139,7 +141,7 @@ internal static class Program
             await FindAsync(c => c.Notes!.Count == 2)
         ],
         [
-            "Ada", "Grace", "Ada", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Ada", "Grace", "Ada", "Ada"
+            "Ada", "Grace", "Ada", "Ada", "Ada, Grace", "Ada", "Ada", "Ada", "Ada", "Grace", "Ada", "Ada", "Grace", "Ada", "Ada"
         ]);
 
         async Task<string> FindAsync(Expression<Func<CustomerEntity, bool>> condition)
@@ -172,6 +174,9 @@ internal static class Program
             string.Join(", ", await shop.Customers.OrderBy(c => c.Name).Select(c => c.Email).ToListAsync()),
             string.Join(", ", await shop.Orders.OrderByDescending(o => o.Id).Skip(1).Take(2).Select(o => o.Delivery).ToListAsync()),
             string.Join(", ", await (from order in shop.Orders where order.Total > 1 orderby order.Total descending select order.Customer!.Name).ToListAsync()),
+            string.Join(", ", await shop.Orders.OrderBy(o => o.Id).Select(o => (int)o.Total).ToListAsync()),
+            string.Join(", ", await shop.Orders.OrderBy(o => o.Id).Select(o => (double?)o.Lines!.Max(l => l.Quantity)).ToListAsync()),
+            string.Join(", ", await shop.Customers.OrderBy(c => c.Name).Select(c => (Email)c.Name).ToListAsync()),
             string.Join(", ", await shop.Categories.OrderBy(c => c.Name).Select(c => (Category)c).ToListAsync())
         ],
         [
@@ -179,6 +184,9 @@ internal static class Program
             "ada@example.org, ",
             ", 1.06:00:00",
             "Grace, Ada, Ada",
+            "20, 5, 99",
+            "3, , ",
+            "Ada, Grace",
             "Category { Id = 1, Name = Reading }, Category { Id = 2, Name = Writing }"
         ]);
     }

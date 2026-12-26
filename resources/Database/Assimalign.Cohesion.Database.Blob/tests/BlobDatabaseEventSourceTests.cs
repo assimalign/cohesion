@@ -54,6 +54,20 @@ public sealed class BlobDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(BlobDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - The log says why a password was refused, which the client does not hear")]
+    public Task HandshakeRefused_Password_ShouldNameTheReason()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordRefusalEventAsync(BlobDatabaseEventSource.Log, BlobDatabaseEventSource.Log.ResetThrottlesForTest, 3);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - No event and no file has a password or what logs in instead of it")]
+    public Task Password_EventsAndFiles_ShouldNotHaveIt()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordStaysSecretAsync();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each way a handshake ends sends its bytes and writes its events")]
     public Task Handshake_EachEnd_ShouldHaveItsRecord()
     {
@@ -85,6 +99,13 @@ public sealed class BlobDatabaseEventSourceTests
             timestamp => source.EngineRefused(engine, "Exchange", EngineState.Disposed, timestamp));
         EventThrottleAssertions.Verify(source, 13, EventLevel.Error, () => source.TotalFailedTransfers,
             timestamp => source.TransferFailed(session, "files", ProtocolErrorCode.ExecutionFailure, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(BlobDatabaseEventSource.Log, 5, 7);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each unexpected session fault remains visible")]

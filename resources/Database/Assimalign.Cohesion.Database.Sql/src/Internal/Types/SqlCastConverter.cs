@@ -219,29 +219,44 @@ internal static class SqlCastConverter
                 throw new InvalidCastException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConverterApplyModifiersInvalidCast, length));
             case decimal number when target.Type == DatabaseType.Decimal:
                 if (target.Precision is null && target.Scale is null) { return value; }
-                int? scale = NumericScale(target);
+                int scale = NumericScale(target) ?? 0;
                 // PostgreSQL numeric.c:7693-7750 rounds before checking the integer digits;
                 // round_var at numeric.c:11720-11748 rounds midpoint ties away from zero.
                 // System.Decimal cannot represent scale beyond 28, so larger scales are a no-op.
-                if (scale is >= 0 and < maxDecimalScale)
+                if (scale < maxDecimalScale)
                 {
-                    number = decimal.Round(number, scale.Value, MidpointRounding.AwayFromZero);
+                    number = decimal.Round(number, scale, MidpointRounding.AwayFromZero);
                 }
-                if (target.Precision is int precision && precision - (scale ?? 0) is var digits && digits <= maxDecimalScale)
+                if (target.Precision is int precision && precision - scale is var digits && digits <= maxDecimalScale)
                 {
                     decimal limit = 1m;
                     for (int i = 0; i < digits; i++) { limit *= 10m; }
                     if (number <= -limit || number >= limit)
                     {
                         throw SqlEvaluationException.NumericValueOutOfRange(
-                            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConverterApplyModifiersSqlEvaluation, precision, scale ?? 0));
+                            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConverterApplyModifiersSqlEvaluation, precision, scale));
                     }
                 }
-                return number;
+                return AtScale(number, scale);
             default:
                 return value;
         }
     }
+
+    /// <summary>
+    /// Adds the zeros that a number of at most this scale lacks at its end, as far as a Decimal has room for them.
+    /// </summary>
+    internal static decimal AtScale(decimal number, int scale) => number + new decimal(0, 0, 0, false, (byte)scale);
+
+    // Decimal returns 0 without a scale when the other factor is long.
+    internal static decimal Product(decimal x, decimal y)
+    {
+        decimal product = x * y;
+        return product != 0 ? product : new decimal(0, 0, 0, false, (byte)Math.Min(x.Scale + y.Scale, maxDecimalScale));
+    }
+
+    // The remainder has the larger scale of the two. Decimal drops the zeros of the divisor's.
+    internal static decimal Remainder(decimal dividend, decimal divisor) => AtScale(dividend % divisor, divisor.Scale);
 
     // The largest scale System.Decimal holds, and the most integer digits whose power of ten it holds.
     private const int maxDecimalScale = 28;

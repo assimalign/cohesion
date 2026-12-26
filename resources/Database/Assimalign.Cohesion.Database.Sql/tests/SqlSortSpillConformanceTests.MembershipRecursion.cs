@@ -188,7 +188,7 @@ public sealed partial class SqlSortSpillConformanceTests
             if (grant == SqlRecursiveSpillCorpus.FittingGrant)
             {
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actual.Values))).ShouldBe(name == "deep"
-                    ? "DA33D9674F9C9C00B35CF6A82E63DE888E034498805B3748ECE1D18473DAFAFC"
+                    ? "BF038F7EEE1557E88080C0EC48B7D099A604A48A8FB323D297154E11843DFDB4"
                     : "FB03F6B0D2ACEA92A35BC89301D3A265CE8297E0B6CB5BD3E82987089E6FEE16");
             }
             else if (name == "ordered-child")
@@ -366,20 +366,22 @@ public sealed partial class SqlSortSpillConformanceTests
 
 #if !DEBUG
     [PreparedAllocationTheory(DisplayName = "Cohesion Test [Sql] - Fitting membership and recursive plans match exact Linux x64 Release allocations (#1789)")]
-    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 386560L)]
-    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 1629184L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1833984L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1803264L)]
+    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 376320L)]
+    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 1530880L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1703936L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 1676288L)]
 #else
     [PreparedAllocationTheory(DisplayName = "Cohesion Test [Sql] - Fitting membership and recursive plans match exact Windows ARM64 Debug allocations (#1789)")]
-    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 541696L)]
-    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 2975744L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2510848L)]
-    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2480128L)]
+    [InlineData("SELECT k IN (SELECT v FROM gates) FROM probes", 540160L)]
+    [InlineData("SELECT k = ANY (SELECT v FROM gates WHERE p.i>0) FROM probes p", 2928640L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2388480L)]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r WHERE n<4) SELECT n FROM r", 2360832L)]
 #endif
     public async Task ExecuteAsync_FittingMembershipOrRecursion_ShouldKeepPreparedAllocationPin(string sql, long expected)
     {
-        // Arrange. Both sets of measurements come from archived 79c035a5 on .NET 11.0.0.
+        // Arrange. Both sets were measured with the statement context of #2319, which is 8 bytes smaller.
+        // #1524 saves 24 bytes per table scan (72 in Debug): two and eight scans per execution.
+        // #2272 takes LINQ and its closures off the path of a statement.
         var builder = SqlDatabaseEngine.CreateBuilder("fitting-membership-recursion");
         builder.Options.TempDirectory = Path.Combine(_root, "allocation-spill");
         builder.Options.StatementMemoryBudget = SqlRecursiveSpillCorpus.FittingGrant;
@@ -456,7 +458,8 @@ public sealed partial class SqlSortSpillConformanceTests
         "cycle" => new("1500,1124250", 0, 0, "CS05067", 0, 0),
         "anchors" => new("3|1|5|3|7|5|9|7|9", 0, 0, "ok", 0, 0),
         "breadth" => new("8195,33562627", 8192, 0, "CS05067", 2006, 0),
-        "join" => new("8191,33550336", 16382, 0, "CS05067", 3028, 0),
+        // The archive read the table for every row. WHERE n < 4096 leaves 4,095 of them.
+        "join" => new("8191,33550336", 8190, 0, "CS05067", 3028, 0),
         "window" => new("1,4|2,3|3,2|4,1", 0, 0, "CS05067", 0, 0),
         "order" => new("0|1|2|3|4096|4097|4098|4096|4097|4098", 8192, 0, "CS05067", 2021, 0),
         "oversize-vector" => new("False", 8192, 0, "CS05067", 8, 0),

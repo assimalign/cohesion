@@ -19,7 +19,8 @@ internal sealed class PostingQueryGuard
     internal static PostingQueryGuard For(StoragePageLatch latch) => _guards.GetValue(latch, static _ => new());
 
     // Read under the shared structure latch. Storage roots an active bracket and marks it
-    // inactive only after rollback restored all latched pages. An idle index retains no preimages.
+    // inactive only after rollback restored all latched pages; a rollback that cannot makes the
+    // latch refuse this reader's next hold. An idle index retains no preimages.
     internal bool RequiresRollback => _hadFailure && _failedWrite.TryGetTarget(out var writer) && writer.IsActive;
 
     // Called before releasing the write latch, only by the bracket that claimed the metadata

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -43,7 +42,9 @@ internal sealed partial class SqlPlanExecutor
         var locks = statement.Coordinator.LockManager;
         var owner = statement.Transaction.Sequence;
         var intent = plan.Clause.IsUpdate ? LockMode.IntentExclusive : LockMode.IntentShared;
-        foreach (var table in plan.Targets.Select(t => t.Table).DistinctBy(t => t.ObjectId).OrderBy(t => t.ObjectId))
+        var tables = new List<SqlCatalogTable>(plan.Targets.Count);
+        foreach (var target in plan.Targets) { tables.Add(target.Table); }
+        foreach (var table in SortForLocking(tables))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var resource = LockResource.Object(table.ObjectId);
@@ -66,8 +67,8 @@ internal sealed partial class SqlPlanExecutor
         var shared = input is SqlJoinPlan ? new bool[plan.OutputColumns.Count] : null;
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
         int width = plan.OutputColumns.Count;
-        var orderedOutputs = ordering.Count == 0 ? null : (input is SqlSelectPlan single
-            ? single.OrderByProjections : ((SqlJoinPlan)input).OrderByProjections)?.Values.ToHashSet();
+        var orderedOutputs = ordering.Count == 0 ? null : OutputSlots(input is SqlSelectPlan single
+            ? single.OrderByProjections : ((SqlJoinPlan)input).OrderByProjections);
         if (orderedOutputs is not null && OrderingUsesSequence(projections, orderedOutputs))
         {
             // NEXT VALUE FOR shares one value across projections of the same
@@ -140,7 +141,7 @@ internal sealed partial class SqlPlanExecutor
                 keysToReturn.Add(candidate);
                 if (keysToReturn.Count == limit?.Count) { break; }
             }
-            RevalidateLockedRows(acquired, owner, cancellationToken);
+            RevalidateLockedRows(plan.Clause, acquired, owner, cancellationToken);
             for (int i = 0; i < keysToReturn.Count; i++)
             {
                 var row = keysToReturn[i];
@@ -248,24 +249,24 @@ internal sealed partial class SqlPlanExecutor
     private static SqlExecutionException Unavailable(SqlCatalogTable table)
         => new("CS04077", string.Format(CultureInfo.CurrentCulture, ErrorMessages.LockRowsUnavailable, table.Schema, table.Name));
 
-    private void RevalidateLockedRows(Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)> acquired,
+    private void RevalidateLockedRows(SqlLockingClause clause, Dictionary<LockResource, (SqlCatalogTable Table, RowMark Row)> acquired,
         TransactionSequence owner, CancellationToken cancellationToken)
     {
         // The snapshot pin protects the old slot. Take the same gate as apply
         // without enrolling this read as a durable writer. Never await here.
         using var gate = TransactionCheckpointInterlock.ForStorage(_storage).Enter("LockRows",
             unchecked((long)owner.Value), cancellationToken);
-        foreach (var (table, row) in acquired.Values)
+        foreach (var (key, (table, row)) in acquired)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (page, slot) = SqlRecordLocation.Unpack(row.Location);
             var (writer, deleter) = ReadVersionStamps(table, page, slot);
             if (writer != row.Writer || deleter != TransactionSequence.None && deleter != owner)
             {
-                string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name);
-                throw new DatabaseTransactionAbortedException(message,
-                    [new Diagnostic { Code = SqlExecutionException.SerializationFailureCode, Severity = DiagnosticSeverity.Error, Message = message }],
-                    new TransactionAbortedException(message));
+                // NOWAIT and SKIP LOCKED never wait, so the statement begins again without the row.
+                throw SqlExecutionException.SerializationFailure(new SqlWriteConflictException(
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.DmlTargetVersionChanged, table.Schema, table.Name),
+                    clause.WaitPolicy == SqlLockWaitPolicy.Wait ? key : null, clause.IsUpdate ? LockMode.Exclusive : LockMode.Shared));
             }
         }
     }

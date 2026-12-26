@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -23,8 +22,9 @@ internal sealed partial class SqlPlanner
                 subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken,
                 outerScope: OuterScope, outerDependencies: dependencies, foldConstants: FoldQueryConstants);
             var roots = reference is SqlTableFunctionReference function
-                ? function.Call.Arguments : ((SqlValuesReference)reference).Rows.SelectMany(row => row);
-            var queries = BindSubqueries(roots.SelectMany(WalkSubqueries), deferValues: true);
+                ? function.Call.Arguments : CellsOf(((SqlValuesReference)reference).Rows);
+            int reads = RecursiveReads;
+            var queries = BindSubqueries(WalkSubqueries(roots), deferValues: true);
             foreach (var root in roots)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -36,7 +36,8 @@ internal sealed partial class SqlPlanner
             }
             var plan = reference is SqlValuesReference values
                 ? BindValuesScan(values, evaluator, queries) : BindFunctionScan((SqlTableFunctionReference)reference, evaluator, queries);
-            var derived = new SqlDerivedRelation(reference.Alias ?? plan.Name ?? "*VALUES*", plan, plan.Columns, dependencies.Count != 0);
+            var derived = new SqlDerivedRelation(reference.Alias ?? plan.Name ?? "*VALUES*", plan, plan.Columns, dependencies.Count != 0)
+            { ReadsRecursiveQuery = RecursiveReads != reads };
             if (lateral is not null && dependencies.Remove(lateral.Id)) { derived = lateral.Bind(derived); }
             parentDependencies?.UnionWith(dependencies);
             return new SqlRelationSource(derived);

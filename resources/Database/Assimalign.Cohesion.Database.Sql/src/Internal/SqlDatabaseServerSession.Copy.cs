@@ -57,11 +57,7 @@ internal sealed partial class SqlDatabaseServerSession
             {
                 throw new CodedProtocolException("CK07005", ErrorMessages.CopyRequestInvalid, exception);
             }
-            if (string.IsNullOrWhiteSpace(request.Statement))
-            {
-                throw new DatabaseParseException(ErrorMessages.CopyStatementMissing,
-                    [new Diagnostic { Code = "CS00003", Message = ErrorMessages.CopyStatementMissing, Severity = DiagnosticSeverity.Error }]);
-            }
+            ThrowIfBlank(request.Statement, ErrorMessages.CopyStatementMissing);
             sink = new CopyFrameStream(this);
             long rows = await _databaseSession!.CopyToAsync(request.Statement, sink, cancellationToken).ConfigureAwait(false);
             await sink.StartAsync(cancellationToken).ConfigureAwait(false);

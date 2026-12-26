@@ -78,9 +78,8 @@ a test. Transactions DESIGN records the lock order, events and exact counters. N
 Catalog writers wait for admission without holding the catalog monitor. Bootstrap runs before
 the size trigger is armed. The checkpointer never reads the catalog or exports registrations. The
 B-tree keeps its root page id through splits, merges and purges, so the bootstrap registration stays
-right for the life of the database. A close therefore writes no registration, and a drop or the
-disposal of the engine no longer waits for the grouped flush of one under the engine's lock (#2277).
-What such a close still does under that lock is the checkpoint of the storage.
+right for the life of the database. A close therefore writes no registration and waits for no
+grouped flush of one (#2277). What it still does is the checkpoint of the storage.
 
 ## Refused opens preserve every file (#1744)
 
@@ -189,8 +188,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -391,14 +391,28 @@ and explicit-transaction cases are regression guards, not proof of that session 
 - **Writes are two-phase, key-grain.** Phase one: acquire the key's Exclusive
   lock (`LockResource.Entry(keySpace, IndexKey.Hash())` — the same identity the
   B+Tree's unique enforcement locks internally, so its in-gate re-acquisition is
-  a same-owner re-grant), resolve the visible version by index seek, re-validate
-  its **current** stamps under the lock (a foreign committed deleter =
-  first-updater-wins conflict, retryable), and decide conditional writes. Phase
+  a same-owner re-grant), take the snapshot of the write, resolve the visible
+  version by index seek, and decide conditional writes. Phase
   two: the coordinator's gated apply bracket — tombstone the old version in
   place (same-length stamp write), insert the new version into the chain, mirror
-  both in the primary index, ledger every effect. A unique violation on the
-  insert is a concurrently committed invisible writer → translated to the same
-  retryable conflict.
+  both in the primary index, ledger every effect.
+  - **The snapshot comes after the locks.** Outside an explicit transaction and at
+    `ReadCommitted`, a write sees what is committed once it holds the locks of all
+    its keys (`KeyValueStatementContext.AfterLocks`, a
+    `TransactionContext.PinCommittedSnapshot` view). A writer leaves the active
+    transactions before it releases its locks, and nobody can change a locked key,
+    so the write sees the present version of each key and has no conflict to
+    report. Before that, the snapshot was the one of the command's start: of 8 clients that
+    wrote one key, 4 of 5 puts waited for the lock and were then refused. The version that a
+    write replaces can come from a transaction with a higher sequence, one that began
+    later and took the key first. Visibility compares with the set of
+    active transactions, so each older snapshot still reads its own version.
+  - **An explicit `Snapshot` transaction keeps its snapshot and is refused.** Its
+    earlier reads may have returned the version that somebody replaced since. So
+    each write re-validates the **current** stamps of its visible version under the lock (a foreign
+    committed deleter = first-updater-wins conflict, retryable). A unique violation
+    on the insert is a committed writer its snapshot does not have, and
+    is translated to the same conflict.
   - **Why no row/location locks (a deliberate divergence from SQL):** every
     key-value mutation is keyed by exactly one key, and every version of a key
     is only ever mutated by that key's writer — so the key lock subsumes
@@ -435,11 +449,14 @@ and explicit-transaction cases are regression guards, not proof of that session 
     first-class not-applied outcomes (`applied=false` + current etag, affected
     count 0) with **no mutation and no exception** — an etag mismatch means the
     caller's *own* view is stale, which is application flow, not contention.
-    Contention (a concurrently *committed* change racing the command) instead
-    aborts with the root's retryable `DatabaseTransactionAbortedException` —
-    same taxonomy as SQL. Rejected alternative: throwing on CAS misses (an
-    exception storm on a hot upsert path) or folding conflicts into
-    `applied=false` (hides real contention and breaks retry semantics).
+    The condition is decided under the lock, on what is committed then, so a
+    change that raced the command is a miss with the etag it left. Only a
+    `Snapshot` transaction, whose visible version somebody replaced or deleted
+    since, aborts with the root's retryable
+    `DatabaseTransactionAbortedException`, as in SQL. A key inserted since is still
+    absent for it: a deletion and an `IF @etag` miss, and a `PUT` meets the conflict.
+    Rejected alternative: throwing on CAS misses (an exception storm on a hot
+    upsert path).
 - **Transactions.** Identical binding to the SQL engine's (§3.8): per-database
   `Database.Transactions.TransactionCoordinator` (manager + lock manager + record-space
   version store + gated journal-bound log, one sequence namespace with storage),
@@ -483,8 +500,8 @@ a different contract from Graph, Documents and Blob, deliberately:
   SQL session's contract (a failed statement writes nothing and the transaction stays open),
   which the Graph design names as the one it would keep if its storage could undo one statement.
   It holds for every failure: a grammar violation, a first-updater-wins conflict, a unique-index
-  conflict found inside the bracket, a deadlock victim, a canceled lock wait. A conflict still
-  surfaces as the retryable `DatabaseTransactionAbortedException`; under Snapshot isolation a
+  conflict found inside the bracket, a deadlock victim, a canceled lock wait. A conflict
+  surfaces as the retryable `DatabaseTransactionAbortedException`, only under Snapshot isolation. A
   retry inside the same transaction meets the same conflict, so the caller rolls back and retries
   the transaction, as the MVCC tests do.
 - **The transaction's own end follows the #1188 contract**, with the code `CV04101`, and since
@@ -538,11 +555,24 @@ a different contract from Graph, Documents and Blob, deliberately:
   `DatabaseTransactionAbortedException`, even when the kernel defers the rollback's undo and the
   transaction keeps the locks it was granted. And a request queued just after the end is checked once
   the grant arrives: the executor releases a grant made to an ended transaction and fails the
-  command, as the Graph, Documents and Blob engines do for their writer lock; while the kernel
+  command, as the Graph, Documents and Blob engines do for their writer locks; while the kernel
   still tracks the transaction (its undo deferred), the coordinator's lock manager leaves that
   release to the transaction manager, which makes it once the undo completes. A grant to a
   transaction that is still active is kept when the command then fails, because releasing all of
   the transaction's locks would expose the keys its earlier commands wrote.
+- **A command whose transaction ends returns no result.** A rollback, and the close of the
+  database, take back the entries of the transaction before the kernel transaction leaves
+  `Active`, so a command on another thread finds fewer entries: a scan ends early, and a `GET`
+  finds nothing. At the end of every command in an explicit transaction the session checks that the
+  transaction is usable and the database is open. Both flags are set before the first entry is
+  taken back. If the check fails, the session throws what a command gets that meets the end when it
+  starts, instead of the result or of a failure of the command itself: `CK04006` while the rollback
+  runs, `CK04005` after it, and `CV04101` when the session or the database closes. The replaced
+  failure becomes the inner exception, except a storage or damage failure, which the layers above
+  would find there and report instead. Damage that is real is reported by the next command that
+  reads it. A cancellation, a timeout, an abort by the kernel and an offline storage keep their own
+  errors, also when the close of the database has already ended the command's transaction. An autocommit command needs no check, because its commit fails once the close
+  has begun. `KeyValueResultAfterEndTests` ends the transaction between two entries.
 - **A commit waits for no command.** A commit that starts while a command of the transaction is
   still running is refused with a plain `DatabaseException` ("An operation of the transaction is
   still running; commit after it completes.") and leaves the transaction active,
@@ -573,10 +603,10 @@ prune bound), so once that writer committed, nothing held the bound at the comma
 a purge pass reclaimed those versions while the command still had to read them:
 
 - a `SCAN` skipped the keys behind them;
-- a `PUT` or `DELETE` resolves its key through that snapshot after it waited for the key's lock,
-  so it found no version of a key that exists: a `DELETE` reported nothing to delete instead of
-  the older writer's change as a conflict (first-updater-wins), and a `PUT` conditional on an
-  etag reported a miss.
+- a `PUT` or `DELETE` resolved its key through that snapshot after it waited for the key's lock,
+  so it found no version of a key that exists: a `DELETE` reported nothing to delete, and a `PUT`
+  conditional on an etag reported a miss. Since a write takes a newer snapshot after the wait
+  ([Execution model](#execution-model)), only reads still depend on the pin for this.
 
 `KeyValueDatabaseSession` therefore begins a snapshot transaction on the coordinator before it
 builds the command context, and rolls it back when the command ends, on every path: completion,
@@ -584,10 +614,10 @@ a failed command, a conflict or deadlock, cancellation. Beginning the pin first 
 at or below the command's. The Documents, Graph and Blob operations and the Sql statements pin
 the same way; a snapshot transaction, and an auto-commit command (which runs at `Snapshot`),
 needs no pin, because the manager tracks its fixed snapshot. On an offline database the pin is
-left to the reopen's recovery. The pin only holds the bound: the command still runs under the
+left to the reopen's recovery. The pin only holds the bound: a read still runs under the
 transaction's own context, not a `TransactionContext.PinStatementSnapshot` view, as a Sql
 statement does (the Sql DESIGN.md's read-committed statement pins say why a view breaks a Sql
-cascade's index deletes).
+cascade's index deletes; a Key-Value write touches each key once, so its view has no such case).
 
 The probe that found it ran one command per read-committed transaction from four readers (a full
 scan of 400 keys, or eight point reads), two writers replacing and deleting keys in snapshot
@@ -873,9 +903,10 @@ The listener filters process-wide events by names reserved to the Key-Value work
 suite, including its failing, healthy and provisional databases, to prevent cross-test matches.
 
 The group-commit flusher serves both published databases and provisional file sets (#1275).
-It captures the storage snapshot before the instance snapshot, then flushes uncovered storages
-without taking the engine lock: create/open holds that lock while its construction commits wait
-on the durability gate. Published instances retain per-database failure/backoff handling.
+The storage snapshot lists the open databases' storages and one for each database under
+construction, several when opens run side by side. The flusher captures it before the instance
+snapshot, then flushes uncovered storages, because the commits of a construction wait on the
+durability gate. Published instances retain per-database failure/backoff handling.
 Provisional offline storages are skipped, disposed storages from failed construction are tolerated,
 and other provisional flush errors reach the constructing commit without a worker failure record.
 Only SQL and Key-Value use this provisional pass; Documents, Blob and Graph retain self-help
@@ -949,8 +980,8 @@ is retried like any other. Once offline, every operation is refused with
 `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's application reopens it
 with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a
 database already offline or closed is not counted. `KeyValueWorkerResilienceTests` pins it: a
@@ -978,26 +1009,18 @@ retains offline open instances and excludes closing ones.
 **A database closed outside the engine is skipped, then forgotten** (owner decision 33 of
 2026-10-06, #1289). A database its holder disposed (directly; `session.Database` is the same
 instance) stays registered only until its close ends. The close then tells the engine
-(`KeyValueDatabaseEngine.ForgetClosedDatabaseCore`, through the root's shared
-`DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens it again
+(`KeyValueDatabaseEngine.ForgetClosedDatabaseCore`), which stops tracking it, so a later
+`OpenDatabaseAsync` opens it again
 from its files as a new instance with every committed entry. In memory,
 `InMemoryKeyValueStorageStrategy` retains the three streams in `DatabaseMemoryFiles`
 until engine disposal. Reopening copies the closed streams and runs recovery over the copies.
 While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
 and `GetDatabasesAsync` wait for the close and reopen the database. A create of its name is refused
 as existing, and a drop or the engine's disposal waits for the close, so nothing reuses the files
-under it. Before decision 33 `OpenDatabaseAsync`,
-`TryGetDatabase` and `GetDatabasesAsync` returned the closed instance, which refused a new session
-with `ObjectDisposedException`, until the database was dropped or the engine recreated. The
-forget reads the engine's lock-free instance snapshot and takes the engine's lock only through a
-bounded `Monitor.TryEnter` loop: a drop, an offline reopen and the engine's disposal dispose a
-database while holding that lock, and that disposal waits for a close a holder started, so a
-forget that blocked on the lock would deadlock with them. The engine's create, open and drop now
-also check its disposal under the lock, so none of them registers or drops a database after the
-engine's disposal has taken its snapshot. Because a drop and an offline reopen wait for a holder's
-close under that lock, a close that stalls (a fsync that does not answer) stalls the engine's
-other registry operations until it ends, and a drop's token is not observed meanwhile (root
-`DESIGN.md`, "A stalled close stalls the engine's registry").
+under it. The forget removes the instance under the lock of the registry, and only when the
+registry still holds that same instance. A holder's close that stalls (a fsync that does not
+answer) holds back the creates, opens and drops of this database and the engine's disposal, and no
+other database (root `DESIGN.md`, "A stalled close holds back its own database").
 
 For the window between the close and the forget the workers skip the database:
 `KeyValueDatabase.IsClosed` reads the base's disposed flag, `KeyValueDatabaseEngine.IsOpen` is
@@ -1256,9 +1279,10 @@ is the contract for subsequent models. The instance's thin
 for a missing statement bracket; Indexing's `BTreeRecordVersionIndex` binds the
 primary index to the shared undo ledger without a reverse dependency.
 
-Open attaches the primary tree, analyzes the journal and scrubs records. If the aborted
-set is nonempty, the attached tree purges the same writers. An earlier checkpoint could
-discard evidence needed to classify those writers.
+Open attaches the primary tree and analyzes the journal. If the aborted set is nonempty, it
+scrubs all records and the attached tree purges the same writers. An earlier checkpoint could
+discard evidence needed to classify those writers. If the set is empty, open reads no entry
+record. A damaged data page then fails the reads of its entries with `CK06003`, not the open.
 
 On an established database, the registration, root and statistics have already passed
 validation. `CompleteRecovery` can checkpoint once both purges succeed. Open then enables
@@ -1524,7 +1548,7 @@ bounded peer-sent names) are in the area's
 | 15 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details, what was wrong with a password, or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -1550,9 +1574,11 @@ statement event.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
-not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
+not Startup, an answer that is not AuthenticateResponse and a malformed login message, with
+`UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
 still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
 database stands for. `SessionFaulted` is the catch-all that used to leave only an
@@ -1613,7 +1639,7 @@ Model statement, parameter-name and result-header strings use that same shared s
 
 ## Shared startup negotiation (#1105)
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication.
 A coded command error arrives as Diagnostics followed by Error. The client exposes
@@ -1829,7 +1855,8 @@ No file format, version, protocol frame, event, counter or diagnostic number cha
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
-Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
+Listener, Authenticator, AcceptPasswords (off by default), MaxSessions, AuthenticationTimeout,
+IdleTimeout and ShutdownDrainTimeout.
 Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
 for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
 still snapshots every value before validation and owns the transferred listener through stop.

@@ -61,11 +61,35 @@ internal static partial class GraphPlanExecutor
         List<GraphNode> Nodes, List<GraphRelationship> Relationships, HashSet<ulong> Used,
         Dictionary<string, object?[]> Groups, MatchedProperties? Properties, PathTask? Task)
     {
-        internal PathState Fork(Dictionary<string, object?>? bindings = null) => this with
+        // The state of a hop's target. The hop adds one entry to each collection, so each starts with room for it. A
+        // pattern without a repeated segment never writes to the groups, and its states share the empty ones.
+        internal PathState Fork(Dictionary<string, object?>? bindings = null, bool repeats = true) => this with
         {
-            Bindings = bindings ?? new(Bindings, StringComparer.Ordinal), Nodes = new(Nodes), Relationships = new(Relationships),
-            Used = new(Used), Groups = new(Groups, StringComparer.Ordinal),
+            Bindings = bindings ?? CopyBindings(Bindings), Nodes = Copy(Nodes), Relationships = Copy(Relationships),
+            Used = Copy(Used), Groups = repeats ? new(Groups, StringComparer.Ordinal) : Groups,
         };
+
+        private static List<T> Copy<T>(List<T> items)
+        {
+            var copy = new List<T>(items.Count + 1);
+            copy.AddRange(items);
+            return copy;
+        }
+
+        private static HashSet<ulong> Copy(HashSet<ulong> items)
+        {
+            var copy = new HashSet<ulong>(items.Count + 1);
+            foreach (ulong item in items) { copy.Add(item); }
+            return copy;
+        }
+    }
+
+    // Copies the bindings with room for the relationship and the node of a hop.
+    private static Dictionary<string, object?> CopyBindings(Dictionary<string, object?> bindings)
+    {
+        var copy = new Dictionary<string, object?>(bindings.Count + 2, StringComparer.Ordinal);
+        foreach (var binding in bindings) { copy.Add(binding.Key, binding.Value); }
+        return copy;
     }
 
     private sealed record FilteredPathState : PathState
@@ -145,7 +169,7 @@ internal static partial class GraphPlanExecutor
     private static async IAsyncEnumerable<PathMatch> SearchPathStreamAsync(
         GraphDatabase database, GraphOperation operation, GraphPathPlan plan, Dictionary<string, object?> input,
         ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters,
-        [EnumeratorCancellation] CancellationToken token, bool deferUnbound = false)
+        [EnumeratorCancellation] CancellationToken token, bool deferUnbound = false, GraphMatchFilter? filter = null)
     {
         token.ThrowIfCancellationRequested();
         operation.EnsureActive();
@@ -182,7 +206,12 @@ internal static partial class GraphPlanExecutor
             { endpoints.Add(other); }
             candidates = StreamBoundNodesAsync(endpoints, budget, token);
         }
-        else { candidates = anchor.RelationshipTypes is null && anchor.Value is not GraphPointAnchor ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null; }
+        else
+        {
+            if (BindAnchor(operation, anchor, input, parameters) is not { } supplied) { yield break; }
+            anchor = supplied;
+            candidates = anchor.RelationshipTypes is null && anchor.Value is not GraphPointAnchor ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null;
+        }
 
         var seeds = candidates is null && anchor.Value is GraphPointAnchor point
             ? StreamPointSeedsAsync(operation, anchor, point, shape, input, parameters, budget, token)
@@ -253,8 +282,7 @@ internal static partial class GraphPlanExecutor
                             }
                             bool matches = CheckProperties(finalProperties, null, state.Bindings, operation, parameters, deferUnbound);
                             matches &= CheckPredicates(Predicates(state), null, state.Bindings, operation, parameters);
-                            foreach (var filter in shape.Prefilters)
-                            { if (!PredicateMatches(filter.Predicate, state.Bindings, operation, parameters)) { matches = false; break; } }
+                            matches &= PrefiltersMatch(shape, state.Bindings, operation, parameters);
                             if (matches)
                             {
                                 var path = plan.Pattern.Variable is { } name ? (GraphPath)state.Bindings[name]!
@@ -271,6 +299,7 @@ internal static partial class GraphPlanExecutor
                             var nodePredicates = Predicates(state);
                             foreach (var pattern in nodes.Patterns)
                             {
+                                int known = state.Bindings.Count;
                                 if (!AcceptNode(pattern, state.Current, state.Bindings, operation.EvaluationContext, parameters, deferUnbound: true)) { accepted = false; break; }
                                 if (pattern.Predicate is { } predicate)
                                 {
@@ -278,7 +307,9 @@ internal static partial class GraphPlanExecutor
                                     { if (!PredicateMatches(predicate, state.Bindings, operation, parameters)) { accepted = false; break; } }
                                     else { nodePredicates = new MatchedPredicate(predicate, nodePredicates); }
                                 }
-                                if (shape.HasQuantifier) { properties = new MatchedProperties(pattern.Properties, state.Current.Properties, properties); }
+                                if (filter is not null && state.Bindings.Count > known && !filter.AcceptsElement(pattern.Variable!, state.Bindings)) { accepted = false; break; }
+                                if (shape.HasQuantifier && pattern.Properties.Count > 0)
+                                { properties = new MatchedProperties(pattern.Properties, state.Current.Properties, properties); }
                             }
                             if (accepted)
                             {
@@ -305,8 +336,8 @@ internal static partial class GraphPlanExecutor
                             if (repeat.Count >= (repeat.Segment.Quantifier?.Min ?? 1))
                             { frontier.Push(state with { Task = repeat.Next }); }
                             break;
-                        case PredicateTask filter:
-                            state = WithPredicates(state with { Task = filter.Next }, AddPredicates(filter.Filters, Predicates(state)));
+                        case PredicateTask filters:
+                            state = WithPredicates(state with { Task = filters.Next }, AddPredicates(filters.Filters, Predicates(state)));
                             frontier.ResizeActive(state, ref stateBytes);
                             goto Dispatch;
                         case EndIterationTask end:
@@ -328,6 +359,7 @@ internal static partial class GraphPlanExecutor
                             // The same rule works when the right side runs before the left.
                             if (plan.Mode == GqlPathMode.Simple && state.Nodes.Count > 1 && state.Nodes[0].Id == state.Nodes[^1].Id)
                             { break; }
+                            if (plan is PathSearch { Hops: not null } listed && state.Relationships.Count == listed.HopLimit) { break; }
                             if (plan is BoundPathSearch boundSearch)
                             {
                                 if (state.Relationships.Count >= boundSearch.Value.Relationships.Count) { break; }
@@ -343,6 +375,7 @@ internal static partial class GraphPlanExecutor
                                 edgeTask = edgeTask with { Seed = boundEdge };
                             }
                             var incident = (edgeTask.Seed is { } seedEdge ? StreamSeedEdgeAsync(seedEdge, token)
+                                : plan is PathSearch { Hops: { } hops } ? StreamHopsAsync(operation, hops(state.Relationships.Count, state.Current.Id.Value), budget, token)
                                 : operation.Updates.StreamIncidentAsync(state.Current.Id.Value,
                                 GraphLabelEvaluator.IncidentDirection(edgeTask.Pattern, edgeTask.Forward),
                                 operation.Updates.SelectTypes(edgeTask.Pattern), token, budget)).GetAsyncEnumerator(token);
@@ -369,20 +402,12 @@ internal static partial class GraphPlanExecutor
                             if (plan.Mode == GqlPathMode.Trail && state.Used.Contains(edge.Id) || !GraphLabelEvaluator.Accepts(hop.Pattern, edge.Type) ||
                                 outgoing && edge.SourceId != from || incoming && edge.TargetId != from) { break; }
                             ulong next = edge.SourceId == from ? edge.TargetId : edge.SourceId;
-                            if (plan is PathSearch { Identity: { } identity } && state.Relationships.Count < identity.Count &&
-                                edge.Id != identity[state.Relationships.Count]) { break; }
-                            if (plan is PathSearch && state.Relationships.Count < ((PathSearch)plan).HopLimit)
-                            {
-                                int remaining = ((PathSearch)plan).HopLimit - state.Relationships.Count - 1;
-                                if (((PathSearch)plan).Distances is { } distances && (!distances.TryGetValue(next, out int distance) || distance != remaining) ||
-                                    ((PathSearch)plan).Layers is { } layers && !layers[remaining].Contains(next)) { break; }
-                            }
                             // Nodes is the accounted, source-ordered identity state (at most 65
                             // entries). SIMPLE can repeat only the opposite endpoint, then stops.
                             if (plan.Mode is GqlPathMode.Acyclic or GqlPathMode.Simple && ContainsNodeIdentity(state.Nodes, next) &&
                                 (plan.Mode == GqlPathMode.Acyclic || next != (hop.Forward ? state.Nodes[0] : state.Nodes[^1]).Id.Value))
                             { break; }
-                            var bindings = new Dictionary<string, object?>(state.Bindings, StringComparer.Ordinal);
+                            var bindings = CopyBindings(state.Bindings);
                             var relationship = GraphDatabase.Materialize(edge);
                             if (!Accept(hop.Pattern.Variable, relationship, bindings) ||
                                 !PropertiesMatch(hop.Pattern.Properties, relationship.Properties, bindings, operation.EvaluationContext, parameters, deferUnbound: true)) { break; }
@@ -404,18 +429,19 @@ internal static partial class GraphPlanExecutor
                             // The hop's own checks precede the cap; deferred references still qualify.
                             // A qualifying 65th edge fails before any target constraints can hide it.
                             if (state.Relationships.Count == 64) { throw new GraphPlanningException("CG05004", ErrorMessages.PathHopLimitExceeded); }
+                            if (filter is not null && bindings.Count > state.Bindings.Count && !filter.AcceptsElement(hop.Pattern.Variable!, bindings)) { break; }
                             if (operation.Updates.FindNode(next) is not { } target) { break; }
                             var nextNode = GraphDatabase.Materialize(target);
-                            if (hop.Next is NodeTask targetNodes && targetNodes.Patterns.Any(pattern =>
-                                !AcceptNode(pattern, nextNode, bindings, operation.EvaluationContext, parameters, deferUnbound: true))) { break; }
+                            if (hop.Next is NodeTask targetNodes &&
+                                !AcceptTarget(targetNodes.Patterns, nextNode, bindings, operation.EvaluationContext, parameters, filter)) { break; }
                             budget.ConsumeViable();
-                            var copy = state.Fork(bindings);
+                            var copy = state.Fork(bindings, shape.HasQuantifier);
                             cursor.TargetMemory = budget.Memory.Reserve(GraphValueMemory.Node(nextNode, token));
                             if (plan.Mode == GqlPathMode.Trail) { copy.Used.Add(edge.Id); }
                             if (hop.Forward) { copy.Nodes.Add(nextNode); copy.Relationships.Add(relationship); }
                             else { copy.Nodes.Insert(0, nextNode); copy.Relationships.Insert(0, relationship); }
                             frontier.Push(WithPredicates(copy with { Current = nextNode, Task = hop.Next,
-                                Properties = shape.HasQuantifier
+                                Properties = shape.HasQuantifier && hop.Pattern.Properties.Count > 0
                                     ? new MatchedProperties(hop.Pattern.Properties, relationship.Properties, copy.Properties) : copy.Properties }, edgePredicates));
                             break;
                     }
@@ -430,6 +456,35 @@ internal static partial class GraphPlanExecutor
                 try { foreach (var incident in incidents.Values) { incident.ReleaseTarget(); } }
                 finally { await GraphUpdates.DisposeIncidentStreamsAsync(incidents.Keys).ConfigureAwait(false); }
             }
+        }
+    }
+
+    // Reads the value of a seek from the row. NULL equals nothing. A value that no index holds, or that cannot be
+    // read, leaves the anchor that the statement has without this seek, so it gives the same rows or the same error.
+    private static GraphAnchor? BindAnchor(GraphOperation operation, GraphAnchor anchor, IReadOnlyDictionary<string, object?> input,
+        IReadOnlyDictionary<string, object?>? parameters)
+    {
+        if (anchor.Value is not GqlExpression expression) { return anchor; }
+        bool read = TryReadOperand(expression, operation, input, parameters, out object? value);
+        return read && value is null ? null
+            : read && GraphRecordCodec.IsIndexed(value) ? anchor with { Value = value }
+            : (anchor as GraphRowAnchor)?.Otherwise ?? anchor with { Property = null, Value = null };
+    }
+
+    // Reads an operand of a seek. False when the expression fails: the statement then meets the error at the
+    // first element that is compared, or not at all.
+    private static bool TryReadOperand(GqlExpression operand, GraphOperation operation, IReadOnlyDictionary<string, object?> input,
+        IReadOnlyDictionary<string, object?>? parameters, out object? value)
+    {
+        try
+        {
+            value = GraphExpressionEvaluator.Evaluate(operand, input, operation.EvaluationContext, parameters);
+            return true;
+        }
+        catch (GraphPlanningException)
+        {
+            value = null;
+            return false;
         }
     }
 
@@ -462,6 +517,17 @@ internal static partial class GraphPlanExecutor
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
+    private static async IAsyncEnumerable<StoredGraphRelationship> StreamHopsAsync(GraphOperation operation, IEnumerable<ulong> hops,
+        ExpansionBudget budget, [EnumeratorCancellation] CancellationToken token)
+    {
+        foreach (ulong hop in hops)
+        {
+            token.ThrowIfCancellationRequested(); budget.Consume();
+            if (operation.Updates.FindRelationship(hop) is { } edge) { yield return edge; }
+        }
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
     private static bool ContainsNodeIdentity(List<GraphNode> nodes, ulong id)
     {
         foreach (var node in nodes) { if (node.Id.Value == id) { return true; } }
@@ -478,14 +544,26 @@ internal static partial class GraphPlanExecutor
     private static MatchedProperties? FixedProperties(GraphPathShape shape, PathState state)
     {
         MatchedProperties? properties = null;
-        for (int i = shape.Segments.Count - 1; i >= 0; i--)
-        { properties = new MatchedProperties(shape.Segments[i].Body.Edge!.Properties, state.Relationships[i].Properties, properties); }
+        for (int i = shape.Segments.Count - 1; i >= 0; i--) { Add(shape.Segments[i].Body.Edge!.Properties, state.Relationships[i].Properties); }
         for (int i = shape.Nodes.Count - 1; i >= 0; i--)
-        {
-            for (int j = shape.Nodes[i].Count - 1; j >= 0; j--)
-            { properties = new MatchedProperties(shape.Nodes[i][j].Properties, state.Nodes[i].Properties, properties); }
-        }
+        { for (int j = shape.Nodes[i].Count - 1; j >= 0; j--) { Add(shape.Nodes[i][j].Properties, state.Nodes[i].Properties); } }
         return properties;
+
+        void Add(IReadOnlyDictionary<string, GqlExpression> expected, IReadOnlyDictionary<string, object?> actual)
+        { if (expected.Count > 0) { properties = new MatchedProperties(expected, actual, properties); } }
+    }
+
+    // Tests the node that a hop leads to before the search copies its state for it.
+    private static bool AcceptTarget(IReadOnlyList<GqlNodePattern> patterns, GraphNode node, Dictionary<string, object?> bindings,
+        GraphEvaluationContext context, IReadOnlyDictionary<string, object?>? parameters, GraphMatchFilter? filter)
+    {
+        for (int i = 0; i < patterns.Count; i++)
+        {
+            int known = bindings.Count;
+            if (!AcceptNode(patterns[i], node, bindings, context, parameters, deferUnbound: true)) { return false; }
+            if (filter is not null && bindings.Count > known && !filter.AcceptsElement(patterns[i].Variable!, bindings)) { return false; }
+        }
+        return true;
     }
 
     private static PathTask SegmentTasks(GraphPathSegment segment, bool forward, PathTask? next)

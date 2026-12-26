@@ -16,9 +16,18 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal sealed partial class GraphStore
 {
     private volatile HnswIndexManager? _vectors;
+
+    private HnswIndexManager? VectorIndexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _vectors;
+        }
+    }
     internal Func<string, TransactionSnapshot, GraphRecord, DatabaseVector?>? ReadVector { get; set; }
     internal int VectorVisitLimit { get; set; } = 20_000;
-    internal bool HasVectorIndexes => _vectors is not null;
+    internal bool HasVectorIndexes => VectorIndexes is not null;
 
     // One insertion at a time, including its beam, visited tables and coordinate workspace.
     internal const long VectorWorkspace = 1536 * 1024;
@@ -26,7 +35,7 @@ internal sealed partial class GraphStore
     private static HnswIndexRegistration VectorRegistration(BTreeIndexRegistration registration)
         => new(registration.ObjectId, treeName, registration.RootPageId);
 
-    private HnswIndex VectorIndex(ulong owner) => _vectors?.TryGetIndex(owner, treeName, out var index) == true
+    private HnswIndex VectorIndex(ulong owner) => VectorIndexes?.TryGetIndex(owner, treeName, out var index) == true
         ? index : throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
 
     internal HnswIndex? FindVectorIndex(string name, TransactionSnapshot snapshot)
@@ -137,8 +146,7 @@ internal sealed partial class GraphStore
                     ulong location = Insert(bracket, bytes, context);
                     AfterTextIndexMutation?.Invoke("publish-definition");
                     return ValueTask.FromResult(location);
-                }, cancellation).ConfigureAwait(false);
-                OpenIndexes();
+                }, cancellation, publishes: true).ConfigureAwait(false);
                 Add(definition, inserted, context.Sequence);
                 AfterTextIndexMutation?.Invoke("build-published");
             }, token).ConfigureAwait(false);

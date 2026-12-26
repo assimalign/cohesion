@@ -27,11 +27,18 @@ internal sealed class HnswStructure : IndexStructure
     internal HnswIndex Attach(BTreeIndexManagerOptions options)
         => _index = new HnswIndex(options, new HnswPages(options, _registration, _definition));
 
+    // The place is in the pages of the graph, so the purge pass and the worker share one walk.
+    internal override IndexSweepStep Sweep(IndexSweepPlace place, TransactionSequence bound, CancellationToken token)
+        => _index!.Prune(bound, token);
+
     protected override void EnsureFormatCore() => _definition = HnswPages.ReadDefinition(_storage, _registration);
     protected override long PurgeWritersCore(StorageTransaction bracket, IReadOnlySet<TransactionSequence> writers)
         => _index!.Purge(bracket, writers);
     protected override (long Removed, bool Completed) PruneCore(TransactionSequence bound, CancellationToken token)
-        => _index!.Prune(bound, token);
+    {
+        var step = _index!.Prune(bound, token);
+        return (step.Removed, step.IsCompleted);
+    }
     protected override void RetireCore() { }
 
     private sealed class DebugView

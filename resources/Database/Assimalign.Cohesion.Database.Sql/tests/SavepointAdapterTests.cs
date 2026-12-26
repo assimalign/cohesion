@@ -19,11 +19,11 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection("Savepoint engine races")]
 public sealed class SavepointAdapterTests
 {
-    [Theory(DisplayName = "Cohesion Test [SQL] - Undo and prune: unmarked records and absent lineage take no links lock")]
+    [Theory(DisplayName = "Cohesion Test [SQL] - Undo and prune: unmarked records and absent lineage have no link to forget")]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
-    public async Task UndoAndPrune_UnmarkedOrAbsentLineage_ShouldTakeNoLinksLock(int scenario)
+    public async Task UndoAndPrune_UnmarkedOrAbsentLineage_ShouldForgetNoLink(int scenario)
     {
         // Arrange: real rows exercise both the update (clear deleter) and delete adapters.
         await using var engine = SqlDatabaseEngine.Create("undo-links", new());
@@ -53,7 +53,7 @@ public sealed class SavepointAdapterTests
             return;
         }
 
-        // A marked writer with an unrelated link must still avoid locking for an absent key.
+        // A marked writer with an unrelated link must not forget an absent key.
         await using var marked = await session.BeginTransactionAsync();
         var marker = await UndoMarkerDriver.CreateAsync(database.Coordinator, marked.Context);
         await session.ExecuteAsync("INSERT INTO t VALUES (2, 0), (3, 0)");

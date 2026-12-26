@@ -81,7 +81,7 @@ internal sealed partial class SqlPlanExecutor
             for (int i = 0; i < index.ColumnNames.Count; i++)
             {
                 if (string.Equals(column.Name, index.ColumnNames[i], StringComparison.OrdinalIgnoreCase))
-                { return SqlIndexKeyEncoding.CanReconstruct(column.Type.Type, column.Collation ?? _catalog.DefaultCollation); }
+                { return SqlIndexKeyEncoding.CanReconstruct(column.Type, column.Collation ?? _catalog.DefaultCollation); }
             }
             return false;
         }
@@ -116,11 +116,8 @@ internal sealed partial class SqlPlanExecutor
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadCoveredAccess(
         SqlCatalogTable table, SqlCoveredIndexPath path, SqlStatementContext statement, CancellationToken token)
-    {
-        statement.Metrics.UsedCoveredAccess = true;
-        return path.FetchHeap ? SeekRows(table, path.Seek, path.Tree, statement, token, indexOrdinals: path.KeyOrdinals)
+        => path.FetchHeap ? SeekRows(table, path.Seek, path.Tree, statement, token, indexOrdinals: path.KeyOrdinals)
             : CoveredRows(table, path, statement, token);
-    }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> CoveredRows(
         SqlCatalogTable table, SqlCoveredIndexPath path, SqlStatementContext statement, CancellationToken token)

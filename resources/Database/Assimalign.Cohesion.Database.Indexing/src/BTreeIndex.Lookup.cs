@@ -27,9 +27,39 @@ public sealed partial class BTreeIndex
     /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
     public bool TryFindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out ulong entryReference)
+        => FindVisible(snapshot, key, others: false, out entryReference) != 0;
+
+    /// <summary>
+    /// Finds the entry of one key that a snapshot sees, and tells whether the snapshot sees another one.
+    /// </summary>
+    /// <remarks>
+    /// A unique index has one live entry of a key, but a snapshot can see two. One case is a snapshot
+    /// that is older than the index: rows it still sees can share a key. The other case is a
+    /// transaction with a fixed snapshot that inserts a key again after another transaction deleted
+    /// it, and that passes no held snapshot. The lookup reads the other entries of the key only where one of the two is possible. In an
+    /// index that is not unique it always reads them. The caller retains the snapshot pin, as for a cursor.
+    /// </remarks>
+    /// <param name="snapshot">The visibility snapshot entries filter through.</param>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entryReference">The largest visible entry reference, or zero when no entry is visible.</param>
+    /// <param name="hasOthers">True when the snapshot sees more than one entry of the key.</param>
+    /// <returns>True when the snapshot sees an entry of the key.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public bool TryFindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out ulong entryReference, out bool hasOthers)
+    {
+        int found = FindVisible(snapshot, key, others: true, out entryReference);
+        hasOthers = found > 1;
+        return found != 0;
+    }
+
+    // The number of visible entries, at most two, and at most one when the caller does not ask for others.
+    private int FindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, bool others, out ulong entryReference)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var end = BTreeSearchKey.AfterKey(key);
+        entryReference = 0;
+        int found = 0;
         _latch.EnterRead();
         try
         {
@@ -43,17 +73,28 @@ public sealed partial class BTreeIndex
                 if (!node.IsLeaf) { page = node.GetChildAt(node.FindChildSlot(end)); continue; }
                 for (int index = (firstLeaf ? node.FindLowerBound(end) : node.EntryCount) - 1; index >= 0; index--)
                 {
-                    if (!node.GetKey(index).SequenceEqual(key)) { entryReference = 0; return false; }
-                    if (IsEntryVisible(node, index, snapshot)) { entryReference = node.GetEntryReference(index); return true; }
+                    if (!node.GetKey(index).SequenceEqual(key)) { return found; }
+                    if (!IsEntryVisible(node, index, snapshot)) { continue; }
+                    if (found != 0) { return 2; }
+                    entryReference = node.GetEntryReference(index);
+                    if (!others || IsOnlyVisible(node, index, snapshot)) { return 1; }
+                    found = 1;
                 }
                 firstLeaf = false;
                 page = node.PrevLeaf; // The leaf is empty, or the entries of the key start on the leaf before.
             }
-            entryReference = 0;
-            return false;
+            return found;
         }
         finally { _latch.ExitRead(); }
     }
+
+    // Before a live entry was written to a unique index, every other entry of its key was deleted, and the
+    // lock of the key kept the writer waiting for the end of the deleter. So a snapshot that sees the writer
+    // sees the deleters. That does not hold for the snapshot's own writes, which it sees at any time, nor
+    // for entries from before the index: the build compares live rows only.
+    private bool IsOnlyVisible(in BTreeNode node, int index, TransactionSnapshot snapshot)
+        => IsUnique && node.GetDeleter(index) == 0 && node.GetWriter(index) != snapshot.Owner.Value &&
+            (_creator is not { } creator || creator != snapshot.Owner && snapshot.IsVisible(creator));
 
     /// <summary>
     /// Estimates the physical entries of a range from at most ten pages on each level of the tree,

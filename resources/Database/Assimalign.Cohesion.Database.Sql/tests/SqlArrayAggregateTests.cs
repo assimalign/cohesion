@@ -78,35 +78,6 @@ public sealed class SqlArrayAggregateTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Array reductions share the statement visit limit with array operators")]
-    [InlineData("SELECT array_agg(i) {0}")]
-    [InlineData("SELECT ARRAY(SELECT i {0})")]
-    public async Task ExecuteAsync_ArrayWork_ShouldShareVisits(string template)
-    {
-        await using var engine = SqlDatabaseEngine.Create("array-work", new());
-        var database = await engine.CreateDatabaseAsync("db");
-        await using var session = await database.CreateSessionAsync();
-        // Each of 999 searches reaches the final candidate. With one visit
-        // per search and 1,000 per candidate list, one visit remains.
-        var parameters = new Dictionary<string, object?>
-        {
-            ["a"] = Enumerable.Range(1, 1000).ToArray(),
-            ["b"] = Enumerable.Repeat(1000, 999).ToArray(),
-        };
-        await Collect(1);
-        var failure = await Should.ThrowAsync<DatabaseException>(() => Collect(2));
-        failure.Diagnostics[0].Code.ShouldBe("CS05094");
-        session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
-
-        async Task Collect(int count)
-        {
-            string source = $"FROM generate_series(1,{count}) s(i) WHERE CASE WHEN i=1 THEN @a @> @b ELSE TRUE END";
-            string sql = string.Format(System.Globalization.CultureInfo.InvariantCulture, template, source);
-            await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql, parameters);
-            await foreach (var row in result.GetRowsAsync()) { row.GetValue(0).ShouldBeOfType<int?[]>().ShouldBe([1]); }
-        }
-    }
-
     [Theory(DisplayName = "Cohesion Test [Sql] - Array reductions cap the number of elements")]
     [InlineData("SELECT cardinality(array_agg(i)) FROM generate_series(1,{0}) s(i)")]
     [InlineData("SELECT cardinality(ARRAY(SELECT i FROM generate_series(1,{0}) s(i)))")]

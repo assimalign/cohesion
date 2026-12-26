@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 
 using Shouldly;
@@ -60,6 +61,32 @@ public sealed class SqlRowCodecTests
         var reader = new DatabaseKeyReader(row);
         SqlRowCodec.ReadValue(ref reader, type).ShouldBe(value);
         reader.ReadInt32().ShouldBe(123);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Row codec: Should measure a decimal of a row and of a key up to the next field")]
+    [InlineData("1.50")]
+    [InlineData("-79228162514264337593543950335")]
+    [InlineData("0.00")]
+    public void ComponentLength_Decimal_ShouldStopBeforeTheNextField(string text)
+    {
+        // Arrange
+        decimal value = decimal.Parse(text, CultureInfo.InvariantCulture);
+        var row = new DatabaseKeyWriter();
+        SqlRowCodec.AppendValue(row, DatabaseType.Decimal, value);
+        int rowLength = row.Length;
+        row.AppendInt32(-1);
+        var key = new DatabaseKeyWriter();
+        SqlRowCodec.AppendKeyValue(key, DatabaseType.Decimal, value, Collation.Binary);
+        int keyLength = key.Length;
+        key.AppendInt32(-1);
+
+        // Act
+        int ofRow = SqlRowCodec.ComponentLength(row.ToArray());
+        int ofKey = SqlRowCodec.ComponentLength(key.ToArray());
+
+        // Assert
+        ofRow.ShouldBe(rowLength);
+        ofKey.ShouldBe(keyLength);
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Row codec: a dropped column keeps its physical ordinal and a re-added name takes a new one")]
@@ -275,8 +302,7 @@ public sealed class SqlRowCodecTests
         var failure = Should.Throw<DatabaseTypeException>(() => SqlRowCodec.Decode(record, table, out _, out _, out _));
 
         // Assert
-        failure.Message.ShouldStartWith("A component holds a value outside its type: ", Case.Sensitive);
-        failure.InnerException.ShouldBeOfType<ArgumentOutOfRangeException>();
+        failure.Message.ShouldBe("Malformed key: the Date component is outside the range of its type.");
     }
 
     /// <summary>The offset of the first column's type tag: the stamps, then the object-id prefix (a tag and eight bytes).</summary>

@@ -48,7 +48,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         // Assert
         var openFailure = open.Failure.ShouldBeOfType<DatabaseException>();
         openFailure.InnerException.ShouldBeOfType<InsufficientExecutionStackException>();
-        openFailure.Message.ShouldEndWith("Open the database on a thread with a larger stack.", Case.Sensitive);
+        openFailure.Message.ShouldEndWith("It needs more stack than the engine gives the open of a database.", Case.Sensitive);
         openFailure.Message.ShouldNotContain("cannot be bound", Case.Sensitive);
         var readFailure = read.Failure.ShouldBeOfType<SqlEvaluationException>();
         readFailure.Code.ShouldBe("CS05004");

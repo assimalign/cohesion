@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -86,16 +87,16 @@ public sealed class SqlJsonPathMethodsTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - SQL/JSON: descent charges visits outside the requested levels")]
-    public void Evaluate_Descent_ShouldStopAtStatementVisitCap()
+    public void Evaluate_Descent_ShouldStopAtTheVisitLimit()
     {
         using var work = new SqlJsonPathExecution();
         work.Enter();
-        work.Visit(SqlStatementMetrics.StatementWorkVisitLimit - 50);
-        string input = "[" + string.Join(",", Enumerable.Repeat("0", 30)) + "]";
-        string expression = $"JSON_EXISTS('{input}', '$.**{{9}}' TRUE ON ERROR)";
+        // The document alone takes 600,001 visits. The path selects nothing, but it looks at each element.
+        var parameters = new Dictionary<string, object?> { ["doc"] = "[" + string.Join(",", Enumerable.Repeat("0", 600_000)) + "]" };
 
-        Should.Throw<DatabaseException>(() => Evaluate(expression)).Diagnostics[0].Code.ShouldBe("CS05094");
-        work.Visits.ShouldBe(SqlStatementMetrics.StatementWorkVisitLimit);
+        Should.Throw<DatabaseException>(() => SqlJsonEvaluationLimitTests.Evaluate("JSON_EXISTS(@doc, '$.**{9}' TRUE ON ERROR)", parameters))
+            .Diagnostics[0].Code.ShouldBe("CS05094");
+        work.Visits.ShouldBe(SqlJsonPathExecution.EvaluationVisitLimit);
         work.Reserved.ShouldBe(0);
     }
 

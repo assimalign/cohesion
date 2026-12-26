@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -23,9 +22,9 @@ internal sealed partial class SqlPlanner
                 { throw new SqlPlanningException("CS05073", ErrorMessages.FilterContainsAggregate, call.Location); }
                 // parse_agg.c:646-690,1327-1334: a subquery aggregate whose arguments
                 // belong to an outer recursive level is an aggregate of that level.
-                if (_commonTableState?.HasRecursion == true)
+                if (_commonTableState is not null)
                 {
-                    var recursive = owner?.Bindings?.FirstOrDefault(binding => binding.Source.Derived?.IsRecursiveReference == true)?.Source.Derived;
+                    var recursive = owner?.Bindings?.Find(binding => binding.Source.Derived?.IsRecursiveReference == true)?.Source.Derived;
                     if (recursive is not null)
                     {
                         throw new SqlPlanningException("CS01061", string.Format(CultureInfo.CurrentCulture,
@@ -137,8 +136,13 @@ internal sealed partial class SqlPlanner
                     scopes[0] = lateral ? query : null;
                     if (lateral)
                     {
-                        (prefixes ??= [])[query] = SourceRelations(query.From)
-                            .TakeWhile(item => !ReferenceEquals(item, relation)).ToHashSet();
+                        var preceding = new HashSet<SqlRelationReference>();
+                        foreach (var item in SourceRelations(query.From))
+                        {
+                            if (ReferenceEquals(item, relation)) { break; }
+                            preceding.Add(item);
+                        }
+                        (prefixes ??= [])[query] = preceding;
                     }
                     try
                     {
@@ -170,23 +174,23 @@ internal sealed partial class SqlPlanner
         foreach (var item in select.From)
         {
             Match(item.Table, false);
-            var leftNames = item.Joins.Any(join => join.IsNatural) ? AggregateColumnNames(item.Table, select).ToList() : null;
+            var leftNames = item.Joins.Exists(join => join.IsNatural) ? AggregateColumnNames(item.Table, select) : null;
             foreach (var join in item.Joins)
             {
-                if (prefix is not null && !RelationLeaves(join.Table).All(prefix.Contains))
+                if (prefix is not null && !IsWithin(join.Table, prefix))
                 {
                     Match(join.Table, false);
                     break;
                 }
                 if (leftNames is null)
                 {
-                    Match(join.Table, column.TableAlias is null && join.UsingColumns.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase));
+                    Match(join.Table, column.TableAlias is null && join.UsingColumns.ContainsName(column.ColumnName));
                     continue;
                 }
-                var rightNames = AggregateColumnNames(join.Table, select).ToArray();
+                var rightNames = AggregateColumnNames(join.Table, select);
                 var names = NaturalUsingNames(join, leftNames, rightNames);
-                Match(join.Table, column.TableAlias is null && names.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase));
-                leftNames.AddRange(rightNames.Where(name => !names.Contains(name, StringComparer.OrdinalIgnoreCase)));
+                Match(join.Table, column.TableAlias is null && names.ContainsName(column.ColumnName));
+                AddNames(leftNames, rightNames, except: names);
             }
         }
         return (matches == 1, matches > 0 || qualifier);
@@ -197,51 +201,50 @@ internal sealed partial class SqlPlanner
             {
                 RuntimeHelpers.EnsureSufficientExecutionStack();
                 Match(group.Item.Table, hidden);
-                var leftNames = group.Item.Joins.Any(join => join.IsNatural) ? AggregateColumnNames(group.Item.Table, select).ToList() : null;
+                var leftNames = group.Item.Joins.Exists(join => join.IsNatural) ? AggregateColumnNames(group.Item.Table, select) : null;
                 foreach (var join in group.Item.Joins)
                 {
-                    if (prefix is not null && !RelationLeaves(join.Table).All(prefix.Contains))
+                    if (prefix is not null && !IsWithin(join.Table, prefix))
                     {
                         Match(join.Table, hidden);
                         break;
                     }
                     if (leftNames is null)
                     {
-                        Match(join.Table, hidden || column.TableAlias is null && join.UsingColumns.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase));
+                        Match(join.Table, hidden || column.TableAlias is null && join.UsingColumns.ContainsName(column.ColumnName));
                         continue;
                     }
-                    var rightNames = AggregateColumnNames(join.Table, select).ToArray();
+                    var rightNames = AggregateColumnNames(join.Table, select);
                     var names = NaturalUsingNames(join, leftNames, rightNames);
-                    Match(join.Table, hidden || column.TableAlias is null && names.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase));
-                    leftNames.AddRange(rightNames.Where(name => !names.Contains(name, StringComparer.OrdinalIgnoreCase)));
+                    Match(join.Table, hidden || column.TableAlias is null && names.ContainsName(column.ColumnName));
+                    AddNames(leftNames, rightNames, except: names);
                 }
                 return;
             }
             if (hidden || prefix is not null && !prefix.Contains(relation) || !SqlExpressionEvaluator.MatchesQualifier(relation, column)) { return; }
             qualifier |= column.TableAlias is not null;
-            matches += AggregateColumnNames(relation, select).Count(name => string.Equals(name, column.ColumnName, StringComparison.OrdinalIgnoreCase));
+            foreach (string name in AggregateColumnNames(relation, select))
+            {
+                if (string.Equals(name, column.ColumnName, StringComparison.OrdinalIgnoreCase)) { matches++; }
+            }
         }
     }
 
-    private IEnumerable<string> AggregateColumnNames(SqlRelationReference reference, SqlSelectExpression owner)
+    private List<string> AggregateColumnNames(SqlRelationReference reference, SqlSelectExpression owner)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         _cancellationToken.ThrowIfCancellationRequested();
         if (reference is SqlJoinedTableReference group)
         {
-            var groupNames = AggregateColumnNames(group.Item.Table, owner).ToList();
+            var groupNames = AggregateColumnNames(group.Item.Table, owner);
             foreach (var join in group.Item.Joins)
             {
                 if (!join.IsNatural)
                 {
-                    groupNames.AddRange(AggregateColumnNames(join.Table, owner)
-                        .Where(name => !join.UsingColumns.Contains(name, StringComparer.OrdinalIgnoreCase)));
+                    AddNames(groupNames, AggregateColumnNames(join.Table, owner), except: join.UsingColumns);
                     continue;
                 }
-                var rightNames = AggregateColumnNames(join.Table, owner).ToArray();
-                var usingNames = NaturalUsingNames(join, groupNames, rightNames);
-                groupNames = usingNames.Concat(groupNames.Where(name => !usingNames.Contains(name, StringComparer.OrdinalIgnoreCase)))
-                    .Concat(rightNames.Where(name => !usingNames.Contains(name, StringComparer.OrdinalIgnoreCase))).ToList();
+                groupNames = NaturalOutputNames(join, groupNames, AggregateColumnNames(join.Table, owner));
             }
             return groupNames;
         }
@@ -250,18 +253,18 @@ internal sealed partial class SqlPlanner
             // Resolving a lateral source here would bind its arguments before
             // its left input exists and cache that incomplete binding for the join.
             if (_queryScopes is { } state && state.Relations.TryGetValue((owner, reference), out var source))
-            { return source.Columns.Select(column => column.Name); }
-            return reference is SqlValuesReference values
-                ? ValuesColumnNames(values) : TableFunctionColumnNames((SqlTableFunctionReference)reference);
+            { return [.. source.Columns.MapToArray(column => column.Name)]; }
+            return [.. reference is SqlValuesReference values
+                ? ValuesColumnNames(values) : TableFunctionColumnNames((SqlTableFunctionReference)reference)];
         }
         if (reference is not SqlDerivedTableReference derived)
         {
-            return ResolveRelation(reference, owner).Columns.Select(column => column.Name);
+            return [.. ResolveRelation(reference, owner).Columns.MapToArray(column => column.Name)];
         }
         if (derived.Columns.Count > 0)
         {
             CheckTargetList(0, derived.Columns.Count, derived.Query.Location);
-            return derived.Columns;
+            return [.. derived.Columns];
         }
         var body = derived.Query;
         while (body is SqlSetOperationExpression set) { body = set.Left; }
@@ -275,32 +278,29 @@ internal sealed partial class SqlPlanner
             {
                 foreach (var item in query.From)
                 {
-                    if (!item.Joins.Any(join => join.IsNatural))
+                    if (!item.Joins.Exists(join => join.IsNatural))
                     {
                         Append(AggregateColumnNames(item.Table, query));
                         foreach (var join in item.Joins)
                         {
-                            Append(AggregateColumnNames(join.Table, query)
-                                .Where(name => !join.UsingColumns.Contains(name, StringComparer.OrdinalIgnoreCase)));
+                            Append(AggregateColumnNames(join.Table, query), except: join.UsingColumns);
                         }
                         continue;
                     }
-                    var visible = AggregateColumnNames(item.Table, query).ToList();
+                    var visible = AggregateColumnNames(item.Table, query);
                     foreach (var join in item.Joins)
                     {
-                        var rightNames = AggregateColumnNames(join.Table, query).ToArray();
-                        var usingNames = NaturalUsingNames(join, visible, rightNames);
-                        visible = usingNames.Concat(visible.Where(name => !usingNames.Contains(name, StringComparer.OrdinalIgnoreCase)))
-                            .Concat(rightNames.Where(name => !usingNames.Contains(name, StringComparer.OrdinalIgnoreCase))).ToList();
+                        visible = NaturalOutputNames(join, visible, AggregateColumnNames(join.Table, query));
                     }
                     Append(visible);
                 }
             }
             else if (projection.Expression is SqlQualifiedStarExpression star)
             {
-                foreach (var relation in QueryRelations(query).Where(relation =>
-                    SqlExpressionEvaluator.MatchesQualifier(relation, star.TableName, star.SchemaName)))
-                { Append(AggregateColumnNames(relation, query)); }
+                foreach (var relation in QueryRelations(query))
+                {
+                    if (SqlExpressionEvaluator.MatchesQualifier(relation, star.TableName, star.SchemaName)) { Append(AggregateColumnNames(relation, query)); }
+                }
             }
             else
             {
@@ -315,10 +315,11 @@ internal sealed partial class SqlPlanner
         }
         return names;
 
-        void Append(IEnumerable<string> additional)
+        void Append(List<string> additional, IReadOnlyList<string>? except = null)
         {
             foreach (string name in additional)
             {
+                if (except?.ContainsName(name) == true) { continue; }
                 _cancellationToken.ThrowIfCancellationRequested();
                 EnsureTargetCapacity(names, 1, query.Location);
                 names.Add(name);
@@ -340,19 +341,24 @@ internal sealed partial class SqlPlanner
     private IEnumerable<string> TableFunctionColumnNames(SqlTableFunctionReference function)
     {
         var call = function.Call;
-        if (function.JsonTable is { } root) { return Output(JsonColumnNames(root).ToArray()); }
+        if (function.JsonTable is { } root) { return Output([.. JsonColumnNames(root)]); }
         if (function.Definitions.Count > 0)
-        { return Output(function.Definitions.Select(column => column.Name).ToArray()); }
+        { return Output(function.Definitions.MapToArray(column => column.Name)); }
         if (call.Arguments.Count > 1 && call.FunctionName.Equals("UNNEST", StringComparison.OrdinalIgnoreCase))
-        { return Output(Enumerable.Repeat("unnest", call.Arguments.Count).ToArray()); }
+        { return Output(call.Arguments.MapToArray(_ => "unnest")); }
         if (SqlTableFunctions.IsRegistered(call.FunctionName)) { return Output([]); }
         if (!_functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads)) { return []; }
 
         // An overload may depend on the type of a preceding column. Reserve
         // possible local names until ordinary binding selects the actual result.
-        return overloads.OfType<SqlExpressionFunction>()
-            .Where(candidate => candidate.Parameters.Count == call.Arguments.Count && candidate.ResultSet is not null)
-            .SelectMany(candidate => Output(candidate.ResultSet!.Names)).Distinct(StringComparer.OrdinalIgnoreCase);
+        var possible = new List<string>();
+        var distinct = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in overloads)
+        {
+            if (candidate is not SqlExpressionFunction { ResultSet: { } result } || candidate.Parameters.Count != call.Arguments.Count) { continue; }
+            foreach (string name in Output(result.Names)) { if (distinct.Add(name)) { possible.Add(name); } }
+        }
+        return possible;
 
         static IEnumerable<string> JsonColumnNames(SqlJsonTablePath level)
         {
@@ -376,8 +382,26 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    private static IReadOnlyList<string> NaturalUsingNames(SqlJoinClause join, IEnumerable<string> left, IEnumerable<string> right)
-        => join.IsNatural ? left.Where(name => right.Contains(name, StringComparer.OrdinalIgnoreCase)).ToArray() : join.UsingColumns;
+    private static IReadOnlyList<string> NaturalUsingNames(SqlJoinClause join, List<string> left, List<string> right)
+        => join.IsNatural ? left.FindAll(name => right.ContainsName(name)) : join.UsingColumns;
+
+    // A NATURAL join names its merged columns first, then the rest of each side.
+    private static List<string> NaturalOutputNames(SqlJoinClause join, List<string> left, List<string> right)
+    {
+        var merged = NaturalUsingNames(join, left, right);
+        var names = new List<string>(merged);
+        AddNames(names, left, except: merged);
+        AddNames(names, right, except: merged);
+        return names;
+    }
+
+    private static void AddNames(List<string> target, List<string> names, IReadOnlyList<string> except)
+    {
+        foreach (string name in names)
+        {
+            if (!except.ContainsName(name)) { target.Add(name); }
+        }
+    }
 
     private static IEnumerable<SqlRelationReference> QueryRelations(SqlSelectExpression select)
     {

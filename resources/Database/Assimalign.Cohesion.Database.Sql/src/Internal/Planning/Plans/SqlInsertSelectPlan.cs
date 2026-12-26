@@ -5,6 +5,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>
 /// StreamSource means the source cannot read the target. Such a source can
 /// stay open across writes when sequence calls permit interleaving.
+/// HoldsConflicts means ON CONFLICT DO UPDATE must see every proposal before the first write.
+/// WriteReadsTarget means ON CONFLICT or RETURNING calls a function that may read the target.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlInsertSelectPlan")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlInsertSelectPlan.DebugView))]
@@ -15,6 +17,7 @@ internal record SqlInsertSelectPlan(
 {
     internal bool StreamSource { get; set; }
     internal bool CallsSequences { get; set; }
+    internal bool HoldsConflicts { get; init; }
     internal Assimalign.Cohesion.Database.Sql.Language.SqlIdentityOverride Overriding
         => this is SqlIdentityInsertSelectPlan identity ? identity.IdentityOverride : default;
     public IReadOnlyList<SqlProjection>? Returning { get; init; }

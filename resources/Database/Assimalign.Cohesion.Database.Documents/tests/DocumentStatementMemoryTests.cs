@@ -21,6 +21,53 @@ public sealed class DocumentStatementMemoryTests
 
     public DocumentStatementMemoryTests(ITestOutputHelper output) { _output = output; }
 
+    [Fact(DisplayName = "Cohesion Test [Documents] - Statement memory: what only saves reading makes room, looked-up documents before lists")]
+    public void Charge_NoRoom_ShouldDropLookupsAndThenTheNewestList()
+    {
+        // Arrange: two lists of 1,000 bytes each and two documents of 500 bytes each that a join looked up.
+        var memory = new DocumentAggregateMemory(10_000, CancellationToken.None);
+        using var outer = memory.Keep(CreateBlocks());
+        using var inner = memory.Keep(CreateBlocks());
+        int lookups = 2;
+        memory.Charge(1_000);
+        memory.MarkSpare(1_000);
+        memory.EvictLookup = () =>
+        {
+            if (lookups == 0) { return false; }
+            lookups--;
+            memory.ReleaseSpare(500);
+            return true;
+        };
+        memory.Bytes.ShouldBe(0);
+        memory.Remaining.ShouldBe(7_000);
+
+        // Act / Assert: a charge that can never fit drops nothing.
+        memory.TryCharge(10_001).ShouldBeFalse();
+        memory.Remaining.ShouldBe(7_000);
+
+        memory.Charge(7_200);
+        (lookups, inner.IsDropped, outer.IsDropped).ShouldBe((1, false, false));
+
+        memory.Charge(900);
+        (lookups, inner.IsDropped, outer.IsDropped).ShouldBe((0, true, false));
+
+        memory.Charge(900);
+        (lookups, inner.IsDropped, outer.IsDropped).ShouldBe((0, true, false));
+
+        memory.Charge(1_000);
+        outer.IsDropped.ShouldBeTrue();
+        memory.Bytes.ShouldBe(10_000);
+        memory.Remaining.ShouldBe(0);
+        memory.TryCharge(1).ShouldBeFalse();
+
+        // Two blocks of five entries. An entry counts 80 bytes and 2 for each character of its id.
+        static DocumentCatalogEntry[][] CreateBlocks()
+        {
+            var entry = new DocumentCatalogEntry(Guid.Empty, new string('i', 10), 1, 0, 2, 0);
+            return [[entry, entry, entry, entry, entry], [entry, entry, entry, entry, entry]];
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - ARRAY_AGG: a genuinely oversized result still refuses")]
     public async Task Execute_OversizedArrayResult_ShouldRefuseAsync()
     {

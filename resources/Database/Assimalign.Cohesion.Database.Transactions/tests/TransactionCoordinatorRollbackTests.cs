@@ -910,12 +910,14 @@ public partial class TransactionCoordinatorRollbackTests
     /// request queued behind the holder waited until the reopen. Both journal failures a commit
     /// can meet take that path: the durable flush (#1243), and the drain of the append buffer
     /// that runs ahead of it (#1252), which reports the same
-    /// <see cref="StorageOfflineCause.JournalFlush"/> and names the write in its message.
+    /// <see cref="StorageOfflineCause.JournalFlush"/> and names the write in its message. It does the same to a
+    /// request that still looks for its grant and does not sleep yet.
     /// </summary>
     [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator offline: the offline hook ends every lock wait, and later waits fail at once")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AbandonLockWaits_StorageGoesOffline_ShouldEndEveryWaitWithTheOfflineError(bool drainFails)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AbandonLockWaits_StorageGoesOffline_ShouldEndEveryWaitWithTheOfflineError(bool drainFails, bool looks)
     {
         // Arrange: a holder of the row, a request queued behind it, and a transaction that will
         // ask later.
@@ -926,7 +928,12 @@ public partial class TransactionCoordinatorRollbackTests
         await coordinator.LockManager.AcquireAsync(holder.Sequence, _row, LockMode.Exclusive);
         var queued = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         var late = await coordinator.BeginAsync(IsolationLevel.Snapshot);
-        var waiting = coordinator.LockManager.AcquireAsync(queued.Sequence, _row, LockMode.Exclusive).AsTask();
+        var locks = coordinator.LockManager;
+        locks.LookTime = looks ? TimeSpan.FromHours(1) : TimeSpan.Zero;
+        locks.MaxLooking = 1;
+        var request = Task.Factory.StartNew(() => locks.AcquireAsync(queued.Sequence, _row, LockMode.Exclusive).AsTask(), TaskCreationOptions.LongRunning);
+        SpinWait.SpinUntil(() => looks ? locks.LookingCount == 1 : request.IsCompleted, _timeout).ShouldBeTrue();
+        var waiting = request.Unwrap();
         bool queuedWhileOnline = !waiting.IsCompleted;
 
         // Act: a commit's drain of the append buffer, or its durable flush after the drain, fails,
@@ -1190,6 +1197,61 @@ public partial class TransactionCoordinatorRollbackTests
         RecordCount(storage).ShouldBe(0);
         coordinator.IsStorageOffline.ShouldBeTrue();
         Should.Throw<StorageOfflineException>(() => coordinator.Checkpoint());
+    }
+
+    /// <summary>
+    /// What a caller gives up when its statement was not applied is given up before another statement
+    /// can begin, whichever step failed. A step that fails after the commit leaves the statement applied.
+    /// </summary>
+    /// <param name="failing">The step that fails.</param>
+    /// <param name="expected">Whether the statement was rolled back.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator apply: a statement that was not applied reports it before the next one begins")]
+    [InlineData("none", false)]
+    [InlineData("apply", true)]
+    [InlineData("commit", true)]
+    [InlineData("committed", false)]
+    public async Task ApplyStatementAsync_StatementNotApplied_ShouldReportItUnderTheGate(string failing, bool expected)
+    {
+        // Arrange
+        using var storage = RollbackStorage.Create();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var next = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        Task? waiting = null;
+        int calls = 0;
+        int recordsSeen = -1;
+        bool nextWaited = false;
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            byte[] record = new byte[RecordVersionStamp.HeaderSize + 1];
+            RecordVersionStamp.WriteWriter(record, writer.Sequence);
+            var (pageId, slotIndex) = storage.Insert(bracket, record);
+            coordinator.VersionStore.RecordCreated(writer.Sequence, pageId, slotIndex);
+            using (ExecutionContext.SuppressFlow())
+            { waiting = Task.Run(() => coordinator.ApplyStatementAsync(next, _ => 0).AsTask()); }
+            if (failing == "apply") { throw new InvalidOperationException(failing); }
+            if (failing == "commit") { storage.JournalStream.FailWrites = 1; }
+            return ValueTask.FromResult(0);
+        }, durable: true, committed: _ =>
+        {
+            if (failing == "committed") { throw new InvalidOperationException(failing); }
+        }, rolledBack: () =>
+        {
+            calls++;
+            recordsSeen = RecordCount(storage);
+            nextWaited = !waiting!.Wait(TimeSpan.FromMilliseconds(100));
+        }));
+        await Record.ExceptionAsync(() => waiting.ShouldNotBeNull().WaitAsync(_timeout));
+
+        // Assert
+        (error is null).ShouldBe(failing == "none");
+        calls.ShouldBe(expected ? 1 : 0);
+        nextWaited.ShouldBe(expected);
+        // The failed commit takes the storage offline, and an offline storage restores no page.
+        recordsSeen.ShouldBe(failing switch { "apply" => 0, "commit" => 1, _ => -1 });
+        coordinator.IsStorageOffline.ShouldBe(failing == "commit");
     }
 
     private static Task StartHeldInsert(

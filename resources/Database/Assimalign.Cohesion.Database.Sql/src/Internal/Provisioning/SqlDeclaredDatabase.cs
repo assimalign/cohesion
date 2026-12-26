@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlDeclaredDatabase.DebugView))]
 internal sealed partial class SqlDeclaredDatabase
 {
-    private IReadOnlyList<DatabasePrincipal> _principals = [];
+    private IReadOnlyList<DatabasePrincipalBuilder> _principals = [];
 
     private SqlDeclaredDatabase(DatabaseName name, Collation collation, SqlProvisioningMode mode)
     {
@@ -67,7 +67,7 @@ internal sealed partial class SqlDeclaredDatabase
             _suppliers = []; // The engine retains the declaration, but only the build needs the callbacks.
         }
         ValidateScripts(database, cancellationToken);
-        if (Mode == SqlProvisioningMode.Verify && database.Principals.FindMissing(_principals) is { } principal)
+        if (Mode == SqlProvisioningMode.Verify && database.Principals.FindMissing(_principals, cancellationToken) is { } principal)
         {
             throw DatabaseException.CreateEngineFailure(SqlProvisioningCodes.Unverified,
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.VerifyMissingPrincipal, engine.Name, Name, principal.Name));

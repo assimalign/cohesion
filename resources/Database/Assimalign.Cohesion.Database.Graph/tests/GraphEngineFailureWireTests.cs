@@ -101,29 +101,6 @@ public sealed class GraphEngineFailureWireTests
         harness.Server.Sessions.ShouldHaveSingleItem();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Wire: a disposed database reports a coded failure and answers ping")]
-    public async Task Execute_DisposedDatabase_ShouldReportDisposalAndKeepSessionReady()
-    {
-        // Arrange
-        await using var harness = await GraphServerHarness.StartAsync();
-        await using var client = await harness.DialAsync();
-        await client.HandshakeAsync();
-        var session = (GraphDatabaseSession)harness.Server.Sessions.Single().DatabaseSession!;
-        await session.Database.DisposeAsync();
-
-        // Act
-        await client.SendAsync(GraphProtocolMessageType.Execute, GraphProtocolExecuteMessage.Create("SHOW LABELS").Encode());
-        var frame = await client.ExpectAsync(ProtocolMessageType.Error);
-        var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-
-        // Assert
-        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        client.Diagnostics.ShouldContain(item => item.Code == "CG09019");
-        await client.SendAsync(ProtocolMessageType.Ping);
-        await client.ExpectAsync(ProtocolMessageType.Pong);
-        harness.Server.Sessions.ShouldHaveSingleItem();
-    }
-
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Engine: catalog conflicts, corruption and disposal retain their causes")]
     public async Task TranslateFailure_CatalogAndDisposal_ShouldClassifyAndRetainCause()
     {

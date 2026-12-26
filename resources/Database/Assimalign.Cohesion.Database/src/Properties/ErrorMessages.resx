@@ -13,7 +13,9 @@
   <data name="OperationCommitUnconfirmed" xml:space="preserve"><value>Database '{0}' went offline while the operation was committing: {1} after the operation's work reached the journal. The operation may or may not have been applied; do not retry it. Reopen the database (OpenDatabaseAsync): its recovery keeps the work if its records reached stable storage and discards it if not, and reading the data back then tells which.</value></data>
   <data name="TransactionCommitUnconfirmed" xml:space="preserve"><value>Database '{0}' went offline while a transaction was committing: {1} after the transaction's commit record was written. The transaction may or may not have committed; do not retry it. Reopen the database (OpenDatabaseAsync): its recovery keeps the commit if its record reached stable storage and discards it if not, and reading the data back then tells which.</value></data>
   <data name="ServerListenerRequired" xml:space="preserve"><value>CK08001: {0} server for engine '{1}': Listener is required.</value></data>
-  <data name="ServerAuthenticatorRequired" xml:space="preserve"><value>The {0} server for engine '{1}' cannot listen on {2} without an authenticator. Listen on loopback or set an authenticator in the server options. To accept every caller explicitly, set Authenticator to DatabaseAuthenticator.AllowAll.</value></data>
+  <data name="ServerAuthenticatorRequired" xml:space="preserve"><value>The {0} server for engine '{1}' cannot listen on {2} without an authenticator. Listen on loopback, or set an authenticator or AcceptPasswords in the server options. To accept every caller explicitly, set Authenticator to DatabaseAuthenticator.AllowAll.</value></data>
+  <data name="ServerPasswordsWithAllowAll" xml:space="preserve"><value>The {0} server for engine '{1}' has AcceptPasswords and DatabaseAuthenticator.AllowAll. AllowAll makes every caller an owner without a password. Remove one of the two.</value></data>
+  <data name="ServerPasswordsWithoutTls" xml:space="preserve"><value>The {0} server for engine '{1}' cannot accept passwords on {2} without TLS. Use a listener that encrypts its connections, or listen on loopback.</value></data>
   <data name="ServerSocketAddressUnknown" xml:space="preserve"><value>The {0} server for engine '{1}' cannot determine the address of the inherited socket. Hand over a listening TCP or Unix domain socket.</value></data>
   <data name="ServerEndPointAlreadySet" xml:space="preserve"><value>The server's bound address was already recorded.</value></data>
   <data name="ServerListenerReleased" xml:space="preserve"><value>The listener was released while its server was running.</value></data>
@@ -37,7 +39,8 @@
   <data name="RoleInsufficient" xml:space="preserve"><value>The request needs the role {0}, and principal '{1}' has the role {2}.</value></data>
   <data name="PrincipalNameInvalid" xml:space="preserve"><value>A principal name has at most {0} characters, contains one that is not white space, and is valid UTF-16.</value></data>
   <data name="PrincipalOriginTextInvalid" xml:space="preserve"><value>The {0} of principal '{1}' must be valid UTF-16 with at most {2} characters.</value></data>
-  <data name="PrincipalOriginRepeated" xml:space="preserve"><value>Principal '{0}' already has an origin. A principal has exactly one.</value></data>
+  <data name="PrincipalOriginRepeated" xml:space="preserve"><value>Principal '{0}' already has an origin or a password. A principal has exactly one of them.</value></data>
+  <data name="PrincipalPasswordInvalid" xml:space="preserve"><value>The password of principal '{0}' must be valid UTF-16 with {1} to {2} characters.</value></data>
   <data name="SessionBeginTransactionAsyncFailure" xml:space="preserve"><value>The session's transaction core returned null.</value></data>
   <data name="DatabaseSessionDisposeAsyncDatabase" xml:space="preserve"><value>The session closed before the transaction ended.</value></data>
   <data name="DatabaseSessionDisposeAsyncAggregate" xml:space="preserve"><value>The session failed to close.</value></data>
@@ -68,6 +71,7 @@
   <data name="ExceptionDescribeDatabaseOffline" xml:space="preserve"><value>a write or flush of the journal</value></data>
   <data name="ExceptionDescribeDatabaseOffline2" xml:space="preserve"><value>a durable flush of the data file</value></data>
   <data name="ExceptionDescribeDatabaseOffline3" xml:space="preserve"><value>a write of the file header</value></data>
+  <data name="DescribePageRestore" xml:space="preserve"><value>the restore of a rolled-back page</value></data>
   <data name="ExceptionDescribeDatabaseOffline4" xml:space="preserve"><value>its checkpoints kept failing and its engine gave up on it</value></data>
   <data name="ExceptionDescribeDatabaseOffline5" xml:space="preserve"><value>its page write-backs kept failing and its engine gave up on it</value></data>
   <data name="ExceptionDescribeDatabaseOffline6" xml:space="preserve"><value>its write-ahead flushes kept failing and its engine gave up on it</value></data>

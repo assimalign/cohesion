@@ -309,9 +309,9 @@ public sealed class HnswPruneRecoveryTests
             for (ulong id = 0; id < 37; id++) { await graph.InsertAsync(seed, PostingTestModel.View(10), id, vector); }
             seed.Commit();
         }
-        long cleanLength = harness.Storage.Journal.Length;
+        long cleanLength = harness.Storage.Log.Length;
         (await harness.IndexManager.PruneAsync(new(20))).ShouldBe(0);
-        harness.Storage.Journal.Length.ShouldBe(cleanLength);
+        harness.Storage.Log.Length.ShouldBe(cleanLength);
 
         using (var deletes = harness.Storage.BeginTransaction())
         {
@@ -323,9 +323,9 @@ public sealed class HnswPruneRecoveryTests
         (await harness.IndexManager.PruneAsync(new(21))).ShouldBe(1);
         // The completed pass saw both an eligible deletion and a protected one.
         (await harness.IndexManager.PruneAsync(new(22))).ShouldBe(1);
-        cleanLength = harness.Storage.Journal.Length;
+        cleanLength = harness.Storage.Log.Length;
         (await harness.IndexManager.PruneAsync(new(23))).ShouldBe(0);
-        harness.Storage.Journal.Length.ShouldBe(cleanLength);
+        harness.Storage.Log.Length.ShouldBe(cleanLength);
         HnswTestModel.Walk(graph).ShouldBe(Enumerable.Range(2, 35).Select(id => (ulong)id));
     }
 

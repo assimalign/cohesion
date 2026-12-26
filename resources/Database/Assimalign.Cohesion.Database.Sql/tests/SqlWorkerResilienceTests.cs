@@ -123,10 +123,51 @@ public sealed class SqlWorkerResilienceTests
         engine.GetStorageSnapshot().Length.ShouldBe(1);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Workers: a failed construction leaves the storage of another one to the flush worker")]
+    public async Task WriteAheadFlushWorker_AnotherConstructionFails_ShouldKeepServingTheFirst()
+    {
+        // Arrange: the first database stays under construction while its journal flush hangs.
+        var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
+        var options = Options(strategy);
+        options.Durability = StorageCommitDurability.Grouped;
+        options.GroupCommitWindow = TimeSpan.FromSeconds(10);
+        using var commits = new GroupCommitRecorder();
+        await using var engine = SqlDatabaseEngine.Create("provisional-engine", options);
+        var worker = WorkerOf(engine, DatabaseEngineWorkerKind.WriteAheadFlush);
+        var healthy = strategy.Faults(healthyDatabaseName);
+        var failing = strategy.Faults(failingDatabaseName);
+        healthy.StallJournalFlushes();
+        failing.SwitchOn(DeviceFault.JournalFlush);
+        var create = DedicatedTestTask.Run(async () => await engine.CreateDatabaseAsync(healthyDatabaseName));
+        bool listed;
+
+        // Act
+        try
+        {
+            (await Eventually(() => healthy.StalledJournalFlushes > 0)).ShouldBeTrue();
+            var failure = await Record.ExceptionAsync(async () => await engine.CreateDatabaseAsync(failingDatabaseName));
+            StorageOfflineException.Find(failure.ShouldNotBeNull()).ShouldNotBeNull();
+            listed = engine.GetStorageSnapshot().Length == 1;
+        }
+        finally
+        {
+            failing.Clear();
+            healthy.ReleaseJournalFlushes();
+        }
+        await create.WaitAsync(_timeout);
+
+        // Assert
+        listed.ShouldBeTrue();
+        (await Eventually(() => commits.FlushCount(healthyDatabaseName) > 0)).ShouldBeTrue();
+        commits.MissedCount(healthyDatabaseName).ShouldBe(0);
+        worker.FailureCount.ShouldBe(0);
+        engine.GetStorageSnapshot().Length.ShouldBe(1);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Workers: grouped create and reopen commits are flushed before publication")]
     public async Task WriteAheadFlushWorker_ProvisionalDatabases_ShouldFlushCreateAndOpenBeforeSelfHelp()
     {
-        // Arrange: construction holds the engine lock and cannot publish until its commits finish.
+        // Arrange: the database is registered only once the commits of its construction finish.
         var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
         var options = Options(strategy);
         options.Durability = StorageCommitDurability.Grouped;
@@ -863,7 +904,8 @@ public sealed class SqlWorkerResilienceTests
         var gate = Assimalign.Cohesion.Database.Transactions.TransactionCheckpointInterlock.ForStorage(database.DataStorage);
         using var outside = database.DataStorage.BeginTransaction("LongHolder");
         gate.JournalSizeLimit = 2;
-        Should.Throw<StorageTransactionException>(() => database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token));
+        // The engine's own checkpoint worker may hold the gate for a moment, so this one waits for its turn.
+        Should.Throw<StorageTransactionException>(() => database.Coordinator.TryCheckpoint(TimeSpan.FromSeconds(30), ceiling.Token));
         gate.ObserveAdmissionPause().ShouldBeTrue();
         var writer = Task.Factory.StartNew(() => { using var admission = gate.Enter("ParkedWriter", cancellationToken: ceiling.Token); },
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);

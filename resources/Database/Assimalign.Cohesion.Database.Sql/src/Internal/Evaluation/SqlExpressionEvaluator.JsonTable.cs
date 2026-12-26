@@ -25,7 +25,7 @@ internal sealed partial class SqlExpressionEvaluator
             // admitted document stays alive while a selector can refer into it.
             work.Reserve(SqlHashJoinTable.RowBytes(inputs) + 128L + 256L * root.Depth);
             var active = new (SqlJsonTableScan Level, JsonElement Item, int Ordinal)[root.Depth];
-            using var document = ReadJsonPathContext(input, work);
+            using var document = ReadContext();
             owned = work.Reserved - mark;
             foreach (int last in Expand(root, document.RootElement, 0))
             {
@@ -39,7 +39,7 @@ internal sealed partial class SqlExpressionEvaluator
                         var (level, item, ordinal) = active[depth];
                         for (int i = 0; i < level.Columns.Length; i++)
                         {
-                            work.Visit();
+                            work.CheckCancellation();
                             object? value = level.Columns[i] is { } column
                                 ? EvaluateJsonFunction(column, [], item, root.Query, columnInputs) : ordinal;
                             Charge(SqlHashJoinTable.ValueBytes(value));
@@ -57,12 +57,18 @@ internal sealed partial class SqlExpressionEvaluator
                 }
             }
 
+            JsonDocument ReadContext()
+            {
+                using var evaluation = work.BeginEvaluation();
+                return ReadJsonPathContext(input, work);
+            }
+
             // The row path must finish before its first item is visible. A late
             // suppressed error discards the whole sequence, including any prefix.
             IEnumerable<int> Expand(SqlJsonTableScan level, JsonElement context, int depth)
             {
                 RuntimeHelpers.EnsureSufficientExecutionStack();
-                work.Visit();
+                work.CheckCancellation();
                 long start = work.Reserved;
                 long retained = work.Retained;
                 long? sequence = null;
@@ -72,6 +78,9 @@ internal sealed partial class SqlExpressionEvaluator
                     List<JsonElement> items;
                     try
                     {
+                        // Ends before the first item is visible: the cursor counts nothing for the expressions
+                        // that run between two of its rows.
+                        using var evaluation = work.BeginEvaluation();
                         work.Reserve(64);
                         var variables = JsonVariables(root.Query, [], work, inputs);
                         items = level.Query.Path!.Evaluate(context, work, false, variables, out _);
@@ -82,7 +91,7 @@ internal sealed partial class SqlExpressionEvaluator
                     bindings = work.Retained - retained;
                     for (int index = 0; index < items.Count; index++)
                     {
-                        work.Visit();
+                        work.CheckCancellation();
                         active[depth] = (level, items[index], index + 1);
                         bool matched = false;
                         foreach (var child in level.Children)

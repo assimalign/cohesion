@@ -21,6 +21,7 @@
   <data name="TimeoutInvalid" xml:space="preserve"><value>Server timeouts must be nonnegative timer durations or Timeout.InfiniteTimeSpan.</value></data>
   <data name="DiagnosticsOmitted" xml:space="preserve"><value> Additional diagnostics were omitted to fit the wire response.</value></data>
   <data name="ServerSessionFaulted" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="StartupExpected" xml:space="preserve"><value>Expected a startup frame but received {0}.</value></data>
   <data name="ProtocolVersionUnsupported" xml:space="preserve"><value>Protocol major version {0} is not supported; the server speaks {1}.</value></data>
   <data name="DatabaseNotFound" xml:space="preserve"><value>The server's engine has no database named '{0}'.</value></data>
@@ -74,6 +75,7 @@
   <data name="FunctionArgumentKindInvalid" xml:space="preserve"><value>The OQL function argument has an incompatible literal kind.</value></data>
   <data name="AggregateContextMissing" xml:space="preserve"><value>An aggregate requires a grouping context.</value></data>
   <data name="GroupBindingInvalid" xml:space="preserve"><value>Grouping bindings require group terms and distinct nonempty names, separate from FROM and UNNEST bindings.</value></data>
+  <data name="AggregateInputVariable" xml:space="preserve"><value>An OQL aggregate cannot read a variable of the ARRAY, FIRST, ANY or EVERY around it.</value></data>
   <data name="GroupArrayAggregateInput" xml:space="preserve"><value>GROUP AS is not available in an aggregate's row input.</value></data>
   <data name="FunctionClockMissing" xml:space="preserve"><value>OQL clock functions require an executing transaction.</value></data>
   <data name="FunctionOutsideDomain" xml:space="preserve"><value>The OQL function argument is outside its domain.</value></data>
@@ -255,7 +257,7 @@
   <data name="FunctionUnknown" xml:space="preserve"><value>Unknown OQL function '{0}'.</value></data>
   <data name="FunctionArityInvalid" xml:space="preserve"><value>Invalid argument count for OQL function '{0}'.</value></data>
   <data name="QualifiedStarDeferred" xml:space="preserve"><value>Qualified star projections are not supported yet.</value></data>
-  <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="RecoveredViewRequired" xml:space="preserve"><value>A format check reads the recovered view of a storage, and this storage can write its files.</value></data>
   <data name="StatementTooComplex" xml:space="preserve"><value>Statement too complex: running it needs more stack than the executing thread has left. Reduce its query and expression nesting, or run it on a thread with a larger stack.</value></data>
   <data name="WindowPlacementInvalid" xml:space="preserve"><value>Window functions require OVER in a projection or ORDER BY.</value></data>
   <data name="WindowFunctionDeferred" xml:space="preserve"><value>This window function or modifier is not supported.</value></data>
@@ -307,8 +309,15 @@
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The Documents engine is {0}.</value></data>
   <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
   <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
-  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal, FromExternalGroup or FromPassword.</value></data>
   <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="LoginMethodMissing" xml:space="preserve"><value>The client chose no login method. The server accepts {0}.</value></data>
+  <data name="LoginMethodRefused" xml:space="preserve"><value>The server does not accept the login method '{0}'. It accepts {1}.</value></data>
+  <data name="LoginMessageMalformed" xml:space="preserve"><value>The login message is malformed.</value></data>
+  <data name="PasswordsUnavailable" xml:space="preserve"><value>Database '{0}' is not open, so the server cannot check a password. Try again later.</value></data>
+  <data name="PrincipalUnknown" xml:space="preserve"><value>Database '{0}' has no principal '{1}'.</value></data>
+  <data name="PrincipalWithoutPassword" xml:space="preserve"><value>Principal '{1}' of database '{0}' has no password.</value></data>
+  <data name="PasswordUnproven" xml:space="preserve"><value>The caller did not prove the password of principal '{1}' of database '{0}'.</value></data>
   <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
   <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

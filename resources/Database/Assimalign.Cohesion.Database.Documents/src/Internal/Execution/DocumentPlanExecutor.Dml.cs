@@ -21,8 +21,7 @@ internal static partial class DocumentPlanExecutor
     {
         if (plan.Access is DocumentDeferredPath deferred) { plan = await nested!.ChooseAccessAsync(plan, deferred, cancellationToken).ConfigureAwait(false); }
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasPreparedInputs && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
-        using var listed = operation.GetStatementMemory(cancellationToken).Reserve();
-        var entries = await ReadEntriesAsync(database, operation, plan.Collection, plan.Access, false, listed, evaluator, nested, cancellationToken).ConfigureAwait(false);
+        var entries = await ReadEntriesAsync(database, operation, plan.Collection, plan.Access, false, evaluator, nested, cancellationToken).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
         var pending = new List<(DocumentId Id, byte[] Content)>();
@@ -59,8 +58,8 @@ internal static partial class DocumentPlanExecutor
             var document = pending[index];
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            var stored = await collection.WriteAsync(operation.Context, document.Id, document.Content, null,
-                insertOnly: false, cancellationToken, versions?[index], operation.RemainingStatementMemory).ConfigureAwait(false);
+            var stored = await collection.WriteAsync(operation, document.Id, document.Content, null,
+                insertOnly: false, cancellationToken, versions?[index], operation.RemainingStatementMemory, isValidated: true).ConfigureAwait(false);
             if (returning is not null && versions is null) { await returning.AddAsync(stored, nested).ConfigureAwait(false); }
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -72,8 +71,7 @@ internal static partial class DocumentPlanExecutor
     {
         if (plan.Access is DocumentDeferredPath deferred) { plan = await nested!.ChooseAccessAsync(plan, deferred, cancellationToken).ConfigureAwait(false); }
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasPreparedInputs && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
-        using var listed = operation.GetStatementMemory(cancellationToken).Reserve();
-        var entries = await ReadEntriesAsync(database, operation, plan.Collection, plan.Access, false, listed, evaluator, nested, cancellationToken).ConfigureAwait(false);
+        var entries = await ReadEntriesAsync(database, operation, plan.Collection, plan.Access, false, evaluator, nested, cancellationToken).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
         var pending = new List<DocumentId>();
@@ -99,7 +97,7 @@ internal static partial class DocumentPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            if (await collection.DeleteAsync(operation.Context, id, null, cancellationToken, operation.RemainingStatementMemory).ConfigureAwait(false)) { affected++; }
+            if (await collection.DeleteAsync(operation, id, null, cancellationToken, operation.RemainingStatementMemory).ConfigureAwait(false)) { affected++; }
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (affected != pending.Count) { throw new InvalidOperationException(ErrorMessages.DeleteCountMismatch); }
@@ -168,8 +166,8 @@ internal static partial class DocumentPlanExecutor
         {
             var document = pending[index];
             operation.EnsureActive();
-            var stored = await collection.WriteAsync(operation.Context, document.Id, document.Content, null,
-                insertOnly, cancellationToken, versions?[index], operation.RemainingStatementMemory).ConfigureAwait(false);
+            var stored = await collection.WriteAsync(operation, document.Id, document.Content, null,
+                insertOnly, cancellationToken, versions?[index], operation.RemainingStatementMemory, isValidated: true).ConfigureAwait(false);
             if (returning is not null && versions is null) { await returning.AddAsync(stored, nested).ConfigureAwait(false); }
         }
         cancellationToken.ThrowIfCancellationRequested();

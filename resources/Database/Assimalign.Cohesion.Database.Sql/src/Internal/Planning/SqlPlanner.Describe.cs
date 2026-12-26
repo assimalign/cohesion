@@ -63,7 +63,7 @@ internal sealed partial class SqlPlanner
         SqlSetOperationPlan p => p.Operator.ToString(),
         SqlRecursiveUnionPlan => "RecursiveUnion",
         SqlJoinPlan { Steps.Count: 0 } => "Select",
-        SqlJoinPlan { Steps: { } steps } when steps.Any(step => step.Hash is not null) => "HashJoin",
+        SqlJoinPlan { Steps: { } steps } when steps.Exists(step => step.Hash is not null) => "HashJoin",
         SqlJoinPlan => "NestedLoopJoin",
         SqlSystemViewPlan => "SystemView",
         SqlGroupPlan => "Group",
@@ -126,10 +126,10 @@ internal sealed partial class SqlPlanner
             bool spilled = metrics?.SpilledHash(step) == true;
             bool eligible = metrics is not null ? metrics.AllowsHashSpill(step)
                 : allowHashSpill && !recursiveDemand && !join.IsDistinct
-                && join.Bindings.All(binding => binding.Source.Derived is not { IsCorrelated: true })
-                && join.Steps.All(candidate => candidate.Hash is not null);
+                && join.Bindings.TrueForAll(binding => binding.Source.Derived is not { IsCorrelated: true })
+                && join.Steps.TrueForAll(candidate => candidate.Hash is not null);
             return "; hash_budget=" + (eligible || spilled ? metrics is null ? "spill_on_refusal_if_eligible" : "spill_on_refusal" : "no_spill")
-                + (metrics is null ? "" : "; hash_status=" + (spilled ? "spilled" : "fitting"));
+                + (metrics is null ? "" : "; hash_status=" + (metrics.ComparedInsteadOfHash(step) ? "not_used" : spilled ? "spilled" : "fitting"));
         }
 
         void Visit(SqlPlan current, int? parent, SqlSubqueryBinding? subqueryBinding = null)
@@ -182,13 +182,13 @@ internal sealed partial class SqlPlanner
                     (metrics is null ? "" : "; iterations=" + (metrics.Analysis(p)?.RecursiveIterations ?? 0) +
                         "; rows=" + (metrics.Analysis(p)?.RecursiveRows ?? 0) + "; candidates=" + (metrics.ActualCandidates(p) ?? 0)),
                 SqlSelectPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) +
-                    (p.Access is SqlOrderedIndexPath or SqlCoveredIndexPath { Seek: SqlOrderedIndexPath } ? "; sort_removed=true; order_source=index" : ""),
+                    (p.Access is SqlOrderedIndexPath or SqlCoveredIndexPath { Seek: SqlOrderedIndexPath } || Nearest(p) is not null ? "; sort_removed=true; order_source=index" : ""),
                 SqlSystemViewPlan p => QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
                 SqlJoinPlan p => string.Join("; ", p.Steps.Select(step => $"{step.Kind}: {(step is SqlLateralLoopStep ? "LateralLoop" : recursiveDemand ? "demand-driven inputs" : step.Hash is not null ? metrics?.SpilledHash(step) == true ? "bounded hash" : "bounded in-memory hash" : step.Access is null ? "buffered inputs" : "correlated equality-prefix seek")}")) + "; " +
                     QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) + JoinSearchDetail(p),
                 SqlGroupPlan p => $"keys={p.Keys.Count}; aggregates={p.Aggregates.Count}; having={p.Having is not null}; " +
                     (p is not SqlGroupingSetsPlan extended ? "" : GroupingSetsDetail(extended)) +
-                    (p.Aggregates.Any(aggregate => aggregate.Filter is not null) ? $"filtered_aggregates={p.Aggregates.Count(aggregate => aggregate.Filter is not null)}; " : "") +
+                    (p.Aggregates.Exists(aggregate => aggregate.Filter is not null) ? $"filtered_aggregates={p.Aggregates.Count(aggregate => aggregate.Filter is not null)}; " : "") +
                     QueryDetail(false, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
                 SqlInsertPlan p => DmlDetail($"values rows={p.Rows.Count}", p.Returning),
                 SqlInsertSelectPlan p => DmlDetail(null, p.Returning),
@@ -286,7 +286,14 @@ internal sealed partial class SqlPlanner
                     Visit(recursive.Recursive.Query, id);
                     break;
                 case SqlSelectPlan select:
-                    Access(select.Table, select.Access, id, actual: metrics?.ActualCandidates(select), where: select.Where);
+                    if (Nearest(select) is { } search)
+                    {
+                        Add("SpatialNearestScan", id, Target(select.Table), search.Index.Name,
+                            $"SPATIAL ({search.Index.ColumnNames[0]}) <->; nearest={search.Count}; work_limit={search.WorkLimit}; recheck=WHERE" +
+                            (metrics is null ? "" : $"; candidates={metrics.ActualCandidates(search) ?? 0}"), actual: metrics?.ActualCandidates(select));
+                        break;
+                    }
+                    Access(select.Table, select.Access, id, actual: metrics?.ActualCandidates(select), where: select.Where, nearest: select as SqlNearestSelectPlan);
                     break;
                 case SqlJoinPlan join:
                     if (join.Tree is { } root)
@@ -343,13 +350,11 @@ internal sealed partial class SqlPlanner
                                 : outerCount.Count * innerCount.Count;
                         }
                         Add("JoinStep", id, Target(join.Bindings[step.Binding].Source),
-                            detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}",
+                            detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}{KeptJoinDetail(metrics?.Spill?.Kept, step)}",
                             estimated: estimated, actual: metrics?.ActualCandidates(step));
                         if (step.Access is { } seek)
                         {
-                            string bounds = string.Join(" AND ", seek.InnerColumns.Select((column, i) =>
-                                $"{column.Name} = {JoinProbeReference(join.Bindings, seek.OuterOrdinals[i])}"));
-                            Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, bounds + PartialProof(seek));
+                            Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, JoinBounds(seek) + PartialProof(seek));
                         }
                         else { JoinInput(inner, stepId); }
                     }
@@ -358,13 +363,30 @@ internal sealed partial class SqlPlanner
                     void JoinInput(int binding, int parentId)
                     {
                         var source = join.Bindings[binding].Source;
-                        if (source.Table is { } table && join.Inputs.Count > 0)
+                        if (join.Inputs.Count > 0 && join.Inputs[binding].Access is SqlJoinKeysPath path)
+                        {
+                            // The seek into the first table, and below it the seeks that led to its keys.
+                            for (int i = path.Route.Steps.Count - 1; i >= 0; i--)
+                            {
+                                var seek = path.Route.Steps[i].Seek;
+                                bool last = i == path.Route.Steps.Count - 1;
+                                Add("KeyListSeek", parentId, Target(join.Bindings[seek.InnerBinding].Source), seek.Index.Name, JoinBounds(seek) +
+                                    (last ? $"; keys={path.Keys.Count}; estimate_kind=exact_probe; probe_entries={path.Estimate.EntriesExamined}; probe_pages={path.Estimate.PagesVisited}" : ""),
+                                    estimated: last ? path.Estimate.Count : null, actual: last ? metrics?.ActualCandidates(join.Bindings[binding]) : null);
+                                parentId = nodes.Count - 1;
+                            }
+                            Access(join.Bindings[path.Route.Binding].Source.Table!, path.Route.Start, parentId);
+                        }
+                        else if (source.Table is { } table && join.Inputs.Count > 0)
                         {
                             Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding],
                                 metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset);
                         }
                         else { RelationScan(join.Bindings[binding], parentId); }
                     }
+
+                    string JoinBounds(SqlJoinIndexPath seek) => string.Join(" AND ", seek.InnerColumns.Select((column, i) =>
+                        $"{column.Name} = {JoinProbeReference(join.Bindings, seek.OuterOrdinals[i])}"));
                 case SqlGroupPlan group:
                     Visit(group.Input, id);
                     break;
@@ -452,8 +474,16 @@ internal sealed partial class SqlPlanner
             else { Add(source.View is not null ? "SystemView" : "TableScan", parent, Target(source)); }
         }
 
+        // Null when the search was not chosen or gave up. The sort then reads through the ordinary path.
+        SqlNearestPath? Nearest(SqlSelectPlan select)
+            => select is SqlNearestSelectPlan { Path: { } path } && metrics?.Analysis(path) is not { SpatialFallbacks: > 0 } ? path : null;
+
+        string NearestReason(SqlNearestSelectPlan plan)
+            => "; NEAREST unused: " + (plan.Path is not { } path ? plan.Reason ?? "the statement sorts all rows"
+                : $"the search gave up after {metrics!.ActualCandidates(path) ?? 0} candidates");
+
         void Access(SqlCatalogTable table, SqlAccessPath access, int parent, BTreeRangeCount? estimate = null,
-            long? actual = null, SqlBoundExpression? where = null, int offset = 0)
+            long? actual = null, SqlBoundExpression? where = null, int offset = 0, SqlNearestSelectPlan? nearest = null)
         {
             var leaf = access as SqlCoveredIndexPath;
             if (leaf is not null) { access = leaf.Seek; }
@@ -479,10 +509,11 @@ internal sealed partial class SqlPlanner
                     if (metrics.Analysis(spatial) is { SpatialFallbacks: > 0 })
                     { detail += "; SPATIAL unused: candidate memory limit, using table scan"; }
                 }
+                if (nearest is not null) { detail += NearestReason(nearest); }
                 Add("SpatialIndexScan", parent, Target(table), spatial.Index.Name, detail, actual: actual);
                 return;
             }
-            if (catalog?.GetPlanningIndexes(table.ObjectId).Any(index => index.Spatial is not null) == true)
+            if (catalog?.GetPlanningIndexes(table.ObjectId).Exists(index => index.Spatial is not null) == true)
             {
                 string reason = access switch
                 {
@@ -490,14 +521,28 @@ internal sealed partial class SqlPlanner
                         => "unique seek",
                     SqlIndexSeekPath when comparison is not null => SpatialCounts(comparison),
                     SqlScanPath { SpatialReason: { } why } => why,
-                    _ => "no eligible spatial filter on this scan (distance ordering uses an exact sort)",
+                    _ => "no eligible spatial filter on this scan",
                 };
-                probe = (probe is null ? "" : probe + "; ") + "SPATIAL unused: " + reason;
+                probe = (probe is null ? "" : probe + "; ") + "SPATIAL unused: " + reason + (nearest is null ? "" : NearestReason(nearest));
             }
             if (access is SqlFullTextPath text)
             {
                 Add(text.TopK ? "FullTextTopK" : "FullTextIndexScan", parent, Target(table), text.Index.Name,
                     $"FULLTEXT ({text.Index.ColumnNames[text.Column]}) config={text.Index.Analyzer!.Name}" + (probe is null ? "" : "; " + probe), actual: actual);
+                return;
+            }
+            if (access is SqlOuterSeekPath outer)
+            {
+                var keys = new List<string>();
+                for (int i = 0; i < outer.Keys.Count; i++) { keys.Add($"{outer.Index.ColumnNames[i]} = {OuterKey(outer.Keys[i])}"); }
+                string alternative = !outer.IsUniqueKey && outer.Fallback is SqlIndexSeekPath constant ? "; alternative=" + constant.Index.Name : "";
+                Add("IndexSeek", parent, Target(table), outer.Index.Name, string.Join(" AND ", keys) + alternative, estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
+                return;
+            }
+            if (access is SqlKeyedRowsPath keyed)
+            {
+                Add("KeyedTableScan", parent, Target(table), detail: KeyedRowsDetail(keyed, table, metrics?.Spill?.Kept?.Find(keyed), metrics is not null) +
+                    (probe is null ? "" : "; " + probe), actual: actual);
                 return;
             }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }
@@ -552,6 +597,15 @@ internal sealed partial class SqlPlanner
         byte[] bytes => "X'" + Convert.ToHexString(bytes) + "'",
         ReadOnlyMemory<byte> bytes => "X'" + Convert.ToHexString(bytes.Span) + "'",
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "NULL",
+    };
+
+    // A bound outer column no longer holds the alias of its relation.
+    private static string OuterKey(SqlBoundExpression key) => key switch
+    {
+        SqlBoundOuterColumn outer => "outer." + outer.Reference.Column.Name,
+        SqlBoundConstant constant => Value(constant.Value),
+        SqlBoundParameter parameter => Value(parameter.Value),
+        _ => "(expression)",
     };
 
     private static string GroupingSetsDetail(SqlGroupingSetsPlan plan)

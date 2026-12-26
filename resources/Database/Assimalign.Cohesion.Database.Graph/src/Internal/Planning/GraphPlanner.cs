@@ -19,6 +19,10 @@ internal sealed partial class GraphPlanner
     private readonly TransactionSnapshot _snapshot;
     private GraphParameters? _parameters;
     private bool _parsed;
+    // Whether the planning collects what a kept plan needs. Inner planners share it.
+    private bool _keeps;
+    // Whether the copy of a plan found something that only a full planning can handle.
+    private bool _refused;
     private Dictionary<GqlNamedFunctionCallExpression, GraphFunction>? _functions;
     // Lexical and correlated caches share one reference for ordinary statements.
     private object? _nativeExpressions;
@@ -48,10 +52,11 @@ internal sealed partial class GraphPlanner
     /// <param name="parameters">The named bindings; normalization and validation precede execution.</param>
     /// <param name="paths">Whether path-request projection shape takes precedence over duplicate column names.</param>
     /// <param name="token">Cancellation observed while validating and indexing expression structure.</param>
+    /// <param name="shared">The statement that keeps the plan for later executions, or null.</param>
     /// <returns>The plan.</returns>
     /// <exception cref="DatabaseException">The statement is invalid (<c>CG05001</c>, <c>CG03003</c>, <c>CG01015</c>).</exception>
     internal GraphPlan Plan(GqlQueryExpression query, IReadOnlyDictionary<string, object?>? parameters = null,
-        bool paths = false, CancellationToken token = default)
+        bool paths = false, CancellationToken token = default, GraphStatement? shared = null)
     {
         token.ThrowIfCancellationRequested();
         GraphParameters? bindings;
@@ -60,7 +65,7 @@ internal sealed partial class GraphPlanner
         {
             throw exception.At(query.Location);
         }
-        return PlanBody(query, bindings, paths, token);
+        return shared is null ? PlanBody(query, bindings, paths, token) : PlanShared(query, bindings, paths, token, shared).Plan!;
     }
 
     internal GraphPlan PlanBody(GqlQueryExpression query, GraphParameters? parameters, bool paths = false,
@@ -336,7 +341,7 @@ internal sealed partial class GraphPlanner
                     if (search.Kind == GqlSearchIndexKind.Vector)
                     {
                         ValidateVectorLiteral(search.Query, index);
-                        if (count > 4096) { throw new GraphPlanningException("CG02013", ErrorMessages.VectorLimit, search.Limit!.Location); }
+                        if (count > maxVectorLimit) { throw new GraphPlanningException("CG02013", ErrorMessages.VectorLimit, search.Limit!.Location); }
                     }
                     if (count > int.MaxValue) { throw new GraphPlanningException("CG02013", ErrorMessages.SearchType, search.Limit!.Location); }
                     int start = declarations.Count;
@@ -382,17 +387,17 @@ internal sealed partial class GraphPlanner
                 ValidateExpression(clause.Predicate);
                 if (correlation?.Owner is GqlPatternComprehensionExpression && clause.Predicate is { } collectionFilter)
                 {
-                    var filterKind = KnownFunctionKind(collectionFilter, false);
-                    if (filterKind != GraphFunctionKind.Unknown && (filterKind & GraphFunctionKind.Boolean) == 0)
+                    if (!CanBe(KnownFunctionKind(collectionFilter, false), GraphFunctionKind.Boolean))
                     { throw new GraphPlanningException("CG02013", ErrorMessages.BooleanRequired, collectionFilter.Location); }
                 }
                 bool selective = clause.Paths.Any(path => path.Selector is not null);
                 // A post-selection WHERE cannot constrain the search, including through
                 // an index anchor or a catalog-based matches-nothing shortcut.
                 if (!selective) { clauseMatchesNothing |= RequiresUnknownName(clause.Predicate); }
-                var anchors = new AnchorSources(_database, _snapshot, selective ? null : clause.Predicate, _parameters);
-                var pointInputs = !selective && clause.Predicate is not null && _database.Store.HasPointIndexes
+                var anchors = new AnchorSources(this, selective ? null : clause.Predicate, _parameters);
+                var inputs = _keeps || clause.Predicate is not null || HasRowValue(clause.Paths)
                     ? new HashSet<string>(declarations.Take(firstDeclaration), StringComparer.Ordinal) : null;
+                if (correlation is not null) { inputs?.UnionWith(correlation.Variables.Keys); }
                 var paths = new List<GraphPathPlan>();
                 foreach (var path in clause.Paths)
                 {
@@ -405,15 +410,16 @@ internal sealed partial class GraphPlanner
                         selection = new GraphPathSelectionPlan(selector, shape, path.Mode ?? GqlPathMode.Trail, startVariables, endVariables,
                             startVariables.Concat(endVariables).Where(boundVariables.Contains).Distinct(StringComparer.Ordinal).ToArray());
                     }
-                    var anchor = ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage);
-                    if (pointInputs is not null && anchor.Property is null && anchor.UnionLabels is null)
-                    { anchor = PointAnchor(anchor, shape, clause.Predicate!, pointInputs, boundVariables, token); }
-                    paths.Add(new GraphPathPlan(path, anchor) { Shape = shape, Selection = selection });
+                    var anchor = Anchor(shape, anchors, selective ? null : clause.Predicate, boundVariables, inputs, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage);
+                    paths.Add(_keeps
+                        ? new GraphSharedPathPlan(path, anchor, Names(boundVariables), Names(inputs!)) { Shape = shape, Selection = selection }
+                        : new GraphPathPlan(path, anchor) { Shape = shape, Selection = selection });
                     foreach (var binding in shape.Bindings())
-                    { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); pointInputs?.Add(binding.Name); } }
+                    { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); inputs?.Add(binding.Name); } }
                 }
-                clauses.Add(new GraphMatchClausePlan(paths, stage, optional,
-                    declarations.Skip(firstDeclaration).ToArray(), stage is GqlMergeStage ? false : clauseMatchesNothing));
+                string[] declared = declarations.Skip(firstDeclaration).ToArray();
+                clauses.Add(new GraphMatchClausePlan(paths, stage, optional, declared, stage is GqlMergeStage ? false : clauseMatchesNothing)
+                { Conditions = GraphMatchConditions.Create(clause.Predicate, paths, declared, token) });
                 matchesNothing |= stage is not GqlMergeStage && !optional && clauseMatchesNothing;
             }
             optional = false;
@@ -521,7 +527,7 @@ internal sealed partial class GraphPlanner
                 if (item?.Expression is null || !(item.Direction is GqlSortDirection.Ascending or GqlSortDirection.Descending) || !(item.NullOrdering is GqlNullOrdering.Default or GqlNullOrdering.First or GqlNullOrdering.Last))
                 { throw new GraphPlanningException("CG05001", ErrorMessages.SortShapeInvalid, query.Location); }
                 ValidateExpression(item.Expression, allowAggregates: grouping is not null, ordering: true);
-                if (grouping is not null) { grouping.Scope.Validate(item.Expression, orderAliases, groupedExpressions, subplans: (_nativeExpressions as CorrelatedPlanningState)?.Subplans); }
+                if (grouping is not null) { grouping.Scope!.Validate(item.Expression, orderAliases, groupedExpressions, subplans: (_nativeExpressions as CorrelatedPlanningState)?.Subplans); }
                 int projectionIndex = item.Expression is GqlVariableExpression alias && orderAliases.TryGetValue(alias.Variable, out int aliased)
                     ? aliased : orderProjections.TryGetValue(item.Expression, out int projectedIndex) ? projectedIndex : -1;
                 sortKeys.Add(new GraphSortKeyPlan(item, projectionIndex));
@@ -769,19 +775,7 @@ internal sealed partial class GraphPlanner
             if (expression is not (GqlLiteralExpression or GqlParameterExpression))
             { throw new GraphPlanningException("CG05001", ErrorMessages.PageExpressionRequired, expression.Location); }
             ValidateExpression(expression);
-            object? value = GraphExpressionEvaluator.ParameterOrLiteral(expression, _parameters);
-            return value switch
-            {
-                byte number => number,
-                sbyte number when number >= 0 => number,
-                short number when number >= 0 => number,
-                ushort number => number,
-                int number when number >= 0 => number,
-                uint number => number,
-                long number when number >= 0 => number,
-                ulong number when number <= long.MaxValue => (long)number,
-                _ => throw new GraphPlanningException("CG02013", ErrorMessages.PageValueInvalid, expression.Location),
-            };
+            return PageNumber(expression) ?? throw new GraphPlanningException("CG02013", ErrorMessages.PageValueInvalid, expression.Location);
         }
 
         // Composite constructors and conditional result branches propagate possible entities
@@ -997,7 +991,7 @@ internal sealed partial class GraphPlanner
                 if (expression is not (GqlLiteralExpression or GqlParameterExpression))
                 {
                     if (MayReturn(expression, true) || MayReturn(expression, false) ||
-                        (KnownFunctionKind(expression, false) & (GraphFunctionKind.Date | GraphFunctionKind.Timestamp)) != 0)
+                        !CanBe(KnownFunctionKind(expression, false), ~(GraphFunctionKind.Date | GraphFunctionKind.Timestamp)))
                     { throw new GraphPlanningException(merging ? "CG03004" : "CG03003", merging ? ErrorMessages.MergePropertyInvalid : ErrorMessages.PropertyScalarRequired, expression.Location); }
                 }
                 if (!writes) { tokens.CheckProperty(property.Key); }
@@ -1126,7 +1120,7 @@ internal sealed partial class GraphPlanner
                             for (int i = 0; i < call.Arguments.Count; i++)
                             {
                                 var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
-                                if (kind != GraphFunctionKind.Unknown && (kind & registered.Parameters[i].Kind) == 0)
+                                if (!CanBe(kind, registered.Parameters[i].Kind))
                                 { throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, call.Name, i + 1), call.Arguments[i].Location); }
                             }
                         }
@@ -1140,8 +1134,9 @@ internal sealed partial class GraphPlanner
                     case GqlCastExpression cast:
                         function = cast;
                         if (!(cast.Target is >= GqlCastType.Int32 and <= GqlCastType.Timestamp)) { throw new GraphPlanningException("CG05001", ErrorMessages.CastValueInvalid, cast.Location); }
-                        if ((KnownFunctionKind(cast.Operand, ordering, iterators) & (GraphFunctionKind.Node | GraphFunctionKind.Relationship | GraphFunctionKind.Path | GraphFunctionKind.List | GraphFunctionKind.Map)) != 0 ||
-                            KnownFunctionKind(cast.Operand, ordering, iterators) == GraphFunctionKind.Boolean && cast.Target is GqlCastType.Int32 or GqlCastType.Int64 or GqlCastType.Float32 or GqlCastType.Float64 or GqlCastType.Decimal)
+                        if (!CanBe(KnownFunctionKind(cast.Operand, ordering, iterators),
+                            cast.Target is GqlCastType.Int32 or GqlCastType.Int64 or GqlCastType.Float32 or GqlCastType.Float64 or GqlCastType.Decimal
+                                ? GraphFunctionKind.Scalar & ~GraphFunctionKind.Boolean : GraphFunctionKind.Scalar))
                         { throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, "CAST", 1), cast.Location); }
                         pending.Push((cast.Operand, function));
                         break;
@@ -1345,7 +1340,7 @@ internal sealed partial class GraphPlanner
             // runtime numeric conversion (which also accepts/truncates floating values).
             if (bound is null or GqlParameterExpression) { return; }
             var kind = SliceBoundKind(bound, ordering, iterators);
-            if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.Integral) == 0 ||
+            if (!CanBe(kind, GraphFunctionKind.Integral) ||
                 bound is GqlLiteralExpression { Value: not null } literal && GraphValueComparer.IsNumber(literal.Value) &&
                 (Convert.ToDecimal(literal.Value, System.Globalization.CultureInfo.InvariantCulture) < int.MinValue ||
                  Convert.ToDecimal(literal.Value, System.Globalization.CultureInfo.InvariantCulture) > int.MaxValue))
@@ -1422,7 +1417,7 @@ internal sealed partial class GraphPlanner
         void ValidateReductionSource(GqlExpression expression, bool ordering, IReadOnlySet<string>? iterators)
         {
             var kind = KnownFunctionKind(expression, ordering, iterators);
-            if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.List) == 0)
+            if (!CanBe(kind, GraphFunctionKind.List))
             { throw new GraphPlanningException("CG02015", ErrorMessages.ReductionListRequired, expression.Location); }
         }
         void ValidateCollectionBody(string variable, GraphBindingShape element, GqlExpression body, GqlExpression? predicate,
@@ -1461,7 +1456,7 @@ internal sealed partial class GraphPlanner
                 if (predicate is not null)
                 {
                     var kind = KnownFunctionKind(predicate, ordering, inner);
-                    if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.Boolean) == 0)
+                    if (!CanBe(kind, GraphFunctionKind.Boolean))
                     { throw new GraphPlanningException("CG02013", ErrorMessages.BooleanRequired, predicate.Location); }
                 }
             }
@@ -1498,7 +1493,7 @@ internal sealed partial class GraphPlanner
                 if (expression.Predicate is not null)
                 {
                     var kind = KnownFunctionKind(expression.Predicate, ordering, inner);
-                    if (kind != GraphFunctionKind.Unknown && (kind & GraphFunctionKind.Boolean) == 0)
+                    if (!CanBe(kind, GraphFunctionKind.Boolean))
                     { throw new GraphPlanningException("CG02013", ErrorMessages.BooleanRequired, expression.Predicate.Location); }
                 }
                 ValidateExpression(expression.Projection, ordering: ordering, variableScope: variableScope, iterators: inner, orderInput: orderInput);
@@ -1549,7 +1544,7 @@ internal sealed partial class GraphPlanner
                 else
                 {
                     var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
-                    if (kind == GraphFunctionKind.Unknown || (kind & GraphScalarFunctions.Argument(call.Function, i)) != 0) { continue; }
+                    if (CanBe(kind, GraphScalarFunctions.Argument(call.Function, i))) { continue; }
                 }
                 throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(call.Function), i + 1), call.Arguments[i].Location);
             }
@@ -1922,6 +1917,14 @@ internal sealed partial class GraphPlanner
 
     private enum BindingKind { Node, Relationship, Path, Value }
 
+    // A union of kinds is refused only when none of its kinds fits. The value decides the rest at
+    // execution. NULL fits everywhere, so a column that is NULL in every row has no kind to refuse.
+    private static bool CanBe(GraphFunctionKind kind, GraphFunctionKind accepted)
+    {
+        kind &= ~GraphFunctionKind.Null;
+        return kind == GraphFunctionKind.Unknown || (kind & accepted) != 0;
+    }
+
     private static bool IsEntityKind(GraphFunctionKind kind)
         => (kind & (GraphFunctionKind.Node | GraphFunctionKind.Relationship)) != 0 &&
             (kind & ~(GraphFunctionKind.Node | GraphFunctionKind.Relationship | GraphFunctionKind.Null)) == 0;
@@ -1958,7 +1961,11 @@ internal sealed partial class GraphPlanner
     // at every eligible position. Equality seeks win ties, then source-ordered node/type candidates.
     // Neo4j's labelScanLeafPlanner reads HasLabels selections for pattern nodes
     // (labelScanLeafPlanner.scala:45-46, :73-78).
-    private GraphAnchor ChooseAnchor(GraphPathShape shape, AnchorSources sources, IReadOnlySet<string> boundVariables, CancellationToken token, bool sourceOnly = false, bool merging = false)
+    // The scans of one label or type are added to scans, chosen or not, for the choice of a point index.
+    // A seek may also take its value from the row that reaches the path: MERGE evaluates every property
+    // against that row, and MATCH reads the variables of inputs.
+    private GraphAnchor ChooseAnchor(GraphPathShape shape, AnchorSources sources, IReadOnlySet<string> boundVariables, CancellationToken token,
+        bool sourceOnly = false, bool merging = false, List<GraphAnchor>? scans = null, IReadOnlySet<string>? inputs = null)
     {
         for (int i = 0; i < (sourceOnly ? 1 : shape.Nodes.Count); i++)
         {
@@ -1975,6 +1982,7 @@ internal sealed partial class GraphPlanner
         }
         GraphAnchor? scan = null;
         GraphAnchor? rowSeek = null;
+        long rowCost = 0;
         long scanCost = long.MaxValue;
         for (int i = 0; i < (sourceOnly ? 1 : shape.Nodes.Count); i++)
         {
@@ -1984,6 +1992,7 @@ internal sealed partial class GraphPlanner
                 foreach (string candidate in labels)
                 {
                     long cost = _database.Store.EstimateLabelCount(candidate);
+                    scans?.Add(new GraphAnchor(i, candidate, null, null) { EstimatedRows = cost });
                     if (scan is null || cost < scanCost)
                     { scan = new GraphAnchor(i, candidate, null, null); scanCost = cost; }
                 }
@@ -1997,9 +2006,10 @@ internal sealed partial class GraphPlanner
                     }
                     continue;
                 }
-                var inline = FirstValues(node.Properties, merging);
+                var inline = FirstValues(node.Properties, merging ? null : inputs, merging, token);
                 var equalities = sources.GetEqualities(node.Variable);
-                if (inline.Count == 0 && equalities.Count == 0 && !sources.MayUseTextIndex) { continue; }
+                var rowEqualities = inputs is null || merging ? null : sources.GetRowEqualities(node.Variable);
+                if (inline.Count == 0 && equalities.Count == 0 && rowEqualities is null && !sources.MayUseTextIndex) { continue; }
                 var indexes = sources.GetIndexedKeys();
                 if (indexes.Count == 0) { continue; }
                 var tried = new HashSet<string>(StringComparer.Ordinal);
@@ -2020,16 +2030,24 @@ internal sealed partial class GraphPlanner
                         FirstValue candidate;
                         if (inline.TryGetValue(key, out var property)) { candidate = property; }
                         else if (equalities.TryGetValue(key, out var equality)) { candidate = new(inline.Count + equality.Position, equality.Value); }
+                        else if (rowEqualities is not null && FirstRowValue(rowEqualities, key, inputs!, token) is { } value)
+                        { candidate = new(inline.Count + equalities.Count + value.Position, value.Value); }
                         else { continue; }
-                        if (candidate.Value is GqlExpression && candidate.Position < rowValue.Position)
-                        { rowKey = key; rowValue = candidate; }
-                        if (candidate.Position < best.Position) { best = candidate; bestKey = key; bestIndex = index.Id; }
+                        if (candidate.Value is GqlExpression)
+                        { if (candidate.Position < rowValue.Position) { rowKey = key; rowValue = candidate; } }
+                        else if (candidate.Position < best.Position) { best = candidate; bestKey = key; bestIndex = index.Id; }
                     }
                     // An earlier constant indexed property must not hide a usable row seek.
                     if (rowKey is not null)
                     {
-                        rowSeek ??= new GraphAnchor(i, label, rowKey, rowValue.Value) { EstimatedRows = 1 };
-                        continue;
+                        long cost = merging ? 1 : Math.Max(1, _database.Store.EstimateLabelCount(label) / rowSeekShare);
+                        if (rowSeek is null || !merging && cost < rowCost)
+                        {
+                            // The estimate is MERGE's. The seek of a MATCH states none, because its value is unknown here.
+                            rowSeek = new GraphAnchor(i, label, rowKey, rowValue.Value) { EstimatedRows = 1 };
+                            rowCost = cost;
+                        }
+                        if (merging) { continue; }
                     }
                     if (bestKey is not null)
                     {
@@ -2045,7 +2063,7 @@ internal sealed partial class GraphPlanner
         // Published counts exclude statement-local creations and replacements. A zero-count
         // label or type scan is therefore no bound on a row-dependent MERGE probe's cost.
         // Keep the first eligible row seek ahead of every scan, regardless of estimates.
-        if (rowSeek is not null) { return rowSeek; }
+        if (merging && rowSeek is not null) { return rowSeek; }
         // Only outer singleton edges can seed a path. Repeated bodies may match zero times;
         // anchoring on one of their postings would lose those matches.
         for (int i = 0; !sourceOnly && i < shape.Segments.Count; i++)
@@ -2063,9 +2081,14 @@ internal sealed partial class GraphPlanner
             }
             if (edge.Direction is GqlPatternDirection.Undirected or GqlPatternDirection.LeftOrRight)
             { cost = cost > long.MaxValue / 2 ? long.MaxValue : cost * 2; }
+            scans?.Add(new GraphAnchor(i, null, null, null) { RelationshipTypes = types, EstimatedRows = cost });
             if (scan is null || cost < scanCost)
             { scan = new GraphAnchor(i, null, null, null) { RelationshipTypes = types }; scanCost = cost; }
         }
+        // MATCH compares the assumed count. A scan of no published element costs 1, as the smallest seek
+        // does, and the seek wins that tie. The seek of a constant wins its ties, because its count is known.
+        if (rowSeek is not null && (scan!.Property is null ? rowCost <= Math.Max(1, scanCost) : rowCost < scanCost))
+        { return new GraphRowAnchor(rowSeek.NodeIndex, rowSeek.Label, rowSeek.Property, (GqlExpression)rowSeek.Value!, scan); }
         // Text estimates are label counts: substitute only at the anchor selected without
         // text indexes, after exact seeks and relationship candidates have competed.
         if (scan is { Property: null, Label: { } anchorLabel, UnionLabels: null, RelationshipTypes: null } && sources.HasTextIndexes)
@@ -2073,7 +2096,7 @@ internal sealed partial class GraphPlanner
             foreach (var node in shape.Nodes[scan.NodeIndex])
             {
                 if (!sources.GetRequiredLabels(node).Contains(anchorLabel)) { continue; }
-                var inline = FirstValues(node.Properties, merging);
+                var inline = FirstValues(node.Properties, null, merging, token);
                 if (inline.Count == 0 && sources.GetEqualities(node.Variable).Count == 0 && !sources.MayUseTextIndex) { continue; }
                 if (!sources.GetIndexedKeys().TryGetValue(anchorLabel, out var anchorKeys)) { continue; }
                 foreach (var index in anchorKeys)
@@ -2108,21 +2131,53 @@ internal sealed partial class GraphPlanner
         return result.Distinct(StringComparer.Ordinal).ToArray();
     }
 
-    /// <summary>Each key's first non-null inline value and its position among the node's non-null values.</summary>
-    private Dictionary<string, FirstValue> FirstValues(IReadOnlyDictionary<string, GqlExpression> properties, bool rowValues = false)
+    // The rows of a seek whose value is unknown while the anchor is chosen: 1 of 200 nodes of the label, as
+    // PostgreSQL assumes for an equality without statistics (DEFAULT_EQ_SEL in src/include/utils/selfuncs.h).
+    private const int rowSeekShare = 200;
+
+    private static bool HasRowValue(IReadOnlyList<GqlPathPattern> paths)
+    {
+        for (int i = 0; i < paths.Count; i++)
+        {
+            for (int j = 0; j < paths[i].Nodes.Count; j++)
+            {
+                var properties = paths[i].Nodes[j].Properties;
+                if (properties.Count == 0) { continue; }
+                foreach (var property in properties)
+                { if (property.Value is not (GqlLiteralExpression or GqlParameterExpression)) { return true; } }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Each key's first inline value that an index can seek and its position among those values.
+    /// </summary>
+    private Dictionary<string, FirstValue> FirstValues(IReadOnlyDictionary<string, GqlExpression> properties, IReadOnlySet<string>? inputs,
+        bool merging, CancellationToken token)
     {
         var values = new Dictionary<string, FirstValue>(StringComparer.Ordinal);
         foreach (var property in properties)
         {
             if (property.Value is not (GqlLiteralExpression or GqlParameterExpression))
             {
-                if (rowValues) { values.TryAdd(property.Key, new FirstValue(values.Count, property.Value)); }
+                if (merging || inputs is not null && IsAvailable(property.Value, inputs, token))
+                { values.TryAdd(property.Key, new FirstValue(values.Count, property.Value)); }
                 continue;
             }
             var value = GraphExpressionEvaluator.Scalar(property.Value, _parameters);
-            if (value is not null) { values.TryAdd(property.Key, new FirstValue(values.Count, value)); }
+            if (value is not null && GraphRecordCodec.IsIndexed(value)) { values.TryAdd(property.Key, new FirstValue(values.Count, value)); }
         }
         return values;
+    }
+
+    // The first equality of a key whose value the row supplies.
+    private static FirstValue? FirstRowValue(Dictionary<string, List<FirstValue>> equalities, string key, IReadOnlySet<string> inputs, CancellationToken token)
+    {
+        if (!equalities.TryGetValue(key, out var values)) { return null; }
+        foreach (var value in values)
+        { if (IsAvailable((GqlExpression)value.Value, inputs, token)) { return value; } }
+        return null;
     }
 
     /// <summary>A candidate anchor value and its source position.</summary>
@@ -2138,24 +2193,22 @@ internal sealed partial class GraphPlanner
     private sealed class AnchorSources
     {
         private static readonly Dictionary<string, FirstValue> _none = new(StringComparer.Ordinal);
-        private readonly GraphDatabase _database;
-        private readonly TransactionSnapshot _snapshot;
+        private readonly GraphPlanner _planner;
         private readonly GraphParameters? _parameters;
         private readonly GqlExpression? _predicate;
         private Dictionary<string, List<(string Key, ulong Id, bool Text)>>? _indexedKeys;
         private Dictionary<string, Dictionary<string, FirstValue>>? _equalities;
+        private Dictionary<string, Dictionary<string, List<FirstValue>>>? _rowEqualities;
         private Dictionary<string, Dictionary<string, GraphTextAnchor>>? _textPredicates;
         private readonly Dictionary<string, List<string>> _labels = new(StringComparer.Ordinal);
 
         /// <summary>Initializes a new instance of the <see cref="AnchorSources"/> class.</summary>
-        /// <param name="database">The database whose store lists the visible indexes.</param>
-        /// <param name="snapshot">The snapshot the index list observes.</param>
+        /// <param name="planner">The planner whose store and snapshot give the visible indexes.</param>
         /// <param name="predicate">The clause's <c>WHERE</c> predicate, if any.</param>
         /// <param name="parameters">The normalized bindings used for scalar equality values.</param>
-        public AnchorSources(GraphDatabase database, TransactionSnapshot snapshot, GqlExpression? predicate, GraphParameters? parameters)
+        public AnchorSources(GraphPlanner planner, GqlExpression? predicate, GraphParameters? parameters)
         {
-            _database = database;
-            _snapshot = snapshot;
+            _planner = planner;
             _predicate = predicate;
             _parameters = parameters;
         }
@@ -2165,7 +2218,7 @@ internal sealed partial class GraphPlanner
         {
             if (_indexedKeys is not null) { return _indexedKeys; }
             var indexed = new Dictionary<string, List<(string Key, ulong Id, bool Text)>>(StringComparer.Ordinal);
-            foreach (var index in _database.Store.GetIndexIdentities(_snapshot))
+            foreach (var index in _planner._database.Store.GetIndexIdentities(_planner._snapshot))
             {
                 if (!indexed.TryGetValue(index.Label, out var keys)) { indexed.Add(index.Label, keys = []); }
                 keys.Add((index.Property, index.Id, index.Text));
@@ -2174,14 +2227,25 @@ internal sealed partial class GraphPlanner
         }
 
         /// <summary>
-        /// Each key's first non-null equality value for <paramref name="variable"/>, with its
-        /// position among that variable's non-null equalities, in source order.
+        /// Each key's first equality value for <paramref name="variable"/> that an index can seek,
+        /// with its position among that variable's equalities of that kind, in source order.
         /// </summary>
         internal Dictionary<string, FirstValue> GetEqualities(string? variable)
         {
             if (variable is null) { return _none; }
             _equalities ??= Collect(_predicate);
             return _equalities.TryGetValue(variable, out var values) ? values : _none;
+        }
+
+        /// <summary>
+        /// The equalities of <paramref name="variable"/> with another expression than a constant, in source
+        /// order for each key, or null when it has none.
+        /// </summary>
+        internal Dictionary<string, List<FirstValue>>? GetRowEqualities(string? variable)
+        {
+            if (variable is null) { return null; }
+            _equalities ??= Collect(_predicate);
+            return _rowEqualities?.GetValueOrDefault(variable);
         }
 
         internal bool HasTextIndexes
@@ -2263,6 +2327,7 @@ internal sealed partial class GraphPlanner
         {
             var collected = new Dictionary<string, Dictionary<string, FirstValue>>(StringComparer.Ordinal);
             if (predicate is null) { return collected; }
+            int rows = 0;
             var pending = new Stack<GqlExpression?>();
             pending.Push(predicate);
             while (pending.TryPop(out var expression))
@@ -2284,12 +2349,25 @@ internal sealed partial class GraphPlanner
                 { Add(left, GraphExpressionEvaluator.ParameterOrLiteral(binary.Right, _parameters)); }
                 else if (binary.Right is GqlPropertyExpression property && binary.Left is GqlLiteralExpression or GqlParameterExpression)
                 { Add(property, GraphExpressionEvaluator.ParameterOrLiteral(binary.Left, _parameters)); }
+                else
+                {
+                    if (binary.Left is GqlPropertyExpression first) { AddRow(first, binary.Right); }
+                    if (binary.Right is GqlPropertyExpression second) { AddRow(second, binary.Left); }
+                }
             }
             return collected;
 
+            void AddRow(GqlPropertyExpression property, GqlExpression value)
+            {
+                _rowEqualities ??= new(StringComparer.Ordinal);
+                if (!_rowEqualities.TryGetValue(property.Variable, out var keys)) { _rowEqualities.Add(property.Variable, keys = new(StringComparer.Ordinal)); }
+                if (!keys.TryGetValue(property.Property, out var values)) { keys.Add(property.Property, values = []); }
+                values.Add(new FirstValue(rows++, value));
+            }
+
             void Add(GqlPropertyExpression property, object? value)
             {
-                if (property.Variable is null || property.Property is null || value is null || GraphCompositeValues.IsComposite(value)) { return; }
+                if (property.Variable is null || property.Property is null || value is null || !GraphRecordCodec.IsIndexed(value)) { return; }
                 if (!collected.TryGetValue(property.Variable, out var values))
                 {
                     collected.Add(property.Variable, values = new Dictionary<string, FirstValue>(StringComparer.Ordinal));

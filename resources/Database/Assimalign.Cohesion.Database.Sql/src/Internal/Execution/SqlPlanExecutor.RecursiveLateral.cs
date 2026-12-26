@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,17 +34,16 @@ internal sealed partial class SqlPlanExecutor
         SqlSubqueryValues? frame, SqlSubqueryValues bodyParent, SqlStatementContext statement,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        foreach (var table in plan.Bindings.Select(b => b.Source.Table).OfType<SqlCatalogTable>()
-            .DistinctBy(t => t.ObjectId).OrderBy(t => t.ObjectId))
+        foreach (var table in TablesInLockOrder(plan.Bindings))
         {
             await statement.Coordinator.LockManager.AcquireAsync(statement.Transaction.Sequence,
                 LockResource.Object(table.ObjectId), LockMode.IntentShared, cancellationToken).ConfigureAwait(false);
             if (_isDml || !_catalog.IsTruncatedTable(table)) { EnsureCurrentDefinition(table); }
         }
-        if (plan.Bindings.Any(b => b.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
+        if (plan.Bindings.Exists(b => b.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
         var root = RecursiveJoinTree(plan);
-        statement.Metrics.JoinAccessPaths = plan.Steps.Select(step => step is SqlLateralLoopStep
-            ? "lateral-loop" : step.Access is { } access ? "join-seek:" + access.Index.Name : "join-scan").ToArray();
+        statement.Metrics.JoinAccessPaths = plan.Steps.MapToArray(step => step is SqlLateralLoopStep
+            ? "lateral-loop" : step.Access is { } access ? "join-seek:" + access.Index.Name : "join-scan");
         await foreach (var row in ReadNode(root).ConfigureAwait(false)) { yield return row; }
 
         async IAsyncEnumerable<object?[]> ReadNode(SqlJoinTree node, object?[]? outer = null, SqlJoinIndexPath? access = null)
@@ -172,13 +170,13 @@ internal sealed partial class SqlPlanExecutor
                 else if (access is not null && outer is not null && TryResolveSeekTree(table, access.Index, out var index))
                 {
                     var values = JoinProbeValues(access, outer);
-                    rows = values is null ? [] : SeekRows(table, new SqlIndexSeekPath(access.Index, values, null, null),
-                        index, statement, cancellationToken).Select(row => row.Values);
+                    rows = values is null ? [] : RowValues(SeekRows(table, new SqlIndexSeekPath(access.Index, values, null, null),
+                        index, statement, cancellationToken));
                 }
                 else
                 {
-                    rows = plan.Inputs.Count == 0 ? Scan(table, statement, cancellationToken).Select(row => row.Values)
-                        : EnumerateRows(table, plan.Inputs[binding].Access, statement, cancellationToken).Select(row => row.Values);
+                    rows = plan.Inputs.Count == 0 ? RowValues(Scan(table, statement, cancellationToken))
+                        : RowValues(EnumerateRows(table, plan.Inputs[binding].Access, frame, statement, cancellationToken));
                 }
                 foreach (var row in rows) { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
             }

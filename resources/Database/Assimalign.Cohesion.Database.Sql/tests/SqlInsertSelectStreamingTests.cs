@@ -89,7 +89,6 @@ public sealed partial class SqlInsertSelectStreamingTests
     [InlineData("SELECT aggregate_probe(k) FROM src")]
     [InlineData("SELECT CAST(k>0 AS INT) FROM src")]
     [InlineData("SELECT k>0 FROM src")]
-    [InlineData("SELECT k FROM src ON CONFLICT (k) DO NOTHING", "CREATE TABLE dst(k INT PRIMARY KEY)")]
     [InlineData("SELECT k FROM src ON CONFLICT (k) DO UPDATE SET k=EXCLUDED.k", "CREATE TABLE dst(k INT PRIMARY KEY)")]
     [InlineData("SELECT probe(1)")]
     [InlineData("SELECT k FROM src", "CREATE TABLE dst(k INT, d INT DEFAULT probe(1))")]
@@ -132,6 +131,24 @@ public sealed partial class SqlInsertSelectStreamingTests
             await AssertPathAsync(session, "INSERT INTO dst(k) " + source, stream: targetDefinition);
             return await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT k FROM dst ORDER BY k");
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - ON CONFLICT reads its source lazily unless an update moves a unique key")]
+    [InlineData("ON CONFLICT DO NOTHING", true)]
+    [InlineData("ON CONFLICT (k) DO UPDATE SET d=EXCLUDED.d", true)]
+    [InlineData("ON CONFLICT (k) DO UPDATE SET d=dst.d+1 WHERE dst.d<5 RETURNING k", true)]
+    [InlineData("ON CONFLICT (k) DO UPDATE SET k=EXCLUDED.k", false)]
+    public async Task ExecuteAsync_OnConflict_ShouldStreamUnlessItMovesAKey(string conflict, bool stream)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("insert-conflict", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await SetupAsync(session, "CREATE TABLE src(k INT,d INT)", "INSERT INTO src VALUES(1,1),(2,2)",
+            "CREATE TABLE dst(k INT PRIMARY KEY,d INT)", "INSERT INTO dst VALUES(2,0)");
+
+        // Act and assert
+        await AssertPathAsync(session, "INSERT INTO dst SELECT k,d FROM src " + conflict, stream);
+        (await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT k FROM dst ORDER BY k")).ShouldBe(new int[][] { [1], [2] });
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Nested SQL scalar bodies carry their read dependencies (#1880)")]

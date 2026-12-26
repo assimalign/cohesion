@@ -371,6 +371,7 @@ public sealed class StorageOfflineTests
     [InlineData(StorageOfflineCause.JournalFlush)]
     [InlineData(StorageOfflineCause.DataFlush)]
     [InlineData(StorageOfflineCause.HeaderWrite)]
+    [InlineData(StorageOfflineCause.PageRestore)]
     public void TakeOffline_DeviceCause_ShouldBeRefused(StorageOfflineCause cause)
     {
         // Arrange

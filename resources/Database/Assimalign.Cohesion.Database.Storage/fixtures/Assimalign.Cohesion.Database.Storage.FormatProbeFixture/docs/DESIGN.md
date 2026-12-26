@@ -42,7 +42,7 @@ allocated page supplies committed crash work. The clean-legacy and clean-index m
 changes and close the physical stores, allowing refused clean opens to exercise the writable path.
 
 In format34-owner mode the SQL test commits marker 34 and the child journals an invalid
-root owner. SQL checks for format 51 in the recovered catalog before attaching the
+root owner. SQL checks for format 54 in the recovered catalog before attaching the
 physical owner. The refusal preserves every file byte for byte.
 
 The temp-lease-probe mode creates and reopens a real SQL database with disabled Unix file

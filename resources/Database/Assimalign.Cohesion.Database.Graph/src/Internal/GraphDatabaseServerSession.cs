@@ -73,8 +73,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
         IDuplexConnection connection,
         GraphDatabaseServerOptions options,
         GraphDatabaseEngine engine,
-        DatabaseAuthenticator authenticator)
-        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
+        DatabaseLoginPolicy loginPolicy)
+        : base(engine, server.Opens, loginPolicy, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;
@@ -236,6 +236,14 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
             // the shutdown's abort. An expected outcome (plan D9), which SessionClosed's reason
             // carries; nothing is reported to the peer.
             _closeReason = reason;
+        }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = GraphDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -470,10 +478,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
             await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
-        catch (ObjectDisposedException exception) when (!_transportDisposed)
+        catch (ObjectDisposedException exception) when (!_transportDisposed && !_databaseSession!.Database.IsClosed)
         {
-            // Early session/database guards precede the engine's statement bracket. Preserve
-            // their direct-API contract while answering a disposed wire statement with a code.
+            // Early session guards precede the engine's statement bracket. Preserve their
+            // direct-API contract while answering a disposed wire statement with a code. The pump
+            // answers for a database that is closed.
             var reported = (DatabaseException)_databaseSession!.Database.TranslateKernelFailure(exception);
             await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(reported.Diagnostics), cancellationToken).ConfigureAwait(false);
             await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, reported.Message, cancellationToken).ConfigureAwait(false);
@@ -494,8 +503,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
     {
         try
         {
-            var request = GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters);
-            return new GraphQueryRequest(request.Statement, parameters) { ScalarsOnly = true };
+            var shared = _databaseSession!.Database.ReadStatement(statement);
+            return new GraphQueryRequest(shared.Syntax, parameters) { ScalarsOnly = true, Shared = shared };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {
@@ -510,7 +519,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
     {
         try
         {
-            return new GraphPathsQueryRequest(GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters).Statement, parameters);
+            var shared = _databaseSession!.Database.ReadStatement(statement);
+            return new GraphPathsQueryRequest(shared.Syntax, parameters) { Shared = shared };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {

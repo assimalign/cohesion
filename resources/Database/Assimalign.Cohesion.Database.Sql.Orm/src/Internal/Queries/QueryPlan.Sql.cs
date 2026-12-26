@@ -36,15 +36,16 @@ internal sealed partial class QueryPlan
     {
         if (Parts.Count == 1)
         {
-            return Parts[0].Select.ToText(isNamed: false);
+            string only = Parts[0].Select.ToText(isNamed: false);
+            return Statement.GetTables() + only;
         }
 
         Parts.ForEach(part => part.Number());
-        StringBuilder text = new("WITH ");
-        text.AppendJoin(", ", Parts.Select((part, i) => $"n{i} AS ({part.Select.ToText()})"));
+        // A part can add other tables that it starts from.
+        Parts.ForEach(part => Statement.AddTable(part.Select.ToText(), $"n{part.Index}"));
 
         // The first branch has no rows. It gives each column its type, because a null in the others has none.
-        text.Append(" SELECT 0, n0.c").Append(Parts[0].Position);
+        StringBuilder text = new($"{Statement.GetTables()}SELECT 0, n0.c{Parts[0].Position}");
         AppendColumns((part, column) => $"n{part}.c{column}");
         text.Append(" FROM ").AppendJoin(", ", Parts.Select((_, i) => $"(SELECT * FROM n{i} LIMIT 0) AS n{i}"));
         int offset = 2;

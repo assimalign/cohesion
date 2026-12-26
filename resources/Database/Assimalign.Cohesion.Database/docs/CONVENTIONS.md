@@ -10,9 +10,9 @@ outside message text. Standard framework argument guards retain their exception 
 The baseline static-throw audit found seventeen methods. The three unconditional catalog-conflict
 throws moved from model database classes to internal static exception extension members:
 `ThrowDocumentConflict`, `ThrowBlobConflict` and `ThrowGraphConflict` on the foreign,
-root-owned `DatabaseTransactionAbortedException`. Documents and Blob have four members each under
-one code (`CD04102`, `CB04002`), so that a message names what the other transaction changed; Graph
-has one, with its cached message and `CG04007` carrier.
+root-owned `DatabaseTransactionAbortedException`. Documents has four members and Blob three, each
+under one code (`CD04102`, `CB04002`), so that a message names what the other transaction changed;
+Graph has one, with its cached message and `CG04007` carrier.
 
 The remaining fourteen methods retain local policy or private cold-path responsibilities:
 

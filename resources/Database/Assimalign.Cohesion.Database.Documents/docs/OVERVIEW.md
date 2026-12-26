@@ -33,6 +33,7 @@ and blocking stages. The columns of every other page have the types of the value
 returned, and a column without a value keeps its planned type.
 INNER/LEFT key JOIN and NEST use statement-snapshot document lookups with a bounded statement
 cache capped at one eighth of the statement memory grant, per-source metadata and synthetic stars.
+A condition on a joined document reads only the documents that name it, when an index finds both.
 NEST returns zero/one-element arrays, with MISSING for unknown keys on LEFT NEST. Collection names
 are implicit aliases everywhere; a system source uses its last segment as written. Explicit and
 implicit binding names share duplicate checks. General predicates and UPDATE/DELETE source joins
@@ -266,6 +267,7 @@ A SELECT reads the documents of a collection one after the other and needs memor
 not for the collection. LIMIT ends the read when the page is complete. When the rows have to be
 sorted first, all documents are read and LIMIT keeps only the rows of the page. GROUP BY and
 aggregates need memory for their groups. GROUP AS and windows keep all matching documents.
+A subquery below EXISTS ends with its first row.
 [DESIGN.md](DESIGN.md#reading-in-portions-and-ranges-of-ids-2323) lists what each statement keeps.
 A SELECT that uses only the number, the ids or the versions of its documents, such as
 `SELECT COUNT(*) FROM users`, [reads none of them](DESIGN.md#selects-that-the-catalog-answers).
@@ -296,10 +298,13 @@ standard .NET argument guards retain their own contracts.
 
 ## Write conflicts (#1470)
 
-A write that finds a change another transaction committed after the write's own snapshot is refused
-with `DatabaseTransactionAbortedException` and `CD04102`. The message names what changed: the
-document, the collection, its indexes or its documents. Run the transaction again, after a rollback
-when it is explicit: the new attempt reads the new state.
+A statement outside an explicit transaction, or in one at READ COMMITTED, that finds a change another
+transaction committed after its snapshot begins again by itself and works on the new state. A
+function of the application that it calls can run twice then.
+
+In a transaction at SNAPSHOT the write is refused with `DatabaseTransactionAbortedException` and
+`CD04102`. The message names what changed: the document, the collection, its indexes or its
+documents. Roll back and run the transaction again: the new attempt reads the new state.
 [DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses which write.
 
 

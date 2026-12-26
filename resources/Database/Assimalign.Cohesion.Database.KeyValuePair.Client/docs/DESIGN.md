@@ -111,8 +111,9 @@ with entry writes, and the client never requests a scan.
 
 An etag mismatch is a first-class outcome: conditional put returns
 `KeyValueWriteResult` with `Applied` and the new-or-current etag; conditional
-delete returns a boolean. Staleness calls for rereading, while a concurrently
-committed write conflict reports `ExecutionFailure` for contention retry.
+delete returns a boolean. Staleness calls for rereading. A command that waited for
+another writer of its key works on what that one left, so it reports no conflict; only a command
+in a snapshot transaction that the host opened for the session does, as `ExecutionFailure`.
 Unconditional put returns its new etag directly.
 
 `WriteAsync` sends any number of puts and deletes as one
@@ -137,7 +138,8 @@ refuse access. The cached name keeps diagnostics independent of the returned ren
 kinds and preserves the code. `MalformedResult` identifies a completed response
 that does not match the typed operation's values; no unread frames remain.
 Framing/decoder failure or cancellation during an exchange invalidates the shared
-connection. Disposing a healthy typed connection returns its session to the pool;
+connection. A result row whose bytes cannot be decoded is such a failure and is reported as
+`ProtocolViolation`. Disposing a healthy typed connection returns its session to the pool;
 disposing the client disposes that pool.
 
 A failed dial reaches `ConnectAsync` as the core's `DatabaseClientException` with
@@ -256,7 +258,7 @@ when the pool closes; transport disposal has signaled `ConnectionClosed` before 
 
 ## Coded command failures (#1105)
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication.
 A coded command error arrives as Diagnostics followed by Error. The client exposes

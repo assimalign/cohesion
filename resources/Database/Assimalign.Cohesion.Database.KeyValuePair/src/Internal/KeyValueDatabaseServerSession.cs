@@ -65,8 +65,8 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
         IDuplexConnection connection,
         KeyValueDatabaseServerOptions options,
         KeyValueDatabaseEngine engine,
-        DatabaseAuthenticator authenticator)
-        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
+        DatabaseLoginPolicy loginPolicy)
+        : base(engine, server.Opens, loginPolicy, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;
@@ -219,6 +219,14 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
             // the shutdown's abort. An expected outcome (plan D9), which SessionClosed's reason
             // carries; nothing is reported to the peer.
             _closeReason = reason;
+        }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = KeyValueDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

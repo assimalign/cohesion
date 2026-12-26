@@ -15,10 +15,11 @@ internal static class EngineErrorMessages
     internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;
     internal static string DatabaseFilesInspectionFailed => ModelErrorMessages.DatabaseFilesInspectionFailed;
     internal static string DatabaseFilesWithoutData => ModelErrorMessages.DatabaseFilesWithoutData;
+    internal static string SessionDatabaseClosed => ModelErrorMessages.SessionDatabaseClosed;
     internal static string RootForeignEntry => ModelErrorMessages.RootForeignEntry;
     internal static string RootInspectionFailed => ModelErrorMessages.RootInspectionFailed;
     internal static string RootModeChangeFailed => ModelErrorMessages.RootModeChangeFailed;
-    internal static string RecoveryProbeRequired => ModelErrorMessages.RecoveryProbeRequired;
+    internal static string RecoveredViewRequired => ModelErrorMessages.RecoveredViewRequired;
     internal static string BuilderStateEnsureMutableFailure => ModelErrorMessages.BuilderStateEnsureMutableFailure;
     internal static string DatabaseDeclarationsDeclareFailure => ModelErrorMessages.DatabaseDeclarationsDeclareFailure;
     internal static string DatabaseDeclarationsRefuseDropFailure => ModelErrorMessages.DatabaseDeclarationsRefuseDropFailure;
@@ -42,6 +43,13 @@ internal static class EngineErrorMessages
     internal static string PrincipalOriginAlreadyDeclared => ModelErrorMessages.PrincipalOriginAlreadyDeclared;
     internal static string PrincipalWithoutOrigin => ModelErrorMessages.PrincipalWithoutOrigin;
     internal static string PrincipalRecordInvalid => ModelErrorMessages.PrincipalRecordInvalid;
+    internal static string LoginMethodMissing => ModelErrorMessages.LoginMethodMissing;
+    internal static string LoginMethodRefused => ModelErrorMessages.LoginMethodRefused;
+    internal static string LoginMessageMalformed => ModelErrorMessages.LoginMessageMalformed;
+    internal static string PasswordsUnavailable => ModelErrorMessages.PasswordsUnavailable;
+    internal static string PrincipalUnknown => ModelErrorMessages.PrincipalUnknown;
+    internal static string PrincipalWithoutPassword => ModelErrorMessages.PrincipalWithoutPassword;
+    internal static string PasswordUnproven => ModelErrorMessages.PasswordUnproven;
     internal static string CallerWithoutPrincipal => ModelErrorMessages.CallerWithoutPrincipal;
     internal static string CallerWithoutPrincipalDetail => ModelErrorMessages.CallerWithoutPrincipalDetail;
     internal static string StartupExpected => ModelErrorMessages.StartupFrameExpected;

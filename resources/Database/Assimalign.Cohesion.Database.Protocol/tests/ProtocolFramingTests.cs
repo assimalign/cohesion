@@ -97,6 +97,63 @@ public class ProtocolFramingTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Protocol] - Framing: a payload arrives whole through every growth of the buffer")]
+    [InlineData(65_535)]
+    [InlineData(65_536)]
+    [InlineData(65_537)]
+    [InlineData(1_048_576)]
+    [InlineData(1_048_577)]
+    [InlineData(5_000_000)]
+    [InlineData((int)ProtocolFrameHeader.MaxPayloadLength)]
+    public async Task ReadFrame_LongPayloadInParts_ShouldReturnEveryByte(int length)
+    {
+        // Arrange: two frames, so a wrong count in the first one spoils the second
+        var payload = new byte[length];
+        new Random(length).NextBytes(payload);
+        using var stream = new ArrivingPayloadStream(length, payload, partLength: 7_919);
+        using var twice = new ArrivingPayloadStream(length, payload, partLength: length);
+        await using var owned = ProtocolFrameReader.Create(stream, leaveOpen: true);
+        await using var borrowed = ProtocolFrameReader.Create(twice, leaveOpen: true);
+        byte[]? copy = null;
+
+        // Act
+        var frame = await owned.ReadFrameAsync();
+        bool read = await borrowed.ReadBorrowedFrameAsync(value => copy = value.Payload.ToArray(), default);
+
+        // Assert
+        frame.ShouldNotBeNull().Payload.Span.SequenceEqual(payload).ShouldBeTrue();
+        read.ShouldBeTrue();
+        copy.ShouldNotBeNull().AsSpan().SequenceEqual(payload).ShouldBeTrue();
+        (await owned.ReadFrameAsync()).ShouldBeNull();
+        (await borrowed.ReadFrameAsync()).ShouldBeNull();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Protocol] - Framing: memory follows from the bytes that arrived, not from the announced length")]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(1_000, false)]
+    [InlineData(1_000, true)]
+    [InlineData(100_000, false)]
+    [InlineData(100_000, true)]
+    [InlineData(1_500_000, false)]
+    [InlineData(1_500_000, true)]
+    public async Task ReadFrame_AnnouncedPayloadNeverArrives_ShouldNotTakeItsMemory(int arrived, bool borrow)
+    {
+        // Arrange: 16 MiB announced
+        using var stream = new ArrivingPayloadStream((int)ProtocolFrameHeader.MaxPayloadLength, new byte[arrived], partLength: 4_096);
+        await using var reader = ProtocolFrameReader.Create(stream, leaveOpen: true);
+
+        // Act
+        await Should.ThrowAsync<ProtocolException>(async () =>
+        {
+            if (borrow) { await reader.ReadBorrowedFrameAsync(_ => { }, default); }
+            else { await reader.ReadFrameAsync(); }
+        });
+
+        // Assert: the largest buffer that waited for bytes
+        stream.LargestBuffer.ShouldBeLessThanOrEqualTo(Math.Max(65_536, 16 * arrived));
+    }
+
     /// <summary>
     /// The payload bound lives in the base's public <c>WriteFrameAsync</c> (owner decision 29 of
     /// 2026-10-06): the stream writer, the channel's family writer and a leaf of another assembly

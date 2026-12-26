@@ -18,8 +18,8 @@ namespace Assimalign.Cohesion.Database;
 /// <remarks>
 /// The handshake is a chain of steps. A step that ends the handshake has told the peer and the log
 /// why, and the later ones do not run. Before <see cref="AuthenticateAsync"/> has succeeded, a peer
-/// learns of a database only whether it exists. Only <see cref="AdmitAsync"/> decides what an
-/// authenticated caller gets. A further exchange with the client is a step between these two.
+/// learns of a database only whether it exists, and with a password whether it is open. Only
+/// <see cref="AdmitAsync"/> decides what an authenticated caller gets.
 /// </remarks>
 /// <typeparam name="TDatabase">The model's database type.</typeparam>
 internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSession
@@ -27,18 +27,18 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
 {
     private readonly DatabaseEngine _engine;
     private readonly DatabaseServerOpens<TDatabase> _opens;
-    private readonly DatabaseAuthenticator _authenticator;
+    private readonly DatabaseLoginPolicy _policy;
     private readonly TimeSpan _authenticationTimeout;
 
     protected DatabaseModelServerSession(
         DatabaseEngine engine,
         DatabaseServerOpens<TDatabase> opens,
-        DatabaseAuthenticator authenticator,
+        DatabaseLoginPolicy policy,
         TimeSpan authenticationTimeout)
     {
         _engine = engine;
         _opens = opens;
-        _authenticator = authenticator;
+        _policy = policy;
         _authenticationTimeout = authenticationTimeout;
     }
 
@@ -209,22 +209,86 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
         return true;
     }
 
-    // The challenge has no payload. The authenticator alone knows what the client's answer means.
+    // A server that takes passwords names its methods, and the client answers with one of them. Any
+    // other server asks for no method: its authenticator alone knows what the answer means.
     private async Task<bool> AuthenticateAsync(Login login)
     {
-        await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, login.Deadline).ConfigureAwait(false);
-        if (await ReceiveAsync(login).ConfigureAwait(false) is not { } frame) { return false; }
+        if (await ChallengeAsync(login, _policy.Challenge).ConfigureAwait(false) is not { } answer) { return false; }
 
-        if (frame.Type != ProtocolMessageType.AuthenticateResponse)
+        if (!_policy.AcceptsPasswords)
         {
-            return await RefuseAsync(login, ProtocolErrorCode.ProtocolViolation,
-                string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.AuthenticationResponseExpected, frame.Type)).ConfigureAwait(false);
+            return await CheckEvidenceAsync(login, _policy.Authenticator!, answer).ConfigureAwait(false);
         }
 
+        if (answer.IsEmpty)
+        {
+            return await RefuseAsync(login, ProtocolErrorCode.AuthenticationFailed,
+                string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.LoginMethodMissing, _policy.Methods)).ConfigureAwait(false);
+        }
+
+        if (!LoginMethods.TryDecodeChoice(answer, out string method, out var data))
+        {
+            return await RefuseAsync(login, ProtocolErrorCode.ProtocolViolation, EngineErrorMessages.LoginMessageMalformed).ConfigureAwait(false);
+        }
+
+        return method switch
+        {
+            LoginMethods.Password => await CheckPasswordAsync(login, data).ConfigureAwait(false),
+            LoginMethods.Application when _policy.Authenticator is { } authenticator => await CheckEvidenceAsync(login, authenticator, data).ConfigureAwait(false),
+            _ => await RefuseAsync(login, ProtocolErrorCode.AuthenticationFailed,
+                string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.LoginMethodRefused, method, _policy.Methods)).ConfigureAwait(false),
+        };
+    }
+
+    private async Task<bool> CheckEvidenceAsync(Login login, DatabaseAuthenticator authenticator, ReadOnlyMemory<byte> evidence)
+    {
         var startup = login.Startup;
-        login.Caller = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Payload, login.Deadline).ConfigureAwait(false);
-        return login.Caller is not null || await RefuseAsync(login, ProtocolErrorCode.AuthenticationFailed,
-            string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.AuthenticationFailed, startup.Principal)).ConfigureAwait(false);
+        login.Caller = await authenticator.AuthenticateAsync(startup.Database, startup.Principal, evidence, login.Deadline).ConfigureAwait(false);
+        if (login.Caller is not null) { return true; }
+
+        string message = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.AuthenticationFailed, startup.Principal);
+        string detail = authenticator is DatabasePasswordLogin password ? password.DescribeFailure(startup.Database, startup.Principal) : message;
+        return await RefuseAsync(login, ProtocolErrorCode.AuthenticationFailed, detail, message, diagnostics: null).ConfigureAwait(false);
+    }
+
+    // The client begins and the server ends: it shows its own proof only to a client that has given one.
+    private async Task<bool> CheckPasswordAsync(Login login, ReadOnlyMemory<byte> clientFirst)
+    {
+        if (login.Database is not { } database)
+        {
+            // The passwords are in the database. The peer has proven nothing, so only the log says why it is not open.
+            return await RefuseAsync(login, ProtocolErrorCode.Unavailable, login.OpenFailure!.Message,
+                string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.PasswordsUnavailable, login.Startup.Database), diagnostics: null).ConfigureAwait(false);
+        }
+
+        var password = GetPrincipals(database).BeginPasswordLogin(login.Startup.Principal);
+        if (!password.TryBegin(clientFirst.Span, out byte[] serverFirst))
+        {
+            return await RefuseAsync(login, ProtocolErrorCode.ProtocolViolation, EngineErrorMessages.LoginMessageMalformed).ConfigureAwait(false);
+        }
+
+        if (await ChallengeAsync(login, serverFirst).ConfigureAwait(false) is not { } clientFinal
+            || !await CheckEvidenceAsync(login, password, clientFinal).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await WriteFrameAsync(ProtocolMessageType.Authenticate, password.ServerFinal, login.Deadline).ConfigureAwait(false);
+        login.Role = password.Principal!.Role;
+        return true;
+    }
+
+    // Sends one challenge and reads its answer. Null means that the handshake is over.
+    private async ValueTask<ReadOnlyMemory<byte>?> ChallengeAsync(Login login, ReadOnlyMemory<byte> challenge)
+    {
+        await WriteFrameAsync(ProtocolMessageType.Authenticate, challenge, login.Deadline).ConfigureAwait(false);
+        if (await ReceiveAsync(login).ConfigureAwait(false) is not { } frame) { return null; }
+
+        if (frame.Type == ProtocolMessageType.AuthenticateResponse) { return frame.Payload; }
+
+        await RefuseAsync(login, ProtocolErrorCode.ProtocolViolation,
+            string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.AuthenticationResponseExpected, frame.Type)).ConfigureAwait(false);
+        return null;
     }
 
     // The one place that decides about an authenticated caller: whether its database can be used,
@@ -237,7 +301,7 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
             return await RefuseAsync(login, login.OpenFailure!).ConfigureAwait(false);
         }
 
-        DatabaseRole role = GetPrincipals(database).FindRole(_authenticator, caller);
+        DatabaseRole role = login.Role ?? GetPrincipals(database).FindRole(_policy.Authenticator!, caller);
         if (role == DatabaseRole.None)
         {
             string message = DatabaseWire.PrepareRefusal(caller, login.Startup.Database, login.Startup.Principal, out string detail, out byte[] diagnostics);
@@ -258,6 +322,12 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
         {
             // The database refuses every session until it is opened again (#1243).
             return await RefuseAsync(login, exception).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException) when (!(_engine.TryGetDatabase(database.Name, out var current) && ReferenceEquals(current, database)))
+        {
+            // The database was closed or dropped after this login had found it.
+            string message = DatabaseWire.PrepareClosedDatabase(database.Name, out byte[] diagnostics);
+            return await RefuseAsync(login, ProtocolErrorCode.Unavailable, message, message, diagnostics).ConfigureAwait(false);
         }
 
         SetAuthenticatedPrincipal(login.Startup.Principal, caller, role);
@@ -359,6 +429,12 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
         /// Gets or sets who the client is, as the authenticator proved it.
         /// </summary>
         internal ClaimsPrincipal? Caller { get; set; }
+
+        /// <summary>
+        /// Gets or sets the role of the principal whose password the client has proven, or null for
+        /// any other caller, whose claims say which principals stand for it.
+        /// </summary>
+        internal DatabaseRole? Role { get; set; }
 
         /// <summary>
         /// Gives a late login the timeout once more.

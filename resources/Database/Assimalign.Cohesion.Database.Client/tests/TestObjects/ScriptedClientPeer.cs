@@ -36,9 +36,9 @@ internal sealed class ScriptedClientPeer : DuplexConnectionFactory
     internal Task Session { get; private set; } = Task.CompletedTask;
     internal IDuplexConnection? Transport { get; private set; }
 
-    internal DatabaseClient CreateClient() => DatabaseClient.Create(new()
+    internal DatabaseClient CreateClient(string? password = null) => DatabaseClient.Create(new()
     {
-        Settings = new() { Database = Database, EndPoint = InMemoryEndPoint.CreateEphemeral(), MaxPoolSize = 1 },
+        Settings = new() { Database = Database, EndPoint = InMemoryEndPoint.CreateEphemeral(), MaxPoolSize = 1, Password = password },
         Family = StreamingClientTestHarness.Family,
         ConnectionFactory = this,
     });

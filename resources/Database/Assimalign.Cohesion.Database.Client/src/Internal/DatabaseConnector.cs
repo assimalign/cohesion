@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,6 +24,8 @@ internal sealed class DatabaseConnector
 
     private readonly IDuplexConnectionFactory _connectionFactory;
     private readonly DatabaseConnectionSettings _settings;
+    private readonly string? _password;
+    private readonly PasswordKeyCache _passwordKey;
 
     private IDuplexConnection? _connection;
     private ProtocolFrameReader? _reader;
@@ -33,13 +37,15 @@ internal sealed class DatabaseConnector
     private ProtocolTransactionStatus? _transactionStatus;
     private bool _hasRetainedState;
 
-    internal DatabaseConnector(IDuplexConnectionFactory connectionFactory, DatabaseConnectionSettings settings, ProtocolMessageFamily family, string database)
+    internal DatabaseConnector(IDuplexConnectionFactory connectionFactory, DatabaseConnectionSettings settings, ProtocolMessageFamily family, string database, PasswordKeyCache passwordKey)
     {
         _connectionFactory = connectionFactory;
         _settings = settings;
         Family = family;
         Database = database;
         Principal = _settings.Principal;
+        _password = _settings.Password;
+        _passwordKey = passwordKey;
     }
 
     /// <summary>
@@ -124,36 +130,9 @@ internal sealed class DatabaseConnector
             { Capabilities = Family.Capabilities.Select(capability => capability.Name).ToArray() };
             await WriteFrameAsync(ProtocolMessageType.Startup, startup.Encode(), cancellationToken).ConfigureAwait(false);
 
-            ProtocolFrame challenge = await ExpectFrameAsync(cancellationToken).ConfigureAwait(false);
+            await AuthenticateAsync(cancellationToken).ConfigureAwait(false);
 
-            if (challenge.Type is ProtocolMessageType.Error or ProtocolMessageType.Diagnostics)
-            {
-                // Startup rejections: unsupported version, unknown database, capacity.
-                throw await FromErrorFrameAsync(challenge, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (challenge.Type != ProtocolMessageType.Authenticate)
-            {
-                throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorOpenAsyncDatabaseClient, challenge.Type)));
-            }
-
-            // MVP trust method: the challenge carries no payload and the response
-            // sends no evidence. Method-specific responses arrive with real
-            // authenticator implementations.
-            await WriteFrameAsync(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, cancellationToken).ConfigureAwait(false);
-
-            ProtocolFrame ready = await ExpectFrameAsync(cancellationToken).ConfigureAwait(false);
-
-            if (ready.Type is ProtocolMessageType.Error or ProtocolMessageType.Diagnostics)
-            {
-                // Authentication rejection.
-                throw await FromErrorFrameAsync(ready, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (ready.Type != ProtocolMessageType.Ready)
-            {
-                throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorOpenAsyncDatabaseClient2, ready.Type)));
-            }
+            ProtocolFrame ready = await ExpectAnswerAsync(ProtocolMessageType.Ready, ErrorMessages.ConnectorOpenAsyncDatabaseClient2, cancellationToken).ConfigureAwait(false);
             try
             {
                 var agreement = ProtocolReadyMessage.Decode(ready.Payload.Span);
@@ -195,6 +174,102 @@ internal sealed class DatabaseConnector
         Volatile.Write(ref _opened, 1);
         DatabaseClientEventSource.Log.ConnectionOpened(this, startTimestamp);
     }
+
+    // Answers the server's challenge. A server that takes passwords names its login methods. Any
+    // other server asks for no method and gets no evidence, because an application's own
+    // authenticator is unknown to this client.
+    private async ValueTask AuthenticateAsync(CancellationToken cancellationToken)
+    {
+        ReadOnlyMemory<byte> challenge = (await ExpectChallengeAsync(cancellationToken).ConfigureAwait(false)).Payload;
+        if (challenge.IsEmpty)
+        {
+            // A server that knows the password asks for it. A peer that does not ask may be another one.
+            if (_password is not null)
+            {
+                throw RefuseLogin(ErrorMessages.PasswordNotRequested);
+            }
+
+            await WriteFrameAsync(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (!LoginMethods.TryDecodeChallenge(challenge.Span, out string[] methods))
+        {
+            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
+        }
+
+        if (_password is null)
+        {
+            if (!methods.Contains(LoginMethods.Application))
+            {
+                throw RefuseLogin(string.Format(CultureInfo.CurrentCulture, ErrorMessages.PasswordRequired, string.Join(", ", methods)));
+            }
+
+            await WriteFrameAsync(ProtocolMessageType.AuthenticateResponse, LoginMethods.EncodeChoice(LoginMethods.Application, []), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (!methods.Contains(LoginMethods.Password))
+        {
+            throw RefuseLogin(string.Format(CultureInfo.CurrentCulture, ErrorMessages.PasswordNotAccepted, string.Join(", ", methods)));
+        }
+
+        await ProvePasswordAsync(_password, cancellationToken).ConfigureAwait(false);
+    }
+
+    // The password itself never leaves the client. Each side proves with a signature over the whole
+    // exchange that it knows it, and the server's proof is the last message.
+    private async ValueTask ProvePasswordAsync(string password, CancellationToken cancellationToken)
+    {
+        string nonce = ScramSha256.CreateNonce();
+        string clientFirst = ScramSha256.WriteClientFirst(nonce);
+        await WriteFrameAsync(ProtocolMessageType.AuthenticateResponse,
+            LoginMethods.EncodeChoice(LoginMethods.Password, Encoding.UTF8.GetBytes(ScramSha256.Header + clientFirst)), cancellationToken).ConfigureAwait(false);
+
+        ProtocolFrame answer = await ExpectChallengeAsync(cancellationToken).ConfigureAwait(false);
+        if (!ScramSha256.TryReadServerFirst(answer.Payload.Span, nonce, out string serverFirst, out nonce, out byte[] salt, out int rounds))
+        {
+            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
+        }
+
+        byte[] key = await _passwordKey.GetAsync(password, salt, rounds, cancellationToken).ConfigureAwait(false);
+        byte[] clientKey = ScramSha256.GetClientKey(key);
+        string clientFinal = ScramSha256.WriteClientFinal(ScramSha256.Header, nonce);
+        string conversation = ScramSha256.GetConversation(clientFirst, serverFirst, clientFinal);
+        byte[] proof = ScramSha256.Combine(clientKey, ScramSha256.GetStoredKey(clientKey), conversation);
+        await WriteFrameAsync(ProtocolMessageType.AuthenticateResponse,
+            Encoding.UTF8.GetBytes(ScramSha256.AddProof(clientFinal, proof)), cancellationToken).ConfigureAwait(false);
+
+        answer = await ExpectChallengeAsync(cancellationToken).ConfigureAwait(false);
+        if (!ScramSha256.TryReadServerFinal(answer.Payload.Span, out byte[] signature))
+        {
+            throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, ErrorMessages.LoginMessageMalformed));
+        }
+
+        if (!CryptographicOperations.FixedTimeEquals(signature, ScramSha256.Sign(ScramSha256.GetServerKey(key), conversation)))
+        {
+            throw RefuseLogin(ErrorMessages.ServerProofWrong);
+        }
+    }
+
+    private ValueTask<ProtocolFrame> ExpectChallengeAsync(CancellationToken cancellationToken)
+        => ExpectAnswerAsync(ProtocolMessageType.Authenticate, ErrorMessages.ConnectorOpenAsyncDatabaseClient, cancellationToken);
+
+    // Reads the server's next frame of the handshake. An error in its place is the server's refusal.
+    private async ValueTask<ProtocolFrame> ExpectAnswerAsync(ProtocolMessageType type, string failure, CancellationToken cancellationToken)
+    {
+        ProtocolFrame frame = await ExpectFrameAsync(cancellationToken).ConfigureAwait(false);
+        if (frame.Type is ProtocolMessageType.Error or ProtocolMessageType.Diagnostics)
+        {
+            throw await FromErrorFrameAsync(frame, cancellationToken).ConfigureAwait(false);
+        }
+
+        return frame.Type == type
+            ? frame
+            : throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(CultureInfo.CurrentCulture, failure, frame.Type)));
+    }
+
+    private DatabaseClientException RefuseLogin(string message) => MarkBroken(new DatabaseClientException(ProtocolErrorCode.AuthenticationFailed, message));
 
     /// <summary>
     /// Records a failed open and declines it, so the exception filter that calls it never catches;

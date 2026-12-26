@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
@@ -9,6 +10,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 // transaction changed, under the one code CD04102.
 internal static partial class DatabaseTransactionAbortedExceptionExtensions
 {
+    private const string conflictCode = "CD04102";
     private static readonly string _documentConflict = ErrorMessages.DocumentWriteConflict;
     private static readonly string _collectionChanged = ErrorMessages.CollectionChanged;
     private static readonly string _documentsChanged = ErrorMessages.CollectionDocumentsChanged;
@@ -16,6 +18,10 @@ internal static partial class DatabaseTransactionAbortedExceptionExtensions
 
     extension(DatabaseTransactionAbortedException)
     {
+        // Only this file creates the code. An abort by the kernel is CD04101.
+        internal static bool IsWriteConflict(Exception error)
+            => error is DatabaseTransactionAbortedException { Diagnostics: [{ Code: conflictCode }, ..] };
+
         internal static void ThrowDocumentConflict(string collection, DocumentId id)
             => throw Create(string.Format(CultureInfo.CurrentCulture, _documentConflict, id, collection));
 
@@ -30,5 +36,5 @@ internal static partial class DatabaseTransactionAbortedExceptionExtensions
     }
 
     private static DatabaseTransactionAbortedException Create(string message)
-        => new(message, [new Diagnostic { Code = "CD04102", Message = message, Severity = DiagnosticSeverity.Error }]);
+        => new(message, [new Diagnostic { Code = conflictCode, Message = message, Severity = DiagnosticSeverity.Error }]);
 }

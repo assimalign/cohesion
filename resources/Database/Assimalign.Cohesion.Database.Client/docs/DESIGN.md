@@ -372,12 +372,12 @@ counters.
 
 ## Settings and compatibility
 
-Connection strings carry database, principal, endpoint, and pool size. Drivers are
+Connection strings carry database, principal, password, endpoint, and pool size. Drivers are
 typed `IDuplexConnectionFactory` options, composed statically. Typed endpoints also
 support in-memory transports. The endpoint selects the model; startup carries no
 model discriminator.
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication. Direct SQL callers import `Database.Sql.Client` and bind
 `SqlProtocol.Family`, or use the existing typed client. `DatabaseClientResult`
@@ -390,6 +390,31 @@ policy is required. The streaming path adds no dependencies or shipped-library
 TLS belongs to the connection factory. For a server configured with
 `server.Listen(endpoint, tlsOptions)`, use `new TcpConnectionFactory().UseTls(clientOptions)`
 and set `clientOptions.AuthenticationOptions.TargetHost` to the server certificate's name.
+
+### Login with a password
+
+With `DatabaseConnectionSettings.Password`, every connection of the pool logs in with
+[SCRAM-SHA-256](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#login-methods). What the
+client does depends on the first challenge of the server:
+
+| Challenge | With a password | Without one |
+| --- | --- | --- |
+| Empty | `AuthenticationFailed` | Answers without evidence |
+| Has `scram-sha-256` | Proves the password | `application` when it is there, or `AuthenticationFailed` |
+| Has only other methods | `AuthenticationFailed` | `application` when it is there, or `AuthenticationFailed` |
+
+- **A client with a password never logs in without it.** A false server could ask for nothing and
+  would then get the client's requests. The settings for a server without passwords therefore have
+  none.
+- **The server proves itself too.** Only a server that has the keys of the password can write the
+  last message. A wrong one is `AuthenticationFailed`, and the client has sent no request yet.
+- **All connections share one slow calculation.** `PasswordKeyCache` keeps the key for the salt and
+  the rounds that the server sent. When they change, it calculates again. A caller that stops
+  waiting leaves the calculation to the next login.
+- **A value in a connection string can stand in quotes.** `Password="a;b"` has a semicolon in it,
+  and a doubled quote stands for one.
+- **No message shows a password.** A malformed connection string names the number of the part and
+  not its text. The debugger does not show the property.
 
 
 ## Concrete types (concrete-types plan, phase 5, #1261)

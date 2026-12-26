@@ -37,22 +37,19 @@ internal readonly struct SqlStatementContext
         Action<long, long?>? provisioningProgress = null,
         SqlCatalogScriptPublication? scriptReceipt = null,
         DateTimeOffset? transactionStart = null,
-        SqlDdlInterlock? ddlInterlock = null,
         SqlResultPreparation? resultPreparation = null,
-        TimeSpan metadataLockTimeout = default)
+        TransactionSnapshot? snapshot = null)
     {
         _transactionStartTicks = (transactionStart ?? DateTimeOffset.UtcNow).UtcTicks;
-        _names = provisioningSchema is null && metadataLockTimeout == TimeSpan.Zero ? databaseName
-            : new ProvisioningNames(provisioningSchema, databaseName, metadataLockTimeout);
+        _names = provisioningSchema is null ? databaseName : new ProvisioningNames(provisioningSchema, databaseName);
         Transaction = transaction;
         Coordinator = coordinator;
-        Snapshot = transaction.Snapshot;
+        Snapshot = snapshot ?? transaction.Snapshot;
         Metrics = new SqlStatementMetrics();
         Metrics.CatalogSnapshot = catalogSnapshot;
         DdlLockOwner = ddlLockOwner ?? transaction.Sequence;
         ProvisioningProgress = provisioningProgress;
         ScriptReceipt = scriptReceipt;
-        DdlInterlock = ddlInterlock;
         Metrics.ResultPreparation = resultPreparation;
     }
 
@@ -76,11 +73,6 @@ internal readonly struct SqlStatementContext
     /// <summary>Gets the receipt published only by this statement's explicit commit.</summary>
     internal SqlCatalogScriptPublication? ScriptReceipt { get; }
 
-    /// <summary>The session's metadata admission; direct executor probes may omit it.</summary>
-    internal SqlDdlInterlock? DdlInterlock { get; }
-
-    internal TimeSpan MetadataLockTimeout => (_names as ProvisioningNames)?.LockTimeout ?? TimeSpan.Zero;
-
     /// <summary>
     /// Gets the database's transaction coordinator.
     /// </summary>
@@ -90,6 +82,13 @@ internal readonly struct SqlStatementContext
     /// Gets the visibility snapshot for the whole statement.
     /// </summary>
     internal TransactionSnapshot Snapshot { get; }
+
+    /// <summary>
+    /// Gets the snapshot that later statements of the transaction read through too, or null if they take a
+    /// newer one or there are none.
+    /// </summary>
+    internal TransactionSnapshot? HeldSnapshot
+        => Metrics.IsInTransaction && Transaction.IsolationLevel != IsolationLevel.ReadCommitted ? Snapshot : null;
 
     /// <summary>
     /// Gets the statement's execution observability (access path, records
@@ -163,17 +162,15 @@ internal readonly struct SqlStatementContext
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlStatementContext.ProvisioningNames.DebugView))]
     private sealed class ProvisioningNames
     {
-        internal ProvisioningNames(string? schema, object database, TimeSpan lockTimeout)
+        internal ProvisioningNames(string? schema, object database)
         {
             Schema = schema;
             Database = database;
-            LockTimeout = lockTimeout;
         }
 
         internal string? Schema { get; }
         internal object Database { get; private set; }
         internal void AttachSession(SqlDatabaseSession session) => Database = session;
-        internal TimeSpan LockTimeout { get; }
 
         private sealed class DebugView
         {

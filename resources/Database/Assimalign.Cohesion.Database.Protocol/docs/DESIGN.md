@@ -31,10 +31,15 @@ Every frame begins with a five-byte header. Header bytes 0–3 (bits 0–31) are
 unsigned 32-bit payload length in big-endian order, and byte 4 (bits 32–39) is the
 unsigned 8-bit message type. The payload starts at byte 5, and the declared length
 counts only those payload bytes, not the header. Payloads are limited to 16,777,216
-bytes. Readers check the length before allocation, require the entire declared
-payload, distinguish clean EOF between frames from truncation, and reject oversized
-declarations. Every writer applies the same bound before it writes anything (below). Framing imposes no logical-object
-buffering or transfer policy. The packet view below shows the two fixed header fields.
+bytes. Readers check the length before allocation, and memory follows from the bytes that
+arrived, not from the declared length: a payload of up to 65,536 bytes gets a buffer of its
+length, and a longer one starts there and grows to sixteen times the bytes received. Five bytes
+from a peer that has not logged in therefore never cost more than 64 KiB. Only a borrowed payload
+uses pooled buffers: the pool would hold the smaller buffers of a frame that the caller keeps while
+the caller works on it. Readers require the entire declared payload, distinguish clean EOF between
+frames from truncation, and reject oversized declarations. Every writer applies the same bound before
+it writes anything (below). Framing imposes no logical-object buffering or transfer policy. The packet
+view below shows the two fixed header fields.
 
 ```mermaid
 packet-beta
@@ -269,8 +274,8 @@ packet-beta
 32-63: "Database UTF-8 byte length N (nonnegative i32, big-endian)"
 ```
 
-The existing trust handshake sends an empty Authenticate and AuthenticateResponse;
-authenticators receive response evidence as opaque bytes. Handshake Ready carries the version and capability list.
+The payloads of Authenticate and AuthenticateResponse belong to the [login method](#login-methods).
+Handshake Ready carries the version and capability list.
 Ping, Pong, and Terminate have empty payloads. Error is `u16 code + string message`.
 Codes are append-only: Internal=0, UnsupportedVersion=1, AuthenticationFailed=2,
 NotAuthorized=3, DatabaseNotFound=4, ParseFailure=5, ExecutionFailure=6,
@@ -283,13 +288,63 @@ type, as SQLSTATE class 08 holds `08001` (`sqlclient_unable_to_establish_sqlconn
 a client raises (PostgreSQL `src/backend/utils/errcodes.txt:108`; postgres_fdw raises it when it
 cannot reach its remote server, `contrib/postgres_fdw/connection.c:661-666`).
 
+### Login methods
+
+The first Authenticate says how a client can log in.
+
+- **Empty, from a server without passwords.** It asks for no method. The payload of the answer is
+  evidence for the server's authenticator, which alone knows its form. It can be empty. The diagram
+  above shows this login.
+- **A list, from a server that accepts passwords.** It is `u16 count + count * string name` in the
+  order that the server prefers: 1 to 16 names, each of 1 to 64 lowercase ASCII letters, digits and
+  hyphens, and none twice. The client answers with `string method + data`.
+
+| Method | Data |
+| --- | --- |
+| `application` | Evidence for the server's authenticator. The list has this name only when the server has one |
+| `scram-sha-256` | The first message of SCRAM-SHA-256. The other three follow as whole payloads |
+
+A login with a password has three more frames, as shown here.
+
+```mermaid
+sequenceDiagram
+    participant Client as "Client core"
+    participant Server as "Model endpoint"
+    Client->>Server: Startup(version, database, principal, capabilities)
+    Server-->>Client: Authenticate(methods)
+    Client->>Server: AuthenticateResponse(scram-sha-256, client nonce)
+    Server-->>Client: Authenticate(both nonces, salt, rounds)
+    Client->>Server: AuthenticateResponse(client proof)
+    Server-->>Client: Authenticate(server proof)
+    Server-->>Client: Ready(version, capabilities)
+```
+
+The messages are the texts of RFC 5802 and RFC 7677, with these choices:
+
+- **The name in the client's first message is empty and ignored.** Startup has it already.
+- **There is no channel binding.** The server accepts the headers `n,,` and `y,,`. It refuses `p=`,
+  an authorization identity and the mandatory extension `m=`.
+- **A password has 600,000 to 10,000,000 rounds.** With fewer, a false server would get a proof that
+  is cheap to try passwords against. With more, it would keep the client busy.
+- **A password is its UTF-8 bytes.** The RFCs normalize it first
+  ([why not here](../../Assimalign.Cohesion.Database/docs/DESIGN.md#passwords-of-principals)).
+
+An empty answer to a list and a method that the server did not name are refused with
+AuthenticationFailed, and the text names the methods. A malformed list, choice or nonce message is a
+ProtocolViolation. Whatever is wrong with the client's proof is AuthenticationFailed, so the answer
+does not say what was wrong.
+
+`shared/Login` holds the codec of the methods (`LoginMethods`) and the messages and calculations of
+the password login (`ScramSha256`). The client core and the five engines compile it. It is source
+and no public type, because an application has no use for it.
+
 ## Version negotiation
 
-All five models use protocol 3.0. Startup and handshake Ready each carry a mandatory
+All five models use protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The built-in families agree an empty list. An incompatible
 version receives UnsupportedVersion before authentication. Incompatible encodings require a major version change. Additive
 extensions use minor versions. TryNegotiate checks the major and the minimum supported
-minor, then chooses the lower minor. The only supported version is 3.0.
+minor, then chooses the lower minor. The only supported version is 4.0.
 
 Handshake Ready is `u16 major + u16 minor + u16 count + count * string name`.
 Both lists contain at most 64 distinct names. Each name has 1 through 128 ASCII

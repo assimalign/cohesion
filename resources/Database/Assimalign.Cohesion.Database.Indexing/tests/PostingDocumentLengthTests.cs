@@ -34,7 +34,7 @@ public sealed class PostingDocumentLengthTests
         var writer = PostingTestModel.View(10);
         using (var seed = harness.Storage.BeginTransaction())
         {
-            for (int id = 0; id < (external ? 128 : 1); id++)
+            for (int id = 0; id < (external ? 256 : 1); id++)
             { await index.InsertAsync(seed, writer, (ulong)id, 17, []); }
             seed.Commit();
         }
@@ -103,14 +103,14 @@ public sealed class PostingDocumentLengthTests
     [InlineData(false)]
     public async Task GetDocumentLength_WarmedExternalMarkerLeaf_ShouldAvoidPerCallArrays(bool present)
     {
-        // Arrange: 128 even references promote the document markers to one external leaf.
+        // Arrange: 256 even references promote the document markers to one external leaf.
         // The absent reference lies between two live documents with different lengths.
         await using var harness = new IndexTestHarness();
         var (_, index) = await PostingTestModel.CreateAsync(harness);
         var writer = PostingTestModel.View(10);
         using (var build = harness.Storage.BeginTransaction())
         {
-            for (ulong reference = 0; reference < 256; reference += 2)
+            for (ulong reference = 0; reference < 512; reference += 2)
             { await index.InsertAsync(build, writer, reference, (int)reference + 1, []); }
             build.Commit();
         }

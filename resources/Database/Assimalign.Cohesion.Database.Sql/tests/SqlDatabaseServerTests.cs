@@ -184,6 +184,33 @@ public class SqlDatabaseServerTests
         await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Server execute: a blank statement is a coded ParseFailure and keeps the session alive")]
+    [InlineData("")]
+    [InlineData(" \t\r\n")]
+    public async Task Execute_BlankStatement_ShouldReportParseFailureAndKeepSessionAlive(string statement)
+    {
+        // Arrange
+        await using var harness = await ServerTestHarness.StartAsync();
+        await using var client = await harness.DialAsync();
+        await client.HandshakeAsync();
+
+        // Act
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
+
+        // Assert
+        var diagnostics = await client.ExpectAsync(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CS00003");
+        var errorFrame = await client.ExpectAsync(ProtocolMessageType.Error);
+        var error = ProtocolErrorMessage.Decode(errorFrame.Payload.Span);
+        error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
+        error.Message.ShouldContain("A SQL statement is required.");
+
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users WHERE id = 1").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Server execute: execution failures report ExecutionFailure and keep the session alive")]
     public async Task Execute_UnknownTable_ShouldReportExecutionFailureAndKeepSessionAlive()
     {

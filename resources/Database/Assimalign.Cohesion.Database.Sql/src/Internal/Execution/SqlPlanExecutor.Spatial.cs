@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -143,7 +142,7 @@ internal sealed partial class SqlPlanExecutor
             if (input is null || (uint)(input.Ordinal - offset) >= (uint)table.Columns.Count)
             { return Exact("no direct column operand"); }
             var column = table.Columns[input.Ordinal - offset];
-            var index = indexes.FirstOrDefault(candidate => candidate.Spatial is not null &&
+            var index = indexes.Find(candidate => candidate.Spatial is not null &&
                 candidate.ColumnNames[0].Equals(column.Name, StringComparison.OrdinalIgnoreCase));
             if (index?.Spatial is not { } spatial) { return Exact("column has no spatial index"); }
             if (selected is not null && selected.Index != index) { return Exact("different spatial columns require row evaluation"); }
@@ -152,7 +151,7 @@ internal sealed partial class SqlPlanExecutor
 
             int argument = ReferenceEquals(input, left) ? 1 : 0;
             var operand = argument == 1 ? right : left;
-            if (!SpatialArgument(operand) || call is not null && call.Arguments.Skip(2).Any(value => !SpatialArgument(value)))
+            if (!SpatialArgument(operand) || call is not null && !call.Arguments.TrueForAll(SpatialArgument, start: 2))
             { return Exact("expected literal or parameter arguments"); }
 
             object? query;
@@ -207,7 +206,7 @@ internal sealed partial class SqlPlanExecutor
         return selected;
 
         // Keep an existing non-spatial access path and its original evaluation order.
-        SqlScanPath? Exact(string reason) => access is SqlScanPath ? new() { SpatialReason = reason } : null;
+        SqlScanPath? Exact(string reason) => access is SqlScanPath and not SqlOuterSeekPath ? new() { SpatialReason = reason } : null;
 
         static object? Argument(SqlBoundCall call, int index, SqlExpressionEvaluator evaluator)
         {
@@ -249,11 +248,11 @@ internal sealed partial class SqlPlanExecutor
         return expression switch
         {
             SqlBoundConstant or SqlBoundParameter => true,
-            SqlBoundCast cast => !cast.Target.IsDomain && cast.Casts.All(c => c is null || SqlStandardCasts.Contains(c)) &&
+            SqlBoundCast cast => !cast.Target.IsDomain && cast.Casts.TrueForAll(c => c is null || SqlStandardCasts.Contains(c)) &&
                 SpatialArgument(cast.Operand),
             SqlBoundUnary unary => SpatialArgument(unary.Operand),
             SqlBoundCall { Function: SqlBuiltinScalarFunction { Volatility: SqlFunctionVolatility.Immutable } } call
-                => call.Arguments.All(SpatialArgument),
+                => call.Arguments.TrueForAll(SpatialArgument),
             _ => false,
         };
     }
@@ -283,12 +282,17 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    private static IndexKeyRange SpatialInterval(SpatialKeyRange range)
+        => new(IndexKey.FromUInt64(range.Start), IndexKey.FromUInt64(range.End), true, true);
+
     private static IEnumerable<IndexKey> SpatialTerms(SqlSpatialPath path, CancellationToken token)
+        => path.Terms ?? EnumerateTerms(path, token);
+
+    private static IEnumerable<IndexKey> EnumerateTerms(SqlSpatialPath path, CancellationToken token)
     {
         foreach (var range in path.Ranges)
         {
-            var interval = new IndexKeyRange(IndexKey.FromUInt64(range.Start), IndexKey.FromUInt64(range.End), true, true);
-            foreach (var key in path.Posting.EnumerateTerms(interval, token)) { yield return key; }
+            foreach (var key in path.Posting.EnumerateTerms(SpatialInterval(range), cancellationToken: token)) { yield return key; }
         }
         if (path.Overflow)
         {

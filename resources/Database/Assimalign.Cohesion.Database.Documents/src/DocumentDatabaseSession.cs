@@ -166,7 +166,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
     /// statements (<c>CD04101</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">Another transaction created, dropped or changed the collection after the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">In a transaction at SNAPSHOT: another one created, dropped or changed the collection after its snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit statement's commit record could not be confirmed durable.</exception>
     public ValueTask<DocumentCollection> CreateCollectionAsync(string name, CancellationToken cancellationToken = default)
         => _database.CreateCollectionAsync(name, this, cancellationToken);
@@ -205,7 +205,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
     /// (<c>CD04101</c>).
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
-    /// <exception cref="DatabaseTransactionAbortedException">The collection, its documents or its indexes changed since the transaction's snapshot (retryable).</exception>
+    /// <exception cref="DatabaseTransactionAbortedException">In a transaction at SNAPSHOT: the collection, its documents or its indexes changed since its snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit statement's commit record could not be confirmed durable.</exception>
     public ValueTask DropCollectionAsync(string name, CancellationToken cancellationToken = default)
         => _database.DropCollectionAsync(name, this, cancellationToken);
@@ -412,10 +412,10 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
         _database.EnsureNotDisposed();
         _database.ThrowIfOffline();
         if (request.Statement.OqlExpression is not OqlTransactionExpression { Command: OqlTransactionCommand.Rollback or OqlTransactionCommand.RollbackToSavepoint }
-            || request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            || request.Statement.FirstError is not null)
         { ThrowIfPartialUndoPending(); }
         if (request.Statement.OqlExpression is OqlTransactionExpression transaction &&
-            !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            request.Statement.FirstError is null)
         {
             if (request.Parameters is not null)
             {
@@ -431,12 +431,9 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
             LastQuerySubqueriesExecuted = 0;
             LastQueryIndexEntriesRead = 0;
             // Preserve the typed seam's parse diagnostics before touching an error-recovery AST.
-            foreach (var diagnostic in request.Statement.Diagnostics)
+            if (request.Statement.FirstError is not null)
             {
-                if (diagnostic.Severity == DiagnosticSeverity.Error)
-                {
-                    return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, request.Parameters, cancellationToken);
-                }
+                return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, request.Parameters, cancellationToken);
             }
             if (request.Statement.OqlExpression is
                 (OqlCreateCollectionExpression or OqlDropCollectionExpression or OqlCreateIndexExpression or OqlDropIndexExpression) &&

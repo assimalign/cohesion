@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -19,7 +18,7 @@ internal sealed partial class SqlPlanner
         List<(SqlFunctionCallExpression Call, int[] Arguments)>? groupingCalls = null;
         List<SqlBoundGrouping>? outerCalls = null;
         if (_queryScopes?.GroupingCalls?.TryGetValue(select, out outerCalls) == true && outerCalls.Count > 0)
-        { groupingCalls = outerCalls.Select(call => (call.Call, call.Arguments)).ToList(); }
+        { groupingCalls = outerCalls.ConvertAll(call => (call.Call, call.Arguments)); }
         foreach (var key in groupKeys)
         {
             if (ContainsAggregate(key))
@@ -115,7 +114,7 @@ internal sealed partial class SqlPlanner
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
             outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table);
 
-        var source = columns.Select((column, index) => PassThrough(column.Name, index, columns, sourceScope)).ToArray();
+        var source = columns.MapToArray((column, index) => PassThrough(column.Name, index, columns, sourceScope, keepsLargeValue: true));
         var where = select.Where is null ? null : evaluator.BindPredicate(select.Where);
         SqlPlan input = bindings is not null
             ? PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, source, where, [], null, null, false) { Tree = tree })
@@ -123,7 +122,7 @@ internal sealed partial class SqlPlanner
                 ? new SqlSystemViewPlan(view, source, where, [], null, null, false)
                 : table is null
                     ? new SqlConstantPlan(source, where, [], null, null, false, null)
-                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null));
+                    : new SqlSelectPlan(table, source, where, [], null, null, false, SelectAccessPath(table, select.Where, where, evaluator));
 
         var keys = new SqlBoundKey[groupKeys.Count];
         for (int i = 0; i < keys.Length; i++)
@@ -141,7 +140,7 @@ internal sealed partial class SqlPlanner
             var arguments = sourceScope.BindAggregateArguments(call, function, out var collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
                 SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
-                call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
+                call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.MapToArray(sourceScope.BindCollation) : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
         }
@@ -162,7 +161,7 @@ internal sealed partial class SqlPlanner
 
         var result = new SqlGroupingSetsPlan(new SqlGroupPlan(input, columns, bindings, keys, boundAggregates, projections,
             having, ordering, BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"), select.IsDistinct),
-            groupingSets, groupingCalls?.Select(item => item.Arguments).ToArray());
+            groupingSets, groupingCalls?.MapToArray(item => item.Arguments));
         return windows is null ? result : FinishWindowGroup(select, result, groupScope, windows, keys.Length + boundAggregates.Length + (groupingCalls?.Count ?? 0), orderByProjections);
 
         void BindKey(SqlExpression expression, IReadOnlyDictionary<SqlExpression, int>? outputSlots = null)
@@ -258,8 +257,8 @@ internal sealed partial class SqlPlanner
                         ValidateExpression(argument, evaluator, _subqueryTypes);
                     }
                 }
-                if (call.Quantifier == SqlSetQuantifier.Distinct && call.OrderBy.Any(key =>
-                    !call.Arguments.Any(argument => SameGroupExpression(argument, key.Expression, evaluator))))
+                if (call.Quantifier == SqlSetQuantifier.Distinct && call.OrderBy.Exists(key =>
+                    !call.Arguments.Exists(argument => SameGroupExpression(argument, key.Expression, evaluator))))
                 {
                     throw new SqlPlanningException("CS05032", ErrorMessages.DistinctOrderingArgument, call.Location);
                 }
@@ -309,7 +308,7 @@ internal sealed partial class SqlPlanner
             bool ContainsOutput(SqlExpression candidate)
             {
                 RuntimeHelpers.EnsureSufficientExecutionStack();
-                return outputSlots is not null && (outputSlots.ContainsKey(candidate) || Children(candidate).Any(ContainsOutput));
+                return outputSlots is not null && (outputSlots.ContainsKey(candidate) || AnyChild(candidate, ContainsOutput));
             }
         }
 
@@ -378,7 +377,7 @@ internal sealed partial class SqlPlanner
     private (IReadOnlyList<SqlExpression> Keys, int[][]? Sets) ExpandGroupingSets(
         SqlSelectExpression select, SqlExpressionEvaluator evaluator)
     {
-        if (!select.GroupBy.Any(element => element is SqlGroupingSetExpression)) { return (select.GroupBy, null); }
+        if (!select.GroupBy.Exists(element => element is SqlGroupingSetExpression)) { return (select.GroupBy, null); }
         foreach (var element in select.GroupBy) { ValidateNesting(element, false); }
         var keys = new List<SqlExpression>();
         foreach (var expression in GroupingKeys(select.GroupBy))
@@ -388,12 +387,12 @@ internal sealed partial class SqlPlanner
             if (ContainsGrouping(expression))
             { throw new SqlPlanningException("CS05074", ErrorMessages.GroupingPlacement, expression.Location); }
             ValidateExpression(expression, evaluator, _subqueryTypes);
-            if (!keys.Any(key => SameGroupExpression(key, expression, evaluator))) { keys.Add(expression); }
+            if (!keys.Exists(key => SameGroupExpression(key, expression, evaluator))) { keys.Add(expression); }
         }
 
         // PostgreSQL parse_agg.c:1998-2102: product, per-set duplicate columns,
         // then optional duplicate-set elimination. The limit applies before DISTINCT.
-        var sets = Product(select.GroupBy);
+        var sets = Product(select.GroupBy, select.GroupBy.Count);
         sets.Sort((a, b) => a.Length.CompareTo(b.Length));
         if (select.IsGroupByDistinct)
         {
@@ -421,7 +420,7 @@ internal sealed partial class SqlPlanner
             _cancellationToken.ThrowIfCancellationRequested();
             if (expression is not SqlGroupingSetExpression group)
             { return [ [ keys.FindIndex(key => SameGroupExpression(key, expression, evaluator)) ] ]; }
-            if (group.Kind == SqlGroupingSetKind.Composite) { return Product(group.Items); }
+            if (group.Kind == SqlGroupingSetKind.Composite) { return Product(group.Items, group.Items.Count); }
             var result = new List<int[]>();
             if (group.Kind == SqlGroupingSetKind.Sets)
             {
@@ -430,7 +429,7 @@ internal sealed partial class SqlPlanner
             else if (group.Kind == SqlGroupingSetKind.Rollup)
             {
                 for (int size = group.Items.Count; size >= 0; size--)
-                { Append(result, Product(group.Items.Take(size))); }
+                { Append(result, Product(group.Items, size)); }
             }
             else
             {
@@ -444,10 +443,10 @@ internal sealed partial class SqlPlanner
             return result;
         }
 
-        List<int[]> Product(IEnumerable<SqlExpression> expressions)
+        List<int[]> Product(IReadOnlyList<SqlExpression> expressions, int count)
         {
             var result = new List<int[]> { Array.Empty<int>() };
-            foreach (var expression in expressions) { result = Multiply(result, Expand(expression)); }
+            for (int i = 0; i < count; i++) { result = Multiply(result, Expand(expressions[i])); }
             return result;
         }
 
@@ -458,7 +457,7 @@ internal sealed partial class SqlPlanner
             foreach (var a in left)
             {
                 foreach (var b in right)
-                { result.Add(a.Concat(b).Distinct().Order().ToArray()); }
+                { result.Add([.. new SortedSet<int>([.. a, .. b])]); }
             }
             return result;
         }
@@ -511,7 +510,7 @@ internal sealed partial class SqlPlanner
             case SqlCollateExpression collate: return ContainsGrouping(collate.Operand);
             case SqlCastExpression cast: return ContainsGrouping(cast.Operand);
             case SqlDistinctExpression distinct: return ContainsGrouping(distinct.Left) || ContainsGrouping(distinct.Right);
-            case SqlJsonFunctionExpression json: return json.GetOperands().Any(ContainsGrouping);
+            case SqlJsonFunctionExpression json: return AnyChild(json, ContainsGrouping);
             case SqlIsJsonExpression json: return ContainsGrouping(json.Operand);
             case SqlBooleanTestExpression test: return ContainsGrouping(test.Operand);
             case SqlIsNullExpression test: return ContainsGrouping(test.Operand);
@@ -519,7 +518,7 @@ internal sealed partial class SqlPlanner
             case SqlLikeExpression like: return ContainsGrouping(like.Operand) || ContainsGrouping(like.Pattern) || like.Escape is not null && ContainsGrouping(like.Escape);
             case SqlQuantifiedComparisonExpression quantified: return ContainsGrouping(quantified.Operand);
             case SqlArrayExpression or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression:
-                return Children(expression).Any(ContainsGrouping);
+                return AnyChild(expression, ContainsGrouping);
             case SqlInExpression member:
                 if (ContainsGrouping(member.Operand)) { return true; }
                 for (int i = 0; i < (member.Values?.Count ?? 0); i++) { if (ContainsGrouping(member.Values![i])) { return true; } }

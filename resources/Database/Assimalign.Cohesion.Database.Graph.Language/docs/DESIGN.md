@@ -648,31 +648,10 @@ use CG05020 under the existing configurable statement ceilings (defaults: 1,000,
 is retained. No claim of memory independent of path histories or output is made.
 
 SP3 executes selectors and inline WHERE in scalar and path requests, including source-free
-ASTs, empty input and LIMIT 0. Selected searches anchor at the source boundary and run per
-ordered endpoint pair and incoming row. A budgeted finite topology pass, using a safe union of the pattern's directions/types, excludes
-disconnected pairs; it never substitutes vertex-visited state for accepting path histories.
-ANY SHORTEST and counted SHORTEST use reverse breadth-first distances for element-local
-searches (types, directions, node/edge properties and predicates, plus incoming/end bindings).
-The filtered transition graph retains vertices and edges, rather than predecessor histories.
-A homogeneous repeated hop has exact distances; unions of position-specific steps provide a
-safe lower bound, with the matcher enforcing the original pattern. On the shortest-path DAG,
-ordered DFS lazily chooses the smallest relationship identity, then node identity, that can
-still reach the target in the remaining hops. A shortest path between distinct vertices has
-no repeated node, so every mode admits it. No accepting tie buffer is built for a path quota.
-Fixed chains and a single fixed-body repetition have unique decompositions. Adjacent quantifiers
-instead enumerate physical identities in that same order and validate only the first accepting
-source-ordered decomposition, preserving group bindings without counting duplicates.
-
-If k exceeds the number of shortest paths, exact-length reachability layers prune subsequent
-lengths and output stops at k. Lengths beyond the graph distance, including unsatisfied pattern
-or quantifier minimums, retain the accounted matcher history for TRAIL, SIMPLE and ACYCLIC;
-vertex reachability alone cannot prove their admissibility. Graph state costs O(V+E), and layers
-for longer lengths cost O(L*V) retained state and O(L*E) work, with L at most 64, in addition to
-the mode history and selected output. Path predicates and correlations outside the current
-hop/endpoints retain iterative deepening and identity sorting. ALL SHORTEST and counted length
-groups also retain exhaustive tie handling: combinatorial output can still refuse cleanly.
-Directed n-by-n grid regressions bound one witness by 5E+128 work units and three witnesses
-at n=20 by 6E+128 (E=2*n*(n-1)); ALL SHORTEST on that grid still refuses with CG05004.
+ASTs, empty input and LIMIT 0. Selected searches anchor at the source boundary and select
+per ordered endpoint pair and incoming row. Every end of one start shares the search of a shortest
+selector. The engine's [design](../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md) describes
+that search, its cost and the patterns that need whole paths instead.
 The independent bounded oracle covers 3,240 selector/mode/pattern/graph cases, checking both
 bags and order, including longer paths, cycles, filters, bound endpoints and decompositions.
 ALL enumerates the pattern's
@@ -832,8 +811,11 @@ A NEXT inside a parenthesized operand remains in that operand. WITH stays operan
 `GqlCompositeQuery(Left, Operator, Right)` tree retains that grouping; `GqlQueryExpression.Composite`
 is null for linear statements. A composite inside a NEXT pipeline is represented by the sealed
 `GqlCompositeStage`, with ordinary stages and GqlNextStage preserving source order. Rendering uses the existing explicit-stack path/scalar renderer,
-including read stages and per-operand projections. Unaliased parsed projections retain their
-normalized expression text so canonical quoting cannot rename a result column.
+including every stage, whether it reads or changes the graph, and per-operand projections.
+Unaliased parsed projections retain their normalized expression text so canonical quoting cannot
+rename a result column. The rendered text parses to a query that renders to the same text. For
+that, a sign before a bare number keeps the number in parentheses, `(- (1))`, because `- 1` is one
+number.
 The stage/body reference is shared with the composite body so ordinary AST object size is unchanged.
 Capability scanning recursively visits query groups with fresh query context and relative nesting
 depth. Pattern groups, scalar parentheses and EXISTS bodies keep their separate contexts.
@@ -1058,7 +1040,8 @@ in either expression context.
 
 An alias names its column exactly. Otherwise the column name is normalized source text: comments
 are removed, token spacing is canonical, and identifier/keyword spelling, quoted text and grouping
-are preserved. Thus `a . age /* comment */ + 1` names `a.age + 1`. A source-free hand-built
+are preserved. Thus `a . age /* comment */ + 1` names `a.age + 1`. The edge `<->` keeps its signs
+together, because the pattern grammar refuses a space in it. A source-free hand-built
 expression receives equivalent rendered syntax, with parentheses around binary expressions.
 This implements the owner's naming default as a Cohesion choice. The [published ISO preview](https://webstore.ansi.org/preview-pages/ISO/preview_ISO%2BIEC%2B39075-2024.pdf)
 locates 14.11 on page 185 but does not expose its naming rules; the [editors' grammar, 14.11](https://github.com/opengql/grammar/blob/main/GQL.g4#L635-L654)
@@ -1958,6 +1941,10 @@ Signed numeric literals fold, including -9223372036854775808. In expression cont
 shared lexer's left arrow in `a.age<-1` means `a.age < -1`. ISO's `--` always starts
 a line comment: `a.x--1` leaves a bare property predicate; write `a.x - -1` to subtract
 a negative literal. The pattern-only CG00008 rule is unchanged.
+A relationship after a group, as in `(a)-[:KNOWS]->(b)`, is a bare pattern predicate and is
+refused with CK00001. A list element after the same characters is a number: `(a.x + 1) - [5, 6][0]`
+subtracts 5. The token after the closing bracket decides. A second bracket reads an element or a
+slice of a list, and only the rest of an arrow can follow the brackets of a relationship.
 
 AND, OR, XOR and NOT accept Boolean or NULL. AND stops on FALSE, OR stops on TRUE;
 otherwise any NULL makes the result UNKNOWN. UNKNOWN is also accepted as a Boolean literal,

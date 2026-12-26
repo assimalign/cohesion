@@ -26,8 +26,8 @@ public sealed class SqlDmlSourceMemoryTests
     {
         const int rows = 16;
         const long peak = 272 * rows;
-        // Conflict arbitration retains the whole batch. The source releases each row as it moves.
-        const string insert = "INSERT INTO dst SELECT id,k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0) ON CONFLICT DO NOTHING";
+        // An action that assigns the key keeps every row. The source releases each row as it moves.
+        const string insert = "INSERT INTO dst SELECT id,k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0) ON CONFLICT(id) DO UPDATE SET id=0";
         foreach (long grant in new[] { peak, peak - 1 })
         {
             // Arrange
@@ -36,7 +36,7 @@ public sealed class SqlDmlSourceMemoryTests
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await session.ExecuteAsync("CREATE TABLE src(id INT,k INT)", cancellationToken: CancellationToken.None);
-            await session.ExecuteAsync("CREATE TABLE dst(id INT,k INT)", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("CREATE TABLE dst(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync("INSERT INTO dst VALUES(-1,-1)", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync("INSERT INTO src VALUES" + string.Join(',', Enumerable.Range(1, rows).Select(i => $"({i},{i})")),
                 cancellationToken: CancellationToken.None);
@@ -63,7 +63,7 @@ public sealed class SqlDmlSourceMemoryTests
                 (await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT id,k FROM dst"))
                     .ShouldBe(new int[][] { [-1, -1] });
             }
-            var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT id,k FROM src", cancellationToken: CancellationToken.None);
+            var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT id+100,k FROM src", cancellationToken: CancellationToken.None);
             streamed.AffectedCount.ShouldBe(rows);
             session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(272);
         }
@@ -178,7 +178,7 @@ public sealed class SqlDmlSourceMemoryTests
     [Theory(DisplayName = "Cohesion Test [Sql] - DML source: over-grant input preserves indexes, references and prior transaction work (#1828)")]
     [InlineData(262144, "INSERT INTO target SELECT k,k+100 FROM s WHERE NOT EXISTS (SELECT 1 FROM target WHERE id=0) RETURNING id")]
     [InlineData(1048576, "DELETE FROM target WHERE id IN (SELECT -k FROM s) RETURNING id")]
-    [InlineData(262144, "UPDATE target SET v=v+100 WHERE EXISTS (SELECT k FROM s WHERE k>-target.id) RETURNING id")]
+    [InlineData(262144, "UPDATE target SET v=v+100 WHERE -1 NOT IN (SELECT k FROM s WHERE k>-target.id) RETURNING id")]
     public async Task ExecuteAsync_OverGrantSource_ShouldPreserveTransaction(long grant, string sql)
     {
         // Arrange
@@ -271,7 +271,7 @@ public sealed class SqlDmlSourceMemoryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - DML source: individual buffers admit before retention and reject a skipped reservation (#1828)")]
-    [InlineData("collector", "DELETE FROM dst WHERE EXISTS (SELECT k FROM src ORDER BY k)")]
+    [InlineData("collector", "DELETE FROM dst WHERE id IN (SELECT k FROM src ORDER BY k)")]
     [InlineData("ProjectAndSortRows.outputBytes", "DELETE FROM dst WHERE EXISTS (SELECT k FROM src)")]
     [InlineData("Deduplicate.seenBytes", "UPDATE dst SET id=0 WHERE id IN (SELECT DISTINCT k FROM src)")]
     [InlineData("ExecuteMaterializedPlainGroupAsync.input", "DELETE FROM dst WHERE EXISTS (SELECT COUNT(*) FROM src GROUP BY k)")]
@@ -280,10 +280,10 @@ public sealed class SqlDmlSourceMemoryTests
     [InlineData("RetainNestedLoopInner.memory", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a CROSS JOIN src b WHERE a.k<b.k)")]
     [InlineData("ExecuteJoinAsync.matchBytes", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a JOIN src b ON a.k=b.k)")]
     [InlineData("EnumerateNormalizedJoinRowsAsync.buffer.Memory", "DELETE FROM dst WHERE EXISTS (SELECT a.k FROM src a FULL JOIN dst b ON a.k=b.id)")]
-    [InlineData("ProjectAndSortRows.sourceBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
-    [InlineData("SortRows.keyBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
-    [InlineData("SortRows.sortedBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
-    [InlineData("ProjectAndSortRows.sortedBytes", "DELETE FROM dst WHERE EXISTS (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("ProjectAndSortRows.sourceBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("SortRows.keyBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("SortRows.sortedBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
+    [InlineData("ProjectAndSortRows.sortedBytes", "DELETE FROM dst WHERE id IN (SELECT observe_value(k) FROM src ORDER BY k)")]
     [InlineData("ProjectAndSortRows.selected", "INSERT INTO dst SELECT nextval('n') FROM src ORDER BY k")]
     [InlineData("ExecuteMaterializedPlainGroupAsync.ordered", "DELETE FROM dst WHERE EXISTS (SELECT STRING_AGG(CAST(k AS TEXT),',' ORDER BY k) FROM src)")]
     [InlineData("aggregate-distinct", "DELETE FROM dst WHERE EXISTS (SELECT COUNT(DISTINCT k) FROM src)")]

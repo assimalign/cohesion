@@ -6,7 +6,8 @@ The shared ACID substrate for every Cohesion database engine: MVCC visibility sn
 
 - `TransactionManager` — begin/commit/rollback lifecycle, sequence assignment, snapshot capture (a sealed type; the coordinator composes the durable one, `TransactionManager.Create` a standalone one over an in-memory log)
 - `TransactionContext` — the engine-internal state of one in-flight transaction (sealed;
-  `PinStatementSnapshot` fixes a read-committed statement's snapshot)
+  `PinStatementSnapshot` fixes a read-committed statement's snapshot, and `PinCommittedSnapshot` gives
+  a statement that begins again, or a write that holds its locks, a newer one)
 - `TransactionSavepoint` — the sealed, opaque token for the coordinator's non-virtual undo controls
 - `TransactionId` / `TransactionState` — the transaction vocabulary the area root's `DatabaseTransaction` base consumes
 - `TransactionSnapshot` / `TransactionSequence` — MVCC visibility (implemented, tested)
@@ -30,7 +31,9 @@ memory and storage stays at format 5. See DESIGN for failure recovery and cancel
 
 The coordinator's record ledger supports streamed model records: logical rollback,
 pruning, and recovery scrub use bounded physical mutation batches, while lifecycle
-analysis streams the shared journal instead of retaining page-image payloads.
+analysis streams the shared journal instead of retaining page-image payloads. An open reads the
+record pages only when a writer has to be undone. After every other open the version purge searches
+them for old deletions while the database is in use.
 
 A transaction's end closes it to statements: once a commit, rollback or abort claims
 the end, the coordinator applies no further bracket of it, the end waits for the bracket

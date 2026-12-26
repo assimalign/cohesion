@@ -62,6 +62,59 @@ public sealed class SqlPlannerCostingTests
         }
     }
 
+    /// <summary>
+    /// A way to the rows that a join starts at takes few counts, and no second search for the order of the tables.
+    /// </summary>
+    /// <param name="from">The join and its condition.</param>
+    /// <param name="counts">The number of counted ranges.</param>
+    /// <param name="searches">The number of searches for the order of the tables.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Plan costing: the way to the start of a join takes few counts and no second search")]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7'", 3, 0)]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id=7", 0, 0)]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.name='n7' AND o.id BETWEEN 1 AND 9", 1, 0)]
+    [InlineData("orders o LEFT JOIN customers c ON c.id=o.customer WHERE c.id BETWEEN 1 AND 90 AND o.id BETWEEN 1 AND 90", 4, 0)]
+    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.name='n7'", 7, 1)]
+    [InlineData("orders o JOIN customers c ON c.id=o.customer JOIN lines l ON l.id=o.id WHERE c.id BETWEEN 1 AND 90", 7, 1)]
+    public async Task Cost_WayToTheStartOfAJoin_ShouldBoundProbeWork(string from, int counts, int searches)
+    {
+        // Arrange: 100 customers with ten orders each, and one line for each order.
+        await using var engine = SqlDatabaseEngine.Create("review-join-keys", new());
+        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        foreach (string statement in new[]
+        {
+            "CREATE TABLE customers(id INT PRIMARY KEY,name TEXT)",
+            "CREATE TABLE orders(id INT PRIMARY KEY,customer INT)",
+            "CREATE TABLE lines(id INT PRIMARY KEY)",
+            "INSERT INTO customers SELECT g.v,'n' || CAST(g.v AS TEXT) FROM GENERATE_SERIES(1,100) AS g(v)",
+            "INSERT INTO orders SELECT g.v,g.v % 100 + 1 FROM GENERATE_SERIES(1,1000) AS g(v)",
+            "INSERT INTO lines SELECT g.v FROM GENERATE_SERIES(1,1000) AS g(v)",
+            "CREATE INDEX customer_name ON customers(name)",
+            "CREATE INDEX order_customer ON orders(customer)",
+        }) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
+        var plan = new SqlPlanner(database.Catalog, null, database.Definitions.Functions).Plan(SqlQueryRequest.FromSql($"SELECT o.id FROM {from}").Statement.SqlExpression);
+        var reader = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
+        var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
+        int counted = 0, searched = 0;
+        SqlPlanExecutor.CostProbeCompleted = _ => counted++;
+        SqlPlanExecutor.JoinSearchCompleted = _ => searched++;
+        try
+        {
+            // Act
+            executor.Cost(plan, new SqlStatementContext(reader, database.Coordinator), CancellationToken.None);
+        }
+        finally
+        {
+            SqlPlanExecutor.CostProbeCompleted = null;
+            SqlPlanExecutor.JoinSearchCompleted = null;
+            await database.Coordinator.RollbackAsync(reader, CancellationToken.None);
+        }
+
+        // Assert
+        (counted, searched).ShouldBe((counts, searches));
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - Plan costing: small nonunique lookups and unique FK probes avoid unnecessary costing work")]
     public async Task ExecuteAsync_CommonQueries_ShouldBoundProbeWork()
     {
@@ -148,7 +201,7 @@ public sealed class SqlPlannerCostingTests
             var costed = executor.Cost(plan, context, CancellationToken.None).ShouldBeOfType<SqlJoinPlan>();
             var optimized = await Should.ThrowAsync<DatabaseTypeException>(() => executor.ExecuteAsync(costed, context, CancellationToken.None));
             optimized.Message.ShouldBe(nested.Message);
-            costed.Steps[0].Hash.ShouldBeNull();
+            costed.Steps[0].Hash.ShouldNotBeNull(); // the executor sets it aside once it has seen the text
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

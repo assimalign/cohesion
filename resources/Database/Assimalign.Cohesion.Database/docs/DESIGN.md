@@ -27,21 +27,67 @@ and another object's ObjectDisposedException are recorded. The model open cores
 validate existence before storage open, and their DatabaseNotFoundException distinguishes absence.
 Documents, Graph and Blob enumeration already routes each stored open through this base path.
 
-A separate completion gate covers synchronous lifecycle core invocation and completion, with
-create/open/drop taking that gate before any leaf registry lock. It never holds the composition
-or worker gate around model work and no health reader acquires it. Completed lifecycle calls take
-this engine-wide reentrant lock once, publishing success in the core's section. The base calls
-the synchronous part of every lifecycle core under that lock; cores run one at a time per engine.
-A core must not block on another thread that calls back into the same engine's lifecycle methods.
-Deferred completion paths force asynchronous continuations before taking the gate, including
-cleanup, so none takes it inline under a leaf's lock. The shipped leaves already serialize their
-cores under their registry locks. A deferred open retains
-a name-scoped completion token. Successful open/create/drop supersedes earlier deferred failures,
-even if the successful instance closes before the failure completes. A core returning a closing
-instance is not a successful public open; cancelling its close wait retains a prior record.
-The completed open path adds no allocation; failure publishes a new read-only collection, and
-clearing copies only when the name has a record. Events, exception delivery and corruption
-translation retain their existing paths.
+### One operation per database name
+
+`DatabaseOperations` (internal) is the table of the creates, opens and drops that run in an engine.
+At most one runs for a name, and different names run side by side, so a long recovery of one
+database delays no other one. The base owns the table, and a model's core knows nothing of it: it
+is alone with its name and may run beside the cores of other names.
+
+- **A create and a drop run on their caller's thread.** They take the name, run the core and give
+  the name back. When the name is taken they wait for the end of the operation that has it, with
+  the caller's token.
+- **An open runs on a thread of its own, and its callers share it.** An open blocks on files and
+  can recover for minutes, so it takes no thread of the pool. The thread has 16 MiB of stack,
+  because SQL reads the deepest expressions of its catalog back there, whatever stack the caller
+  has. It keeps the execution context of the first caller. Every caller that asks for the name
+  meanwhile waits for the same open with its own token, and gets the same instance or the same
+  failure, which `FailedOpens` counts once. `DatabaseOperationFailed` is written for each caller,
+  because each call failed. A caller that leaves does not disturb the others. The
+  last one that leaves cancels the open, and its call ends once the open has let go of the files,
+  so it can open the name again at once. Nobody joins a cancelled open. An open that succeeds in
+  spite of the cancellation keeps its database, and the last caller gets it.
+- **An open of a database that is open takes neither the name nor a thread.** It looks the instance
+  up and allocates nothing. For an instance that closes it waits for the close. An offline instance
+  is replaced by an open of its own.
+- **At most as many opens run at once as the machine has processors, and at least two.** The rest
+  wait in the order they came. Each recovery reads a journal and fills a buffer pool, so an
+  unlimited number would compete for memory and disk. A create and a drop do not count.
+  Measured on four processors: eight graphs of 176 MiB with a journal of 320 MiB each open in
+  4.0 s together and in 8.5 s one after the other, and the process peaks at 1,000 MiB and 730 MiB.
+  Eight SQL databases of 107 MiB with a journal of 85 MiB take 2.4 s and 3.4 s, 550 MiB and 480 MiB.
+- **The replacement of an offline instance starts after the old one has closed.** Both belong to
+  the one operation of the name, so the new instance never meets the old one on the files. The open
+  lets the old instance go before it closes it. A caller therefore reads the offline error before
+  it looks the instance up, so it never takes the old one for an online database.
+- **The disposal ends every operation before the workers stop.** It refuses new operations, fails
+  the opens that wait for their turn with `ObjectDisposedException`, cancels the ones that run, and
+  waits for all of them, creates and drops too. An operation that ends then either registered its
+  database, which the disposal closes, or closed it itself. The wait stands before the workers'
+  end because a create commits through the write-ahead flusher.
+
+The table has one lock. No core, file, event or continuation runs under it, and a deferred core
+that completes under a lock of its leaf resumes its caller elsewhere. A leaf's registry has a lock
+of its own, which covers a lookup or a change of the set of open databases: no leaf opens, reads,
+closes or deletes a file under it, and none disposes a database under it.
+
+Two names can reach one directory through a link. The table does not see that. The lease of the
+files refuses the second one with `CK06008`, whether the first one is open or still opens.
+
+An operation publishes its outcome in `FailedOpens` before it gives the name back, so the snapshot
+follows the order of the operations of each name. A lock of its own covers the change of the
+snapshot, and the disposal's empty snapshot always wins. A core returning a closing instance is not
+a successful open: a caller that leaves while it waits for that close keeps a prior record.
+Failure publishes a new read-only collection, and clearing copies only when the name has a record.
+
+A core must not create, open or drop its own name through the engine: that call would wait for the
+core itself. An open must not wait for the open of another name either. That one waits for a turn,
+and when every running open does this, none ends.
+
+PostgreSQL recovers the whole cluster before it accepts connections
+(`src/backend/access/transam/xlog.c`, `StartupXLOG`). RavenDB loads its databases side by side and
+limits how many load at once (its setting `Databases.MaxConcurrentLoads`); the others wait for a
+turn there too.
 
 ## Engine root permissions (owner decisions 115 and 121)
 
@@ -147,8 +193,7 @@ and excludes operation admission and every end state transition under its state 
 model supplies synchronous configuration that can refuse and never waits for engine locks. Only
 a successful context replacement publishes the level. There is no new public interface or virtual
 hook. SQL supplies its early-statement policy; other model behavior remains unchanged. Lock order
-is root state, manager registration, context end latch; coordinator tracking follows manager
-release. End cores run outside root state. Identity remains fixed throughout configuration. This intentionally deviates from database-area.md rule 6 (state fixed at construction): SQL SET TRANSACTION may change isolation before the first data statement (#1012), signed off by the owner on 2026-11-02 as rule 6's one exception (#1769). The protected seam stays non-virtual and field-backed; other construction state remains fixed.
+is root state, manager registration, context end latch. End cores run outside root state. Identity remains fixed throughout configuration. This intentionally deviates from database-area.md rule 6 (state fixed at construction): SQL SET TRANSACTION may change isolation before the first data statement (#1012), signed off by the owner on 2026-11-02 as rule 6's one exception (#1769). The protected seam stays non-virtual and field-backed; other construction state remains fixed.
 
 ## Returned language results (#1789)
 
@@ -178,9 +223,8 @@ column names, types, order, nullability and SQL's measured SELECT/TableScan coun
 Each `CohesionSharedSource` declaration names its owner and required `Module`. Database's engine
 helpers live in `shared/Engine/`, with the model projects selecting `Module="Engine"`. Other
 Database owners expose `Diagnostics`, `Parameters`, `Encoding`, `Types`, `Defaults` and Storage's
-`JournalFormat` modules. `JournalFormat` owns the journal frame codec and analysis as well as the
-header slot layout and verifier. SQL's conservative pre-scan stops at the first in-file full image
-before delegating to a recovered probe.
+`JournalFormat` modules. `JournalFormat` owns the journal's CRC-32C and the header slot layout and
+verifier. Only Storage decodes a journal.
 The move preserves helper contents and their internal, assembly-local type identities. Test-only
 linked support remains ordinary Compile items. Every project ItemGroup contains one item type,
 preserving declaration metadata and evaluation order when groups split during integration.
@@ -189,8 +233,9 @@ preserving declaration metadata and evaluation order when groups split during in
 
 `shared/Engine/DatabaseStatementCache.cs` keeps what a model knows about the statements of one open
 database. A model derives its entry from `DatabaseStatementEntry`, which has the text and a weight.
-SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Documents
-keeps parsed statements under the text alone.
+SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Graph
+keeps plans too and adds the parameter kinds and the version of its catalog. Documents keeps parsed
+statements under the text alone.
 
 The hash of the text selects one of eight buckets. A bucket is an immutable array, so a reader takes
 no lock. A writer builds a new array and publishes it with one compare-exchange. A writer that loses
@@ -474,7 +519,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   stayed registered until it was dropped, and every later open handed back the disposed instance
   or refused it. Now `DatabaseInstance` disposal completes a close task once its core ends and
   then tells its engine, which calls the leaf's `protected abstract ForgetClosedDatabaseCore`;
-  the five leaves implement it through the shared `shared/Engine/DatabaseRegistry.Forget`, so the next
+  each leaf removes the instance under the lock of its registry, so the next
   `OpenDatabaseAsync` opens the database again from its files. The rules that make it race-free:
   - **The leaf keeps tracking the database until its close ends**, so every worker's closed-database
     skip (the `IsClosed` guards) still covers the window between the close and the forget.
@@ -485,29 +530,30 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     report a closing database. A second `Dispose` or `DisposeAsync` waits for the close in flight
     instead of returning early, so a drop, an offline reopen and the engine's disposal, which
     dispose the database, wait for a close a holder started.
-  - **The forget never blocks on the leaf's lock.** Those engine paths remove the database from
-    the leaf's lock-free instance snapshot and then dispose it while holding the leaf's lock, so a
-    forget that waited for that lock would deadlock with them. The forget reads the snapshot
-    first and returns at once when the database is not in it; otherwise it takes the lock through
-    a bounded `Monitor.TryEnter` loop (10 ms attempts) and rereads the snapshot between attempts,
-    and under the lock it removes the database only if the registry still holds that same
-    instance.
+  - **The forget removes only the instance that closed.** A drop, an offline reopen and the
+    engine's disposal remove the database from the registry before they close it, and by the time a
+    close ends the name can have a new instance. No leaf closes a database while it holds the lock
+    of its registry, so the forget can wait for that lock.
   - **The close chain never captures a synchronization context.** A second `Dispose` blocks on
-    the close in flight, and the engines' drop and offline reopen call `Dispose` under the leaf's
-    lock, so every await from a leaf's `DisposeAsyncCore` down to the storage streams uses
+    the close in flight, and the engines' drop and offline reopen call `Dispose`, so every await
+    from a leaf's `DisposeAsyncCore` down to the storage streams uses
     `ConfigureAwait(false)` (`Storage.DisposeAsync` and `StorageStream.DisposeAsync` included).
     One continuation posted to a desktop program's UI context would deadlock a drop made on that
     thread while a holder's close runs.
-  - **A stalled close stalls the engine's registry.** A drop and an offline reopen wait for a
-    holder's close while holding the leaf's lock, as the drop's own close always did. A close that
-    stalls (a data fsync that does not answer) therefore blocks every registry operation of that
-    engine until it ends: create, open, drop, a lookup that takes the lock, enumeration, a wire
-    server's handshake and the engine's disposal. The drop's cancellation token is not observed
-    during that wait. Moving the wait out of the lock (a `_dropping` set that open and create
-    refuse, the close awaited with the token, the files deleted under the lock again) is the
-    remedy if the stall matters; it is not done, because this behavior predates decision 33.
+  - **A stalled close holds back its own database.** A drop and an offline reopen wait for a
+    holder's close. When that close stalls (a data fsync that does not answer), every create, open
+    and drop of this name waits, and so does the engine's disposal. Other databases, lookups and
+    handshakes go on. The drop's token is not observed while its core waits.
   - **Engine-initiated closes are unchanged**: a drop, an offline reopen and the engine's disposal
     remove the database first, so its forget finds nothing to do.
+  - **A client's session ends with its database.** A server session holds the closed instance and
+    can never serve the reopened one. At the next request, or in the middle of a running one, the
+    client gets `Unavailable` with `CK07006` and the connection closes. The server writes no
+    error event, only `SessionClosed` with the reason `DatabaseClosed`. A client that connects
+    again gets the reopened database, or `DatabaseNotFound` after a drop. A failure that already
+    has a code, such as a commit of an aborted transaction, is answered as before. The engines
+    raise `ObjectDisposedException` in process, and the filter asks for a closed database too, so
+    a disposed object of the server itself stays a fault.
 
   In-memory databases reopen with their data too (#1272): `shared/Engine/DatabaseMemoryFiles` keeps each
   in-memory file set's streams until it is dropped or the engine is disposed (the disposal
@@ -515,8 +561,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   an open copies the closed streams' bytes into new streams outside its lock, each allocated once
   at its final size (a `MemoryStream` keeps its buffer after it closes), and runs the same
   recovery a file reopen runs; it refuses a file set whose storage still has a stream open.
-  SQL runs format preflight on a read-only view of those same streams when required (#1744), and
-  every other model checks the recovered pages in the open itself (#2277). The root suite pins the
+  Every model checks the recovered pages in the open itself (#1744, #2277). The root suite pins the
   base's part with a test leaf (`TestEngine`) whose close a gate holds: an open, a canceled open,
   a drop and the engine's disposal during a holder's close, the refusal of a leaf that never
   forgets, and a second disposal that waits.
@@ -630,7 +675,6 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
 An engine holds the data file, journal and backup until the database closes or the process exits.
 An open by another engine or process fails immediately with `CK06008`, even during a declared build.
 Two engines can open different databases under one root. An explicit create of a complete database gives `CK03001`.
-Read-only opens for recovery checks can coexist. They exclude writers and writers exclude them.
 
 On Windows the engine uses `FileShare.Read`. Others can read the files if they share write access.
 On Unix the engine requests an exclusive `flock` with `FileShare.None`. A .NET reader of even one file
@@ -786,8 +830,9 @@ ordinary storage transaction contention is retried as busy.
   probe measured 6 truncations in 6 s instead of 458, and a journal peak of 700-884
   times the size trigger).
   A failure the worker cannot recover from is not the worker's: a failed durable flush
-  (#1243), drain of the journal's append buffer (#1252) or header slot write (#1268) takes
-  the database offline, the workers skip it, and `OfflineDatabases` reports it. A drain
+  (#1243), drain of the journal's append buffer (#1252), header slot write (#1268) or restore
+  of a rolled-back page takes the database offline, the workers skip it, and
+  `OfflineDatabases` reports it. A drain
   fails on whichever thread needs the records on the file, a worker's group flush,
   checkpoint or page write-back included, and its cause is `StorageOfflineCause.JournalFlush`
   like the fsync's. Before #1268 the engines' pumps caught outside
@@ -925,7 +970,7 @@ ordinary storage transaction contention is retried as busy.
     `DefaultWorkerFailureMinimumPasses` = 3, at least one), the base asks the owning engine to
     give up on it (internal `DatabaseEngine.GiveUpOnDatabase`, then the leaf's
     `protected abstract TakeDatabaseOfflineCore`). The leaf finds the database in its
-    lock-free published snapshot, never waiting for its registry lock, and takes its
+    lock-free published snapshot and takes its
     storage offline with `Storage.TakeOffline(StorageOfflineCause, string, Exception)`;
     the storage's `OnOffline` hook ends the database's lock waits. The cause names the worker:
     `CheckpointFailures`, `PageWriteBackFailures`, `WriteAheadFlushFailures` or
@@ -996,7 +1041,7 @@ ordinary storage transaction contention is retried as busy.
     `IsJournalAdmissionPaused` reads its live pause state without starting a pause.
     Reaching half the limit
     requests a checkpoint even with the size trigger off. SQL statements wait for it before
-    starting a write bracket. They may keep model grants, a snapshot pin, the DDL metadata lease
+    starting a write bracket. They may keep model grants, a snapshot pin, the DDL definition lease
     and a script's apply lease. They release catalog locks and any publication gate before
     waiting. Only the statement deadline reports CK04014 for this wait. LockTimeout bounds
     individual lock waits. Undo and nested scopes drain. Readers retain ordinary snapshot
@@ -1305,7 +1350,8 @@ the process. Its diagnostic carries the model code in `Diagnostics[0].Code`, one
 `CV06102`, `CD06102`, `CG06012`, `CB06002`. Every wire server reports it as
 `Unavailable`. `DatabaseOfflineException.Create` builds it from the storage error, and its
 message names what failed from the storage's typed `StorageOfflineException.Cause`
-(`JournalFlush`, `DataFlush`, `HeaderWrite` for a device operation; `CheckpointFailures`,
+(`JournalFlush`, `DataFlush`, `HeaderWrite`, `PageRestore` for a device operation;
+`CheckpointFailures`,
 `PageWriteBackFailures`, `WriteAheadFlushFailures`, `VersionPurgeFailures` and
 `JournalSizeLimit` when the engine gave up on the database, owner decision 25: "its
 checkpoints kept failing and its engine gave up on it (…)"; the root words each cause itself,
@@ -1383,8 +1429,9 @@ uses elapsed time, so there is no fixed count of passes before slots become avai
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves on the pump. They allocate nothing and dispatch no lane.
-The purge worker revisits a database with an open row round after 25 ms. A failed continuation
-owes a full pass after the worker backoff.
+The purge worker revisits a database after 25 ms while a row round is open or, after its first full
+pass, while pages are left to search for old deletions. A failed continuation owes a full pass after
+the worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -1651,10 +1698,9 @@ The root test project owns the stateless ModelArchitecture helper, linked into t
 
 The guard checks owner.ContainingAssembly against per-layer external allowlists seeded with git show from the retired satellite csprojs at a64426436. Storage permits Database.Storage, Transactions and Indexing; Catalog also permits the Database root and Types. The BCL allowance is the exact assembly-name set in the compiler's Microsoft.NETCore.App reference-pack inputs, never a System.* wildcard. Graph Storage additionally permits Types for index-key encoding, already in its old Indexing reference closure. Protocol assemblies remain disallowed in both constrained layers; the current Protocol imports in Documents Catalog resolve no used types. Current model symbol checks validate these limits; engine code is unrestricted. The seed Storage projects referenced shared Storage (all five), Transactions (Blob/Documents/Graph) and Indexing (Graph); Catalog referenced the root and model/shared Storage, plus Transactions (Blob/Documents/Graph), Types (Sql/KeyValuePair/Documents/Graph) and Indexing (Sql/KeyValuePair/Documents). The layer-wide sets preserve this kernel vocabulary without admitting the root's other transitive dependencies.
 
-The guard checks the linked `Database.Storage/shared/JournalFormat/Crc32C.cs` file as
-Storage, including its own dependencies. Journal recovery code in the same module uses
-FileSystem and stays in the engine layer. A negative probe verifies that a call from the
-checksum file into journal recovery fails the check.
+The guard checks the shared modules of Indexing, Transactions and Storage's `JournalFormat` as
+Storage, including their own dependencies. A negative probe for each verifies that a call from
+the module into the engine layer fails the check.
 
 Engine-owned strategies and catalog-aware persistence composition live under Internal/Engine/Storage. Every TransactionRecordSpace implementation and physical location-packing helper belongs to Storage, including nested adapters; the test enforces adapter and strategy placement. Resource accessors and assembly metadata are common infrastructure. Negative probes cover aliases, generic arguments, inheritance, member calls, a disallowed external assembly with a System namespace in both constrained layers, unrestricted engine usage, and misplaced adapters/strategies. This is test-only support and adds no model dependency to the shipped root assembly.
 
@@ -1709,9 +1755,15 @@ the listener adopts it. The TLS layer forwards that address.
 
 An unset authenticator selects `DatabaseAuthenticator.AllowAll` on IP loopback
 (`IPAddress.IsLoopback`) and on listeners without a network address (in-memory, named
-pipe, Unix domain socket). A non-loopback `IPEndPoint` or any `DnsEndPoint` requires
-an explicit authenticator. Otherwise the server refuses it with
-[CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish loopback.
+pipe, Unix domain socket), unless the server accepts passwords. A non-loopback `IPEndPoint`
+or any `DnsEndPoint` requires an explicit authenticator or `AcceptPasswords`. Otherwise the
+server refuses it with [CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish
+loopback.
+
+`AcceptPasswords` brings two checks of its own. On such an address the listener has to report
+TLS in its capabilities, or the server refuses it with `CK07109`
+([why](#passwords-of-principals)). `AllowAll` cannot stand beside passwords (`CK07108`),
+because it would make every caller an owner without one.
 
 After binding, `DatabaseServer.SetEndPoint` refuses a remaining `FileHandleEndPoint`
 with [CK07105](ERROR-CODES.md#kernel), even with an authenticator. Hand over a listening
@@ -1755,7 +1807,13 @@ compiles the same file and derives its server session from the class in it.
   the later ones do not run.
 - **Only the admission decides about an authenticated caller:** whether its database can be used,
   which role it has there, and with which engine session it goes on. From the earlier steps a peer
-  learns only whether a database exists.
+  learns only whether a database exists and, on a server with passwords, whether it is open.
+- **A server that accepts passwords names its login methods** in the first challenge, and the client
+  answers with one of them. The challenge of any other server is empty. Its authenticator gets the
+  whole answer, because it alone knows what the bytes mean.
+- **A database that closes during its login** is refused by the admission with `Unavailable` and
+  `CK07006`, the answer of a session that lives when its database closes. The engine no longer
+  has the instance that the login found. That tells this case apart from a fault of the server.
 - **One deadline covers the steps.** It is `AuthenticationTimeout`, and a slow open gives it once
   more ([below](#the-open-of-a-database-at-login)). A peer that is late is dropped without an error
   frame.
@@ -1767,14 +1825,16 @@ compiles the same file and derives its server session from the class in it.
   in the models.
 
 The contract test `DatabaseContractTests.HandshakeRecord.cs` holds every byte and every event of
-nineteen logins and compares the five servers with it.
+twenty-five logins and compares the five servers with it. A login with a password has random bytes,
+so `DatabaseContractTests.Passwords.cs` checks those with a calculation of its own.
 
 ## The open of a database at login
 
 A login names a database, and the server opens it when the engine does not have it open. That open
 belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`).
 
-- **One open for every login that waits.** The open runs on its own task. A login for the same
+- **One open for every login that waits.** The engine opens the files on a thread of their own
+  ([One operation per database name](#one-operation-per-database-name)). A login for the same
   name, in any case, waits for the task that already runs. A login that leaves or reaches its
   deadline ends its own wait and nothing else. Only the end of the server cancels an open.
 - **Why.** Recovery after a crash can take longer than `AuthenticationTimeout`. If a login's
@@ -1788,19 +1848,22 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
 - **The role comes after the open.** The principals are in the database, so the server cannot look
   up the caller before that. A caller that no principal stands for hears `CK06009` as well, and
   `CK07107` at the next login.
+- **A password needs the open database**, because it is stored there. When the open has failed or
+  still runs at the deadline, a client with a password gets `Unavailable` without a reason. It has
+  proven nothing, so only the server's log says why the database is not open.
 - **A failed open is not kept.** Every login that waits hears the same failure. The next login
   starts a new open.
 - **The end of the server.** The stop cancels the running opens and waits for their tasks after the
   last session has ended. An open ends early only where the model looks at the token, so a stop can
   take as long as the rest of an open. Afterwards nothing of the server runs in the engine.
-- **Other databases wait.** An engine opens one database at a time, and a lookup needs the same
-  lock. A login for another database waits in that lookup, and its deadline does not end this wait.
-  The lookup stays on the login's own thread, so `MaxSessions` bounds the threads that wait.
+- **Other databases do not wait.** A login for a database that is open gets in while another one
+  still opens. Opens of several databases run side by side, up to the engine's limit.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
-Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
+Listener, Authenticator, AcceptPasswords (off by default), MaxSessions, AuthenticationTimeout,
+IdleTimeout and ShutdownDrainTimeout.
 Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
 for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
 still snapshots every value before validation and owns the transferred listener through stop.
@@ -1878,24 +1941,24 @@ database. Until then the role is `None`.
 - **A session in the engine's own process has no principal and no check.** Code that runs there can
   already reach the engine's memory and files.
 
-These parts are not there: a way to add, change or remove a principal while the program runs;
-passwords; the role that each request of a model needs; rights on single objects; an event for a
-refused request.
+These parts are not there: a way to add, change or remove a principal while the program runs; the
+role that each request of a model needs; rights on single objects; an event for a refused request.
 
 ### Principals stored in a database
 
-Each database stores its own principals. A principal has a name, one role and one origin, which is a
-subject or a group of an outside issuer. An authenticator proves who a caller is. The principals say
-what that caller may do in this database, and they do not hold for any other. The five engines
-compile the same source for it (`shared/Engine/DatabasePrincipal*.cs`).
+Each database stores its own principals. A principal has a name, one role, and either an origin or a
+[password](#passwords-of-principals). An origin is a subject or a group of an outside issuer, and an
+authenticator proves that a caller has it. The principals say what a caller may do in this database,
+and they do not hold for any other. The five engines compile the same source for it
+(`shared/Engine/DatabasePrincipal*.cs`).
 
-- **Three facts about a caller count:** its subject, its groups and the issuer of each. The subject
-  is the claim `sub`, or `ClaimTypes.NameIdentifier` without one. A group is a claim `groups` or
-  `ClaimTypes.GroupSid`, one claim for each group. The issuer is the one that the claim names
-  (`Claim.Issuer`). A claim that was made without an issuer has the runtime's `LOCAL AUTHORITY`.
-  Only the claims of the caller's primary identity are read, because that is the one that an
-  authenticator has to authenticate. The name of the caller gives no role, because the client
-  chooses it.
+- **Three facts about an outside caller count:** its subject, its groups and the issuer of each. The
+  subject is the claim `sub`, or `ClaimTypes.NameIdentifier` without one. A group is a claim
+  `groups` or `ClaimTypes.GroupSid`, one claim for each group. The issuer is the one that the claim
+  names (`Claim.Issuer`). A claim that was made without an issuer has the runtime's
+  `LOCAL AUTHORITY`. Only the claims of the caller's primary identity are read, because that is the
+  one that an authenticator has to authenticate. The name of the caller gives no role, because the
+  client chooses it.
 - **The highest role wins.** A caller has the highest role of the principals that stand for its
   subject or for one of its groups. Issuer, subject and group must be equal in every character.
 - **A caller that no principal stands for is refused at the login**, with `CK07107` and the wire
@@ -1916,16 +1979,57 @@ compile the same source for it (`shared/Engine/DatabasePrincipal*.cs`).
   them, and a copy of the database's files carries them. A record starts with the 16 bytes that hold
   a version stamp elsewhere, all zero, because no transaction of a session writes it. The name, the
   role, the kind of the origin, the issuer and the subject or group follow in the form of an index
-  key. One storage transaction writes the changes of a build, so a crash leaves all of them or none.
-  A build that changes nothing writes nothing.
+  key. A principal with a password has the salt, the number of rounds and two keys in place of the
+  last two. One storage transaction writes the changes of a build, so a crash leaves all of them or
+  none. A build that changes nothing writes nothing.
 - **An open reads all principals, and a login reads memory only.** A record that cannot be decoded
   fails the open with `CK06003`, as a damaged catalog does. So do two records with one name or one
   origin. A database never opens with a part of its principals.
 
 The names and the split between database and login follow Azure SQL, where
 `CREATE USER ... FROM EXTERNAL PROVIDER` maps an outside identity or group to a principal of one
-database. Two things differ. The issuer is part of the origin here, because a server can accept
-callers of several issuers. And a principal has exactly one role.
+database, and `CREATE USER ... WITH PASSWORD` makes one that exists in this database only. Two
+things differ. The issuer is part of the origin here, because a server can accept callers of several
+issuers. And a principal has exactly one role.
+
+### Passwords of principals
+
+A server with `AcceptPasswords` lets a client log in with the name and the password of a principal.
+The two sides run SCRAM-SHA-256 (RFC 5802 and RFC 7677), as PostgreSQL does. The
+[Protocol design](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#login-methods) has the
+messages.
+
+- **The password never leaves the client, and no database stores it.** The principal's record has a
+  random salt, the number of rounds and two keys that are calculated from the password. They can
+  check a login. They cannot log in. Somebody who has the files can try passwords against the keys,
+  and each try costs 600,000 rounds of PBKDF2 with HMAC-SHA-256, the number that OWASP recommends.
+- **The client does the slow calculation.** The server needs a few hashes for a login, so nobody can
+  keep it busy with false passwords.
+- **Outside loopback a server with passwords needs TLS.** Somebody who reads a login can try
+  passwords against it in the same way, without asking the server.
+- **An unknown name gets the same answers as a known one.** The server makes up a salt from the name
+  and the random identity of the storage, so the salt is the same at every try. It makes up keys
+  that no password has. It does both for every name, because the time would tell too. The client
+  only hears that the authentication failed. The server's log says whether the name is unknown, has
+  no password or was not proven.
+- **The role is that of the principal whose password was proven.** Claims take no part in it. The
+  caller of the session is a `ClaimsPrincipal` with one claim `sub`. Its value is the stored
+  spelling of the name, and its issuer is the name of the database.
+- **A password has 15 to 1,024 Unicode characters, and there is no other rule.** NIST SP 800-63B-4
+  asks for 15 where a password is the only proof. Its UTF-8 bytes count as they are typed. RFC 5802
+  normalizes the text first. The runtime does not normalize in invariant globalization mode, so a
+  client and a server could disagree about one password.
+- **A build compares each declared password with the stored one.** It writes nothing for the same
+  password and replaces another one. In Verify mode SQL and Graph refuse a password that is not the
+  stored one. The comparison is the slow calculation, so it costs some hundred milliseconds for each
+  password at every start.
+- **A password is a `string` in the API and no value object.** A generated value object prints its
+  text in messages, logs and the debugger. No exception, event or debugger view of the database
+  shows a password, a salt or a key.
+
+These parts are not there: a delay or a lock after failed tries; the variant of the method that ties
+a login to its TLS connection (`SCRAM-SHA-256-PLUS`); a way to change a password while the program
+runs.
 
 ## Error and construction conventions (#1470)
 

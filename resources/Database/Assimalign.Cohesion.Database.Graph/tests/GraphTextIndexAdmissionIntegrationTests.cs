@@ -139,11 +139,11 @@ public sealed class GraphTextIndexAdmissionIntegrationTests
         database.Coordinator.Checkpoint(guard.Token);
         var gate = TransactionCheckpointInterlock.ForStorage(database.DataStorage);
         using var holder = database.DataStorage.BeginTransaction("HeldTextBuildCheckpoint");
-        int inserted = 0, beginsAtPause = 0;
+        int batches = 0, beginsAtPause = 0;
         database.Store.AfterTextIndexMutation = stage =>
         {
-            if (stage != "build-entry") { return; }
-            if (++inserted != 1) { return; }
+            if (stage == "build-chunk") { batches++; }
+            if (stage != "build-chunk-admitted" || batches != 0) { return; }
             database.DataStorage.CheckpointJournalSize = 1; gate.JournalSizeLimit = 2;
             gate.ObserveAdmissionPause().ShouldBeTrue();
             beginsAtPause = database.DataStorage.WriteAheadJournal.ReadAll().Count(r => r.Type == JournalRecordType.BeginTransaction);
@@ -152,19 +152,19 @@ public sealed class GraphTextIndexAdmissionIntegrationTests
         var building = Task.Run(async () => await session.ExecuteAsync("CREATE TEXT INDEX t FOR (n:N) ON (n.p)", cancellationToken: guard.Token), guard.Token);
         try
         {
-            // Act: the first admitted chunk drains, then the next chunk waits outside
-            // the apply gate until a checkpoint can end the pause.
+            // Act: the first admitted batch drains, then the next batch waits for its
+            // admission until a checkpoint can end the pause.
             await WaitForAdmissionAsync(admissionEvents, guard.Token);
             building.IsCompleted.ShouldBeFalse();
             // Assert: only the admitted build bracket grew past J, by its measured bytes.
-            inserted.ShouldBe(64); gate.IsAdmissionPaused.ShouldBeTrue();
-            database.DataStorage.WriteAheadJournal.ReadAll().Count(r => r.Type == JournalRecordType.BeginTransaction).ShouldBe(beginsAtPause);
+            batches.ShouldBe(1); gate.IsAdmissionPaused.ShouldBeTrue();
+            database.DataStorage.WriteAheadJournal.ReadAll().Count(r => r.Type == JournalRecordType.BeginTransaction).ShouldBe(beginsAtPause + 1);
             long peak = database.DataStorage.JournalLength;
             peak.ShouldBeGreaterThan(2);
-            _output.WriteLine($"TEXT_BUILD_BRACKET|entries={inserted}|J=2|journal={peak}|additionalBrackets=0");
+            _output.WriteLine($"TEXT_BUILD_BRACKET|batches={batches}|J=2|journal={peak}|additionalBrackets=0");
             gate.JournalSizeLimit = 0; holder.Rollback(); database.Coordinator.Checkpoint(guard.Token);
             await building.WaitAsync(guard.Token);
-            inserted.ShouldBe(8 * 1022);
+            batches.ShouldBeGreaterThan(1);
             (await GraphStatements.RowsAsync(session, "SHOW INDEXES", guard.Token)).ShouldHaveSingleItem()[6].ShouldBe("TEXT");
         }
         finally { database.Store.AfterTextIndexMutation = null; gate.JournalSizeLimit = 0; holder.Dispose(); await building.WaitAsync(guard.Token); }

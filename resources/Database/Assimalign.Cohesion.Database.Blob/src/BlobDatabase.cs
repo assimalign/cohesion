@@ -61,7 +61,7 @@ public sealed class BlobDatabase : DatabaseInstance
         Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, indexPruner: null,
             engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
 
-        // A wait for the database writer lock ends when the database goes offline (#1268 review):
+        // A wait for a writer's lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
         // reopen, and a writer queued behind it would otherwise wait that long.
         storage.OnOffline = Coordinator.AbandonLockWaits;
@@ -92,7 +92,7 @@ public sealed class BlobDatabase : DatabaseInstance
     internal DatabasePrincipalStore Principals { get; }
 
     // Stores the principals that the program declares, before a server starts.
-    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipalBuilder> declared, CancellationToken cancellationToken)
     {
         try
         {
@@ -325,9 +325,9 @@ public sealed class BlobDatabase : DatabaseInstance
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return RunAsync(session, async operation =>
         {
-            await LockWriterAsync(operation.Context, token).ConfigureAwait(false);
+            await operation.LockContainerAsync(name, token).ConfigureAwait(false);
             var previous = Catalog.FindContainer(name, operation.Context.Snapshot);
-            if (previous != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
+            if (operation.KeepsSnapshot && previous != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowContainerChanged(name);
             }
@@ -376,13 +376,9 @@ public sealed class BlobDatabase : DatabaseInstance
         await using var session = await CreateSessionAsync(cancellationToken).ConfigureAwait(false);
         await RunAsync(session, async operation =>
         {
+            await operation.LockDatabaseAsync(cancellationToken).ConfigureAwait(false);
             var context = operation.Context;
-            await LockWriterAsync(context, cancellationToken).ConfigureAwait(false);
             var existing = Catalog.GetContainers(context.Snapshot);
-            if (!existing.SequenceEqual(Catalog.GetContainers(LatestSnapshot(context))))
-            {
-                DatabaseTransactionAbortedException.ThrowContainersChanged(Name);
-            }
 
             var remaining = new HashSet<string>(declared, StringComparer.Ordinal);
             string owningSchema = Name;
@@ -420,9 +416,9 @@ public sealed class BlobDatabase : DatabaseInstance
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         await RunAsync(session, async operation =>
         {
-            await LockWriterAsync(operation.Context, token).ConfigureAwait(false);
+            await operation.LockContainerAsync(name, token).ConfigureAwait(false);
             var container = RequireContainer(name, operation.Context.Snapshot);
-            if (container != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
+            if (operation.KeepsSnapshot && container != Catalog.FindContainer(name, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowContainerChanged(name);
             }
@@ -432,15 +428,15 @@ public sealed class BlobDatabase : DatabaseInstance
                 throw new DatabaseObjectLockedException(container.Name, container.OwningSchema!, "DROP CONTAINER");
             }
 
-            if (!Catalog.SeesSameBlobs(container.Id, operation.Context.Snapshot, LatestSnapshot(operation.Context)))
+            if (operation.KeepsSnapshot && !Catalog.SeesSameBlobs(container.Id, operation.Context.Snapshot, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowBlobsChanged(name);
             }
 
             foreach (var blob in Catalog.GetBlobs(container.Id, null, operation.Context.Snapshot))
             {
-                await DataStorage.TombstoneContentAsync(Coordinator, operation.Context, Content(blob), token).ConfigureAwait(false);
-                await Catalog.DeleteBlobAsync(container.Id, blob.Name, operation.Context, token).ConfigureAwait(false);
+                var removeRest = await DataStorage.TombstoneContentAsync(Coordinator, operation.Context, Content(blob), token).ConfigureAwait(false);
+                await Catalog.DeleteBlobAsync(container.Id, blob.Name, operation.Context, token, removeRest).ConfigureAwait(false);
             }
             await Catalog.DeleteContainerAsync(container.Id, operation.Context, token).ConfigureAwait(false);
             return true;
@@ -528,46 +524,83 @@ public sealed class BlobDatabase : DatabaseInstance
         }
     }
 
-    // One database writer at a time is deliberately conservative. The shared
-    // lock manager owns waits and releases; readers remain snapshot based.
-    internal async ValueTask LockWriterAsync(TransactionContext context, CancellationToken token)
+    // A writer keeps every other writer from what it changes until its transaction ends: an upload and
+    // a deletion lock the name of the blob, and the creation and the drop of a container lock the name
+    // of the container. Each of them marks the levels above as well, so a drop waits for the writers in
+    // its container, and provisioning waits for all writers. Readers take no lock.
+    internal ValueTask LockDatabaseAsync(TransactionContext context, CancellationToken token)
+        => LockAsync(context, [(LockResource.Database(), LockMode.Exclusive)], token);
+
+    internal ValueTask LockContainerAsync(TransactionContext context, string container, CancellationToken token)
+        => LockAsync(context, [(LockResource.Database(), LockMode.IntentExclusive), (GetContainerLock(container), LockMode.Exclusive)], token);
+
+    internal ValueTask LockBlobAsync(TransactionContext context, string container, string blob, CancellationToken token)
+        => LockAsync(context, [(LockResource.Database(), LockMode.IntentExclusive), (GetContainerLock(container), LockMode.IntentExclusive),
+            (GetBlobLock(container, blob), LockMode.Exclusive)], token);
+
+    internal static LockResource GetContainerLock(string container) => LockResource.Object(HashName(container));
+
+    internal static LockResource GetBlobLock(string container, string blob) => LockResource.Entry(HashName(container), HashName(blob));
+
+    // The 64-bit FNV-1a hash of a name. Two names with one hash share a lock and wait for each other.
+    private static ulong HashName(string name)
     {
-        // An offline database grants no new writer (#1243). A wait for the lock ends with the
-        // coded refusal when the database goes offline: the coordinator fails it with the
-        // storage's offline error (TransactionCoordinator.AbandonLockWaits), which the caller
-        // translates.
-        ThrowIfOffline();
-        await Coordinator.LockManager.AcquireAsync(context.Sequence, LockResource.Database(), LockMode.Exclusive, token).ConfigureAwait(false);
-        try
+        ulong hash = 14695981039346656037UL;
+        foreach (char character in name) { hash = (hash ^ character) * 1099511628211UL; }
+        return hash;
+    }
+
+    // Takes the locks of one operation. While it waits for one of them it holds none of the others: the
+    // transaction it waits for may have to drop the container next, and a mark on the container would keep
+    // it from that. So only the locks of a transaction's earlier operations can be part of a deadlock, and
+    // an operation outside an explicit transaction never is. A session runs one operation at a time, so
+    // what was granted since the mark is this operation's, which has written nothing yet.
+    private async ValueTask LockAsync(TransactionContext context, (LockResource Resource, LockMode Mode)[] locks, CancellationToken token)
+    {
+        var manager = Coordinator.LockManager;
+        var mark = manager.MarkStatement(context.Sequence);
+        while (true)
         {
-            // A session may close or its transaction may roll back while this
-            // request waits. ReleaseAll at the end fails the requests it finds
-            // queued, but one queued just after it is granted later to the ended
-            // owner, which must release that grant before the operation leaves
-            // the wait; otherwise the database writer lock stays granted to an
-            // ended transaction. The kernel sets the state before it releases.
-            // While the transaction manager still tracks the owner (a rollback
-            // whose undo is deferred), the coordinator's lock manager leaves that
-            // release to the manager, which makes it once the undo completes (#1226).
-            token.ThrowIfCancellationRequested();
-            ThrowIfDisposed();
-            ThrowIfOffline();
-            if (context.State != TransactionState.Active)
+            int missing = Array.FindIndex(locks, item => !manager.TryAcquire(context.Sequence, item.Resource, item.Mode));
+            try
             {
-                throw DatabaseException.CreateBlobFailure("CK04002", ErrorMessages.BlobDatabaseLockWriterAsyncDatabase);
+                // A session may close or its transaction may roll back while this
+                // request waits. ReleaseAll at the end fails the requests it finds
+                // queued, but one queued just after it is granted later to the ended
+                // owner, which must release that grant before the operation leaves
+                // the wait; otherwise the lock stays granted to an ended
+                // transaction. The kernel sets the state before it releases.
+                // While the transaction manager still tracks the owner (a rollback
+                // whose undo is deferred), the coordinator's lock manager leaves that
+                // release to the manager, which makes it once the undo completes (#1226).
+                // An offline database grants no new writer (#1243).
+                token.ThrowIfCancellationRequested();
+                ThrowIfDisposed();
+                ThrowIfOffline();
+                if (context.State != TransactionState.Active)
+                {
+                    throw DatabaseException.CreateBlobFailure("CK04002", ErrorMessages.BlobDatabaseLockWriterAsyncDatabase);
+                }
             }
-        }
-        catch
-        {
-            Coordinator.LockManager.ReleaseAll(context.Sequence);
-            throw;
+            catch
+            {
+                manager.ReleaseAll(context.Sequence);
+                throw;
+            }
+
+            if (missing < 0) { return; }
+            manager.ReleaseSince(mark);
+            // The wait ends with the coded refusal when the database goes offline: the coordinator
+            // fails it with the storage's offline error (TransactionCoordinator.AbandonLockWaits),
+            // which the caller translates.
+            await manager.AcquireAsync(context.Sequence, locks[missing].Resource, locks[missing].Mode, token).ConfigureAwait(false);
         }
     }
 
-    // Called only under the database writer lock, after all earlier writers
-    // finished. Preserve the caller's own uncommitted writes in the latest view.
-    // Committed writers may still be tracked after releasing the lock; they
-    // must already be visible to the next writer during that handoff.
+    // Called only for a name whose lock the caller holds, so all earlier writers
+    // of that name have finished. Preserve the caller's own uncommitted writes in
+    // the latest view. Committed writers may still be tracked after releasing the
+    // lock; they must already be visible to the next writer during that handoff.
     internal TransactionSnapshot LatestSnapshot(TransactionContext context) => new(context.Sequence,
         TransactionSequence.None, new TransactionSequence(ulong.MaxValue), Coordinator.GetOpenContexts().Where(item => item.State != TransactionState.Committed).Select(item => item.Sequence));
 
