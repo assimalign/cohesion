@@ -231,6 +231,13 @@ db.Notifications.Add(new UserNotificationEntity { Id = Guid.NewGuid(), Message =
 await db.SaveChangesAsync();
 ```
 
+The model of a context is built once, when the first context of its class is used. An application that asks for it when
+it starts finds a mistake in the model there, and not in its first request:
+
+```csharp
+_ = new UserContext(client).Model;
+```
+
 C# query syntax works as well, on a query type of our own and not on `IQueryable<T>`:
 
 ```csharp

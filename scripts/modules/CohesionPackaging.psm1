@@ -185,6 +185,9 @@ $script:CohesionReleaseLibrary = @(
     # libraries/OpenTelemetry
     'libraries/OpenTelemetry/Assimalign.Cohesion.OpenTelemetry'
 
+    # libraries/Orm
+    'libraries/Orm/Assimalign.Cohesion.Orm'
+
     # libraries/Resilience
     'libraries/Resilience/Assimalign.Cohesion.Resilience'
     'libraries/Resilience/Assimalign.Cohesion.Resilience.CircuitBreaker'
@@ -237,12 +240,14 @@ $script:CohesionReleaseLibrary = @(
     'resources/Database/Assimalign.Cohesion.Database.Documents'
     'resources/Database/Assimalign.Cohesion.Database.Documents.Client'
     'resources/Database/Assimalign.Cohesion.Database.Documents.Language'
+    'resources/Database/Assimalign.Cohesion.Database.Documents.Orm'
     'resources/Database/Assimalign.Cohesion.Database.Documents.Protocol'
     'resources/Database/Assimalign.Cohesion.Database.Embedded'
     'resources/Database/Assimalign.Cohesion.Database.Execution'
     'resources/Database/Assimalign.Cohesion.Database.Graph'
     'resources/Database/Assimalign.Cohesion.Database.Graph.Client'
     'resources/Database/Assimalign.Cohesion.Database.Graph.Language'
+    'resources/Database/Assimalign.Cohesion.Database.Graph.Orm'
     'resources/Database/Assimalign.Cohesion.Database.Graph.Protocol'
     'resources/Database/Assimalign.Cohesion.Database.Graph.Schema'
     'resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations'
@@ -250,6 +255,7 @@ $script:CohesionReleaseLibrary = @(
     'resources/Database/Assimalign.Cohesion.Database.Indexing'
     'resources/Database/Assimalign.Cohesion.Database.KeyValuePair'
     'resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Client'
+    'resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm'
     'resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Protocol'
     'resources/Database/Assimalign.Cohesion.Database.Language'
     'resources/Database/Assimalign.Cohesion.Database.Protocol'
@@ -257,6 +263,7 @@ $script:CohesionReleaseLibrary = @(
     'resources/Database/Assimalign.Cohesion.Database.Sql'
     'resources/Database/Assimalign.Cohesion.Database.Sql.Client'
     'resources/Database/Assimalign.Cohesion.Database.Sql.Language'
+    'resources/Database/Assimalign.Cohesion.Database.Sql.Orm'
     'resources/Database/Assimalign.Cohesion.Database.Sql.Protocol'
     'resources/Database/Assimalign.Cohesion.Database.Sql.Schema'
     'resources/Database/Assimalign.Cohesion.Database.Sql.Schema.Migrations'

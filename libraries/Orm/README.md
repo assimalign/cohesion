@@ -65,7 +65,10 @@ full reference graph of the repository is in [docs/DEPENDENCIES.md](../../docs/D
 
 All four databases have a model builder and a context that reads and saves. Key-Value has no queries, so its context
 finds entities by their keys. An application that uses the family can be compiled ahead of time. What is missing is in
-the "Not here yet" list of each `DESIGN.md`. No package of the family is released yet.
+the "Not here yet" list of each `DESIGN.md`.
+
+Every project is a NuGet package. An application references the package of its database, and the base comes along with
+its generator. No shared framework contains them, because only the program that uses a database needs one.
 
 | Project | Documents |
 | --- | --- |

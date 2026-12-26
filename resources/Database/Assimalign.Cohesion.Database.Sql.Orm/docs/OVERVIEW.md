@@ -122,7 +122,8 @@ at all. The order of the calls does not matter: the save sorts the rows so that 
 - **A relationship can be changed on either side**, through the reference, the list or the property of the foreign key.
   Afterwards both sides show it.
 - **An entity that is taken out of a list loses its reference.** When the reference is part of its key, it is deleted.
-  When the reference is required, the save is refused, and `Remove` says that it is meant.
+  When the reference is required, the save is refused, and `Remove` says that it is meant. It is required when the
+  entity also has a property for the foreign key that cannot be `null`, as a `UserId UserId` beside its `User`.
 - **Removing an entity does not remove what refers to it.** The `ON DELETE` of the foreign key does that, and without one
   the save fails with `StillReferenced`. The context does not hear about what the database removed.
 - **The last save wins, unless the entity has a version.** With
