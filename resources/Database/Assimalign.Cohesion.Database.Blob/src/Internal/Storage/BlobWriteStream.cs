@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -15,10 +16,13 @@ internal sealed class BlobWriteStream : Stream
     private readonly BlobStorage _storage;
     private readonly TransactionCoordinator _coordinator;
     private readonly TransactionContext _context;
-    private readonly Func<BlobContentReference, ValueTask> _complete;
+    private readonly Func<BlobContentReference, Func<StorageTransaction, ulong>?, ValueTask> _complete;
     private readonly Func<Exception, ValueTask> _abort;
     private readonly CancellationToken _lifetimeCancellation;
     private readonly byte[] _buffer = new byte[BlobChunkCodec.PayloadSize];
+    // Complete chunks that no bracket has stored yet.
+    private byte[][] _waiting = [];
+    private int _waitingCount;
     private int _buffered;
     private long _length;
     private ulong _head;
@@ -29,16 +33,20 @@ internal sealed class BlobWriteStream : Stream
 
     /// <summary>Initializes a new instance of the <see cref="BlobWriteStream"/> class.</summary>
     /// <param name="storage">The blob storage that receives the persisted content chunks.</param>
-    /// <param name="coordinator">The transaction coordinator that applies each chunk write as a statement.</param>
+    /// <param name="coordinator">The transaction coordinator that applies each bracket of chunks as a statement.</param>
     /// <param name="context">The transaction the upload writes under.</param>
-    /// <param name="complete">The callback invoked with the content reference once the upload is published.</param>
+    /// <param name="complete">
+    /// The callback that publishes the upload. It gets the content reference and, unless every byte is
+    /// stored already, the write of the last chunk, which returns the head of the content. The callback
+    /// runs that write in the bracket of its own change, so a small upload is one change of the storage.
+    /// </param>
     /// <param name="abort">The callback invoked with the failure when the upload fails.</param>
     /// <param name="lifetimeCancellation">The token that cancels the upload for the lifetime of its owner.</param>
     public BlobWriteStream(
         BlobStorage storage,
         TransactionCoordinator coordinator,
         TransactionContext context,
-        Func<BlobContentReference, ValueTask> complete,
+        Func<BlobContentReference, Func<StorageTransaction, ulong>?, ValueTask> complete,
         Func<Exception, ValueTask> abort,
         CancellationToken lifetimeCancellation)
     {
@@ -75,11 +83,13 @@ internal sealed class BlobWriteStream : Stream
                 _buffered += count;
                 _length = checked(_length + count);
                 buffer = buffer[count..];
-                if (_buffered == _buffer.Length)
+                if (_buffered == _buffer.Length && EndChunk())
                 {
-                    PersistBufferAsync(default).AsTask().GetAwaiter().GetResult();
+                    PersistAsync(default).AsTask().GetAwaiter().GetResult();
                 }
             }
+
+            PersistAsync(default).AsTask().GetAwaiter().GetResult();
         }
         catch (Exception error)
         {
@@ -107,11 +117,13 @@ internal sealed class BlobWriteStream : Stream
                 _buffered += count;
                 _length = checked(_length + count);
                 buffer = buffer[count..];
-                if (_buffered == _buffer.Length)
+                if (_buffered == _buffer.Length && EndChunk())
                 {
-                    await PersistBufferAsync(cancellationToken).ConfigureAwait(false);
+                    await PersistAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
+
+            await PersistAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -130,7 +142,8 @@ internal sealed class BlobWriteStream : Stream
         EnsureWritable();
         try
         {
-            await PersistBufferAsync(cancellationToken).ConfigureAwait(false);
+            if (_buffered != 0) { EndChunk(); }
+            await PersistAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -139,12 +152,24 @@ internal sealed class BlobWriteStream : Stream
         }
     }
 
-    private async ValueTask PersistBufferAsync(CancellationToken cancellationToken)
+    // Moves the buffered bytes into a chunk of their own. True when enough chunks wait for one bracket.
+    private bool EndChunk()
+    {
+        if (_waitingCount == _waiting.Length)
+        {
+            Array.Resize(ref _waiting, _waitingCount == 0 ? 1 : BlobStorage.ChunksPerBracket);
+        }
+        _waiting[_waitingCount++] = BlobChunkCodec.Encode(_buffer.AsSpan(0, _buffered), _context.Sequence);
+        _buffered = 0;
+        return _waitingCount == BlobStorage.ChunksPerBracket;
+    }
+
+    private async ValueTask PersistAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _lifetimeCancellation.ThrowIfCancellationRequested();
         EnsureTransaction();
-        if (_buffered == 0)
+        if (_waitingCount == 0)
         {
             return;
         }
@@ -156,28 +181,33 @@ internal sealed class BlobWriteStream : Stream
             ? CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation, cancellationToken) : null;
         cancellationToken = linked?.Token ?? (cancellationToken.CanBeCanceled ? cancellationToken : _lifetimeCancellation);
 
-        var record = BlobChunkCodec.Encode(_buffer.AsSpan(0, _buffered), _context.Sequence);
-        ulong next = await _coordinator.ApplyStatementAsync(_context, bracket =>
+        await _coordinator.ApplyStatementAsync(_context, WriteChunks, cancellationToken).ConfigureAwait(false);
+        Array.Clear(_waiting, 0, _waitingCount);
+        _waitingCount = 0;
+    }
+
+    // Stores the waiting chunks behind the ones before them and returns the place of the first chunk of the content.
+    private ulong WriteChunks(StorageTransaction bracket)
+    {
+        for (int index = 0; index < _waitingCount; index++)
         {
-            var (page, slot) = _storage.InsertChunk(bracket, record);
+            var (page, slot) = _storage.InsertChunk(bracket, _waiting[index]);
             ulong location = BlobStorage.PackLocation(page, slot);
-            if (_tail != 0)
+            if (_tail == 0)
+            {
+                _head = location;
+            }
+            else
             {
                 var (tailPage, tailSlot) = BlobStorage.UnpackLocation(_tail);
-                var tail = _storage.ReadEntry(tailPage, tailSlot).ToArray();
+                byte[] tail = index == 0 ? _storage.ReadEntry(tailPage, tailSlot).ToArray() : _waiting[index - 1];
                 BlobChunkCodec.WriteNext(tail, location);
                 _storage.UpdateEntry(bracket, tailPage, tailSlot, tail);
             }
             _coordinator.VersionStore.RecordCreated(_context.Sequence, page, slot);
-            return location;
-        }, cancellationToken).ConfigureAwait(false);
-        if (_head == 0)
-        {
-            _head = next;
+            _tail = location;
         }
-
-        _tail = next;
-        _buffered = 0;
+        return _head;
     }
 
     private void EnsureWritable()
@@ -224,9 +254,11 @@ internal sealed class BlobWriteStream : Stream
 
         try
         {
-            await PersistBufferAsync(default).ConfigureAwait(false);
             _lifetimeCancellation.ThrowIfCancellationRequested();
-            await _complete(new BlobContentReference(_head, _length, Crc32C.Finalize(_checksum))).ConfigureAwait(false);
+            EnsureTransaction();
+            if (_buffered != 0) { EndChunk(); }
+            await _complete(new BlobContentReference(_head, _length, Crc32C.Finalize(_checksum)), _waitingCount == 0 ? null : WriteChunks)
+                .ConfigureAwait(false);
         }
         catch (Exception error)
         {

@@ -538,7 +538,7 @@ a different contract from Graph, Documents and Blob, deliberately:
   `DatabaseTransactionAbortedException`, even when the kernel defers the rollback's undo and the
   transaction keeps the locks it was granted. And a request queued just after the end is checked once
   the grant arrives: the executor releases a grant made to an ended transaction and fails the
-  command, as the Graph, Documents and Blob engines do for their writer lock; while the kernel
+  command, as the Graph, Documents and Blob engines do for their writer locks; while the kernel
   still tracks the transaction (its undo deferred), the coordinator's lock manager leaves that
   release to the transaction manager, which makes it once the undo completes. A grant to a
   transaction that is still active is kept when the command then fails, because releasing all of
