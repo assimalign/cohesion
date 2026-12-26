@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Language;
@@ -29,6 +30,8 @@ internal sealed class DocumentOperation
     private TransactionContext? _snapshotPin;
     private int _finished;
     private DocumentAggregateMemory? _statementMemory;
+    private TransactionSavepoint? _start;
+    private bool _beganAgain;
 
     /// <summary>Initializes a new instance of the <see cref="DocumentOperation"/> class.</summary>
     /// <param name="database">The database the statement runs on.</param>
@@ -103,15 +106,79 @@ internal sealed class DocumentOperation
         }
     }
 
+    /// <summary>
+    /// Takes the writer lock of the database for the next write of the statement. If the snapshot of the statement
+    /// misses the last writer, this marks the point to which <see cref="BeginAgainAsync"/> takes its writes back. The
+    /// lock is older than the mark, so it stays.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>A task that completes when the statement holds the lock.</returns>
+    internal async ValueTask LockWriterAsync(CancellationToken cancellationToken)
+    {
+        if (await _database.LockWriterAsync(Context, cancellationToken).ConfigureAwait(false) || _start is not null
+            || (_transaction is not null && _transaction.IsolationLevel != IsolationLevel.ReadCommitted)) { return; }
+        _start = await _database.Coordinator.CreateSavepointAsync(_context, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Gets whether the statement may begin again after a failure.
+    /// </summary>
+    /// <param name="error">The failure.</param>
+    /// <returns>True for the first write conflict of a statement that is marked and not ended.</returns>
+    internal bool CanBeginAgain(Exception error) => _start is not null && !_beganAgain && !TransactionHasEnded
+        && Context.State == TransactionState.Active && DatabaseTransactionAbortedException.IsWriteConflict(error);
+
+    /// <summary>
+    /// Takes the writes of the statement back and gives it a new snapshot and a new memory budget.
+    /// </summary>
+    /// <returns>A task that completes when the statement can run again.</returns>
+    internal async ValueTask BeginAgainAsync()
+    {
+        // The disposal of the session can end the statement at the same time.
+        await _completionGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            EnsureActive();
+            _beganAgain = true;
+            await _database.Coordinator.RollbackToSavepointAsync(_context, _start!, CancellationToken.None).ConfigureAwait(false);
+            _statementMemory?.Clear();
+            _statementMemory = null;
+            Context = _context.PinCommittedSnapshot();
+        }
+        finally { _completionGate.Release(); }
+    }
+
     internal void EnsureActive()
     {
         _database.EnsureNotDisposed();
         _database.ThrowIfOffline();
         _session.ThrowIfNotOpen();
-        if (Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0)
+        if (Context.State != TransactionState.Active || Volatile.Read(ref _finished) != 0) { throw Ended(); }
+    }
+
+    private static DatabaseException Ended() => DatabaseException.CreateDocumentsFailure("CK04002", ErrorMessages.DocumentOperationEnsureActiveDatabase);
+
+    // Another thread can roll the transaction back while the statement runs. That counts from its start: the kernel
+    // keeps the transaction active while it takes back what it wrote, and the statement then finds fewer documents,
+    // or older ones. EnsureActive runs for every document and only looks at the state, without a lock.
+    private bool TransactionHasEnded => _transaction is { AcceptsStatements: false } && !TransactionCoordinator.IsPartialUndoPending(_context);
+
+    /// <summary>
+    /// Gets the error of a failed statement whose transaction, session or database another thread ended while it
+    /// ran. Its own failure then only says what the content taken back made of it.
+    /// </summary>
+    /// <param name="error">The statement's failure.</param>
+    /// <returns>The error that reports the end, or null when <paramref name="error"/> stands.</returns>
+    internal Exception? FindEnd(Exception error)
+    {
+        if ((!TransactionHasEnded && !_database.IsClosed && _session.State != SessionState.Closed)
+            || TransactionCoordinator.IsPartialUndoPending(_context) || DatabaseFailure.StaysTrueAfterEnd(error))
         {
-            throw DatabaseException.CreateDocumentsFailure("CK04002", ErrorMessages.DocumentOperationEnsureActiveDatabase);
+            return null;
         }
+        try { EnsureActive(); }
+        catch (Exception end) when (end is ObjectDisposedException or DatabaseException) { return DatabaseFailure.ReportEnd(end, error); }
+        return DatabaseFailure.ReportEnd(Ended(), error);
     }
 
     internal async ValueTask CompleteAsync()
@@ -119,7 +186,9 @@ internal sealed class DocumentOperation
         await _completionGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            // A result is complete only if its transaction has not begun to end.
             EnsureActive();
+            if (TransactionHasEnded) { throw Ended(); }
             bool committed = false;
             try
             {
@@ -127,6 +196,10 @@ internal sealed class DocumentOperation
                 {
                     await _database.Coordinator.CommitAsync(_context).ConfigureAwait(false);
                     committed = true;
+                }
+                else if (_start is not null)
+                {
+                    await _database.Coordinator.ReleaseSavepointAsync(_context, _start).ConfigureAwait(false);
                 }
             }
             finally

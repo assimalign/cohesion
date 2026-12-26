@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
@@ -52,13 +53,15 @@ public sealed partial class SqlDatabaseSession
                 var scope = new SqlStatementContext(transaction.Context, _coordinator, transactionStart: transaction.TransactionStart);
                 await transaction.GetDeferredForeignKeys().SetModeAsync(scope, selected, control.DeferConstraints, cancellationToken).ConfigureAwait(false);
             }
-            return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
+            return transaction.CanPublishResult ? new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0)
+                : throw transaction.CreateStatementRefusal();
         }
         catch (Exception error)
         {
             if (error is not SqlDefinitionChangedException && transaction is not null && mark is { } start && !_database.IsOffline &&
                 transaction.Context.State == TransactionState.Active && !TransactionCoordinator.IsPartialUndoPending(transaction.Context))
             { _coordinator.LockManager.ReleaseSince(start); }
+            if (transaction?.EndedBefore(error) == true) { throw DatabaseFailure.ReportEnd(transaction.CreateStatementRefusal(), error); }
             if (error is TransactionDeadlockException deadlock) { throw SqlExecutionException.Deadlock(deadlock); }
             if (error is TransactionAbortedException aborted) { throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, aborted); }
             if (transaction is not null && SqlDatabase.IsStorageFailure(error))

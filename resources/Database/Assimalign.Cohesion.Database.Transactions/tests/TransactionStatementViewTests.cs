@@ -41,6 +41,37 @@ public class TransactionStatementViewTests
         await manager.CommitAsync(context);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - PinCommittedSnapshot: Should see what is committed by now and nothing later, and keep its versions")]
+    [InlineData(IsolationLevel.Snapshot)]
+    [InlineData(IsolationLevel.ReadCommitted)]
+    public async Task PinCommittedSnapshot_AfterCommit_ShouldSeeItAndNothingLaterAsync(IsolationLevel isolation)
+    {
+        // Arrange
+        var manager = CreateManager();
+        await using var _ = manager;
+        var context = await manager.BeginAsync(isolation);
+        var running = await manager.BeginAsync();
+        var writer = await manager.BeginAsync();
+        await manager.CommitAsync(writer);
+
+        // Act
+        var view = context.PinCommittedSnapshot();
+        var later = await manager.BeginAsync();
+        await manager.CommitAsync(later);
+        await manager.CommitAsync(running);
+
+        // Assert
+        view.Sequence.ShouldBe(context.Sequence);
+        view.IsolationLevel.ShouldBe(isolation);
+        view.Snapshot.IsVisible(writer.Sequence).ShouldBeTrue();
+        view.Snapshot.IsVisible(running.Sequence).ShouldBeFalse();
+        view.Snapshot.IsVisible(later.Sequence).ShouldBeFalse();
+        (context.Snapshot.IsVisible(writer.Sequence)).ShouldBe(isolation == IsolationLevel.ReadCommitted);
+        await Should.ThrowAsync<System.Exception>(async () => await manager.CommitAsync(view));
+        await manager.CommitAsync(context);
+        view.State.ShouldBe(TransactionState.Committed);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - PinStatementSnapshot: Should share the transaction's identity, sequence and isolation level")]
     public async Task PinStatementSnapshot_OfActiveContext_ShouldShareIdentity()
     {
