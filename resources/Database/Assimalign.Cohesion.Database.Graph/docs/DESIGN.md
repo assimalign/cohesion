@@ -961,18 +961,19 @@ cross-model matrix and the existing reader, lock, cancellation and lifecycle sui
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
-Catalog undo removes the exact undone metadata reference, including definition,
-child-name and schema-name directory routes. GraphStore journals before-images of the affected
-entity chain, definition membership, label/type tokens and advisory counts only for marked
-writers. Restore is idempotent across failed undo brackets and whole-transaction abort, and
-never materializes the full graph. IndexUndo equality/hash use the immutable store identity and
-physical index generation. Shared record/index undo restores postings and constraints with
-these directories before marker-scoped locks are released.
+Catalog undo removes the exact undone metadata reference, including definition, child-name and
+schema-name directory routes. GraphStore records what a publication adds to its memory, only for
+marked writers: a new definition id, and the label or type tokens the store did not know. A write
+that adds neither records nothing here, because the element trees undo their own entries. Undo
+removes the same again. It is idempotent across failed undo brackets and whole-transaction abort,
+and never materializes the full graph. IndexUndo equality/hash use the immutable store identity and
+physical index generation. Shared record/index undo restores postings and constraints with these
+directories before marker-scoped locks are released.
 Marked entity/definition publication and its directory before-image are recorded inside the
 admitted apply, before the physical bracket commits. A host rollback claiming the end after apply
 therefore sees the complete ordered ledger; no late marked directory entry can outlive or reorder
 that undo. Unmarked writers publish only after successful bracket commit, so a refused commit
-cannot leave label/type tokens, counts or entity references for rolled-back pages. Scope registration
+cannot leave label/type tokens or definitions for rolled-back pages. Scope registration
 publishes immutable dictionary snapshots under the existing catalog monitor; the existing writer
 lookup moves to the publication decision without adding a lock or lookup to unmarked writes.
 Only marker registration/release copies these snapshots; the last release restores null.
@@ -1733,10 +1734,14 @@ Graph validates the finished ON CREATE row before publication.
 
 ### Failed statements in explicit transactions (#1188)
 
-A failed statement aborts the whole explicit transaction. This includes a write
-that would exceed the 64 MiB undo ledger limit. Graph reports CG05020 with the
+A failed statement aborts the whole explicit transaction. This includes a write whose undo
+found no room in the [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+A file engine moves undo past 64 MiB to `RootPath/.cohesion-temp/graph`, so Graph reports CG05020
+when the temporary space is full or unavailable. The message has the reason and the
 charged byte count and advises committing in smaller transactions. An auto-commit
-failure leaves no writes. Only a live undo marker needs directory before-images.
+failure leaves no writes. Only a live undo marker needs directory before-images. One is a
+record in the ledger with the id of a new index definition, or with the names of labels or of a
+relationship type when the change is the first to use them. Any other change needs none.
 Graph writes can span separate physical brackets. The owner retained this full-abort rule with named savepoints
 (#1726, 2026-10-25): ROLLBACK TO does not recover ordinary failed statements. The session
 continues to follow the existing Neo4j-style failure contract:
@@ -2057,10 +2062,8 @@ bars use the list-comprehension disambiguation rule: prefer a complete WHERE | p
 Malformed missing-projection forms use CG00014 or the ordinary CG00002 syntax diagnostic.
 
 Lexical shape analysis binds inner node/relationship kinds and leaves outer callbacks live
-through projection, including reduce accumulator closure. Scalar projections of inner entities
-and groups cross Execute using GraphValueCodec. Entity-valued lists retain CG05001 until #1662, including empty
-or FALSE-filtered lists. In-process results can contain nodes, relationships and paths.
-No public interface, assembly reference, wire capability, format or disk version changes.
+through projection, including reduce accumulator closure. Lists of scalars, nodes, relationships and
+paths cross Execute using GraphValueCodec, with the values of an in-process result.
 
 Reference evidence (local Neo4j clone; no code copied):
 
@@ -2144,16 +2147,17 @@ mixtures to Decimal. Decimal/floating mixtures and other dynamic kinds use Datab
 without coercing cells, including when a composite ends a NEXT chain. Composite planning propagates CAST operand
 nullability, and unresolved static nullability is conservatively nullable across skipped branches.
 Terminal composites pass rows
-directly to the same collector, including unaliased computed columns. Composite-value encoding flags cover all operands. Static scalar/composite/entity-list admission visits every leaf, even an
-empty later operand. EXPLAIN uses explicit-stack traversal to retain every operator group
-and append every operand's complete plan, including correlated apply nodes. Root operator
-attribution also names the actual conjunction. Warnings retain
-operand source order. No public interface, assembly reference, persisted format or wire change
-is introduced. GraphUnionTests compares generated graphs to an independent structural bag/set
-oracle; GraphUnionExecutionTests proves one statement snapshot, cancellation in both operands,
-metadata and typed path delivery. Work accounting is deterministic and linear: doubling two
-100-row operands to two 200-row operands doubles recorded work from 400 to 800 units in each mode.
-GraphUnionWireTests covers InMemory and TCP, refusals, entity-list admission and session reuse.
+directly to the same collector, including unaliased computed columns. Composite-value encoding flags
+cover all operands. The Execute gate for entity columns visits every leaf, even an empty later
+operand. EXPLAIN uses explicit-stack traversal to retain every operator group and append every
+operand's complete plan, including correlated apply nodes. Root operator attribution also names the
+actual conjunction. Warnings retain operand source order. No public interface, assembly reference,
+persisted format or wire change is introduced. GraphUnionTests compares generated graphs to an
+independent structural bag/set oracle; GraphUnionExecutionTests proves one statement snapshot,
+cancellation in both operands, metadata and typed path delivery. Work accounting is deterministic
+and linear: doubling two 100-row operands to two 200-row operands doubles recorded work from 400 to
+800 units in each mode. GraphUnionWireTests covers InMemory and TCP, refusals, entity lists and
+session reuse.
 
 ### Linear composition (#1145)
 
@@ -2164,8 +2168,28 @@ WITH WHERE validates independently of ORDER BY expression reuse. DISTINCT or agg
 Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j:
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:1723-1724,1965,1998-2030; front-end/rewriting/src/main/scala/org/neo4j/cypher/internal/rewriting/rewriters/PropertyPredicateNormalizer.scala:35-41; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticPatternCheck.scala:101-103; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticError.scala:725; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticExpressionCheck.scala:495 and interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/commands/expressions/Property.scala:43-79 (the latter paths are also under community/cypher).
 
-Read stages exchange one owned slot binding at a time in source order. Writes acquire the writer lock before any stage. Each mutation receives its complete target table. Within a CALL that table covers a single invocation, and the next invocation sees its changes. Outer stages still exchange complete tables; paging never reduces an already admitted mutation set. Both paths use the statement's retained-memory and physical-work budgets (#1533). FOR elements consume physical work units. Statements observe their own writes at both supported isolation levels. NEXT after a write without RETURN seeds one empty binding. Entity-kind proofs and nullable element shapes survive WITH/NEXT and nested list access. COLLECT omits null operands; nullable literal elements retain optional path restrictions. Runtime FOR elements and carried MATCH/DELETE bindings are checked before graph operations: incompatible values raise CG02013, while scalar binding rejections remain CG03003 during planning. The pipeline uses typed dispatch without reflection or runtime code generation.
+Read stages exchange one owned slot binding at a time in source order. Writes acquire the writer
+lock before any stage. Each mutation receives its complete target table. Within a CALL that table
+covers a single invocation, and the next invocation sees its changes. Paging never reduces an
+already admitted mutation set. Both paths use the statement's retained-memory and physical-work
+budgets (#1533). FOR elements consume physical work units. Statements observe their own writes at
+both supported isolation levels. NEXT after a write without RETURN seeds one empty binding.
+Entity-kind proofs and nullable element shapes survive WITH/NEXT and nested list access. COLLECT
+omits null operands; nullable literal elements retain optional path restrictions. Runtime FOR
+elements and carried MATCH/DELETE bindings are checked before graph operations: incompatible
+values raise CG02013, while scalar binding rejections remain CG03003 during planning. The pipeline
+uses typed dispatch without reflection or runtime code generation.
 
+**Reading stages of a writing statement.** MATCH, LET, FILTER, FOR, WITH, a RETURN before NEXT and
+a CALL that only reads pass on one row at a time in a writing statement too. Their rows become a
+complete table before the next stage that writes, so a write never changes what the statement
+still reads. They also become one after a projection with groups, DISTINCT or ORDER BY, which
+releases that state before the next stage starts, before a composite query, before a NEXT that
+drops them, and at the end. The statement therefore holds the rows that reach a write and the
+cursors of the stages that are open together, and a LIMIT before the write stops the stages ahead
+of it. An error that only a row behind the LIMIT would raise is not raised, as in a statement that
+only reads. `GraphWriteTable.DrainAsync` hands out the rows of the last table and gives each one
+back when the reader moves on, so two complete tables are not held at once.
 
 MATCH and OPTIONAL MATCH execute as source-ordered joins over a nullable binding table. Each
 `GraphMatchClausePlan` records its paths, clause-local predicate, optional flag, newly declared
@@ -2233,7 +2257,8 @@ GraphProjectionPlan and GraphDistinctPlan both have EXPLAIN mappings and descrip
 
 The owner's Execute default is a conservative static gate over planned column kinds. The wire
 request marks its scalar requirement internally; the executor checks it after binding and planning,
-before writer locking, reads or writes. Node, relationship or path columns fail with CG05001
+before writer locking, reads or writes. A column that may be a list or a map passes, whatever it
+contains. Any other column that may be a node, relationship or path fails with CG05001
 and the existing ExecutePaths guidance, even for empty matches. Collection and CASE result
 kinds propagate possible entities through the closed planner dispatch (#1146). EXPLAIN
 bypasses execution and continues to return scalar description rows for entity projections.
@@ -2647,7 +2672,20 @@ projected values remain charged while a downstream iterator holds them. Operator
 lists from their parameter or variable scope. When an operator first keeps a list or map parameter,
 the statement takes a reference too. Later rows find the same entry without walking its children
 again. The last lease releases the statement's references. If a walk fails, its undo journal
-returns both references.
+returns both references. A list or map inside a parameter is treated the same way when the text
+of the statement fixes its place, as in `$m.items`, `$rows[1]` and `$rows[$i]`. An index that
+changes from row to row can name every part of the parameter, so its part is walked for each row.
+
+A retained list or map does not change. For one with 32 values or more, the ledger keeps what the
+statement has worked out about it (`GraphContainerFacts`): its encoded size with its number of
+values and its depth, and its hash code. The size with the content of its nodes, relationships and
+paths, which only a result on the wire counts, is kept apart from the size in process. A larger
+value around it is then measured without reading it, and so is a result row that carries it.
+DISTINCT, grouping, DISTINCT aggregates and the set operators hash it once. The facts leave
+together with the entry. Equality for grouping takes one object as equal to itself. The `=`
+operator still compares its values, because a NULL among them makes the answer unknown. An ORDER
+BY key shares a list that holds no map. A slice, a comprehension or any other expression that
+builds a list still costs its length for each row.
 
 The ledger charges containers and supported immutable leaves once across operators, including
 small strings, byte arrays and boxed scalars. Nested boxed scalars use a 48-byte identity entry.
@@ -3170,10 +3208,11 @@ identities and nullable ownership values. The same `Execute` exchange now serves
 `INSERT`, `DELETE` and `DETACH DELETE` through the engine session; ownership, cycle and mutation
 validation remain engine responsibilities. Entity and path projections use `ExecutePaths`, which
 dispatches a `GraphPathsQueryRequest` and writes one `Path` frame for each real engine path,
-followed by `PathsComplete`. Ordinary `Execute` rejects unsupported entity-shaped values instead
-of producing scalar stand-ins. [Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/DESIGN.md)
-provides typed access to both exchanges. The catalog contracts below remain unchanged. No existing
-interface gained a transport member.
+followed by `PathsComplete`. Ordinary `Execute` returns entities inside lists and maps and rejects a
+column that is itself an entity instead of producing scalar stand-ins.
+[Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/DESIGN.md) provides typed access
+to both exchanges. The catalog contracts below remain unchanged. No existing interface gained a
+transport member.
 
 Each statement has a fixed ordered column contract. All name columns are strings, identity columns
 are GUIDs, and `IS_REQUIRED` and `IS_UNIQUE` are Booleans.
@@ -3621,6 +3660,13 @@ a value with CASE, COALESCE or NULLIF pass the checked value on. A repeated path
 list directly. A list with 65,536 elements already exceeds the limit because its root counts too.
 COLLECT_LIST counts the root as it accumulates elements.
 
+A node, relationship or path inside a list or map is tag 10, 11 or 12; see
+[Graph.Protocol](../../Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md#nodes-relationships-and-paths-in-results).
+It is one value at every check. Only a row that goes over the wire measures its labels, type and
+properties. An in-process result holds a reference to the entity and has no such bound, so a list
+that is above 16 MiB only through the content of its entities is refused over the wire (CG02013) and
+returned in process.
+
 Header sizes are checked before writer locking and row sizes during materialization before commit.
 Wire encoding cannot be the first place a size limit refuses a write. The authenticated session
 stays usable. Untagged scalar results have no encoding preflight pass, per-row stream or per-value
@@ -3640,15 +3686,16 @@ Scalar component runtime types are preserved, including Decimal and finite float
 One component permits depth 64 (root depth zero), 65536 total values including root, and
 16777216 encoded bytes. A row fits the same frame byte limit. The decoder checks depth,
 aggregate counts, remaining minimum bytes and lengths before allocating a container/string.
-Malformed scalar/composite payloads, duplicate keys, invalid UTF-8, unknown tags, trailing
-bytes or exceeded bounds are ProtocolViolation, for request parameters and result rows alike.
-Encoding is explicit/static and uses no reflection, JSON serializer or runtime code generation.
+Malformed scalar/composite payloads, an entity in a request parameter, duplicate keys, invalid
+UTF-8, unknown tags, trailing bytes or exceeded bounds are ProtocolViolation, for request parameters
+and result rows alike. Encoding is explicit/static and uses no reflection, JSON serializer or
+runtime code generation.
 
 List comprehensions and slices (#1736, GQ-C1) use immutable public Values AST leaves and lexical
 iterator frames over the enclosing binding. Sources evaluate once; nested frames shadow without
 mutating outer rows. Shape callbacks resolve each iterator against its source element at every
-container depth, so scalar properties of entity groups/path lists pass Execute through slices,
-WITH/NEXT and nested projections. Entity-valued results remain statically refused until #1662.
+container depth, so entity groups/path lists and their properties pass Execute through slices,
+WITH/NEXT and nested projections.
 Property positions admit indexed scalar comprehensions in MATCH, INSERT, SET and MERGE,
 including both MERGE action branches and per-row UNWIND evaluation. The parser rejects completed
 list/map constructors, comprehensions and unindexed slices with CK00001. Dynamic invalid property

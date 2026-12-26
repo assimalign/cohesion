@@ -34,6 +34,7 @@ internal sealed partial class GraphStore
     {
         _storage = storage;
         _coordinator = coordinator;
+        _directoryUndo = new DirectoryUndo(this);
         _mutationGateFactory = CreateMutationGate;
         IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
             (owner, name) => _indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
@@ -63,49 +64,6 @@ internal sealed partial class GraphStore
             else { writers.Remove(writer.Value); }
             Volatile.Write(ref _scopeWriters, writers.Count == 0 ? null : writers);
         }
-    }
-
-    private RecordVersionIndex CaptureDirectoryUndo(GraphRecord record)
-    {
-        ulong id = record.Id;
-        var labels = record.Node?.Labels.Select(label => (Name: label,
-            Tokens: _labelTokens.TryGetValue(label, out var tokens) ? new HashSet<Guid>(tokens) : null)).ToArray();
-        string? type = record.Relationship?.Type;
-        var typeTokens = type is not null && _relationshipTypeTokens.TryGetValue(type, out var known) ? new HashSet<Guid>(known) : null;
-        bool definition = record.Kind == 3;
-        return new DirectoryUndo(() =>
-        {
-            lock (_sync)
-            {
-                if (definition) { _definitions.Remove(id); }
-                if (labels is not null)
-                {
-                    foreach (var label in labels)
-                    {
-                        if (label.Tokens is null) { _labelTokens.Remove(label.Name); }
-                        else { _labelTokens[label.Name] = new HashSet<Guid>(label.Tokens); }
-                    }
-                }
-                if (type is not null)
-                {
-                    if (typeTokens is null) { _relationshipTypeTokens.Remove(type); }
-                    else { _relationshipTypeTokens[type] = new HashSet<Guid>(typeTokens); }
-                }
-            }
-        });
-    }
-
-    [System.Diagnostics.DebuggerDisplay("DirectoryUndo")]
-    [System.Diagnostics.DebuggerTypeProxy(typeof(DirectoryUndo.DebugView))]
-    private sealed class DirectoryUndo : RecordVersionIndex
-    {
-        private readonly Action _restore;
-        internal DirectoryUndo(Action restore) { _restore = restore; }
-        protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken)
-        { _restore(); return default; }
-        protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken) => default;
-        protected override void OnStatementRolledBackCore() => _restore();
-        private sealed class DebugView { public DebugView(DirectoryUndo value) { _ = value; } }
     }
 
     // The coordinator must be bound to the same file set as the graph directories and registered trees.
@@ -471,16 +429,19 @@ internal sealed partial class GraphStore
     {
         var writers = Volatile.Read(ref _scopeWriters);
         if (writers is null || !writers.TryGetValue(writer.Value, out var ledger)) { return false; }
-        Add(record, location, writer, ledger: ledger);
+        byte[]? change;
+        lock (_sync) { change = CaptureDirectoryChange(record); }
+        // Refusal must precede any directory mutation. The ledger can write a temporary file here,
+        // and readers of the directories do not wait for it. Only the database's one writer changes them.
+        if (change is not null) { ledger.RecordIndexEntryCreated(writer, _directoryUndo, change, location); }
+        Add(record, location, writer);
         return true;
     }
 
-    private void Add(GraphRecord record, ulong location, TransactionSequence writer, RecordSpaceVersionStore? ledger = null)
+    private void Add(GraphRecord record, ulong location, TransactionSequence writer)
     {
         lock (_sync)
         {
-            // Refusal must precede any directory mutation.
-            ledger?.RecordIndexEntryCreated(writer, CaptureDirectoryUndo(record), ReadOnlyMemory<byte>.Empty, 0);
             RememberLabels(record);
             RememberRelationshipType(record);
             if (record.Kind == 3)

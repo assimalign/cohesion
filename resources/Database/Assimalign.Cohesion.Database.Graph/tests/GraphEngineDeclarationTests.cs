@@ -224,6 +224,7 @@ public sealed class GraphEngineDeclarationTests : IDisposable
             MaintenanceInterval = TimeSpan.FromMinutes(4),
             DeferredUndoRetryDelay = TimeSpan.FromMilliseconds(250),
             UndoLedgerLimit = 512 * 1024,
+            UndoMemoryLimit = 48 * 1024,
             TimeProvider = clock,
         };
 
@@ -249,6 +250,7 @@ public sealed class GraphEngineDeclarationTests : IDisposable
         copy.MaintenanceInterval.ShouldBe(options.MaintenanceInterval);
         copy.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
         copy.UndoLedgerLimit.ShouldBe(options.UndoLedgerLimit);
+        copy.UndoMemoryLimit.ShouldBe(options.UndoMemoryLimit);
         copy.TimeProvider.ShouldBeSameAs(clock);
         copy.RootPath.ShouldNotBeNull();
         copy.RootPath.ShouldBe(options.RootPath);
@@ -259,7 +261,7 @@ public sealed class GraphEngineDeclarationTests : IDisposable
         typeof(GraphDatabaseEngineOptions).GetProperties().Length.ShouldBe(14);
         typeof(GraphDatabaseEngineOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(18);
+            .Length.ShouldBe(19);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Declarations: AddServer with options creates a graph server over the engine, and a server it cannot create fails the build")]

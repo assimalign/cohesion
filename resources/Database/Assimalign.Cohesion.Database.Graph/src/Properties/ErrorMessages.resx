@@ -95,8 +95,7 @@
   <data name="CompositeShapes" xml:space="preserve"><value>Composite operands have incompatible result shapes.</value></data>
   <data name="UnionMemoryExceeded" xml:space="preserve"><value>UNION duplicate elimination exceeds the statement memory budget.</value></data>
   <data name="SetStateMemoryExceeded" xml:space="preserve"><value>EXCEPT or INTERSECT retained state exceeds the statement memory budget.</value></data>
-  <data name="EntityListWireUnsupported" xml:space="preserve"><value>Lists of nodes or relationships cannot be returned over the wire yet. Use ExecutePaths with a read-only MATCH to return a node, relationship, or path.</value></data>
-  <data name="ExecuteScalarRequired" xml:space="preserve"><value>Execute accepts scalar projections. Use ExecutePaths with a read-only MATCH to return a node, relationship, or path.</value></data>
+  <data name="ExecuteScalarRequired" xml:space="preserve"><value>Execute returns scalar, list and map columns. Return a node, relationship or path inside a list or map, or use ExecutePaths with a read-only MATCH.</value></data>
   <data name="CompositeLimit" xml:space="preserve"><value>Graph values are limited to depth 64, 65536 values and 16777216 encoded bytes.</value></data>
   <data name="CompositeMalformed" xml:space="preserve"><value>Malformed or oversized Graph composite value.</value></data>
   <data name="CompositeRequired" xml:space="preserve"><value>This operation requires a list or map with a valid index or field name.</value></data>
@@ -385,7 +384,7 @@
   <data name="VectorLimit" xml:space="preserve"><value>Vector SEARCH requires an integer limit from 0 through 4096.</value></data>
   <data name="VectorSearchIndex" xml:space="preserve"><value>No visible vector index '{0}' covers the requested element kind.</value></data>
   <data name="VectorFilterBinding" xml:space="preserve"><value>The inner vector SEARCH filter cannot reference '{0}'. Only the search variable, parameters and literals are in scope.</value></data>
-  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>{0} Commit in smaller transactions.</value></data>
   <data name="DatabaseFilesBusy" xml:space="preserve"><value>Database '{0}' cannot be accessed because another engine or process is using or creating it. Close it there and retry.</value></data>
   <data name="DatabaseFilesNoExclusiveLocks" xml:space="preserve"><value>Database '{0}' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync on an engine that does not declare the database, then start this engine again.</value></data>
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>

@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 public sealed class GraphPatternComprehensionWireTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Pattern collections: scalar lists round-trip and entity lists retain capability admission")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Pattern collections: Should return scalar and entity lists")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task QueryAsync_PatternCollection_ShouldPreserveValuesAndSessionAsync(bool tcp)
@@ -31,13 +31,13 @@ public sealed class GraphPatternComprehensionWireTests
         row[0].ShouldBeOfType<object?[]>().Length.ShouldBe(1);
         (await connection.QueryAsync("OPTIONAL MATCH (a:Missing) RETURN [(a)->(b) | b.k]", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBeOfType<object?[]>().ShouldBeEmpty();
         (await connection.QueryAsync("MATCH (a:N) RETURN sum(size([(a)->(b) | b.k]))", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(3L);
-        foreach (string expression in new[] { "[()-[r:T]->(b) | b]", "[()-[r:T]->() | r]", "[p=()-[:T]->() | p]", "[()-[:T]->(b) WHERE FALSE | b]", "[p=()-[:T]->() | {p:p}]", "reduce(s=[],x IN [1,2] | [()-[:T]->(b) | {s:s,b:b}])" })
+        foreach (var (expression, count) in new[] { ("[()-[r:T]->(b) | b]", 3), ("[()-[r:T]->() | r]", 3), ("[p=()-[:T]->() | p]", 3), ("[()-[:T]->(b) WHERE FALSE | b]", 0),
+            ("[p=()-[:T]->() | {p:p}]", 3), ("reduce(s=[],x IN [1,2] | [()-[:T]->(b) | {s:s,b:b}])", 3) })
         {
-            var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("INSERT (:Unwritten) RETURN " + expression, cancellationToken: harness.Token));
-            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05001");
+            (await connection.QueryAsync("INSERT (:Written) RETURN " + expression, cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBeOfType<object?[]>().Length.ShouldBe(count);
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
         }
-        (await connection.QueryAsync("MATCH (n:Unwritten) RETURN count(*)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        (await connection.QueryAsync("MATCH (n:Written) RETURN count(*)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(6L);
         foreach (var (statement, code) in new[]
         {
             ("RETURN [(a)->(b) | count(*)]", "CG05028"),

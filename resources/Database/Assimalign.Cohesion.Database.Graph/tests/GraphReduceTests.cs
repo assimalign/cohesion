@@ -228,7 +228,7 @@ public sealed class GraphReduceTests
         foreach (string value in new[]
         {
             "reduce(n=a,r IN rs | endNode(r))", "reduce(n=0,r IN rs | r)", "reduce(n=0,r IN [] | a)",
-            "reduce(n=a,r IN [] | 0)", "reduce(n=[],r IN rs | [n,r])", "reduce(n={r:a},r IN rs | n)",
+            "reduce(n=a,r IN [] | 0)",
         })
         {
             var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(new GraphQueryRequest(GraphQueryRequest.FromGql(match + "INSERT (:Unwritten) RETURN " + value).Statement) { ScalarsOnly = true }, CancellationToken.None));

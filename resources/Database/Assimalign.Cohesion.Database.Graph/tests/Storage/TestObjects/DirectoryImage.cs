@@ -92,16 +92,24 @@ internal sealed class DirectoryImage : IAsyncDisposable
                     GraphStorage.PackLocation(elements.Current.PageId, elements.Current.SlotIndex));
             }
         }
+        ReadDirectory(Store).ShouldBe(expected, ignoreOrder: true);
+    }
+
+    /// <summary>
+    /// Reads the location of every element from both trees, the changes of open transactions included.
+    /// </summary>
+    internal static Dictionary<(byte Kind, ulong Id), ulong> ReadDirectory(GraphStore store)
+    {
         var actual = new Dictionary<(byte Kind, ulong Id), ulong>();
         foreach (byte kind in new byte[] { 1, 2 })
         {
-            var index = Resolve(Store, kind == 1 ? GraphLockNamespaces.Nodes : GraphLockNamespaces.Relationships);
+            var index = Resolve(store, kind == 1 ? GraphLockNamespaces.Nodes : GraphLockNamespaces.Relationships);
             var cursor = index.OpenCursor(_latest, IndexKeyRange.All);
             while (cursor.MoveNextAsync().AsTask().GetAwaiter().GetResult())
             { actual.Add((kind, BinaryPrimitives.ReadUInt64BigEndian(cursor.CurrentKey.Encoded.Span)), cursor.CurrentEntryReference); }
             cursor.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
-        actual.ShouldBe(expected, ignoreOrder: true);
+        return actual;
     }
 
     public ValueTask DisposeAsync() => _image.DisposeAsync();

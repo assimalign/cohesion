@@ -21,9 +21,14 @@ namespace Assimalign.Cohesion.Database.Blob;
 public sealed class BlobDatabaseEngineOptions
 {
     /// <summary>
-    /// Overrides the per-transaction undo byte limit for tests.
+    /// Overrides the per-transaction undo byte limit, in memory and in temporary files, for tests.
     /// </summary>
     internal int? UndoLedgerLimit { get; set; }
+
+    /// <summary>
+    /// Overrides the undo bytes a transaction keeps in memory before it uses temporary files, for tests.
+    /// </summary>
+    internal int? UndoMemoryLimit { get; set; }
 
     /// <summary>
     /// Gets or sets how commits reach stable storage. When unset, opening a
@@ -218,6 +223,7 @@ public sealed class BlobDatabaseEngineOptions
         MaintenanceInterval = MaintenanceInterval,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         UndoLedgerLimit = UndoLedgerLimit,
+        UndoMemoryLimit = UndoMemoryLimit,
         TimeProvider = TimeProvider,
         RootPath = RootPath,
         StorageStrategy = StorageStrategy,

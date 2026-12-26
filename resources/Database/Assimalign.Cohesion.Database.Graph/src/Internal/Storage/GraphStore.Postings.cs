@@ -177,14 +177,13 @@ internal sealed partial class GraphStore
             return true;
         }
 
-        // A failed write restores its pages without naming the postings. The ledger calls
-        // once per entry. Every marked token is in _live, so only the first call walks the keys.
+        // A failed write restores its pages without naming the postings.
         internal void MarkAll()
         {
             lock (_sync)
             {
                 _missed++;
-                if (_stale.Count != _live.Count) { _stale.UnionWith(_live.Keys); }
+                _stale.UnionWith(_live.Keys);
             }
         }
 

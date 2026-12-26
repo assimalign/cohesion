@@ -89,7 +89,8 @@ internal static class GraphGrouping
         private readonly GraphEvaluationContext _context;
         private readonly IReadOnlyDictionary<string, object?>? _parameters;
         private readonly CancellationToken _token;
-        private readonly Dictionary<object?[], Group> _groups = new(GraphRowComparer.Instance);
+        private readonly GraphRowComparer _comparer;
+        private readonly Dictionary<object?[], Group> _groups;
         private readonly List<Group> _ordered = [];
         private readonly GraphMemoryOwner? _memory;
 
@@ -101,6 +102,8 @@ internal static class GraphGrouping
             _parameters = parameters;
             _token = token;
             _memory = memory;
+            _comparer = new(memory?.Statement);
+            _groups = new(_comparer);
             // An ungrouped aggregate has exactly one group even with no source rows.
             if (plan.Keys.Count == 0) { AddGroup([]); }
         }
@@ -189,7 +192,7 @@ internal static class GraphGrouping
                                     ((GqlNamedFunctionCallExpression)expression).Distinct, expression.Location);
                             builtin.Configure(nativeExpression, _memory);
                         }
-                        else if (((GqlNamedFunctionCallExpression)expression).Distinct) { distinct[i] = new HashSet<object?[]>(GraphRowComparer.Instance); }
+                        else if (((GqlNamedFunctionCallExpression)expression).Distinct) { distinct[i] = new HashSet<object?[]>(_comparer); }
                     }
                     catch (GraphPlanningException error) { throw error.At(expression.Location); }
                 }

@@ -4,7 +4,9 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 
 namespace Assimalign.Cohesion.Database.Storage;
 
-/// <summary>A coded refusal or integrity failure in disposable query storage.</summary>
+/// <summary>
+/// A coded refusal or integrity failure in the disposable files of queries and transaction undo.
+/// </summary>
 public sealed class StorageTempException : StorageException
 {
     /// <summary>The engine physical-byte quota was exceeded.</summary>
