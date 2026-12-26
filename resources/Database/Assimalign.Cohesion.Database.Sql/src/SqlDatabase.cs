@@ -93,7 +93,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
 
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage),
-            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit)
+            PruneIndexesAsync, engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit)
         {
             GuardIndependentWrites = true
         };
@@ -426,7 +426,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
             _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
             _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
                 new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.Message), innerException: error),
             _ when DatabaseFailure.IsStorageFailure(error) => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CS06041", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
             _ => error,

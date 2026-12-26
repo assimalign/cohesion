@@ -1,5 +1,7 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -78,4 +80,43 @@ internal static partial class TestWire
         parameters.CopyTo(payload.AsSpan(8 + text.Length));
         return payload;
     }
+
+    // An answer up to and with its last frame.
+    internal static async Task<List<ProtocolFrame>> ReadThroughAsync(ProtocolChannel channel, ProtocolMessageType last,
+        CancellationToken token)
+    {
+        var frames = new List<ProtocolFrame>();
+        do { frames.Add((await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull()); }
+        while (frames[^1].Type != last);
+        return frames;
+    }
+
+    // An execute request of SQL, Key-Value or Graph with one value under many names: p00000, p00001 and so on.
+    internal static byte[] ParametersPayload(string statement, int count, ReadOnlySpan<byte> value)
+    {
+        const int nameLength = 6;
+        byte[] text = Encoding.ASCII.GetBytes(statement);
+        byte[] payload = new byte[4 + text.Length + 4 + count * (4 + nameLength + 4 + value.Length)];
+        var target = payload.AsSpan();
+        Write(ref target, text);
+        BinaryPrimitives.WriteInt32BigEndian(target, count);
+        target = target[4..];
+        for (int i = 0; i < count; i++)
+        {
+            Write(ref target, Encoding.ASCII.GetBytes("p" + i.ToString("x5", CultureInfo.InvariantCulture)));
+            Write(ref target, value);
+        }
+        return payload;
+
+        static void Write(ref Span<byte> target, ReadOnlySpan<byte> bytes)
+        {
+            BinaryPrimitives.WriteInt32BigEndian(target, bytes.Length);
+            bytes.CopyTo(target[4..]);
+            target = target[(4 + bytes.Length)..];
+        }
+    }
+
+    // How many of these parameters a request of the largest size holds.
+    internal static int ParametersPerFrame(int valueLength)
+        => ((int)ProtocolFrameHeader.MaxPayloadLength - 1024) / (14 + valueLength);
 }

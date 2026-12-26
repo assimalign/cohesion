@@ -1,13 +1,11 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Text.Json;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
@@ -55,15 +53,14 @@ internal static class DocumentFieldSamples
                     // Cover the input copy and transient UTF-8 scratch used to decode escaped names.
                     inputMemory.Charge(384L + 3L * entry.Length);
                     operation.Session.LastQueryDocumentsRead++;
-                    var content = database.DataStorage.ReadContentForTraversal(DocumentDatabase.Content(entry));
+                    var content = database.DataStorage.ReadContent(DocumentDatabase.Content(entry));
                     try
                     {
                         SampleDocument(content.Span, i + 1, paths, buffer, cancellationToken);
                     }
                     catch (JsonException error)
                     {
-                        throw new StorageCorruptionException(string.Format(CultureInfo.CurrentCulture,
-                            ErrorMessages.DocumentStorageReadContentFailure2, error.Message));
+                        throw DocumentStorage.InvalidContent(error.Message);
                     }
                 }
             }

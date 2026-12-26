@@ -1,4 +1,6 @@
-namespace Assimalign.Cohesion.Database.Documents.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the version directory of a catalog
+// is compiled into each model. No instance crosses an assembly boundary.
+namespace Assimalign.Cohesion.Database.Transactions.Internal;
 
 /// <summary>
 /// The names between two limits in ordinal order. A limit that is null leaves its side open.

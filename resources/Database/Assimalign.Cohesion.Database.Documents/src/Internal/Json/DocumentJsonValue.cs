@@ -22,6 +22,26 @@ internal static class DocumentJsonValue
             ? JsonElement.Parse(raw, new JsonDocumentOptions { MaxDepth = int.MaxValue }) : copy;
     }
 
+    // Copies the elements of an array from a position on. The slice holds none of the other elements.
+    internal static JsonElement Slice(JsonElement array, int start, int count)
+    {
+        var raw = JsonMarshal.GetRawUtf8Value(array);
+        int from = 0;
+        int length = 0;
+        if (count > 0)
+        {
+            var last = JsonMarshal.GetRawUtf8Value(array[start + count - 1]);
+            raw.Overlaps(JsonMarshal.GetRawUtf8Value(array[start]), out from);
+            raw.Overlaps(last, out int end);
+            length = end + last.Length - from;
+        }
+        var text = new byte[length + 2];
+        text[0] = (byte)'[';
+        raw.Slice(from, length).CopyTo(text.AsSpan(1));
+        text[^1] = (byte)']';
+        return JsonElement.Parse(text, new JsonDocumentOptions { MaxDepth = int.MaxValue });
+    }
+
     internal static byte[] Encode(object? value, string? writeVerb = null)
     {
         var buffer = new ArrayBufferWriter<byte>();

@@ -400,6 +400,8 @@ plan executor rather than an index-management side channel.
 ```mermaid
 flowchart TD
     Text["OQL text"] --> Parse["OqlQueryParser and profile"]
+    Text -->|"repeated text"| Kept["DatabaseStatementCache"]
+    Kept --> Logical
     Parse --> Ast["OqlQueryStatement and diagnostics"]
     Ast --> Logical["Query semantics or index-DDL validation"]
     Logical --> Physical["DocumentPlanner access path or catalog operation"]
@@ -420,6 +422,44 @@ flowchart TD
 The engine references the model language package and the Database root. Its Catalog component
 uses Documents Storage and shared indexing/transactions, never engine types.
 There are no Hosting references.
+
+## Repeated statements (#1538)
+
+Each open `DocumentDatabase` keeps the statements that its sessions ran, so a repeated text is
+parsed once. An embedded session and a server session look the text up in the same place. The key
+is the whole text by ordinal comparison, so an application gains by passing values as parameters.
+
+| Part of an execution | Repeated statement |
+| --- | --- |
+| Syntax tree and diagnostics | Kept from the first execution |
+| Logical plan of each SELECT: predicate, projections, grouping, ordering, window plan, and whether it [reads its documents](#selects-that-the-catalog-answers) | Kept from the first planning that succeeds |
+| LIMIT and OFFSET | Computed again, because they can read a parameter |
+| Parameter snapshot and the check for missing names | Runs again |
+| Collection and index lookup, access path, estimates | Runs again on the snapshot of the operation |
+| Writes, index DDL, MERGE branches, EXPLAIN | Planned again from the kept tree |
+
+`DocumentStatement` therefore holds nothing that comes from the catalog, from a snapshot or from a
+parameter value. DDL has nothing to invalidate: the next execution finds the new index, misses the
+dropped collection, or reads the collection that took the name, and an older snapshot still finds
+its own. The access is worth choosing again, because it depends on the values: an IN list, a range
+and the estimates of competing indexes all read them. The functions of an engine and its parser
+options are fixed when it is built, and a permission is checked by the session at each execution, so
+neither is part of the key.
+
+A SELECT that planning rewrites has no kept logical plan, because every planning builds a new node:
+a nested SELECT that reads its FROM from a name of an outer query, and the source of a MERGE.
+
+Several executions read one statement at the same time. The tree and the logical plans have no
+state that an execution changes; evaluation caches belong to the execution. A caller that passes
+a tree of its own (`DocumentQueryRequest`) takes no part, because the text of a tree does not
+identify it. A text with an error is not kept, so its diagnostics come from the parser every time.
+
+The store is `DatabaseStatementCache<TEntry>` in the root's
+[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538), with
+its limits: 128 statements and 16 MiB of estimated weight for each open database, no statement over
+2 MiB of weight and no text over 40,960 characters. The weight of a statement is what the parser
+allocated for it plus its text. That is an upper bound for the tree, and it leaves room for the
+logical plans, which mostly point into the tree.
 
 ## Sessions and authority
 
@@ -530,8 +570,10 @@ not this interactive session protocol. No reference-engine code was copied.
 
 ### Failed statements in explicit transactions (#1225)
 
-A failed statement aborts the whole explicit transaction. This includes a write
-that would exceed the 64 MiB undo ledger limit. Documents reports CD05018 with
+A failed statement aborts the whole explicit transaction. This includes a write whose undo
+found no room in the [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+A file engine moves undo past 64 MiB to `RootPath/.cohesion-temp/document`, so Documents reports
+CD05018 when the temporary space is full or unavailable. The message has the reason and
 the charged byte count and advises committing in smaller transactions. An
 auto-commit failure leaves no writes. Document writes can span separate physical
 brackets. The owner retained this failure rule with named
@@ -697,7 +739,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02013` | Invalid evaluated LIKE escape or a pattern ending in its escape character |
 | `CD01014` | DISTINCT ORDER BY expression is absent from the projection |
 | `CD05015` | A query/RETURNING constructor, SELECT projection or result formatter exceeds the 256-level serialized result limit, including the row wrapper |
-| `CD05018` | Retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
+| `CD05018` | The parameters or the stored document of one request, or retained sources, ordered candidate buckets, key-lookup caches, groups, compound state, pending mutations, RETURNING results, window buffers or aggregate values exceed the statement memory budget |
 | `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
 | `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
@@ -840,8 +882,9 @@ before ordinary catalog lookup or mutation. Virtual sources do not provide mutab
 DocumentNestedPlan owns the root statement plan and an immutable-use, reference-keyed map of
 OqlSubqueryExpression to DocumentNestedQueryPlan. Planning binds every nested SELECT once,
 with its own grouping, metadata and lexical scope. The scoped visitor records free outer names, preserves inner shadowing and propagates transitive captures to deeper queries; only deterministic queries with no outer dependencies cache.
-There is no cross-statement plan cache in Documents: a reused request rebuilds root and nested
-plans against the current operation snapshot, so CREATE/DROP INDEX cannot retain stale access.
+A repeated statement keeps its logical plans, and every execution chooses the access of the root
+and of each nested query again ([Repeated statements](#repeated-statements-1538)), so
+CREATE/DROP INDEX cannot retain stale access.
 Captured outer paths are constant within one inner grouping invocation; grouping validation
 permits them in projection, HAVING and ordering while preserving local grouping restrictions.
 Scalar/array access constraints and ordered-index presence/domain proofs exclude resolved outer
@@ -1173,6 +1216,33 @@ Surrounding retained-result charging includes comprehension JSON, notably RETURN
 estimate and rollback boundary. Ordinary SELECT retains its existing memory policy.
 DocumentQueryTests.Comprehensions, OqlExecutionConformanceTests and DocumentComprehensionWireTests
 cover values, nested scopes, grouping, registered calls, cancellation and both transports.
+
+#### Steps into a value (#1817)
+
+OqlNavigationExpression reads a member, an element or a slice of the value of any expression;
+the [dialect](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#steps-into-a-value-1817)
+has the rules. DocumentExpressionEvaluator.Navigation.cs holds them once. The evaluator of a plain
+statement and the one that runs subqueries both walk a chain of steps from its first operand and
+share Member, Element and Slice. A slice copies the bytes of its elements, separators included,
+without reading them.
+
+**What a part keeps.** A part of a parsed buffer keeps the whole buffer. A row keeps the document
+that a path reads, and the statement keeps its parameters, constants and cached subqueries, so a
+part of those is not copied. A part of any other value, such as a call result, a slice or the
+rows of a correlated subquery, is copied when it is an object or an array and leaves its chain. A
+group key, a sort key or a DISTINCT value then holds the part and not what it was read from.
+
+**Memory and work.** Beside a subquery, a chain is one bracket in the statement's memory: the
+operand, the positions and the slices in between are charged while they are read, and the part
+alone stays charged to its consumer. (SELECT RAW COUNT(*) FROM d.items i)[0] in a filter over a
+collection therefore holds one result at a time. Each step takes one unit of the work budget
+there, as every other node does.
+
+**Planning.** A chain over constants is constant, so d.n = @list[0] and d.n IN [[1, 2], [3]][0]
+seek an index. A chain that holds a subquery is a residual filter: it neither adds a bound nor
+changes the access that the other conjuncts choose, and EXPLAIN lists its subquery as in any other
+expression. Two chains are one group key when they take equal steps from equal operands. A column
+without an alias is named after the last member.
 
 #### Set-operation execution (#1803, OQ-S1 and OQ-S2)
 
@@ -2013,7 +2083,7 @@ It changes no documents or catalog entries, including when its explicit transact
 | `KeyLookup` | Documents read by id: the target of a MERGE source key, or the documents that a condition on `META().id` names (`ids=n` in Detail) |
 | `DeferredAccess` | An access that is chosen once subqueries have supplied IN lists. Detail counts these lists, and the child is the access chosen without them |
 | `MergeUpdate`, `MergeDelete`, `MergeInsert` | Ordered actions with residual filters and binding scopes; INSERT retains a MISSING target |
-| `CollectionScan` | Candidate retrieval from the named collection |
+| `CollectionScan` | Candidate retrieval from the named collection. Detail ends with `content=not_read`, here and for KeyLookup and KeyRangeScan, when [the catalog alone answers the select](#selects-that-the-catalog-answers) |
 | `KeyRangeScan` | The documents of the named collection whose ids lie in a range. Detail names the limits of the range |
 | `IndexSeek` | Catalog index name, collection, inclusive/exclusive bounds, the number of values of an IN list and bounded index-entry estimate. `id_range=` names a range that the ids have to lie in as well, here and on the other index operators |
 | `IndexOrderCandidate` | Per-index ordering eligibility, reason, direction and equal-key bucket contract; consumed=True and sort=elided when selected |
@@ -2392,9 +2462,10 @@ the executor releases the candidate workspace and evaluates the entire query exa
 at the same snapshot. This also supplies any required NULLS LAST tail.
 
 Default ascending order scans the filtered companion entries first and retains the
-whole NULL tie for secondary sort keys. The executor also retains boundary ties
-from the graph, restores ordinal document identity order, then uses the ordinary
-projection, sort and paging stages. Distances are recomputed on the stored vectors.
+whole NULL tie for secondary sort keys. The executor also reads the boundary ties
+of the graph. Each matching document goes to the ordinary projection, sort and paging
+stages before the next one is read, and these put rows with equal keys in the order of
+their ids. Distances are recomputed on the stored vectors.
 Only membership among finite-distance candidates can be approximate.
 
 ### Full-text indexes
@@ -2588,6 +2659,10 @@ DocumentQueryResult stores an affected count (default -1 for reads) with the own
 SELECT's result construction also supplies RETURNING's fixed names, empty-input static types,
 Int64/Decimal promotion and bare MISSING-to-null normalization. Lone star retains original image
 bytes. EXPLAIN emits Returning or ReturningValue child nodes without evaluating projections.
+
+The parameters of one wire request, and the content of one Put, have an allowance of
+`StatementMemoryBudget`, checked before the JSON is parsed and separate from the statement's own
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 
 Documents previously had no statement memory budget. The new positive StatementMemoryBudget
 engine option defaults to SQL's existing 64 MiB convention and is snapshotted at construction.
@@ -3597,51 +3672,14 @@ The catalog stores immutable definitions and content references.
 The catalog keeps every stored version of its records in memory (#1529). There is one
 `RecordDirectory` each for the collections, the documents and the index definitions. The documents
 and the index definitions of a collection lie under its id. Lookups and listings answer from there
-and read no page.
+and read no page. The type is shared source of `Database.Transactions` and is described in
+[its design](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#version-directory-of-a-catalog):
+the order of the versions of a name, the point at which each change enters, and what is locked.
 
-**One history per name.** A `RecordHistory` links the versions of a name in the order in which they
-were written. A `RecordVersion` holds the place of its record, its writer, its deleter and what the
-record says: for a document the version number and the place, length and checksum of its content. A
-lookup starts at the newest version. The first version whose writer the snapshot sees decides. When
-the snapshot sees its deleter too, the name is absent, and no older version counts. This is the
-rule of one visible version per chain that PostgreSQL's heap-only tuples follow
-(src/backend/access/heap/README.HOT:171-176, 187-192).
-
-A writer holds the database writer lock from its first change to its end. The versions of one writer
-therefore lie side by side, and a history is in the order of the commits, even when a ReadCommitted
-writer began before the versions it replaces (#1281). When a writer replaces its own version, nobody
-can see the old one, and it leaves the history at once. It stays while the writer has a savepoint,
-because the writer can go back to it.
-
-**The directory follows the storage.** A change enters it at the point where no snapshot can tell
-the difference:
-
-| Change | When the directory changes |
-| --- | --- |
-| Save | After the physical bracket: the previous version gets its deleter, and the new version is added |
-| Delete | After the physical bracket: the version gets its deleter |
-| Undo to a savepoint or of a whole transaction | Before each record: a version leaves, or its deletion is taken back |
-| Purge | Before each record: the version leaves |
-| Open | After recovery: all versions without a deleter are added |
-
-A deletion is entered before its transaction can commit. A snapshot that sees the transaction was
-taken later and finds the deletion; for every other snapshot it makes no difference. When the
-bracket of an undo or a purge fails, the directory is ahead of the storage until the retry. No
-snapshot sees that either: what the purge deletes is deleted for all of them, and a transaction
-whose undo has failed stays in flight for all others and runs no statement itself (CK04009). A name
-without versions leaves the directory, and so does a collection without documents.
-`DocumentTransactionRecordSpace` reports each change of an undo and of the purge, so no lookup and
-no worker has to search for versions that are gone.
-
-**Locks.** A lookup takes no lock. It finds the name in a table whose readers never wait and follows
-the links of the history. A change of the directory and a listing's copy of the next 256 names take
-one lock for that step alone. Nothing else is taken under it, and it is never held across a page
-read, the decoding of JSON, a sort or an await. A name that a snapshot sees cannot leave during its
-listing, and a name written after the snapshot is left out.
-
-**Order.** The names under one parent also lie in ordinal order, in blocks of at most 256. A listing
-and a prefix scan therefore need no sort, and a new name moves a part of one block. Ids that grow
-with time fill one block after the other.
+A `DocumentContentVersion` says for a document its version number and the place, length and checksum
+of its content. A mutation holds the database writer lock from its first change to its end, as the
+directory requires. `DocumentTransactionRecordSpace` reports each record that an undo or the purge
+is about to change, so no lookup and no worker has to search for versions that are gone.
 
 **Memory.** The directory grows with the number of documents and not with their size. A document
 with one version takes about 255 bytes, measured with a million documents whose ids have 17
@@ -3981,10 +4019,10 @@ entries, and persists any changed root registration (a backstop: a tree's root p
 through splits since #1159, so registrations change only when a tree is created). Deletion
 tombstones metadata and keys in one
 bracket. The surrounding logical transaction also owns all chunk writes/tombstones. The catalog
-enters the new version and the deleter of the old one in its directory only after the physical
-bracket succeeds. The shared version ledger records record and index mutations, so logical rollback
-erases the writer's keys and restores old tombstones. The caller aborts the logical operation after
-failure.
+enters the new version and the deleter of the old one in its directory when the physical bracket
+has committed and before the transaction can end. The shared version ledger records record and
+index mutations, so logical rollback erases the writer's keys and restores old tombstones. The
+caller aborts the logical operation after failure.
 
 Equal old/new values still receive distinct document-version references. Logical undo records each
 posting; physical failure rolls the whole bracket back and reattaches roots before logical undo.
@@ -4101,6 +4139,7 @@ own is invalid. A literal backslash followed by the text `uD800` is ordinary tex
 
 Numbers must be exactly representable by `System.Decimal`. Validation first parses a decimal,
 then compares normalized signed significands and base-10 exponents against the original token.
+A number of up to 28 characters without an exponent is a decimal digit for digit and skips this.
 Rounding and underflow are rejected: for example, `1e-100` and excess nonzero fractional precision
 are unsupported. Numerically equal spellings such as `1`, `1.0`, and `1e0` remain byte-distinct
 content but compare equally in OQL and indexes. Signed zero compares equal to zero. NaN and
@@ -4112,11 +4151,14 @@ chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON by
 reading property names for duplicate detection. Every backslash in parsed JSON belongs to
 a string or name, so this check needs no decoded string allocation. `OpenWrite` takes the
 validated bytes and streams them to the chunk chain.
-`ReadContent` verifies the length, chain topology, complete checksum, JSON syntax, duplicate
-names and decimal domain. It relies on write-time Unicode validation and
-returns an independent byte array; changing it cannot mutate storage. The implementation uses
-`JsonDocument` and explicit scalar handling; it does not use reflection, runtime activation,
-`JsonSerializer` type discovery, or dynamic code generation.
+`ReadContent` verifies the length, chain topology and complete checksum. It relies on the
+validation at write time for everything else and does not parse the content
+([One parse for each document](#one-parse-for-each-document-1528)). The bytes it returns belong to
+the caller; changing them cannot mutate storage. Content of up to 8,064 bytes lies in one chunk,
+and then the copy that the storage makes of a record is what the caller gets. Longer content is
+collected from its chunks. The implementation uses `JsonDocument` and explicit scalar handling; it
+does not use reflection, runtime activation, `JsonSerializer` type discovery, or dynamic code
+generation.
 
 #### Storage: Physical record envelope
 
@@ -4371,7 +4413,8 @@ separation (C:/Source/repos/postgres/postgres/src/backend/executor/nodeIndexscan
 112-120, 142-156). OQL additionally repairs equal-key identity ties; PostgreSQL's physical tie
 order is not adopted. The internal LastQueryIndexEntriesRead counter counts visible cursor
 advances, including stale references and boundary lookahead, and excludes bounded read-ahead;
-LastQueryDocumentsRead counts JSON fetches. Neither is a public diagnostic or EventSource.
+LastQueryDocumentsRead counts JSON fetches and LastQueryDocumentsParsed their parses. None is a
+public diagnostic or EventSource.
 
 ## Probe costing and identity intersection (D3, #1527)
 
@@ -4543,6 +4586,75 @@ These parts are not there:
 - a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
   function or a subquery
 - a sort or a grouping that moves rows to temporary files
+
+### One parse for each document (#1528)
+
+A document is checked completely before its first chunk is written: its syntax, its names, its
+numbers and its text. A read compares the checksum and does not check this again. `GetAsync` of a
+collection returns the bytes and parses nothing.
+
+A statement parses each document that it reads once (`DocumentOperation.ReadDocument`). The
+condition, the projections and the sort keys of a row read the same `JsonDocument`. It goes back to
+its pool before the next document is read, so whoever keeps a value longer owns it: a part of a
+document is copied out of its buffer (`DocumentJsonValue.Own`), and only when its row can still be
+returned. `SELECT *` returns the bytes as they were read. These still copy whole documents:
+
+| Statement | What is copied |
+| --- | --- |
+| A window, GROUP AS, or a page whose projections compute something | The documents of the rows it keeps. With an UNNEST every document, before the condition sees its items |
+| JOIN, NEST and MERGE | A joined document or a target, for the rows that look it up again |
+
+DELETE and MERGE give RETURNING the document that they have read. UPDATE, INSERT, UPSERT and MERGE
+parse a new image for it.
+
+Three access paths can read a document a second time. A nearest search in a spatial index reads the
+documents of its page again. A vector page that finds too few vectors, and an ordered index range
+that finds too many equal keys, give up, and the statement starts again without them.
+
+**Index maintenance is not part of this.** A write reads and parses the old and the new image of a
+document again for each index of its collection (`DocumentCatalog.PrepareIndexChanges`).
+
+**Damage.** The checksum finds content that has changed since it was written. Content with the right
+checksum is wrong only when the engine wrote it wrong. A statement that needs the JSON reports
+CK06003 when it is not JSON, and where it reads a number outside `System.Decimal`. No read looks for
+the other rules of a write. A repeated name or a number with too many digits is read as it stands,
+and an UPDATE of such a document is refused as if the statement had written it. A read of the
+document returns the bytes as they are.
+
+**Cost.** A read of a document of 1 KB allocates 1.7 KB. A query allocates the bytes of each
+document that it reads, about 0.3 KB for its record, and what its expressions create.
+
+### Selects that the catalog answers
+
+The catalog holds the id, the version and the place of every document. A select that needs no more
+than these reads no document:
+
+- `COUNT(*)`, `META(d).id` and `META(d).version`, and every expression that is built from them
+- a condition, a sort, a group, DISTINCT and a window over these
+- a subquery that meets the document of an outer query by its id or version only
+
+Planning decides it (`DocumentPlanner.ReadsContent`). A path reads the document unless its first
+name is known to be something else: the name of a group, the variable of ARRAY, ANY or EVERY, or a
+source of an outer query. In ORDER BY, the name of a projection stands for its expression. A nested
+query that gives a source of its own the name of the outer one counts as a path of the outer one.
+These always read: `*` as a projection, UNNEST, JOIN, NEST, GROUP AS, and a full-text search.
+
+The source hands out the same entries as for any other select, so the snapshot of the statement and
+the pending writes of its transaction count. A row has the id and the version, and its content is an
+undefined element. The evaluator refuses to read such an element, so a mistake in the plan ends the
+statement with an error and does not look like a document without fields.
+
+**Memory.** Such a row counts 128 bytes while it is lent, whatever the size of its document.
+
+**Damage.** A statement does not notice a damaged document that it does not read. `COUNT(*)` counts
+it.
+
+These parts are not there:
+
+- a number of documents that is kept. COUNT(*) passes over every entry, because each one must be
+  visible to the snapshot
+- UPDATE, DELETE and MERGE, which read a document to take it out of the indexes
+- a condition or a projection that the keys of an index answer
 
 ### Groups are computed while the rows arrive (#2323)
 
@@ -4836,7 +4948,10 @@ the former form without a compatibility reader; see Database.Protocol DESIGN.
 Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. The durable apply helper handles root creation, B-tree build chunks and publication. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
 A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
-Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,272/7,320 bytes without an index and 22,776/13,784 bytes with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.
+Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and
+extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,208/7,368
+bytes without an index and 22,192/13,312 bytes with one. Guards allow 128 bytes of runtime headroom
+and reject an injected 129-byte allocation.
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.871 s at d33f62363 and 2.732 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 
@@ -4850,7 +4965,10 @@ retries.
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 
-Index builds read immutable stored content with chain checksum verification and skip its write-time JSON validation pass. Extraction reserves its own DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE validation additionally reserves its bounded cursor batch using the 64 largest built key lengths, with bounded charged bookkeeping and separate continuation/previous-key space.
+Index builds read stored content as statements do and parse it once. Extraction reserves its own
+DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE
+validation additionally reserves its bounded cursor batch using the 64 largest built key lengths,
+with bounded charged bookkeeping and separate continuation/previous-key space.
 The build skips non-scalar (CD02021) and oversized (CD02026) UNIQUE keys while remembering
 the first such error in scan order. A duplicate among valid keys takes precedence (CD03020).
 Otherwise the build raises the saved error before publishing the definition. Cancellation,

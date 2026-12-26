@@ -149,4 +149,69 @@ public sealed class DocumentLifecycleTests
             }
         }
     }
+
+    /// <summary>
+    /// The end of a transaction waits until a change that the storage already holds is in the catalog in
+    /// memory too. An undo that ran between the two would find nothing to take back there, and the
+    /// directory would keep a change that every later snapshot reads as committed.
+    /// </summary>
+    /// <param name="change">The change that the transaction makes.</param>
+    /// <param name="disposeSession">True to end the transaction by closing its session; false to roll it back.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Lifecycle: an end between the storage and the catalog in memory takes back both")]
+    [InlineData("create", true)]
+    [InlineData("create", false)]
+    [InlineData("write", true)]
+    [InlineData("write", false)]
+    [InlineData("replace", true)]
+    [InlineData("replace", false)]
+    [InlineData("delete", true)]
+    [InlineData("delete", false)]
+    public async Task CatalogChange_TransactionEndsBeforeTheDirectoryChanges_ShouldLeaveNothing(string change, bool disposeSession)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var engine = DocumentDatabaseEngine.Create("document-engine", new());
+        var database = await engine.CreateDatabaseAsync("lifecycle", timeout.Token);
+        await using var observer = await database.CreateSessionAsync(timeout.Token);
+        var observed = await observer.CreateCollectionAsync("items", timeout.Token);
+        await observed.PutAsync(observer, "kept", "1"u8.ToArray(), cancellationToken: timeout.Token);
+        await using var session = await database.CreateSessionAsync(timeout.Token);
+        var items = await session.GetCollectionAsync("items", timeout.Token);
+        await using var transaction = await session.BeginTransactionAsync(timeout.Token);
+        Task? ending = null;
+        bool ended = true;
+        database.Catalog.DirectoryChanging = () =>
+        {
+            database.Catalog.DirectoryChanging = null;
+            using (ExecutionContext.SuppressFlow())
+            {
+                ending = Task.Run(async () =>
+                {
+                    if (disposeSession) { await session.DisposeAsync(); } else { await transaction.RollbackAsync(timeout.Token); }
+                });
+            }
+            // An end that does not wait for this change is over long before that.
+            ended = ending.Wait(TimeSpan.FromMilliseconds(250));
+        };
+
+        // Act: the change itself may succeed or report the end.
+        await Record.ExceptionAsync(() => change switch
+        {
+            "create" => (Task)session.CreateCollectionAsync("created", timeout.Token).AsTask(),
+            "delete" => items.DeleteAsync(session, "kept", cancellationToken: timeout.Token).AsTask(),
+            _ => items.PutAsync(session, change == "write" ? "written" : "kept", "2"u8.ToArray(), cancellationToken: timeout.Token).AsTask(),
+        });
+        await ending.ShouldNotBeNull().WaitAsync(timeout.Token);
+
+        // Assert
+        ended.ShouldBeFalse();
+        (await observed.GetAsync(observer, "written", timeout.Token)).ShouldBeNull();
+        (await observed.GetAsync(observer, "kept", timeout.Token)).ShouldNotBeNull().Content.ToArray().ShouldBe("1"u8.ToArray());
+
+        // The names are free for the next writer.
+        await observer.CreateCollectionAsync("created", timeout.Token);
+        await observed.PutAsync(observer, "written", "3"u8.ToArray(), cancellationToken: timeout.Token);
+        await observed.DeleteAsync(observer, "kept", cancellationToken: timeout.Token);
+        (await observed.GetAsync(observer, "kept", timeout.Token)).ShouldBeNull();
+    }
 }

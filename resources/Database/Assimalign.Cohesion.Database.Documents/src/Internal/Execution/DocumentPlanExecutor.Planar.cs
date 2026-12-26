@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -127,7 +126,7 @@ internal static partial class DocumentPlanExecutor
         using var listed = evaluator.Memory.Reserve();
         listed.Charge(128L + 128L * winners.Count);
         var entries = SortById(winners.UnorderedItems.Select(winner => winner.Element));
-        foreach (var row in ReadDocuments(database, operation, entries, ReturnsWholeDocument(query), evaluator, token))
+        foreach (var row in ReadDocuments(operation, entries, readsContent: true, ReturnsWholeDocument(query), evaluator, token))
         { await rows.AddAsync(row).ConfigureAwait(false); }
         return true;
 
@@ -203,10 +202,7 @@ internal static partial class DocumentPlanExecutor
             }
             using var scratch = evaluator.Memory.Reserve();
             scratch.Charge(128L + entry.Length);
-            var document = database.ReadDocument(entry);
-            operation.Session.LastQueryDocumentsRead++;
-            DocumentIndexKeys.ReserveDom(document.Content, 0, token, scratch.Charge);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
+            using var json = operation.ReadDocument(entry, out _, scratch.Charge, token);
             var row = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version);
             DatabaseGeography? stored = null;
             if (!withoutCell && geo is not null)

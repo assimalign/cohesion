@@ -12,8 +12,9 @@ namespace Assimalign.Cohesion.Database.Graph.Protocol;
 /// as shared tuple-codec bytes for scalar columns. Bit 7 of
 /// a column type marks possible composites: tag 0 precedes a scalar tuple component; tag 1
 /// precedes a little-endian Int32 length and GraphValueCodec component. Lists decode to
-/// object?[] and maps to read-only IReadOnlyDictionary&lt;string, object?&gt;. Values are limited
-/// to depth 64, 65,536 values and 16 MiB; each row also fits 16 MiB.
+/// object?[] and maps to read-only IReadOnlyDictionary&lt;string, object?&gt;. Both can contain
+/// <see cref="GraphNode"/>, <see cref="GraphRelationship"/> and <see cref="GraphPath"/> values. Values are
+/// limited to depth 64, 65,536 values and 16 MiB; each row also fits 16 MiB.
 /// </summary>
 /// <param name="Columns">The columns: name plus the shared type identity byte, with bit 7 marking composite columns.</param>
 public sealed record GraphProtocolResultHeaderMessage(IReadOnlyList<(string Name, byte Type)> Columns)

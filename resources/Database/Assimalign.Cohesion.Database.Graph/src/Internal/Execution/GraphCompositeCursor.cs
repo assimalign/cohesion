@@ -10,10 +10,10 @@ internal sealed class GraphCompositeCursor
     {
         Node = node;
         Memory = new GraphMemoryOwner(memory);
-        if (node.Operator == GqlCompositeOperator.Union) { Seen = new(GraphRowComparer.Instance); }
+        if (node.Operator == GqlCompositeOperator.Union) { Seen = new(new GraphRowComparer(memory)); }
         if (node.Operator is GqlCompositeOperator.Except or GqlCompositeOperator.ExceptAll or
             GqlCompositeOperator.Intersect or GqlCompositeOperator.IntersectAll)
-        { Counts = new(GraphRowComparer.Instance); Rows = []; }
+        { Counts = new(new GraphRowComparer(memory)); Rows = []; }
     }
 
     public GraphCompositeNode Node { get; }

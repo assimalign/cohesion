@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
+using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
@@ -34,10 +35,8 @@ public sealed class GraphUnionWireTests
             ("RETURN 1 AS x UNION ALL RETURN 2 AS x UNION RETURN 3 AS x", "CG00016"),
             ("RETURN 1 AS x UNION RETURN 2 AS y", "CG01020"),
             ("RETURN 1 AS x UNION RETURN 'a' AS x", "CG02017"),
-            ("RETURN [1/0] AS x UNION MATCH (n:N) RETURN [n] AS x", "CG05001"),
-            ("RETURN [] AS x UNION MATCH (n:Missing) RETURN [n] AS x", "CG05001"),
-            ("RETURN 0 AS k NEXT RETURN [] AS x UNION MATCH (n:Missing) RETURN [n] AS x", "CG05001"),
-            ("RETURN [] AS x UNION MATCH (n:Missing) RETURN [n] AS x NEXT RETURN x", "CG05001"),
+            ("RETURN [1/0] AS x UNION MATCH (n:N) RETURN [n] AS x", "CG02013"),
+            ("MATCH (n:N) RETURN n AS x UNION MATCH (n:N) RETURN n AS x", "CG05001"),
         })
         {
             var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(query, cancellationToken: harness.Token));
@@ -45,6 +44,16 @@ public sealed class GraphUnionWireTests
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
         }
         (await connection.QueryAsync("MATCH (n:Forbidden) RETURN count(*)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        foreach (string query in new[]
+        {
+            "RETURN [] AS x UNION MATCH (n:Missing) RETURN [n] AS x",
+            "RETURN 0 AS k NEXT RETURN [] AS x UNION MATCH (n:Missing) RETURN [n] AS x",
+            "RETURN [] AS x UNION MATCH (n:Missing) RETURN [n] AS x NEXT RETURN x",
+        })
+        { (await connection.QueryAsync(query, cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBeOfType<object?[]>().ShouldBeEmpty(); }
+        var nodes = await connection.QueryAsync("RETURN [] AS x UNION MATCH (n:N) RETURN [n] AS x UNION MATCH (n:N) RETURN [n] AS x", cancellationToken: harness.Token);
+        nodes.Count.ShouldBe(1 + (int)(long)(await connection.QueryAsync("MATCH (n:N) RETURN count(n)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0]!);
+        nodes.Skip(1).ShouldAllBe(row => ((object?[])row[0]!).Single() is GraphNode);
         var original = await connection.QueryAsync("RETURN count(*) AS c", cancellationToken: harness.Token);
         var joined = await connection.QueryAsync("RETURN count(*) AS c UNION ALL RETURN CAST(2 AS FLOAT64) AS c", cancellationToken: harness.Token);
         joined.Columns.Select(column => column.Name).ShouldBe(original.Columns.Select(column => column.Name));

@@ -86,7 +86,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
             KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records,
-            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
+            PruneIndexesAsync, engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
         construction.Coordinator = _coordinator;
 
         // Wake queued lock requests even if an offline transaction cannot undo.
@@ -553,7 +553,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
 
     private static DatabaseException UndoLimitFailure(TransactionUndoLimitException limit, Exception error)
     {
-        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes);
+        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.Message);
         return new DatabaseException(message, [new Types.Diagnostic
         { Code = "CV05004", Message = message, Severity = Types.DiagnosticSeverity.Error }], error);
     }

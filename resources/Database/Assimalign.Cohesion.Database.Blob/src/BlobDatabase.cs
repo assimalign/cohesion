@@ -58,9 +58,8 @@ public sealed class BlobDatabase : DatabaseInstance
     {
         _engine = engine;
         DataStorage = storage;
-        Coordinator = engine.EngineOptions.UndoLedgerLimit is int limit
-            ? new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, static (_, _) => new ValueTask<long>(0), limit)
-            : new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
+        Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, indexPruner: null,
+            engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
@@ -292,7 +291,7 @@ public sealed class BlobDatabase : DatabaseInstance
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
         _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
             CodedFailure("CB05001", error, string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.UndoLedgerLimit, limit.ChargedBytes)),
+                ErrorMessages.UndoLedgerLimit, limit.Message)),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
@@ -345,7 +344,7 @@ public sealed class BlobDatabase : DatabaseInstance
         return RunAsync(session, operation =>
         {
             var snapshot = operation.Context.Snapshot;
-            var metadata = RequireContainer(container, snapshot, token);
+            var metadata = RequireContainer(container, snapshot);
             var (count, bytes, lastModified) = Catalog.GetContainerStatistics(metadata.Id, snapshot, token);
             return new ValueTask<BlobContainerStatistics>(new BlobContainerStatistics
             {
@@ -356,8 +355,8 @@ public sealed class BlobDatabase : DatabaseInstance
         }, token);
     }
 
-    private BlobContainerMetadata RequireContainer(string name, TransactionSnapshot snapshot, CancellationToken cancellationToken = default)
-        => Catalog.FindContainer(name, snapshot, cancellationToken)
+    private BlobContainerMetadata RequireContainer(string name, TransactionSnapshot snapshot)
+        => Catalog.FindContainer(name, snapshot)
             ?? throw DatabaseException.CreateBlobFailure("CB01001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobDatabaseGetContainerAsyncDatabase, name));
 
     internal async ValueTask ProvisionContainersAsync(IReadOnlySet<string> declared, CancellationToken cancellationToken = default)
@@ -421,13 +420,12 @@ public sealed class BlobDatabase : DatabaseInstance
                 throw new DatabaseObjectLockedException(container.Name, container.OwningSchema!, "DROP CONTAINER");
             }
 
-            var visible = Catalog.GetBlobs(container.Id, null, operation.Context.Snapshot);
-            if (!visible.SequenceEqual(Catalog.GetBlobs(container.Id, null, LatestSnapshot(operation.Context))))
+            if (!Catalog.SeesSameBlobs(container.Id, operation.Context.Snapshot, LatestSnapshot(operation.Context)))
             {
                 DatabaseTransactionAbortedException.ThrowBlobsChanged(name);
             }
 
-            foreach (var blob in visible)
+            foreach (var blob in Catalog.GetBlobs(container.Id, null, operation.Context.Snapshot))
             {
                 await DataStorage.TombstoneContentAsync(Coordinator, operation.Context, Content(blob), token).ConfigureAwait(false);
                 await Catalog.DeleteBlobAsync(container.Id, blob.Name, operation.Context, token).ConfigureAwait(false);

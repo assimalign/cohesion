@@ -506,9 +506,15 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         }
     }
 
+    private long RequestMemoryLimit => DatabaseRequestMemory.Limit(_engine.EngineOptions.StatementMemoryBudget);
+
     private async Task ExecuteAsync(ProtocolFrame frame, CancellationToken cancellationToken)
     {
-        ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(frame.Payload.Span);
+        // Values that need more memory than one statement may retain are left encoded.
+        bool tooLarge = DatabaseRequestMemory.Exceeds(frame.Payload.Span, RequestMemoryLimit, SqlRequestMemory.Value);
+        ProtocolExecuteMessage message = tooLarge
+            ? ProtocolExecuteMessage.Create(DatabaseRequestMemory.ReadStatement(frame.Payload.Span))
+            : ProtocolExecuteMessage.Decode(frame.Payload.Span);
         Dictionary<string, object?>? parameters = null;
 
         if (message.Parameters.Count > 0)
@@ -529,6 +535,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         {
             // Every request needs the owner: no statement says yet which lower role may send it.
             ThrowIfNotPermitted(DatabaseRole.Owner);
+            if (tooLarge) { throw SqlExecutionException.RequestMemory(RequestMemoryLimit); }
             ThrowIfBlank(message.Statement, ErrorMessages.StatementMissing);
             result = await _databaseSession.ExecuteAsync(message.Statement, parameters, cancellationToken).ConfigureAwait(false);
         }

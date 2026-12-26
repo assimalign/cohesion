@@ -127,14 +127,9 @@ public sealed class GraphFunctionWireTests
                 ("INSERT (:Unwritten {at:CURRENT_TIMESTAMP})", "CG03003"),
                 ("INSERT (:Unwritten) RETURN toBoolean(1.5)", "CG03003"),
                 ("INSERT (:Unwritten) RETURN CAST(TRUE AS INTEGER)", "CG03003"),
-                ("MATCH p=()-[r]->() INSERT (:Unwritten) RETURN nodes(p)", "CG05001"),
-                ("MATCH p=()-[r]->() INSERT (:Unwritten) RETURN edges(p)", "CG05001"),
-                ("MATCH p=()-[r]->() INSERT (:Unwritten) RETURN relationships(p)", "CG05001"),
                 ("MATCH ()-[r]->() INSERT (:Unwritten) RETURN startNode(r)", "CG05001"),
                 ("MATCH ()-[r]->() INSERT (:Unwritten) RETURN endNode(r)", "CG05001"),
                 ("MATCH p=()-[r]->() INSERT (:Unwritten) RETURN nodes(p)[0]", "CG05001"),
-                ("MATCH (a:Person) INSERT (:Unwritten) RETURN properties({n:a})", "CG05001"),
-                ("MATCH (a:Person) INSERT (:Unwritten) RETURN properties({m:{n:a}}).m", "CG05001"),
             })
             {
                 var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(source, cancellationToken: harness.Token));
@@ -142,6 +137,12 @@ public sealed class GraphFunctionWireTests
                 connection.IsOpen.ShouldBeTrue();
             }
             (await connection.QueryAsync("MATCH (a:Unwritten) RETURN count(*)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
+            var lists = (await connection.QueryAsync("MATCH p=()-[r]->() RETURN nodes(p), edges(p), relationships(p)", cancellationToken: harness.Token)).ShouldHaveSingleItem();
+            lists[0].ShouldBeOfType<object?[]>().Select(value => value.ShouldBeOfType<GraphNode>().Labels.ShouldHaveSingleItem()).ShouldBe(["Person", "Person"]);
+            lists[1].ShouldBeOfType<object?[]>().ShouldHaveSingleItem().ShouldBeOfType<GraphRelationship>().Type.ShouldBe("T");
+            lists[2].ShouldBeOfType<object?[]>().ShouldHaveSingleItem().ShouldBeOfType<GraphRelationship>().Type.ShouldBe("T");
+            foreach (var row in await connection.QueryAsync("MATCH (a:Person) RETURN properties({n:a}), properties({m:{n:a}}).m", cancellationToken: harness.Token))
+            { foreach (object? map in row.ToArray()) { map.ShouldBeAssignableTo<IReadOnlyDictionary<string, object?>>()!["n"].ShouldBeOfType<GraphNode>().Labels.ShouldBe(["Person"]); } }
         }
         await using var reused = await harness.Client.ConnectAsync(harness.Token);
         (await reused.QueryAsync("RETURN upper('ok')", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe("OK");

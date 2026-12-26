@@ -6,12 +6,12 @@ namespace Assimalign.Cohesion.Database.Transactions.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(TransactionUndoMarker.DebugView))]
 internal sealed class TransactionUndoMarker
 {
-    internal TransactionUndoMarker(int position)
+    internal TransactionUndoMarker(UndoLedger.Mark start)
     {
-        Position = position;
+        Start = start;
     }
 
-    internal int Position { get; }
+    internal UndoLedger.Mark Start { get; }
     internal int LockPosition { get; set; }
 
     private sealed class DebugView
