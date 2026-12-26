@@ -282,12 +282,17 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    private static IndexKeyRange SpatialInterval(SpatialKeyRange range)
+        => new(IndexKey.FromUInt64(range.Start), IndexKey.FromUInt64(range.End), true, true);
+
     private static IEnumerable<IndexKey> SpatialTerms(SqlSpatialPath path, CancellationToken token)
+        => path.Terms ?? EnumerateTerms(path, token);
+
+    private static IEnumerable<IndexKey> EnumerateTerms(SqlSpatialPath path, CancellationToken token)
     {
         foreach (var range in path.Ranges)
         {
-            var interval = new IndexKeyRange(IndexKey.FromUInt64(range.Start), IndexKey.FromUInt64(range.End), true, true);
-            foreach (var key in path.Posting.EnumerateTerms(interval, token)) { yield return key; }
+            foreach (var key in path.Posting.EnumerateTerms(SpatialInterval(range), cancellationToken: token)) { yield return key; }
         }
         if (path.Overflow)
         {

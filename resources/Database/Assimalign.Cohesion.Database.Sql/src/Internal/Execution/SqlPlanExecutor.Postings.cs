@@ -51,7 +51,6 @@ internal sealed partial class SqlPlanExecutor
         {
             int ordinal = live.KeyOrdinals[0];
             var keys = SqlSpatialIndex.Terms(SqlSpatialIndex.Grid(spatial, table.Columns[ordinal]), values[ordinal], token);
-            if (keys.Length == 0) { return; }
             var change = insert
                 ? await posting.InsertAsync(bracket, snapshot, reference, 0, keys, token).ConfigureAwait(false)
                 : await posting.DeleteAsync(bracket, snapshot, reference, keys, token).ConfigureAwait(false);
@@ -96,7 +95,6 @@ internal sealed partial class SqlPlanExecutor
                 if (grid is not null)
                 {
                     var keys = SqlSpatialIndex.Terms(grid, version.Values[ordinals[0]], token);
-                    if (keys.Length == 0) { continue; }
                     memory.Reserve(48 + 200L * keys.Length);
                     documents.Add((reference, 0));
                     foreach (var key in keys) { terms.Add((key.Term, reference, key.Payload)); }
