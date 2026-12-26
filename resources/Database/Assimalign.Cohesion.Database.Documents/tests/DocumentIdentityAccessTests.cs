@@ -18,7 +18,8 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 /// </summary>
 public sealed class DocumentIdentityAccessTests
 {
-    private const string query = "SELECT RAW META(d).id FROM items d WHERE ";
+    // The projection names a field that no document has, so that the documents are read.
+    private const string query = "SELECT RAW IFMISSING(d.none, META(d).id) FROM items d WHERE ";
 
     private static readonly Dictionary<string, object?> _parameters = new()
     {

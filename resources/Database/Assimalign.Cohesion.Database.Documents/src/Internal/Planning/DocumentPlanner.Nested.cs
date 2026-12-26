@@ -98,6 +98,8 @@ internal sealed partial class DocumentPlanner
             if (HasSubquery(membership.Operand) || HasSubquery(membership.Array)) { return true; }
             for (int index = 0; index < membership.Values.Count; index++) { if (HasSubquery(membership.Values[index])) { return true; } }
         }
+        if (expression is OqlNavigationExpression step)
+        { return HasSubquery(step.Operand) || HasSubquery(step.Index) || HasSubquery(step.Start) || HasSubquery(step.End); }
         if (expression is OqlBetweenExpression between) { return HasSubquery(between.Operand) || HasSubquery(between.Lower) || HasSubquery(between.Upper); }
         if (expression is OqlLikeExpression like) { return HasSubquery(like.Operand) || HasSubquery(like.Pattern) || HasSubquery(like.Escape); }
         if (expression is OqlCaseExpression conditional)

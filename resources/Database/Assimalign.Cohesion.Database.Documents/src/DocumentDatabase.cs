@@ -55,6 +55,11 @@ public sealed class DocumentDatabase : DatabaseInstance
 
     private readonly DocumentDatabaseEngine _engine;
 
+    /// <summary>
+    /// Gets the statements that the sessions of this database share.
+    /// </summary>
+    internal DatabaseStatementCache<DocumentStatement> Statements { get; } = new();
+
     // Test seam at the snapshot cleanup boundary, including operations without a pin.
     internal Action? BeforeSnapshotPinRelease { get; set; }
 
@@ -62,6 +67,18 @@ public sealed class DocumentDatabase : DatabaseInstance
     internal Func<DocumentMergeCharge, bool>? SkipMergeCharge { get; set; }
     internal Action<DocumentMergePhase>? ObserveMergePhase { get; set; }
     internal Func<DocumentWindowCharge, bool>? SkipWindowCharge { get; set; }
+
+    /// <summary>
+    /// Parses a text, or takes the statement that an earlier execution of the same text left.
+    /// </summary>
+    internal DocumentStatement ReadStatement(string text)
+    {
+        bool keeps = text.Length <= DatabaseStatementCache<DocumentStatement>.TextLimit;
+        if (keeps && Statements.Find(text) is { } known) { return known; }
+        var statement = DocumentStatement.Parse(text, _engine.ParserOptions);
+        if (keeps && !statement.HasErrors()) { Statements.Add(statement); }
+        return statement;
+    }
 
     internal DocumentDatabase(DatabaseName name, DocumentDatabaseEngine engine, DocumentStorage storage, bool recover)
         : base(name, engine)
