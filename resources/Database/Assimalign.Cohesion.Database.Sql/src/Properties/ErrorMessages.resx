@@ -6,6 +6,7 @@
   <data name="CopyAlreadyActive" xml:space="preserve"><value>A COPY export is already active.</value></data>
   <data name="CopySessionBusy" xml:space="preserve"><value>A statement or transaction control (BEGIN or SAVEPOINT) already holds this session.</value></data>
   <data name="CopyStatementMissing" xml:space="preserve"><value>A COPY statement is required.</value></data>
+  <data name="StatementMissing" xml:space="preserve"><value>A SQL statement is required.</value></data>
   <data name="CopyGeneratedColumn" xml:space="preserve"><value>Generated column '{0}' cannot appear in a COPY table column list. Use COPY (SELECT ...) TO STDOUT to export its value.</value></data>
   <data name="CopyColumnInvalid" xml:space="preserve"><value>A COPY column selection is repeated, or FORCE_QUOTE names a column outside the export.</value></data>
   <data name="CopyDestinationInvalid" xml:space="preserve"><value>The COPY destination must be writable.</value></data>

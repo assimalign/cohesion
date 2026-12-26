@@ -31,8 +31,11 @@ Every frame begins with a five-byte header. Header bytes 0–3 (bits 0–31) are
 unsigned 32-bit payload length in big-endian order, and byte 4 (bits 32–39) is the
 unsigned 8-bit message type. The payload starts at byte 5, and the declared length
 counts only those payload bytes, not the header. Payloads are limited to 16,777,216
-bytes. Readers check the length before allocation, require the entire declared
-payload, distinguish clean EOF between frames from truncation, and reject oversized
+bytes. Readers check the length before allocation, and memory follows from the bytes that
+arrived, not from the declared length: a payload of up to 65,536 bytes gets a buffer of its
+length, and a longer one starts there and grows to four times the bytes received. Five bytes
+from a peer that has not logged in therefore never cost more than 64 KiB. Readers require the
+entire declared payload, distinguish clean EOF between frames from truncation, and reject oversized
 declarations. Every writer applies the same bound before it writes anything (below). Framing imposes no logical-object
 buffering or transfer policy. The packet view below shows the two fixed header fields.
 

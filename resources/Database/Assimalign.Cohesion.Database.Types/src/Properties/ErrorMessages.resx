@@ -11,6 +11,7 @@
   <data name="DatabaseKeyReaderPeekTypeDatabaseType" xml:space="preserve"><value>The key has no further components.</value></data>
   <data name="DatabaseKeyReaderExpectDatabaseType" xml:space="preserve"><value>Expected a {0} component but found {1}.</value></data>
   <data name="DatabaseKeyReaderTakeDatabaseType" xml:space="preserve"><value>Malformed key: truncated component.</value></data>
+  <data name="KeyComponentOutOfRange" xml:space="preserve"><value>Malformed key: the {0} component is outside the range of its type.</value></data>
   <data name="DatabaseValueCodecAppendDatabaseType" xml:space="preserve"><value>Values of runtime type {0} have no component encoding.</value></data>
   <data name="DatabaseValueCodecReadDatabaseType" xml:space="preserve"><value>Component type {0} is not a scalar value component.</value></data>
   <data name="ValueCodecDecodeComponentDatabaseType" xml:space="preserve"><value>The payload carries more than one component.</value></data>

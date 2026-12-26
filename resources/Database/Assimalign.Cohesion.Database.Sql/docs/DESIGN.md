@@ -8453,7 +8453,9 @@ record moves with the machinery):
 - **Error taxonomy per exchange:** statement-level failures keep the session in
   Ready — `DatabaseParseException` → `ParseFailure`, any other
   `DatabaseException` → `ExecutionFailure` (an execution error is not a protocol
-  violation). Evaluation faults (division by zero, numeric overflow) are
+  violation). An empty or blank statement is a `ParseFailure` (`CS00003`) on the wire. In
+  process the same text is an `ArgumentException`, because there the caller passed it.
+  Evaluation faults (division by zero, numeric overflow) are
   `DatabaseException`s carrying `CS02001` or `CS02002`, respectively. They take
   this path and the session stays ready (#1069; before that fix a raw `DivideByZeroException`
   reached the `Internal` catch-all and closed the session, and so did the
