@@ -161,7 +161,7 @@ internal sealed partial class GraphStore
         }
         else
         {
-            foreach (var node in StreamLabels(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node.Id); }
+            foreach (ulong node in StreamLabelIds(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node); }
         }
         documents.Sort(static (left, right) => left.Reference.CompareTo(right.Reference));
         postings.Sort(static (left, right) =>

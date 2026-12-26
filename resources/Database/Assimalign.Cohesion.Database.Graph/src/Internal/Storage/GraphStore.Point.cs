@@ -50,7 +50,7 @@ internal sealed partial class GraphStore
         }
         else
         {
-            foreach (var node in StreamLabels([owner], snapshot, token, () => visit(1), reserve)) { Stage(1, node.Id); }
+            foreach (ulong node in StreamLabelIds([owner], snapshot, token, () => visit(1), reserve)) { Stage(1, node); }
         }
         await BuildTreeAsync(definition, bytes, entries, context, reserve, token).ConfigureAwait(false);
     }

@@ -190,7 +190,7 @@ GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTes
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
 Catalog format 12 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
-with CG06019 before writing. Graph entities use format 6 and SHOW uses existing wire row framing.
+with CG06019 before writing. Graph entities use format 7 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
 C:/Source/repos/neo4j/neo4j/community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/.
@@ -1915,11 +1915,11 @@ Cohesion now does the same:
 - **Hand-built trees.** The planner validates shape, not depth: an undefined operator, a null operand
   or operand list, or a chain with fewer than two operands is `CG05001`.
 - **Insertion.** An inserted node takes a conjunction of any length and receives each label once, in
-  first-mention order (`:A&A` labels it `A`). Unlike Neo4j's spill to dynamic label records, a node's
-  labels and properties share one graph record of at most 8,092 bytes, so the number of distinct
-  labels one node can carry is bounded by their encoded size, not by the language; an insertion past
-  it fails with the engine's `CG02009`, element too large, and the session stays open (Graph engine
-  design, "Planning, execution and bounds").
+  first-mention order (`:A&A` labels it `A`). As Neo4j spills to dynamic label records, labels that
+  do not fit the node's record go to an overflow chain. A node's labels and properties share 16 MiB,
+  so the number of distinct labels one node can carry is bounded by their encoded size, not by the
+  language; an insertion past it fails with the engine's `CG02009`, element too large, and the
+  session stays open (Graph engine design, "Storage: Overflow chains").
 
 `GqlLabelChainParserTests` pins 10,000-name chains of every operator in every position, the merge
 rule, precedence after flattening, the renderer round trip, 10,000 nested groups on a large stack and

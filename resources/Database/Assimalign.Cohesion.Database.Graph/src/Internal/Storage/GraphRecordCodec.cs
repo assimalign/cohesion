@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
@@ -18,7 +19,13 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal static class GraphRecordCodec
 {
     // Entity and tree registration records share one version fence during open and recovery.
-    internal const byte FormatVersion = 6;
+    internal const byte FormatVersion = 7;
+
+    // Set in the kind byte of an entity record that keeps parts of its body in overflow chains.
+    internal const byte OverflowFlag = 0x80;
+
+    // In a stored body, one index byte follows and names the chain that holds the value.
+    internal const byte OverflowValueTag = 16;
     internal const int MaxVectorBytes = 64_005;
     internal const int MaxLogicalSize = 16 * 1024 * 1024;
     private static readonly UTF8Encoding _utf8 = new(false, true);
@@ -54,13 +61,12 @@ internal static class GraphRecordCodec
         output.Write(FormatVersion);
         output.Write(record.Id);
         output.Write(record.Revision);
-        long typedBytes = 0;
         if (record.Node is { } node)
         {
             output.Write(node.Labels.Count);
             for (int i = 0; i < node.Labels.Count; i++)
             { output.Write(node.Labels[i]); output.Write(record.LabelIds![i].ToByteArray()); }
-            typedBytes = Properties(output, node.Properties, record.Kind);
+            Properties(output, node.Properties);
         }
         else if (record.Relationship is { } relationship)
         {
@@ -68,35 +74,36 @@ internal static class GraphRecordCodec
             output.Write(relationship.TargetId);
             output.Write(record.TypeId.ToByteArray());
             output.Write(relationship.Type);
-            typedBytes = Properties(output, relationship.Properties, record.Kind);
+            Properties(output, relationship.Properties);
         }
         else
         {
             output.Write(record.Label!);
             output.Write(record.PropertyKey!);
         }
-        if (stream.Length - typedBytes > SlottedPage.MaxRecordSize)
+        // Only a node or a relationship keeps parts of its body in overflow chains.
+        if (record.Kind == 3 && stream.Length > SlottedPage.MaxRecordSize)
         {
-            // The original scalar portion must still fit without the new values.
-            throw new GraphElementTooLargeException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphRecordCodecEncodeFailure, Element(record.Kind), stream.Length - typedBytes, SlottedPage.MaxRecordSize));
+            throw new GraphElementTooLargeException(string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.IndexDefinitionTooLarge, stream.Length, SlottedPage.MaxRecordSize));
         }
+        EnsureLogicalSize(stream.Length);
         return stream.ToArray();
     }
 
-    private static string Element(byte kind) => kind switch
+    private static void EnsureLogicalSize(long length)
     {
-        1 => "A node's labels and properties",
-        2 => "A relationship's type and properties",
-        _ => "A property index definition's label and property key",
-    };
+        if (length > MaxLogicalSize) { throw new GraphElementTooLargeException(ErrorMessages.GraphLogicalSize); }
+    }
 
     internal static GraphRecord Decode(ReadOnlyMemory<byte> bytes, PageId? page = null, int slot = 0)
     {
         EnsureFormat(bytes.Span, page, slot);
         try
         {
-            using var stream = new MemoryStream(bytes.ToArray(), false);
+            // Bytes past one record were assembled by the store itself, not lent by a page.
+            using var stream = bytes.Length > SlottedPage.MaxRecordSize && MemoryMarshal.TryGetArray(bytes, out var owned)
+                ? new MemoryStream(owned.Array!, owned.Offset, owned.Count, false) : new MemoryStream(bytes.ToArray(), false);
             using var input = new BinaryReader(stream, _utf8);
             input.ReadUInt64(); input.ReadUInt64();
             byte kind = input.ReadByte();
@@ -107,7 +114,7 @@ internal static class GraphRecordCodec
             switch (kind)
             {
                 case 1:
-                    int count = Count(input, page, slot);
+                    int count = Count(input, 17, page, slot);
                     var labels = new string[count];
                     var labelIds = new Guid[count];
                     for (int i = 0; i < count; i++)
@@ -143,16 +150,16 @@ internal static class GraphRecordCodec
         => page is { } id ? new StorageCorruptionException(id, slot, message, inner)
             : new StorageCorruptionException(message);
 
-    private static int Count(BinaryReader input, PageId? page, int slot)
+    // A list is allocated by its count, so the count is held against the bytes that follow it.
+    private static int Count(BinaryReader input, int minimumSize, PageId? page, int slot)
     {
         int count = input.ReadInt32();
-        if (count < 0 || count > SlottedPage.MaxRecordSize) { throw Corrupt(page, slot, ErrorMessages.RecordCountInvalid); }
+        if (count < 0 || count > (input.BaseStream.Length - input.BaseStream.Position) / minimumSize) { throw Corrupt(page, slot, ErrorMessages.RecordCountInvalid); }
         return count;
     }
 
-    private static long Properties(BinaryWriter output, IReadOnlyDictionary<string, object?> properties, byte kind)
+    private static void Properties(BinaryWriter output, IReadOnlyDictionary<string, object?> properties)
     {
-        long typedBytes = 0;
         output.Write(properties.Count);
         foreach (var property in properties.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
@@ -165,8 +172,7 @@ internal static class GraphRecordCodec
                 case string value:
                     // Every valid UTF-8 string occupies at least its UTF-16 code-unit count.
                     // Refuse certainly oversized properties before allocating their encoded bytes.
-                    if (value.Length > SlottedPage.MaxRecordSize)
-                    { throw new GraphElementTooLargeException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.StringPropertyTooLarge, Element(kind), output.BaseStream.Position + (long)value.Length, SlottedPage.MaxRecordSize)); }
+                    EnsureLogicalSize(output.BaseStream.Position + value.Length);
                     output.Write((byte)2); output.Write(value); break;
                 case sbyte value: output.Write((byte)3); output.Write(value); break;
                 case byte value: output.Write((byte)4); output.Write(value); break;
@@ -184,7 +190,6 @@ internal static class GraphRecordCodec
                     output.Write((byte)14);
                     output.Write(encoded.Length);
                     output.Write(encoded);
-                    typedBytes += 5 + encoded.Length;
                     break;
                 case GraphPoint point:
                     output.Write((byte)15);
@@ -193,15 +198,12 @@ internal static class GraphRecordCodec
                     output.Write(point.X);
                     output.Write(point.Y);
                     if (point.Z is { } z) { output.Write(z); }
-                    typedBytes += point.Z.HasValue ? 30 : 22;
                     break;
                 case DatabaseGeometry or DatabaseGeography or Array: throw new GraphUnsupportedPropertyException();
                 default: throw new ArgumentException(ErrorMessages.GraphRecordCodecPropertiesArgument);
             }
-            if (output.BaseStream.Length > MaxLogicalSize)
-            { throw new GraphElementTooLargeException(ErrorMessages.GraphLogicalSize); }
+            EnsureLogicalSize(output.BaseStream.Length);
         }
-        return typedBytes;
     }
 
     private static GraphPoint ReadPoint(BinaryReader input, PageId? page, int slot)
@@ -237,7 +239,7 @@ internal static class GraphRecordCodec
 
     private static IReadOnlyDictionary<string, object?> Properties(BinaryReader input, PageId? page, int slot)
     {
-        int count = Count(input, page, slot);
+        int count = Count(input, 2, page, slot);
         var properties = new Dictionary<string, object?>(StringComparer.Ordinal);
         for (int i = 0; i < count; i++)
         {
@@ -259,57 +261,50 @@ internal static class GraphRecordCodec
         return new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(properties);
     }
 
-    /// <summary>The longest scalar key prefix, leaving the 8-byte node identity within the 1,024-byte B+Tree key.</summary>
+    // Leaves the 8-byte node identity within the 1,024-byte B+Tree key.
     internal const int MaximumKeyPrefix = 1016;
 
-    /// <summary>The index key prefix of a stored property value.</summary>
-    /// <param name="value">The property value.</param>
-    /// <returns>The key prefix.</returns>
-    /// <exception cref="ArgumentException">The value is not a supported index scalar.</exception>
-    /// <exception cref="GraphElementTooLargeException">The value encodes past <see cref="MaximumKeyPrefix"/> bytes.</exception>
+    // The index key of a property value. A string past the longest prefix is keyed by its
+    // beginning, so an entry is a candidate that ScalarEquals confirms against the stored value.
     internal static IndexKey Key(object? value)
     {
-        long length = KeyLength(value);
-        if (length > MaximumKeyPrefix)
-        { throw new GraphElementTooLargeException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.GraphRecordCodecKeyFailure, length, MaximumKeyPrefix)); }
-        TryKey(value, out var key);
-        return key;
-    }
-
-    // Count the binary UTF-16BE zero escapes without allocating the encoded value.
-    internal static long KeyLength(object? value)
-    {
-        if (value is not string text) { return value is null ? 1 : value is bool ? 2 : 9; }
-        long length = 3L + 2L * text.Length;
-        foreach (char character in text)
-        { length += (character <= 255 ? 1 : 0) + ((character & 255) == 0 ? 1 : 0); }
-        return length;
-    }
-
-    /// <summary>
-    /// The index key prefix of a property value, or <see langword="false"/> when it encodes past
-    /// <see cref="MaximumKeyPrefix"/> bytes. No stored entry holds such a key, so a search for it
-    /// matches nothing.
-    /// </summary>
-    /// <param name="value">The property value.</param>
-    /// <param name="key">The key prefix, default when the method returns <see langword="false"/>.</param>
-    /// <returns><see langword="true"/> when the key fits.</returns>
-    /// <exception cref="ArgumentException">The value is not a supported index scalar.</exception>
-    internal static bool TryKey(object? value, out IndexKey key)
-    {
-        if (KeyLength(value) > MaximumKeyPrefix) { key = default; return false; }
         var writer = new DatabaseKeyWriter();
-        key = value switch
+        return value switch
         {
             null => IndexKey.From(writer.AppendNull()),
             bool boolean => IndexKey.From(writer.AppendBoolean(boolean)),
-            string text => IndexKey.From(writer.AppendBinary(Encoding.BigEndianUnicode.GetBytes(text))),
+            string text => IndexKey.From(writer.AppendBinary(Encoding.BigEndianUnicode.GetBytes(KeyText(text, out _)))),
             decimal or byte or sbyte or short or ushort or int or uint or long or ulong or double or float
                 => IndexKey.From(writer.AppendFloat64(NumberKey(value))),
             DatabaseVector or GraphPoint or DatabaseGeometry or DatabaseGeography or Array => throw new GraphUnsupportedPropertyException(),
-            _ => throw new ArgumentException(ErrorMessages.GraphRecordCodecTryKeyArgument, nameof(value))
+            _ => throw new ArgumentException(ErrorMessages.IndexScalarUnsupported, nameof(value))
         };
-        return key.Length <= MaximumKeyPrefix;
+    }
+
+    internal static int KeyLength(object? value)
+    {
+        if (value is not string text) { return value is null ? 1 : value is bool ? 2 : 9; }
+        KeyText(text, out int length);
+        return length;
+    }
+
+    // The longest beginning whose key fits, and that key's length. The binary encoding adds
+    // three bytes and escapes every zero byte of the UTF-16BE text.
+    private static string KeyText(string text, out int length)
+    {
+        length = 3;
+        for (int i = 0; i < text.Length; i++)
+        {
+            int size = Encoded(text[i]);
+            if (length + size <= MaximumKeyPrefix) { length += size; continue; }
+
+            // The encoding would replace the first half of a surrogate pair cut in two.
+            if (char.IsLowSurrogate(text[i])) { length -= Encoded(text[--i]); }
+            return text[..i];
+        }
+        return text;
+
+        static int Encoded(char character) => 2 + (character <= 255 ? 1 : 0) + ((character & 255) == 0 ? 1 : 0);
     }
 
     // Float64 is a candidate projection: large integers/nearby decimals may share a key.
@@ -333,4 +328,71 @@ internal static class GraphRecordCodec
     }
 
     private static bool IsNumber(object? value) => value is decimal or byte or sbyte or short or ushort or int or uint or long or ulong or double or float;
+
+    // A property name as a stored map spells it, so a reader finds it without decoding the others.
+    internal static byte[] PropertyName(string name)
+    {
+        using var stream = new MemoryStream();
+        using var output = new BinaryWriter(stream, _utf8, true);
+        output.Write(name);
+        return stream.ToArray();
+    }
+
+    // The end of the length-prefixed string at an offset. The walkers below rely on span bounds
+    // checks: a damaged length ends in an argument or index failure.
+    internal static int SkipString(ReadOnlySpan<byte> bytes, int offset)
+    {
+        uint length = 0;
+        for (int shift = 0; shift < 35; shift += 7)
+        {
+            byte part = bytes[offset++];
+            length |= (uint)(part & 127) << shift;
+            if (part < 128) { return End(bytes, offset, (int)length); }
+        }
+        throw new ArgumentOutOfRangeException(nameof(bytes));
+    }
+
+    // The end of the value whose tag is at an offset.
+    internal static int SkipValue(ReadOnlySpan<byte> bytes, int offset)
+    {
+        byte tag = bytes[offset++];
+        return tag switch
+        {
+            2 => SkipString(bytes, offset),
+            14 => End(bytes, offset + 4, BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..])),
+            _ => End(bytes, offset, tag switch
+            {
+                0 => 0,
+                1 or 3 or 4 or OverflowValueTag => 1,
+                5 or 6 => 2,
+                7 or 8 or 13 => 4,
+                9 or 10 or 12 => 8,
+                11 => 16,
+                15 => bytes[offset + 4] == 3 ? 29 : 21,
+                _ => -1,
+            }),
+        };
+    }
+
+    // The end of the labels of a node or of the type name of a relationship, where the
+    // property map starts.
+    internal static int SkipNames(ReadOnlySpan<byte> bytes)
+    {
+        if (Kind(bytes) == 2) { return SkipString(bytes, NamesStart(bytes)); }
+        int offset = NamesStart(bytes) + 4;
+        for (int i = BinaryPrimitives.ReadInt32LittleEndian(bytes[(offset - 4)..]); i > 0; i--)
+        { offset = End(bytes, SkipString(bytes, offset), 16); }
+        return offset;
+    }
+
+    // The record header, and for a relationship its two endpoints and its type identity.
+    internal static int NamesStart(ReadOnlySpan<byte> bytes) => Kind(bytes) == 2 ? 66 : 34;
+
+    internal static byte Kind(ReadOnlySpan<byte> bytes) => (byte)(bytes[16] & ~OverflowFlag);
+
+    private static int End(ReadOnlySpan<byte> bytes, int offset, int length)
+    {
+        if (length < 0 || length > bytes.Length - offset) { throw new ArgumentOutOfRangeException(nameof(length)); }
+        return offset + length;
+    }
 }

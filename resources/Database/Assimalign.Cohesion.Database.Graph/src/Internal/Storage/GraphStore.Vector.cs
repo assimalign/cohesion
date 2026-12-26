@@ -57,7 +57,7 @@ internal sealed partial class GraphStore
     {
         IEnumerable<ulong> elements = relationship
             ? StreamRelationshipTypes([owner], snapshot, token, visit, reserve).Select(edge => edge.Id)
-            : StreamLabels([owner], snapshot, token, visit, reserve).Select(node => node.Id);
+            : StreamLabelIds([owner], snapshot, token, visit, reserve);
         foreach (ulong id in elements)
         {
             token.ThrowIfCancellationRequested();

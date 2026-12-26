@@ -48,7 +48,8 @@ internal sealed partial class GraphStore
             // After recovery, committed tombstones have no surviving readers. A
             // checkpoint may have captured purge partway through their chunks.
             if (deleter != TransactionSequence.None && IsOverflow(unit.Data.Span)) { continue; }
-            var record = GraphRecordCodec.Decode(Expand(unit.Data, unit.PageId, unit.SlotIndex), unit.PageId, unit.SlotIndex);
+            // The directories hold no property, so open reads no chain of one.
+            var record = GraphRecordCodec.Decode(Expand(unit.Data, unit.PageId, unit.SlotIndex, property: ""), unit.PageId, unit.SlotIndex);
             Add(record, GraphStorage.PackLocation(unit.PageId, unit.SlotIndex), writer, prune: false);
             // Recovery left no writer in flight, so a record without a deleter has live postings.
             if (deleter == TransactionSequence.None)
@@ -153,7 +154,7 @@ internal sealed partial class GraphStore
     }
 
     /// <summary>
-    /// Checks graph record format 6, physical index-definition discriminators and recovered
+    /// Checks graph record format 7, physical index-definition discriminators and recovered
     /// retirement-receipt liveness, and that every registered tree is in the B-tree page format
     /// this engine reads (<see cref="BTreeIndexManager.FormatVersion"/>), reading record
     /// headers, registrations and each tree's root page. An engine calls it before the
@@ -250,7 +251,7 @@ internal sealed partial class GraphStore
     // values still invalidates an older Snapshot decision. No extra work on ordinary reads.
     internal (TransactionSequence Writer, ulong Revision)? MergeVersion(bool node, ulong id, TransactionSnapshot snapshot)
     {
-        var found = Find(node ? (byte)1 : (byte)2, id, snapshot);
+        var found = Find(node ? (byte)1 : (byte)2, id, snapshot, property: "");
         return found is null ? null : (found.Value.Reference.Writer, found.Value.Reference.Revision);
     }
 
@@ -510,14 +511,14 @@ internal sealed partial class GraphStore
     }
 
     private async ValueTask RemoveRelationshipAsync(Found found, StorageTransaction bracket,
-        TransactionContext context, CancellationToken cancellationToken, Action<int>? visit, Action<long>? reserve)
+        TransactionContext context, CancellationToken cancellationToken, Action<int>? visit, Action<long>? reserve, ulong successor = 0)
     {
         await ChangeSearchIndexesAsync(found.Record, found.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
         var relationship = found.Record.Relationship!.Value;
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.SourceId, GraphIncidentDirection.Outgoing, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.TargetId, GraphIncidentDirection.Incoming, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
         await DeleteRelationshipTypeAsync(found.Record, found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
-        Tombstone(bracket, found.Reference, context);
+        Tombstone(bracket, found.Reference, context, successor);
     }
 
     private void EnsureNew(byte kind, ulong id)
@@ -528,22 +529,22 @@ internal sealed partial class GraphStore
         }
     }
 
-    private ulong Insert(StorageTransaction bracket, byte[] bytes, TransactionContext context)
+    private ulong Insert(StorageTransaction bracket, byte[] bytes, TransactionContext context, Reference? prior = null)
     {
         if (bytes.Length > Assimalign.Cohesion.Database.Storage.Units.SlottedPage.MaxRecordSize)
-        { bytes = Spill(bracket, bytes, context); }
+        { bytes = Spill(bracket, bytes, prior, context); }
         var location = _storage.InsertOwned(bracket, 2, bytes);
         _coordinator.VersionStore.RecordCreated(context.Sequence, location.PageId, location.SlotIndex);
         return GraphStorage.PackLocation(location.PageId, location.SlotIndex);
     }
 
-    private void Tombstone(StorageTransaction bracket, Reference reference, TransactionContext context)
+    // An update passes the location of its new version, which may keep chains of this one.
+    private void Tombstone(StorageTransaction bracket, Reference reference, TransactionContext context, ulong successor = 0)
     {
         var bytes = _storage.ReadEntry(reference.PageId, reference.SlotIndex);
         _storage.UpdateEntry(bracket, reference.PageId, reference.SlotIndex, RecordVersionStamp.WithDeleter(bytes.Span, context.Sequence));
         _coordinator.VersionStore.RecordTombstoned(context.Sequence, reference.PageId, reference.SlotIndex);
-        if (IsOverflow(bytes.Span))
-        { WalkChain(bytes.Span, reference.PageId, reference.SlotIndex, bracket, context.Sequence); }
+        if (IsOverflow(bytes.Span)) { TombstoneChains(bracket, bytes.Span, reference, successor, context); }
     }
 
     private bool PublishMarked(GraphRecord record, ulong location, TransactionSequence writer)
@@ -592,7 +593,7 @@ internal sealed partial class GraphStore
         }
     }
 
-    private Found? Find(byte kind, ulong id, TransactionSnapshot snapshot)
+    private Found? Find(byte kind, ulong id, TransactionSnapshot snapshot, string? property = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         lock (_sync)
@@ -606,7 +607,7 @@ internal sealed partial class GraphStore
                 {
                     var (writer, deleter) = RecordVersionStamp.ReadStamps(bytes.Span);
                     if (snapshot.IsVisible(writer) && (deleter == TransactionSequence.None || !snapshot.IsVisible(deleter)))
-                    { return new Found(reference, DecodeRead(bytes, reference.PageId, reference.SlotIndex)); }
+                    { return new Found(reference, DecodeRead(bytes, reference.PageId, reference.SlotIndex, property)); }
                     if (current is not null) { previous = current; }
                 }
                 else
@@ -637,7 +638,7 @@ internal sealed partial class GraphStore
         if (!_storage.TryReadRecord(reference.PageId, reference.SlotIndex, 2, out bytes)) { return false; }
         GraphRecordCodec.EnsureFormat(bytes.Span, reference.PageId, reference.SlotIndex);
         if (bytes.Length < 34) { throw new StorageCorruptionException(reference.PageId, reference.SlotIndex, ErrorMessages.RecordTruncated); }
-        byte storedKind = bytes.Span[16];
+        byte storedKind = GraphRecordCodec.Kind(bytes.Span);
         ulong storedId = BinaryPrimitives.ReadUInt64LittleEndian(bytes.Span.Slice(18, 8));
         if (storedKind is < 1 or > 3 || storedId == 0)
         {
@@ -697,7 +698,7 @@ internal sealed partial class GraphStore
         }
     }
 
-    private Found? ReadAt(ulong location, TransactionSnapshot snapshot, ulong? skipSourceId = null)
+    private Found? ReadAt(ulong location, TransactionSnapshot snapshot, ulong? skipSourceId = null, string? property = null)
     {
         var (page, slot) = GraphStorage.UnpackLocation(location);
         // A reclaimed location reads as a stale reference; CRC and I/O errors propagate (#1342).
@@ -708,9 +709,9 @@ internal sealed partial class GraphStore
         GraphRecordCodec.EnsureFormat(bytes.Span, page, slot);
         // Both already returned self-loops in its outgoing pass. Inspect the fixed source
         // field instead of retaining a set proportional to the outgoing degree or decoding twice.
-        if (skipSourceId is { } source && bytes.Length >= 50 && bytes.Span[16] == 2 &&
+        if (skipSourceId is { } source && bytes.Length >= 50 && GraphRecordCodec.Kind(bytes.Span) == 2 &&
             BinaryPrimitives.ReadUInt64LittleEndian(bytes.Span.Slice(34, 8)) == source) { return null; }
-        var record = DecodeRead(bytes, page, slot);
+        var record = DecodeRead(bytes, page, slot, property);
         return new Found(new Reference(page, slot, writer, record.Revision), record);
     }
 
@@ -739,8 +740,8 @@ internal sealed partial class GraphStore
 
     private void EnsureUnchanged(byte kind, ulong id, TransactionContext context)
     {
-        var prior = Find(kind, id, context.Snapshot);
-        var latest = Find(kind, id, Latest(context));
+        var prior = Find(kind, id, context.Snapshot, property: "");
+        var latest = Find(kind, id, Latest(context), property: "");
         if (prior?.Reference != latest?.Reference)
         {
             throw new TransactionAbortedException(_errorGraphStoreEnsureUnchangedFailure);
