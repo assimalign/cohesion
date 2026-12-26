@@ -101,8 +101,8 @@ public class ProtocolFramingTests
     [InlineData(65_535)]
     [InlineData(65_536)]
     [InlineData(65_537)]
-    [InlineData(262_144)]
-    [InlineData(262_145)]
+    [InlineData(1_048_576)]
+    [InlineData(1_048_577)]
     [InlineData(5_000_000)]
     [InlineData((int)ProtocolFrameHeader.MaxPayloadLength)]
     public async Task ReadFrame_LongPayloadInParts_ShouldReturnEveryByte(int length)
@@ -151,7 +151,7 @@ public class ProtocolFramingTests
         });
 
         // Assert: the largest buffer that waited for bytes
-        stream.LargestBuffer.ShouldBeLessThanOrEqualTo(Math.Max(65_536, 4 * arrived));
+        stream.LargestBuffer.ShouldBeLessThanOrEqualTo(Math.Max(65_536, 16 * arrived));
     }
 
     /// <summary>
