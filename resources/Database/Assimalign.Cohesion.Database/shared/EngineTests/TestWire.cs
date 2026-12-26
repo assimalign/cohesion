@@ -1,5 +1,7 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -42,6 +44,36 @@ internal static partial class TestWire
         await test(channel);
     }
 
+    // Asks for a session of the principal "tester" and reads the refusal up to the end of the connection.
+    // The callback runs when the server has found the database and waits for the client's answer.
+    internal static async Task<(string Message, ProtocolDiagnostic[] Diagnostics)> ReadRefusalAsync(
+        InMemoryConnectionListener listener, string database, ProtocolErrorCode expected, CancellationToken token, Func<ValueTask>? challenged = null)
+    {
+        await using var connection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
+        await using var channel = new ProtocolChannel(connection.AsStream(), Family, leaveOpen: true);
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester");
+        await SendAsync(channel, ProtocolMessageType.Startup, startup.Encode(), token);
+        if (expected != ProtocolErrorCode.Internal)
+        {
+            await ReadAsync(channel, ProtocolMessageType.Authenticate, token);
+            if (challenged is not null) { await challenged(); }
+
+            await SendAsync(channel, ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, token);
+        }
+
+        ProtocolDiagnostic[] diagnostics = [];
+        if (expected is ProtocolErrorCode.Unavailable or ProtocolErrorCode.NotAuthorized)
+        {
+            var frame = await ReadAsync(channel, ProtocolMessageType.Diagnostics, token);
+            diagnostics = [.. ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries];
+        }
+
+        var error = ProtocolErrorMessage.Decode((await ReadAsync(channel, ProtocolMessageType.Error, token)).Payload.Span);
+        error.Code.ShouldBe(expected);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();
+        return (error.Message, diagnostics);
+    }
+
     internal static async Task SendAsync(ProtocolChannel channel, ProtocolMessageType type,
         ReadOnlyMemory<byte> payload, CancellationToken token)
     {
@@ -78,4 +110,43 @@ internal static partial class TestWire
         parameters.CopyTo(payload.AsSpan(8 + text.Length));
         return payload;
     }
+
+    // An answer up to and with its last frame.
+    internal static async Task<List<ProtocolFrame>> ReadThroughAsync(ProtocolChannel channel, ProtocolMessageType last,
+        CancellationToken token)
+    {
+        var frames = new List<ProtocolFrame>();
+        do { frames.Add((await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull()); }
+        while (frames[^1].Type != last);
+        return frames;
+    }
+
+    // An execute request of SQL, Key-Value or Graph with one value under many names: p00000, p00001 and so on.
+    internal static byte[] ParametersPayload(string statement, int count, ReadOnlySpan<byte> value)
+    {
+        const int nameLength = 6;
+        byte[] text = Encoding.ASCII.GetBytes(statement);
+        byte[] payload = new byte[4 + text.Length + 4 + count * (4 + nameLength + 4 + value.Length)];
+        var target = payload.AsSpan();
+        Write(ref target, text);
+        BinaryPrimitives.WriteInt32BigEndian(target, count);
+        target = target[4..];
+        for (int i = 0; i < count; i++)
+        {
+            Write(ref target, Encoding.ASCII.GetBytes("p" + i.ToString("x5", CultureInfo.InvariantCulture)));
+            Write(ref target, value);
+        }
+        return payload;
+
+        static void Write(ref Span<byte> target, ReadOnlySpan<byte> bytes)
+        {
+            BinaryPrimitives.WriteInt32BigEndian(target, bytes.Length);
+            bytes.CopyTo(target[4..]);
+            target = target[(4 + bytes.Length)..];
+        }
+    }
+
+    // How many of these parameters a request of the largest size holds.
+    internal static int ParametersPerFrame(int valueLength)
+        => ((int)ProtocolFrameHeader.MaxPayloadLength - 1024) / (14 + valueLength);
 }

@@ -1,7 +1,5 @@
-using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,8 +22,13 @@ internal sealed partial class SqlPlanExecutor
         if (plan is null) { return; }
         // Index-only DDL keeps the table definition object. Check the bound unique directory
         // after acquiring IX so dropped/replaced arbiters cannot become a plain insert.
-        if (indexes.Count(index => index.Metadata.IsUnique) != plan.UniqueIndexes.Count ||
-            plan.UniqueIndexes.Any(expected => !indexes.Any(current => ReferenceEquals(current.Metadata, expected))))
+        int unique = 0;
+        foreach (var index in indexes)
+        {
+            if (index.Metadata.IsUnique) { unique++; }
+        }
+        if (unique != plan.UniqueIndexes.Count ||
+            plan.UniqueIndexes.Exists(expected => !indexes.Exists(current => ReferenceEquals(current.Metadata, expected))))
         {
             throw new SqlDefinitionChangedException(table);
         }
@@ -46,15 +49,21 @@ internal sealed partial class SqlPlanExecutor
             // PostgreSQL RelationGetIndexList (relcache.c:4934) walks creation/OID order.
             // GetLiveIndexes retains the catalog's persisted registration order, including
             // a table-declared PK before subsequently created partial arbiters.
-            var arbiters = indexes.Where(index => plan.Arbiters.Any(arbiter => arbiter.Name == index.Metadata.Name)).ToList();
-            var unique = indexes.Where(index => index.Metadata.IsUnique && index.Metadata.Predicate is null).ToList();
+            var arbiters = indexes.FindAll(index => plan.Arbiters.Exists(arbiter => arbiter.Name == index.Metadata.Name));
+            var unique = indexes.FindAll(index => index.Metadata.IsUnique && index.Metadata.Predicate is null);
             bool partialArbiters = false;
             for (int index = 0; index < arbiters.Count; index++)
             {
                 if (arbiters[index].Metadata.Predicate is not null) { unique.Add(arbiters[index]); partialArbiters = true; }
             }
+            List<SqlUpsertWrite>? writes = null;
         RetryArbitration:
             cancellationToken.ThrowIfCancellationRequested();
+            if (batch is not null) { batch.ReleaseStaged(); }
+            else if (writes is not null)
+            {
+                foreach (var abandoned in writes) { ReleaseStagedRow(statement, abandoned.Record); }
+            }
             var hashes = new List<ulong>();
             // Build each proposal's keys once, sharing them between locking, arbitration and
             // pending inserts. Without side-effecting defaults the full batch precedes lookup.
@@ -68,30 +77,24 @@ internal sealed partial class SqlPlanExecutor
                 partialPreparation = PreparePartialUpsert(table, unique, proposals, cancellationToken);
                 prepared = partialPreparation.Rows;
             }
-            else
-            {
-                // Preserve ordinary upserts' established preparation and allocation shape.
-                prepared = proposals.Select(values =>
-                    (values, unique.Select(index => index.Metadata.Predicate is not null &&
-                        (!MatchesIndex(table, index.Metadata, values, cancellationToken: cancellationToken, record: false) || PartialNullKey(index.Metadata, index.KeyOrdinals, values))
-                        ? default : BuildIndexKeyUnchecked(table, index.KeyOrdinals, values, index.Metadata.KeyOrders)).ToArray()));
-            }
+            else { prepared = PrepareUpsert(table, unique, proposals); }
             if (!orderedDefaults)
             {
-                prepared = prepared.ToList();
-                foreach (var proposal in prepared) { hashes.AddRange(UpsertKeyHashes(proposal.Keys)); }
+                var all = new List<(object?[] Values, IndexKey[] Keys)>(prepared);
+                prepared = all;
+                foreach (var proposal in all) { AddUpsertKeyHashes(proposal.Keys, hashes); }
                 await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken).ConfigureAwait(false);
             }
             // Ordered defaults stay lazy: acquire each proposal's sorted unique keys after
             // evaluating its defaults and before latest-state arbitration or any row lock.
             // Reversed proposal orders can deadlock; the lock manager reports a retryable victim.
-            var arbiterOrdinals = arbiters.Select(arbiter => unique.IndexOf(arbiter)).ToArray();
+            var arbiterOrdinals = arbiters.MapToArray(arbiter => unique.IndexOf(arbiter));
             var pending = new Dictionary<(string Index, IndexKey Key), SqlUpsertWrite?>();
             var affected = new HashSet<ulong>();
-            var writes = new List<SqlUpsertWrite>();
+            writes = [];
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
             var bound = _definitions.Get(table, cancellationToken);
-            int[]? assigned = bound.Domains.Count == 0 ? null : plan.Assignments.Select(assignment => assignment.Ordinal).ToArray();
+            int[]? assigned = bound.Domains.Count == 0 ? null : plan.Assignments.MapToArray(static assignment => assignment.Ordinal);
             foreach (var proposal in prepared)
             {
                 using var rowScope = SqlSequenceExecution.Current?.BeginRow();
@@ -101,7 +104,7 @@ internal sealed partial class SqlPlanExecutor
                 if (orderedDefaults)
                 {
                     hashes.Clear();
-                    hashes.AddRange(UpsertKeyHashes(proposal.Keys));
+                    AddUpsertKeyHashes(proposal.Keys, hashes);
                     await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken).ConfigureAwait(false);
                 }
                 ulong? conflict = null;
@@ -136,6 +139,9 @@ internal sealed partial class SqlPlanExecutor
                 }
                 if (conflict is { } reference)
                 {
+                    // Without batches the pending keys above find such a row.
+                    if (plan.DoUpdate && batch?.HasWrittenRow(reference) == true)
+                    { throw new SqlPlanningException("CS05036", ErrorMessages.UpsertRepeatedRow); }
                     var row = LockResource.Entry(table.ObjectId, reference);
                     // DO NOTHING needs only the arbiter key and the visibility check below
                     // (PostgreSQL nodeModifyTable.c:1207-1211). DO UPDATE locks before WHERE.
@@ -170,7 +176,7 @@ internal sealed partial class SqlPlanExecutor
                     if (assigned is not null) { CheckDomains(bound, updated, evaluator, assigned); }
                     ValidateRows(table, [updated], statement, cancellationToken, checksOnly: true);
                     affected.Add(reference);
-                    write = new(reference, oldValues, updated, SqlRowCodec.Encode(table, updated, statement.Transaction.Sequence));
+                    write = new(reference, oldValues, updated, ReserveStagedRow(statement, SqlRowCodec.Encode(table, updated, statement.Transaction.Sequence), batch, isUpdate: true));
                     StorageCorruptionException DamagedRow() => new(pageId, string.Format(CultureInfo.CurrentCulture,
                         ErrorMessages.UpsertLiveRowDamaged, table.Schema, table.Name, slotIndex, (long)pageId));
                     for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
@@ -183,7 +189,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 // PostgreSQL nodeModifyTable.c:1121-1232 arbitrates before heap/index insertion.
                 // Only proposals that survive arbitration need a physical record and write keys.
-                else { write = new(null, null, proposal.Values, SqlRowCodec.Encode(table, proposal.Values, statement.Transaction.Sequence)); }
+                else { write = new(null, null, proposal.Values, ReserveStagedRow(statement, SqlRowCodec.Encode(table, proposal.Values, statement.Transaction.Sequence), batch)); }
                 writes.Add(write);
                 for (int arbiterIndex = 0; arbiterIndex < arbiters.Count; arbiterIndex++)
                 {
@@ -197,13 +203,15 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
 
-            if (!plan.DoUpdate && writes.Count == 0)
+            if (!plan.DoUpdate && writes.Count == 0 && batch?.TracksParents != true)
             {
                 // Visibility has been checked under the arbiter keys. With no writes to
                 // protect, new arbitration grants need not block UPDATE until transaction end.
-                locks.ReleaseSince(mark);
-                return returning is null ? new SqlQueryResult(DatabaseResultStatus.Success, 0)
-                    : MaterializeProjected(returning, [], 0);
+                // Each release visits every lock of the transaction, so a statement of several
+                // batches does it once, at its end (ExecuteInsertSelectAsync).
+                if (batch?.Savepoint is null) { locks.ReleaseSince(mark); }
+                return await InsertResultAsync(batch, 0, ReturnedRows(batch, returning, 0), returning, statement,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             foreach (var write in writes)
@@ -218,7 +226,7 @@ internal sealed partial class SqlPlanExecutor
             // releases new keys before waiting (WaitForUpsertRowAsync). Size checks stay
             // inside this release scope and precede the coordinator gate and page latches.
             await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken).ConfigureAwait(false);
-            var replacements = writes.Where(write => write.OldLocation.HasValue).ToList();
+            var replacements = writes.FindAll(static write => write.OldLocation.HasValue);
             if (replacements.Count != 0 && HasUpdateActions(table, plan.Assignments))
             {
                 try
@@ -245,10 +253,10 @@ internal sealed partial class SqlPlanExecutor
             }
             // Pending inserts can supply an old NO ACTION key, even when no changing
             // action exists. Ordinary upserts retain their original replacement-only map.
-            var pendingUpdates = replacements.Count != 0 && writes.Count != replacements.Count && HasUpdateActions(table, plan.Assignments, changingOnly: false)
-                ? BuildConstraintUpdates(table, writes.Select((write, index) =>
-                    (write.OldLocation ?? SqlRecordLocation.Pack(new PageId(-1L - index), 0), write.OldValues ?? [], write.Values)), plan.Assignments)
-                : BuildConstraintUpdates(table, replacements.Select(write => (write.OldLocation!.Value, write.OldValues!, write.Values)), plan.Assignments);
+            bool includeInserts = replacements.Count != 0 && writes.Count != replacements.Count && HasUpdateActions(table, plan.Assignments, changingOnly: false);
+            long insertion = 0;
+            var pendingUpdates = BuildConstraintUpdates(table, includeInserts ? writes : replacements,
+                write => (write.OldLocation ?? SqlRecordLocation.Pack(new PageId(-1L - insertion++), 0), write.OldValues ?? [], write.Values), plan.Assignments);
             foreach (var write in writes)
             {
                 if (write.OldValues is not null)
@@ -260,8 +268,8 @@ internal sealed partial class SqlPlanExecutor
             // An RC arbiter wait can reach a new row and its parent committed together after the
             // original statement snapshot. Refresh committed visibility, never the all-writers
             // ConstraintCurrentSnapshot used by lock-protected referential walks and DDL.
-            ValidateRows(table, writes.Select(write => write.Values).ToList(), statement, cancellationToken, references: references,
-                updates: pendingUpdates, skipChecks: true,
+            ValidateRows(table, writes.ConvertAll(static write => write.Values), statement, cancellationToken, references: references,
+                updates: pendingUpdates, skipChecks: true, batch: batch,
                 foreignKeySnapshot: statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? statement.Transaction.Snapshot : null);
             if (ContendedUpsertParent(references, statement) is { } parent)
             {
@@ -270,8 +278,8 @@ internal sealed partial class SqlPlanExecutor
             }
             await AcquireParentRowLocksAsync(references, statement, cancellationToken).ConfigureAwait(false);
             var released = new List<SqlParentReference>();
-            CollectReleasedReferences(table, replacements.Select(write => write.OldValues!).ToList(), released, statement, cancellationToken,
-                changed: (reference, index) => reference.ChildKey.Ordinals.Any(ordinal =>
+            CollectReleasedReferences(table, replacements.ConvertAll(static write => write.OldValues!), released, statement, cancellationToken,
+                changed: (reference, index) => reference.ChildKey.Ordinals.Exists(ordinal =>
                 {
                     return !ValuesEqual(replacements[index].Values[ordinal], replacements[index].OldValues![ordinal]);
                 }));
@@ -282,12 +290,13 @@ internal sealed partial class SqlPlanExecutor
             }
             await AcquireParentRowLocksAsync(released, statement, cancellationToken, validate: false).ConfigureAwait(false);
 
-            var returned = returning is null ? null : new List<object?[]>(writes.Count);
+            var returned = ReturnedRows(batch, returning, writes.Count);
             if (HasSequenceProjection(returning))
             {
                 foreach (var write in writes)
                 {
-                    AddReturned(batch, returned!, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                    AddReturned(batch, returned!, batch is null ? ProjectReturning(write.Values, returning!, evaluator, cancellationToken)
+                            : ProjectRow(write.Values, returning!, evaluator, cancellationToken));
                 }
             }
             applyStarted = true;
@@ -300,7 +309,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         var (pageId, slotIndex) = SqlRecordLocation.Unpack(oldReference);
                         EnsureLatestVersion(table, pageId, slotIndex, statement.Transaction.Sequence);
-                        TombstoneVersion(statement, bracket, pageId, slotIndex);
+                        TombstoneVersion(statement, bracket, table, pageId, slotIndex, write.Record);
                         await TombstoneIndexEntriesAsync(statement, indexes, table, write.OldValues!, oldReference, cancellationToken, write.Values).ConfigureAwait(false);
                     }
                 }
@@ -309,20 +318,20 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var write in writes)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var location = _storage.InsertRow(bracket, table.ObjectId, write.Record);
+                    var location = _storage.InsertVersion(bracket, table.ObjectId, write.Record, statement.Coordinator.VersionStore);
                     if (write.OldLocation is { } predecessor)
                     { _storage.RowVersionLinks.Add(predecessor, SqlRecordLocation.Pack(location.PageId, location.SlotIndex), statement.Transaction.Sequence); }
-                    statement.Coordinator.VersionStore.RecordCreated(statement.Transaction.Sequence, location.PageId, location.SlotIndex);
+                    if (plan.DoUpdate && batch is { HasMore: true }) { batch.AddWrittenRow(location.PageId, location.SlotIndex); }
                     await InsertIndexEntriesAsync(statement, bracket, indexes, table, write.Values,
                         SqlRecordLocation.Pack(location.PageId, location.SlotIndex), cancellationToken).ConfigureAwait(false);
                     if (returned is not null && !HasSequenceProjection(returning))
                     {
-                        AddReturned(batch, returned, ProjectRow(write.Values, returning!, evaluator, cancellationToken));
+                        AddReturned(batch, returned, batch is null ? ProjectReturning(write.Values, returning!, evaluator, cancellationToken)
+                            : ProjectRow(write.Values, returning!, evaluator, cancellationToken));
                     }
                 }
                 AfterInsertApplied?.Invoke();
-                return await statement.PrepareResultAsync(returned is null ? new SqlQueryResult(DatabaseResultStatus.Success, writes.Count)
-                    : MaterializeProjected(returning!, returned, writes.Count), cancellationToken).ConfigureAwait(false);
+                return await InsertResultAsync(batch, writes.Count, returned, returning, statement, cancellationToken).ConfigureAwait(false);
             }, durable: false, cancellationToken).ConfigureAwait(false);
 
         }
@@ -339,11 +348,30 @@ internal sealed partial class SqlPlanExecutor
             _upsertSnapshotConflict, table.Schema, table.Name));
     }
 
+    private IEnumerable<(object?[] Values, IndexKey[] Keys)> PrepareUpsert(SqlCatalogTable table, List<SqlLiveIndex> indexes,
+        IEnumerable<object?[]> proposals)
+    {
+        foreach (var values in proposals)
+        {
+            var keys = new IndexKey[indexes.Count];
+            for (int i = 0; i < keys.Length; i++)
+            {
+                keys[i] = BuildIndexKeyUnchecked(table, indexes[i].KeyOrdinals, values, indexes[i].Metadata.KeyOrders);
+            }
+            yield return (values, keys);
+        }
+    }
+
     private SqlPartialUpsertPreparation PreparePartialUpsert(SqlCatalogTable table, List<SqlLiveIndex> indexes,
         IEnumerable<object?[]> proposals, CancellationToken cancellationToken)
     {
         var failures = new HashSet<(object?[], SqlCatalogIndex)>();
-        return new(proposals.Select(Prepare), failures);
+        return new(Rows(), failures);
+
+        IEnumerable<(object?[] Values, IndexKey[] Keys)> Rows()
+        {
+            foreach (var values in proposals) { yield return Prepare(values); }
+        }
 
         (object?[] Values, IndexKey[] Keys) Prepare(object?[] values)
         {
@@ -403,15 +431,13 @@ internal sealed partial class SqlPlanExecutor
         return null;
     }
 
-    private static IEnumerable<ulong> UpsertKeyHashes(IndexKey[] keys)
+    private static void AddUpsertKeyHashes(IndexKey[] keys, List<ulong> hashes)
     {
-        // Keep the original Select allocation for unconditional proposals. Only a
-        // nonparticipating partial arbiter needs the extra filtering iterator.
         foreach (var key in keys)
         {
-            if (key.Length == 0) { return keys.Where(candidate => candidate.Length != 0).Select(candidate => candidate.Hash()); }
+            // A partial arbiter that the row does not enter has an empty key and no lock.
+            if (key.Length != 0) { hashes.Add(key.Hash()); }
         }
-        return keys.Select(key => key.Hash());
     }
 
     private static object? CoerceUpsertColumn(SqlCatalogTable table, int ordinal, object? value)

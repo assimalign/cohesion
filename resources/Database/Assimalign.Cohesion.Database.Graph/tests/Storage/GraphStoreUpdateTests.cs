@@ -54,6 +54,7 @@ public sealed partial class GraphStoreTests
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
+    [InlineData(7)]
     public async Task Open_EarlierFormat_ShouldRefuseBeforeRecovery(byte version)
     {
         // Arrange
@@ -74,7 +75,7 @@ public sealed partial class GraphStoreTests
 
         // Act / Assert
         Should.Throw<StorageCorruptionException>(() => GraphStore.EnsureIndexFormat(fixture.Storage)).Message.ShouldContain("recreate the database", Case.Sensitive);
-        Should.Throw<StorageCorruptionException>(() => GraphStore.Open(fixture.Storage, fixture.Coordinator)).Message.ShouldContain("format 7", Case.Sensitive);
+        Should.Throw<StorageCorruptionException>(() => GraphStore.Open(fixture.Storage, fixture.Coordinator)).Message.ShouldContain("format 8", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Update: endpoint property changes do not conflict with relationship insertion (#1149)")]

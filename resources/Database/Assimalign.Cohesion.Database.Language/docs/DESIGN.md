@@ -23,11 +23,23 @@ synchronization context. Faults and cancellation propagate to the parse caller r
 discarded. With no registered analyzers, Parse returns before creating an analyzer context,
 CTS, timer or task list and ignores AnalyzerTimeout, including zero. After a timeout, a continuation
 observes a late aggregate fault so it cannot become an unobserved task exception.
-The non-virtual `QueryStatement.AddDiagnostic` rejects null before adding to its concurrent bag.
-Diagnostic enumeration retains severity and source-end ordering. The mutable analyzer list and
+The non-virtual `QueryStatement.AddDiagnostic` rejects null. The mutable analyzer list and
 non-virtual entry points are described by the #1264 audit below. `QueryAnalyzerContext` is a
 sealed leaf constructed internally by the parser; its existing read-only `Statement` member and
 analyzer behavior are unchanged. The parser owns analyzer orchestration; model grammar remains in protected cores.
+
+## Statement diagnostics
+
+Almost every statement has no diagnostic, and every request parses one, so a statement holds one
+reference for them and makes no collection (#2272). `AddDiagnostic` puts each report in front of
+the chain with a compare-and-swap, so analyzers report at once without a lock. A report never
+changes, so a reader walks the chain it read while others add to it.
+
+`Diagnostics` orders the chain by severity, then by source end, when somebody reads it, and keeps
+that list on the newest report. A later report starts a new list. The list that was read stays as
+it is and refuses an edit. `FirstError` answers what every engine asks before it runs a
+statement, whether there is an error and which one comes first, and walks the chain without a
+list.
 
 ## Parser and analyzer type-shape audit (#1264)
 

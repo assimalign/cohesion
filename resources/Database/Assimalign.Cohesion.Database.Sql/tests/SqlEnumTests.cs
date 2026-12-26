@@ -139,8 +139,8 @@ public sealed class SqlEnumTests
         }).ToArray();
         for (int i = 0; i < labels.Length; i++)
         {
-            SqlTempRowCodec.TryEncode([definition.Read(values[i].Label.Id)], out var bytes).ShouldBeTrue();
-            SqlTempRowCodec.TryDecode(bytes, out var row).ShouldBeTrue();
+            SqlTempRowCodec.TryEncode([definition.Read(values[i].Label.Id)], new SqlStatementMetrics(), out var bytes).ShouldBeTrue();
+            SqlTempRowCodec.TryDecode(bytes, null, out var row).ShouldBeTrue();
             var same = row.Single().ShouldBeOfType<SqlEnumValue>();
             SqlValueComparer.Compare(values[i], same).ShouldBe(0);
             SqlValueComparer.GetHashCode(values[i], Collation.Binary).ShouldBe(SqlValueComparer.GetHashCode(same, Collation.Binary));

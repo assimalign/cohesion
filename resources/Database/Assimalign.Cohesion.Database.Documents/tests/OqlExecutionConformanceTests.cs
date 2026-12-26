@@ -32,15 +32,14 @@ public sealed class OqlExecutionConformanceTests
         await using var session = await database.CreateSessionAsync(guard.Token);
         var collection = await session.CreateCollectionAsync("items", guard.Token);
         await collection.PutAsync(session, "one", "{\"v\":1}"u8.ToArray(), cancellationToken: guard.Token);
-        // The build retains the keys of one chunk, 64 at a time. With 300 characters each
-        // they take 38,400 bytes, which alone exceeds the 32 KiB statement grant.
-        byte[] content = Encoding.UTF8.GetBytes("{\"v\":\"" + new string('v', 300) + "\"}");
-        for (int row = 0; row < 100; row++)
-        { await collection.PutAsync(session, row.ToString("D10"), content, cancellationToken: guard.Token); }
+        // The build retains all keys of one document. 100 elements with 303 characters each
+        // take more than the 32 KiB statement grant.
+        string elements = string.Join(',', Enumerable.Range(0, 100).Select(element => $"\"{element:D3}{new string('v', 300)}\""));
+        await collection.PutAsync(session, "many", Encoding.UTF8.GetBytes("{\"v\":[" + elements + "]}"), cancellationToken: guard.Token);
 
         // Act.
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: guard.Token));
+            await session.ExecuteAsync("CREATE INDEX ix ON items(DISTINCT ARRAY x FOR x IN v END)", cancellationToken: guard.Token));
 
         // Assert: metadata publication is atomic and the session remains usable.
         error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CD05018");

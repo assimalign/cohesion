@@ -13,11 +13,15 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlStorage")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlStorage.DebugView))]
-internal sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
+internal sealed partial class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
 {
     internal const ulong CatalogOwner = 0;
 
     internal SqlRowVersionLinks RowVersionLinks { get; } = new();
+
+    // The catalog that the check of the open has read, for the database to continue with. The storage
+    // layer does not know its type. A new storage has none.
+    internal object? CheckedCatalog { get; set; }
 
     private SqlStorage(StorageStream data, StorageStream journal, StorageStream backup)
         : base(StorageModel.Sql, data, journal, backup) { }
@@ -41,16 +45,17 @@ internal sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
 
     // Recovery needs the policy before its first flush. The engine defers checkpointing
     // until it has read the transaction records that truncation would discard.
-    // A read-only data stream gives a recovered probe that refuses mutations (#1744).
+    // A read-only data stream gives a recovered view that refuses mutations (#1744).
     // Cancellation between records or pages closes the streams and retains the journal.
+    // The validation reads the recovered pages before recovery writes them, so a file it refuses stays as it was.
     public static SqlStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Action<SqlStorage>? validate = null)
     {
         var storage = new SqlStorage(data, journal, backup);
         try
         {
             storage.ConfigureCommitDurability(durability, nameof(SqlStorage));
-            storage.OpenExisting(checkpointOnOpen, cancellationToken);
+            storage.OpenExisting(checkpointOnOpen, cancellationToken, validate is null ? null : () => validate(storage));
         }
         catch
         {

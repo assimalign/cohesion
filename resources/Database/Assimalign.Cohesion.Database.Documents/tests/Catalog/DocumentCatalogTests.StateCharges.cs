@@ -41,10 +41,10 @@ public sealed partial class DocumentCatalogTests
 
         // Arrange: preserve only real build-owned objects, then measure their release
         // after execution. Catalog and storage caches remain resident on both sides.
-        var populations = new List<Dictionary<string, (long Heap, long Charge)>>();
+        var populations = new List<(long Heap, long Charge)>();
         foreach (int population in array ? new[] { 1000, 10000 } : new[] { 8, 16 })
         {
-            var rounds = new Dictionary<string, List<(long Heap, long Charge)>>();
+            var samples = new List<(long Heap, long Charge)>();
             int attempts = 0;
             for (int round = 0; round < 64; round++)
             {
@@ -55,45 +55,32 @@ public sealed partial class DocumentCatalogTests
                 { await fixture.Write(row.ToString("D10"), json); }
                 // Act.
                 var states = CaptureBuildState(fixture, array, guard.Token);
-                if (!array) { VerifyPartialChunk(states); }
 
-                // Assert: shared keys remain held until both chunk and extraction release.
-                foreach (string phase in new[] { "chunk", "keys" })
-                {
-                    long ownedBytes = MeasureOwnedState(states, phase);
-                    long before = LiveHeap.Read();
-                    long charged = Release(states, phase);
-                    long live = before - LiveHeap.Read();
-                    // A collection can also retire unrelated runtime state. Match an
-                    // independent copy of the owned graph before accepting a sample;
-                    // this control never reads the charge being checked.
-                    if (live != ownedBytes) { continue; }
-                    if (!rounds.TryGetValue(phase, out var samples)) { rounds.Add(phase, samples = []); }
-                    samples.Add((live, charged));
-                }
+                // Assert: the build copied the keys into its run, so they go with their set.
+                long ownedBytes = MeasureOwnedState(states);
+                long before = LiveHeap.Read();
+                long charged = Release(states, "keys");
+                long live = before - LiveHeap.Read();
                 states.ShouldBeEmpty();
                 GC.KeepAlive(fixture);
-                if (rounds.Count == 2 && rounds.Values.All(samples => samples.Count >= 5)) { break; }
+                // A collection can also retire unrelated runtime state. Match an
+                // independent copy of the owned graph before accepting a sample;
+                // this control never reads the charge being checked.
+                if (live != ownedBytes) { continue; }
+                samples.Add((live, charged));
+                if (samples.Count >= 5) { break; }
             }
-            foreach (var phase in rounds)
-            { _output.WriteLine($"{phase.Key}: population={population}; accepted={phase.Value.Count}/{attempts}; positive samples={string.Join(',', phase.Value.Select(sample => sample.Heap))}"); }
-            rounds.Values.ShouldAllBe(samples => samples.Count >= 5);
-            var measured = rounds.ToDictionary(pair => pair.Key, pair => pair.Value.OrderBy(sample => sample.Heap).ElementAt(pair.Value.Count / 2));
-            measured.Keys.Order().ShouldBe(["chunk", "keys"]);
-            foreach (var sample in measured)
-            {
-                _output.WriteLine($"{sample.Key}: population={population}; median positive retained live={sample.Value.Heap}; charge={sample.Value.Charge}");
-                sample.Value.Heap.ShouldBeLessThanOrEqualTo(sample.Value.Charge);
-            }
+            _output.WriteLine($"population={population}; accepted={samples.Count}/{attempts}; positive samples={string.Join(',', samples.Select(sample => sample.Heap))}");
+            samples.Count.ShouldBeGreaterThanOrEqualTo(5);
+            var measured = samples.OrderBy(sample => sample.Heap).ElementAt(samples.Count / 2);
+            _output.WriteLine($"population={population}; median positive retained live={measured.Heap}; charge={measured.Charge}");
+            measured.Heap.ShouldBeLessThanOrEqualTo(measured.Charge);
             populations.Add(measured);
         }
-        foreach (string phase in populations[0].Keys)
-        {
-            long slope = populations[1][phase].Heap - populations[0][phase].Heap;
-            long chargedSlope = populations[1][phase].Charge - populations[0][phase].Charge;
-            _output.WriteLine($"{phase}: marginal population slope={slope}; charge slope={chargedSlope}");
-            slope.ShouldBeLessThanOrEqualTo(chargedSlope);
-        }
+        long slope = populations[1].Heap - populations[0].Heap;
+        long chargedSlope = populations[1].Charge - populations[0].Charge;
+        _output.WriteLine($"marginal population slope={slope}; charge slope={chargedSlope}");
+        slope.ShouldBeLessThanOrEqualTo(chargedSlope);
         _output.WriteLine($"Retained state verified (array={array}).");
     }
 
@@ -135,40 +122,19 @@ public sealed partial class DocumentCatalogTests
         }
     }
 
-    // Copy exactly the objects released by each phase, using this runtime's real
-    // object sizes. Catalog strings/references remain resident; chunk payloads
-    // shared with the captured key set remain resident until that set is released.
+    // Copy exactly the objects that the captured set releases, using this runtime's real
+    // object sizes. Catalog strings/references remain resident.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static long MeasureOwnedState(Dictionary<string, (object State, long Charge)> states, string phase)
+    private static long MeasureOwnedState(Dictionary<string, (object State, long Charge)> states)
     {
-        if (states[phase].State is HashSet<IndexKey> keys)
-        {
-            foreach (var key in keys) { KeyArray(key); }
-            int capacity = keys.EnsureCapacity(0);
-            long beforeKeys = GC.GetAllocatedBytesForCurrentThread();
-            var copy = new HashSet<IndexKey>(capacity);
-            foreach (var key in keys) { copy.Add(new IndexKey(key.Encoded.ToArray())); }
-            long allocatedKeys = GC.GetAllocatedBytesForCurrentThread() - beforeKeys;
-            GC.KeepAlive(copy);
-            return allocatedKeys;
-        }
-        var source = (Array)states[phase].State;
-        var payloads = new List<byte[]>();
-        var shared = new HashSet<byte[]>(ReferenceEqualityComparer.Instance);
-        foreach (var key in (HashSet<IndexKey>)states["keys"].State) { shared.Add(KeyArray(key)); }
-        foreach (var item in source)
-        {
-            var bytes = KeyArray((IndexKey)((ITuple)item)[1]!);
-            if (shared.Add(bytes)) { payloads.Add(bytes); }
-        }
-        var pins = new object[payloads.Count];
+        var keys = (HashSet<IndexKey>)states["keys"].State;
+        foreach (var key in keys) { KeyArray(key); }
+        int capacity = keys.EnsureCapacity(0);
         long before = GC.GetAllocatedBytesForCurrentThread();
-        var arrayCopy = source.Clone();
-        int at = 0;
-        foreach (var bytes in payloads) { pins[at++] = bytes.Clone(); }
+        var copy = new HashSet<IndexKey>(capacity);
+        foreach (var key in keys) { copy.Add(new IndexKey(key.Encoded.ToArray())); }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        GC.KeepAlive(arrayCopy);
-        GC.KeepAlive(pins);
+        GC.KeepAlive(copy);
         return allocated;
     }
 
@@ -198,13 +164,6 @@ public sealed partial class DocumentCatalogTests
             return states;
         }
         finally { fixture.Catalog.IndexBuildStateCaptured = null; }
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void VerifyPartialChunk(Dictionary<string, (object State, long Charge)> states)
-    {
-        ((Array)states["chunk"].State).Length.ShouldBeLessThan(64);
-        states["chunk"].Charge.ShouldBeGreaterThanOrEqualTo(80L + 64L * 24L);
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Wide-object builds keep the DOM within its charge (#1808)")]

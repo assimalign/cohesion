@@ -11,14 +11,10 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal static class SqlCreation
 {
-    internal static void Validate(string name, SqlStorage view, StorageStream primary, bool resume)
+    // Accepts a database that an open found, before recovery writes a page, and returns its catalog.
+    internal static SqlCatalog Check(string name, SqlStorage storage, StorageStream primary, bool resume)
     {
-        DatabaseRecoveryPreflight.AssertRecovered(view);
-        Load(name, view, primary, resume);
-    }
-
-    internal static SqlCatalog Load(string name, SqlStorage storage, StorageStream primary, bool resume)
-    {
+        DatabaseRecoveryPreflight.AssertRecovered(storage);
         SqlCatalog catalog;
         try { catalog = SqlCatalog.Open(storage); }
         catch (SqlCatalogException)

@@ -33,7 +33,7 @@ public sealed partial class SqlCreateRecoveryTests
     [InlineData("marker", 1)]
     [InlineData("checkpoint", 0)]
     [InlineData("checkpoint", 1)]
-    public async Task Load_UnreadableSlot_ShouldRequireProofFromOtherSlotAsync(string cut, int block)
+    public async Task Check_UnreadableSlot_ShouldRequireProofFromOtherSlotAsync(string cut, int block)
     {
         // Arrange
         var image = await CaptureCreationAsync(cut, Collation.Binary, StorageCommitDurability.Synchronous, TestTimeout.Token());
@@ -43,16 +43,16 @@ public sealed partial class SqlCreateRecoveryTests
 
         // Act / Assert. A declaration can resume after the marker commit. Only
         // the checkpoint puts generation 2 in slot one.
-        SqlCatalog Load() => SqlCreation.Load("sales", view, primary, resume: cut == "marker");
+        SqlCatalog Check() => SqlCreation.Check("sales", view, primary, resume: cut == "marker");
         if (cut == "checkpoint" && block == 0)
         {
             DatabaseCreation.IsComplete(primary).ShouldBeTrue();
-            Load().RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
+            Check().RecordSpaceFormatVersion.ShouldBe(SqlRowCodec.RecordSpaceFormatVersion);
         }
         else
         {
             Should.Throw<IOException>(() => DatabaseCreation.IsComplete(primary));
-            Should.Throw<IOException>(() => Load());
+            Should.Throw<IOException>(() => Check());
         }
         faults.HeaderReadFailures.ShouldBe(2);
     }

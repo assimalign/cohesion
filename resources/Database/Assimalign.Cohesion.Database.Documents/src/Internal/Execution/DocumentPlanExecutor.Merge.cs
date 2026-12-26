@@ -132,7 +132,7 @@ internal static partial class DocumentPlanExecutor
             else
             {
                 await collection.WriteAsync(operation, id, action.Content!, null, action.Kind == MergeActionKind.Insert,
-                    cancellationToken, returning is null ? null : action.Version, operation.RemainingStatementMemory).ConfigureAwait(false);
+                    cancellationToken, returning is null ? null : action.Version, operation.RemainingStatementMemory, isValidated: true).ConfigureAwait(false);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();

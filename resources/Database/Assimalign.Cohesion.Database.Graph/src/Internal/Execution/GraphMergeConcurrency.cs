@@ -72,6 +72,8 @@ internal static class GraphMergeConcurrency
             statement = operation.Merge;
             if (beforeTracker is not null) { await beforeTracker().ConfigureAwait(false); }
             var grant = statement.Locks.AcquireAsync(database, operation, identity.Resource, cancellationToken, beforePatternGrant, beforeParentCheck);
+            // A request that waited so briefly that its thread never slept counts as one that did not wait. The
+            // database's writer lock is held here, so nobody committed meanwhile and the snapshot is still current.
             bool waited = !grant.IsCompletedSuccessfully;
             onPatternWait?.Invoke(waited);
             await grant.ConfigureAwait(false);

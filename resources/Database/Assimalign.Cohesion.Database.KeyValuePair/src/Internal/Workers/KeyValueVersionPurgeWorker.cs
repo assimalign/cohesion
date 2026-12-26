@@ -75,7 +75,7 @@ internal sealed class KeyValueVersionPurgeWorker : DatabaseVersionPurgeWorker<Ke
     protected override bool IsOpen(KeyValueDatabase database) => _engine.IsOpen(database);
     protected override TransactionCoordinator GetCoordinator(KeyValueDatabase database) => database.Coordinator;
     protected override void Purge(KeyValueDatabase database, CancellationToken cancellationToken)
-        => database.Coordinator.RunVersionPurgePass(cancellationToken);
+        => database.Coordinator.RunVersionPurgePass(cancellationToken, finishSearch: false);
 
     private sealed class DebugView
     {

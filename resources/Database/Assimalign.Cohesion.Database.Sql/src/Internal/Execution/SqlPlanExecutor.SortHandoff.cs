@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -42,12 +41,12 @@ internal sealed partial class SqlPlanExecutor
             long grant = Math.Min(int.MaxValue, budget - other - readBytes);
             int bound = SqlTempSort.Admit(grant, SqlTempSort.Bound(grant), maximum + 16L, budget);
             if (grant < 65536 || bound < 16) { throw handoff.Failure; }
-            var collations = orderBy.Select(order => order.Collation.Resolve(evaluator.SubqueryValues)).ToArray();
-            var columns = orderBy.Select((order, i) => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst, collations[i])).ToArray();
+            var collations = orderBy.MapToArray(order => order.Collation.Resolve(evaluator.SubqueryValues));
+            var columns = orderBy.MapToArray((order, i) => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst, collations[i]));
             var families = new byte[columns.Length];
             for (int i = 0; i < handoff.Count; i++)
             {
-                var entry = handoff.Buffer![handoff.Offset + i];
+                var entry = handoff.Buffer![i];
                 if (!SqlTempSortKeyCodec.TryEncode(entry.Keys, columns, families, out var key)
                     || !SqlTempRowCodec.TryGetSpillLength(entry.Row, _metrics, budget, out int size))
                 { throw handoff.Failure; }
@@ -63,14 +62,14 @@ internal sealed partial class SqlPlanExecutor
                 source.Append(rows[i], token); DrainRow(i);
             }
             source.Seal(token);
-            int[]? order = Enumerable.Range(0, handoff.Count).ToArray();
+            int[]? order = SqlListExtensions.Ordinals(0, handoff.Count);
             try
             {
                 Array.Sort(order, (left, right) =>
                 {
                     token.ThrowIfCancellationRequested();
-                    var a = handoff.Buffer![handoff.Offset + left].Keys;
-                    var b = handoff.Buffer[handoff.Offset + right].Keys;
+                    var a = handoff.Buffer![left].Keys;
+                    var b = handoff.Buffer[right].Keys;
                     for (int i = 0; i < columns.Length; i++)
                     {
                         int compared = CompareOrderingValues(a[i], b[i], orderBy[i].IsDescending ? -1 : 1,
@@ -94,7 +93,7 @@ internal sealed partial class SqlPlanExecutor
                     var keys = new object?[orderBy.Count];
                     for (int i = 0; i < keys.Length; i++) { token.ThrowIfCancellationRequested(); keys[i] = evaluator.Evaluate(orderBy[i].Key, row); }
                     if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
-                        || !SqlTempRowCodec.TryEncode(row, out var value)) { throw handoff.Failure; }
+                        || !SqlTempRowCodec.TryEncode(row, _metrics, out var value)) { throw handoff.Failure; }
                     SqlRowCollector.ObserveSpill?.Invoke("append"); SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
                 }
             }
@@ -108,12 +107,12 @@ internal sealed partial class SqlPlanExecutor
             try
             { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
                 source.Statement, reader, offset?.Count ?? 0, limit?.Count ?? -1, owner, grant, maximumDecodedRowBytes,
-                ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+                _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
             catch (Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
             try
             {
                 result.Transform(row => ProjectRow(row, projections, evaluator, token), _metrics, budget, token);
-                if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(evaluator.SubqueryValues)).ToArray()), _metrics, budget, token); }
+                if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.MapToArray(p => p.Collation.Resolve(evaluator.SubqueryValues))), _metrics, budget, token); }
                 result.CaptureMetrics(_metrics); return result;
             }
             catch (Exception exception) { result.DisposeAfterFailure(exception); throw; }
@@ -123,10 +122,10 @@ internal sealed partial class SqlPlanExecutor
                 for (int i = 0; i < order!.Length; i++)
                 {
                     int index = order[i];
-                    var entry = handoff.Buffer![handoff.Offset + index];
+                    var entry = handoff.Buffer![index];
                     if (!SqlTempSortKeyCodec.TryEncode(entry.Keys, columns, families, out var key)
-                        || !SqlTempRowCodec.TryEncode(entry.Row, out var value)) { throw handoff.Failure; }
-                    handoff.Buffer[handoff.Offset + index] = default;
+                        || !SqlTempRowCodec.TryEncode(entry.Row, _metrics, out var value)) { throw handoff.Failure; }
+                    handoff.Buffer[index] = default;
                     DrainRow(index); entry = default;
                     yield return (key, value);
                 }

@@ -160,6 +160,30 @@ public sealed class SqlReferentialActionTests
         (await Rows(session, "SELECT pid FROM c WHERE id = 1")).Single()[0].ShouldBe(1);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - SET actions: of two child tables that break a rule the first one is reported")]
+    public async Task Delete_TwoInvalidChildren_ShouldReportTheFirstTable()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("delete-two-children", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("CREATE TABLE p (id INT PRIMARY KEY)", cancellationToken: CancellationToken.None);
+        foreach (string name in new[] { "a", "b" })
+        {
+            await session.ExecuteAsync($"CREATE TABLE {name} (pid INT REFERENCES p(id) ON DELETE SET NULL, CONSTRAINT rule_{name} CHECK(pid IS NOT NULL))", cancellationToken: CancellationToken.None);
+        }
+
+        await session.ExecuteAsync("INSERT INTO p VALUES (1)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT INTO a VALUES (1)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT INTO b VALUES (1)", cancellationToken: CancellationToken.None);
+
+        // Act
+        var failure = await SqlConstraintAssertions.ThrowAsync(() => session.ExecuteAsync("DELETE FROM p", cancellationToken: CancellationToken.None).AsTask());
+
+        // Assert
+        failure.ConstraintName.ShouldBe("rule_a");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - NO ACTION: self references use the entire statement deletion set")]
     [InlineData("(1, NULL), (2, 1)")]
     [InlineData("(2, 1), (1, NULL)")]

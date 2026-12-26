@@ -7,11 +7,13 @@ using Assimalign.Cohesion.Database.Transactions;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 // The rows one statement bracket of an INSERT ... SELECT writes, and what the statement
-// keeps of the brackets before it: the savepoint, the row count and the RETURNING rows.
-internal sealed class SqlInsertBatch : List<object?[]>, IDisposable
+// keeps of the brackets before it: the savepoint, the count of written rows and the RETURNING rows.
+internal sealed partial class SqlInsertBatch : List<object?[]>, IDisposable
 {
     private const int maximumRows = 1024;
     private const int budgetShare = 64;
+    // A dictionary entry and its bucket.
+    private const long missingOverhead = 64;
 
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
@@ -19,6 +21,7 @@ internal sealed class SqlInsertBatch : List<object?[]>, IDisposable
     private SqlSelectMemory _memory;
     private SqlSelectMemory _source;
     private SqlSelectMemory _returnedMemory;
+    private long _stagedBytes;
 
     internal SqlInsertBatch(SqlInsertSelectPlan plan, bool isWhole, SqlStatementMetrics metrics, long budget)
     {
@@ -34,6 +37,8 @@ internal sealed class SqlInsertBatch : List<object?[]>, IDisposable
 
     internal SqlIdentityOverride Overriding { get; }
     internal TransactionSavepoint? Savepoint { get; set; }
+    // The locks of the transaction before the first batch.
+    internal LockStatementMark? Mark { get; set; }
     internal bool HasMore { get; set; }
     internal long Written { get; private set; }
     internal List<object?[]>? Returned { get; set; }
@@ -59,6 +64,22 @@ internal sealed class SqlInsertBatch : List<object?[]>, IDisposable
         return true;
     }
 
+    // The encoded rows of the batch go with its rows.
+    internal void ReserveStaged(long bytes)
+    {
+        _metrics.ReservePlainSelectMemory(bytes, _budget);
+        _memory.Bytes += bytes;
+        _stagedBytes += bytes;
+    }
+
+    // ON CONFLICT encodes a batch again after it waited for a row.
+    internal void ReleaseStaged()
+    {
+        _metrics.ReleasePlainSelectMemory(_stagedBytes);
+        _memory.Bytes -= _stagedBytes;
+        _stagedBytes = 0;
+    }
+
     // The RETURNING rows of every batch stay until the result is handed over.
     internal void ReserveReturned(object?[] row)
     {
@@ -68,11 +89,13 @@ internal sealed class SqlInsertBatch : List<object?[]>, IDisposable
         if (wide) { _returnedMemory.AddRow(row); }
     }
 
-    internal void Complete()
+    internal void Complete(long written)
     {
-        Written += Count;
+        Written += written;
+        KeepMissingParents();
         Clear();
         Release(ref _memory);
+        _stagedBytes = 0;
     }
 
     public void Dispose()
@@ -80,6 +103,9 @@ internal sealed class SqlInsertBatch : List<object?[]>, IDisposable
         Release(ref _memory);
         Release(ref _source);
         Release(ref _returnedMemory);
+        Release(ref _missingMemory);
+        _metrics.ReleasePlainSelectMemory(_writtenBytes);
+        _writtenBytes = 0;
     }
 
     private void Release(ref SqlSelectMemory memory)

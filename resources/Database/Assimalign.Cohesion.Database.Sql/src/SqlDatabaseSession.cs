@@ -86,6 +86,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private readonly IsolationLevel _isolationLevel = IsolationLevel.Snapshot;
     private SqlStatementMetrics? _lastStatementMetrics;
     private (ulong Definition, ulong Storage)? _failedGeneration;
+    private bool _failedDuringPublication;
     private TimeSpan? _statementTimeout;
     private CancellationTokenSource? _statementTimer;
     private CancellationToken _statementCallerToken;
@@ -482,7 +483,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         {
             if (location is not null && (location.Start < 0 || location.End < location.Start || location.End > text.Length))
             { location = Location.Create(1, 1 + text.Count(character => character == '\n'), 0, text.Length); }
-            if (failure.Diagnostics.Any(diagnostic =>
+            if (failure.Diagnostics.Exists(diagnostic =>
                 diagnostic.Start is { } start && (start < 0 || start > text.Length || diagnostic.End is not { } end || end < start || end > text.Length)
                 || diagnostic.Start is null && diagnostic.End is not null))
             {
@@ -514,14 +515,14 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         if (failure is SqlEvaluationException evaluation) { return evaluation.At(location); }
         if (failure is SqlPlanningException planning) { return planning.At(location); }
         if (failure is SqlFunctionResultMismatchException mismatch) { return mismatch.At(location); }
-        if (location is null || failure.Diagnostics.All(diagnostic => diagnostic.Start is not null)) { return failure; }
+        if (location is null || failure.Diagnostics.TrueForAll(diagnostic => diagnostic.Start is not null)) { return failure; }
         // Child failures already translated by the preceding catch keep their authored type.
         if (failure is not (SqlCatalogException or DatabaseObjectLockedException) && failure.GetType() != typeof(DatabaseException)) { return failure; }
-        var located = failure.Diagnostics.Select(diagnostic => diagnostic.Start is not null ? diagnostic : new Diagnostic
+        var located = failure.Diagnostics.MapToArray(diagnostic => diagnostic.Start is not null ? diagnostic : new Diagnostic
         {
             Code = diagnostic.Code, Message = diagnostic.Message, Severity = diagnostic.Severity,
             Start = location.Start, End = location.End, Line = location.StartLine, Location = DiagnosticLocation.Absolute,
-        }).ToArray();
+        });
         if (failure is DatabaseObjectLockedException ownership)
         { return new DatabaseObjectLockedException(ownership.ObjectName, ownership.OwningSchema, ownership.Operation, ownership.Message, located[0]); }
         if (failure is SqlCatalogException)
@@ -598,10 +599,18 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private bool CanRebind(SqlQueryRequest request, SqlStatementMetrics? previousMetrics)
     {
         if (SelfCommitted(request, previousMetrics)) { return false; }
-        // Twice in the same catalog means the transaction still sees a retired owner.
+        // Twice in the same catalog means the transaction still sees a retired owner. If a
+        // publication was not over at the first failure, the second snapshot cannot see what it
+        // replaces. The second attempt then waits for the publisher's lock, and a third one decides.
         var generation = _database.Catalog.BindingGeneration;
-        if (_failedGeneration == generation) { return false; }
+        if (_failedGeneration == generation)
+        {
+            if (!_failedDuringPublication) { return false; }
+            _failedDuringPublication = false;
+            return true;
+        }
         _failedGeneration = generation;
+        _failedDuringPublication = _database.Catalog.IsPublishingReplacement;
         return true;
     }
 
@@ -623,26 +632,24 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private async ValueTask<DatabaseResult> ExecuteStatementCoreAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
         if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: SqlQueryCommandType.Rollback or SqlQueryCommandType.RollbackToSavepoint }
-            || request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            || request.Statement.FirstError is not null)
         { ThrowIfPartialUndoPending(); }
         // Typed requests may be constructed directly from a parser result rather
         // than FromSql. Never execute an error-recovery AST (notably ROLLBACK TO
         // must not become a full ROLLBACK when its name or suffix is malformed).
-        foreach (var diagnostic in request.Statement.Diagnostics)
+        if (request.Statement.FirstError is { } error)
         {
-            if (diagnostic.Severity == DiagnosticSeverity.Error)
+            if (error.Code is "CS00006" or "CS00007")
             {
-                if (diagnostic.Code is "CS00006" or "CS00007")
-                {
-                    SqlDatabaseEventSource.Log.StatementTooComplex(_database.Name, request.Statement.ExpressionNestingDepth);
-                }
-                if (diagnostic.Code == "CS00007")
-                {
-                    throw SqlEvaluationException.StatementTooComplex(new InsufficientExecutionStackException(
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteStatementCoreAsyncFailure, diagnostic.Code, diagnostic.Message)));
-                }
-                throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteStatementCoreAsyncFailure, diagnostic.Code, diagnostic.Message), request.Statement.Diagnostics);
+                SqlDatabaseEventSource.Log.StatementTooComplex(_database.Name, request.Statement.ExpressionNestingDepth);
             }
+            string failure = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.ExecuteStatementCoreAsyncFailure, error.Code, error.Message);
+            if (error.Code == "CS00007")
+            {
+                throw SqlEvaluationException.StatementTooComplex(new InsufficientExecutionStackException(failure));
+            }
+            throw new DatabaseParseException(failure, request.Statement.Diagnostics);
         }
 
         // A typed request was parsed by its caller, possibly with a higher nesting limit than
@@ -1208,7 +1215,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         SqlTransactionExpression control, CancellationToken cancellationToken)
     {
         var transaction = CurrentTransaction;
-        bool serializable = control.IsolationLevels.Contains(SqlTransactionIsolationLevel.Serializable);
+        bool serializable = control.IsolationLevels.Exists(level => level == SqlTransactionIsolationLevel.Serializable);
         var isolationLevel = control.IsolationLevels.Count == 0 ? _isolationLevel : control.IsolationLevels[^1] switch
         {
             SqlTransactionIsolationLevel.RepeatableRead => IsolationLevel.Snapshot,

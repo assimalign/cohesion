@@ -55,7 +55,7 @@ public sealed class SqlSpatialIndexTests
         session.LastStatementMetrics!.AccessPath.ShouldBe("spatial:ie");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Format 52 pins stored spatial dictionary keys across build and DML")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Format 53 pins stored spatial dictionary keys across build and DML")]
     public async Task CreateIndex_KnownShapes_ShouldStoreExactCellIds()
     {
         await using var engine = SqlDatabaseEngine.Create("spatial-keys", new());

@@ -26,6 +26,7 @@ public sealed class BTreeCursor : IAsyncDisposable
     private readonly CancellationToken _openingToken;
     private int _position = -1;
     private bool _disposed;
+    private Entry[] _entries = [];
     private byte[][]? _payloads;
     private byte _readLimit = 1;
 
@@ -45,7 +46,7 @@ public sealed class BTreeCursor : IAsyncDisposable
     internal TransactionSnapshot Snapshot { get; private set; }
     internal IndexKeyRange Range { get; private set; }
     internal bool Reverse { get; }
-    internal Entry[] Entries { get; private set; } = new Entry[BatchSize];
+    internal Entry[] Entries => _entries;
     internal Entry? Continuation { get; set; }
     internal BTreeEntryOrder.Separator? Boundary { get; set; }
     internal int Count { get; set; }
@@ -84,14 +85,19 @@ public sealed class BTreeCursor : IAsyncDisposable
     /// <exception cref="ObjectDisposedException">The cursor is disposed.</exception>
     public ReadOnlyMemory<byte> CurrentPayload
     {
-        get { EnsurePositioned(); return _payloads?[_position] ?? ReadOnlyMemory<byte>.Empty; }
+        get { EnsurePositioned(); return _payloads?.Length > _position ? _payloads[_position] : ReadOnlyMemory<byte>.Empty; }
     }
 
-    internal void CopyPayload(int position, ReadOnlySpan<byte> payload)
+    // A lookup often ends after one entry or none, so the room for a batch grows with its entries.
+    internal void Add(Entry entry, ReadOnlySpan<byte> payload)
     {
-        if (payload.IsEmpty) { return; }
-        _payloads ??= new byte[BatchSize][];
-        _payloads[position] = payload.ToArray();
+        if (Count == _entries.Length) { Array.Resize(ref _entries, Math.Clamp(8 * Count, 1, BatchSize)); }
+        if (!payload.IsEmpty)
+        {
+            if (_payloads is null || Count >= _payloads.Length) { Array.Resize(ref _payloads, _entries.Length); }
+            _payloads[Count] = payload.ToArray();
+        }
+        _entries[Count++] = entry;
     }
 
     /// <summary>Advances to the next visible entry, reading another batch when needed.</summary>
@@ -114,7 +120,7 @@ public sealed class BTreeCursor : IAsyncDisposable
                 return new ValueTask<bool>(true);
             }
 
-            Array.Clear(Entries);
+            Array.Clear(_entries);
             if (_payloads is not null) { Array.Clear(_payloads); }
             Count = 0;
             _position = -1;
@@ -149,7 +155,7 @@ public sealed class BTreeCursor : IAsyncDisposable
 
     private void Release()
     {
-        Entries = [];
+        _entries = [];
         _payloads = null;
         Continuation = null;
         Boundary = null;

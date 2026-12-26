@@ -410,10 +410,10 @@ public sealed class SqlSpatialTests
             "CS05057", "Point", "LineString");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Spatial EWKB obeys the exact slotted row limit")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Spatial EWKB takes the exact row limit inside the row and longer shapes outside it")]
     [InlineData("geometry")]
     [InlineData("geography")]
-    public async Task Insert_LineString_ShouldFit503Points(string family)
+    public async Task Insert_LineString_ShouldStore503PointsInTheRowAndMoreOutside(string family)
     {
         await using var engine = SqlDatabaseEngine.Create("spatial-size", new());
         var db = await engine.CreateDatabaseAsync("db");
@@ -421,9 +421,13 @@ public sealed class SqlSpatialTests
         // By hand, 8092 - 16 stamp - 9 table - 1 tag - 13 EWKB header leaves 8053 bytes.
         static string Insert(int count) => $"INSERT INTO t VALUES('LINESTRING({string.Join(",", Enumerable.Range(0,count).Select(i => i % 2 == 0 ? "1 1" : "2 2"))})')";
         await ExecuteAsync(session, $"CREATE TABLE t(p {family})");
+        var owner = SqlStorage.LargeValueOwner(db.Catalog.Tables.Single(table => table.Name == "t").ObjectId);
         await ExecuteAsync(session, Insert(503));
-        await RefuseAsync(session, Insert(504), "CS05042");
-        (await RowsAsync(session, "SELECT ST_GeometryType(p) FROM t")).Single()[0].ShouldBe("ST_LineString");
+        db.DataStorage.GetOwnerPages(owner).ShouldBeEmpty();
+        await ExecuteAsync(session, Insert(504));
+        db.DataStorage.GetOwnerPages(owner).ShouldNotBeEmpty();
+        (await RowsAsync(session, "SELECT ST_AsText(p) FROM t")).Select(row => ((string)row[0]!).Count(character => character == ',') + 1)
+            .Order().ShouldBe([503, 504]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Contextual spatial literals use the operand family and numeric distance can order rows")]
@@ -496,10 +500,10 @@ public sealed class SqlSpatialTests
         // Hand-built cells on both sides of the private unsigned tags 22 and 23.
         object?[] original = [DatabaseGeometry.Parse("SRID=3857;POINT(0 0)"), 1u, 2UL,
             DatabaseGeography.Parse("GEOMETRYCOLLECTION(POINT EMPTY,LINESTRING(1 2,3 4))"), null, "end"];
-        SqlTempRowCodec.TryEncode(original, out var bytes).ShouldBeTrue();
-        SqlTempRowCodec.TryDecode(bytes, out var decoded).ShouldBeTrue();
+        SqlTempRowCodec.TryEncode(original, new SqlStatementMetrics(), out var bytes).ShouldBeTrue();
+        SqlTempRowCodec.TryDecode(bytes, null, out var decoded).ShouldBeTrue();
         decoded.ShouldBe(original);
-        for (int i = 0; i < bytes.Length; i++) { SqlTempRowCodec.TryDecode(bytes.AsSpan(0, i), out _).ShouldBeFalse(); }
+        for (int i = 0; i < bytes.Length; i++) { SqlTempRowCodec.TryDecode(bytes.AsSpan(0, i), null, out _).ShouldBeFalse(); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Geography normalizes SRID zero at each input boundary")]

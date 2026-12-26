@@ -88,16 +88,18 @@ public sealed partial class DocumentCatalogTests
     [InlineData(0, 17, 34, false, true)]
     [InlineData(0, 200, 200, false, true)]
     [InlineData(100, 200, 0, false, true)]
-    [InlineData(-1, 8, 78, false, false)]
+    [InlineData(-1, 8, 78, true, false)]
+    [InlineData(-2, 8, 511, false, false)]
     [InlineData(-1, 17, 66, false, false)]
     [InlineData(-1, 1, 64, true, false)]
     public async Task CountIndexSeeks_List_ShouldEstimateItsEntriesAsync(int first, int count, long expected, bool complete, bool sample)
     {
-        // Arrange: each of 100 values has 2 documents, and -1 has as many as an estimate of 8 values reads for each.
+        // Arrange: each of 100 values has 2 documents, -1 has 64 and -2 has 450. A short list counts 512 entries
+        // together, a longer one 32 for each value of its sample.
         await using var f = await Fixture.Create();
         await f.CreateIndex("ix", "v");
         for (int i = 0; i < 200; i++) { await f.Write($"{i:D3}", $"{{\"v\":{i / 2}}}"); }
-        for (int i = 0; i < 64; i++) { await f.Write($"many{i:D2}", "{\"v\":-1}"); }
+        for (int i = 0; i < 64 + 450; i++) { await f.Write($"many{i:D3}", i < 64 ? "{\"v\":-1}" : "{\"v\":-2}"); }
         var definition = f.Catalog.GetIndexes(f.Collection.Id, Latest()).Single();
 
         // Act

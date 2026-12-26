@@ -312,14 +312,7 @@ public sealed partial class SqlQueryParser
                 var low = ParseOperand(ref lexer, OperandRule.Restricted);
                 ExpectKeyword(ref lexer, "AND", "AND between the BETWEEN bounds");
                 var high = ParseOperand(ref lexer, OperandRule.PatternOperand);
-                var location = Location.Create(1, 1, pos, pos);
-                var forward = new SqlBetweenExpression(left, low, high, notBefore, location);
-                // PostgreSQL combines both orientations with OR. Negation
-                // distributes over them as two NOT BETWEEN predicates with AND.
-                left = Nest(ref lexer, symmetric
-                    ? new SqlLogicalExpression(notBefore ? SqlLogicalOperator.And : SqlLogicalOperator.Or,
-                        [forward, new SqlBetweenExpression(left, high, low, notBefore, location)], forward.Depth, location)
-                    : forward);
+                left = Nest(ref lexer, new SqlBetweenExpression(left, low, high, notBefore, symmetric, Location.Create(1, 1, pos, pos)));
             }
             else if (IsWord(ref lexer, "IN"))
             {
@@ -867,8 +860,9 @@ public sealed partial class SqlQueryParser
             if (IsSignedNumericLiteral(lexer))
             {
                 Advance(ref lexer);
-                string value = CurrentText(ref lexer);
-                var type = lexer.Current.Type == TokenType.Integer ? SqlLiteralType.Integer : SqlLiteralType.Float;
+                bool integer = lexer.Current.Type == TokenType.Integer;
+                string value = integer ? CurrentIntegerText(ref lexer) : CurrentText(ref lexer);
+                var type = integer ? SqlLiteralType.Integer : SqlLiteralType.Float;
                 int end = lexer.Current.Position + lexer.Current.Value.Length;
                 Advance(ref lexer);
                 return new SqlLiteralExpression(value, type, Location.Create(1, 1, pos, end));
@@ -887,10 +881,10 @@ public sealed partial class SqlQueryParser
         // it directly.
         if (lexer.Current.Type == TokenType.String)
         {
-            var text = CurrentText(ref lexer);
+            string value = CurrentStringValue(ref lexer);
+            int end = CurrentTokenEnd(ref lexer);
             Advance(ref lexer);
-            return new SqlLiteralExpression(UnquoteStringLiteral(text), SqlLiteralType.String,
-                Location.Create(1, 1, pos, pos + text.Length));
+            return new SqlLiteralExpression(value, SqlLiteralType.String, Location.Create(1, 1, pos, end));
         }
 
         if (TryParseTypedLiteral(ref lexer, out var typedLiteral)) { return typedLiteral!; }
@@ -898,7 +892,7 @@ public sealed partial class SqlQueryParser
         // Integer literal
         if (lexer.Current.Type == TokenType.Integer)
         {
-            var text = CurrentText(ref lexer);
+            string text = CurrentIntegerText(ref lexer);
             Advance(ref lexer);
             return new SqlLiteralExpression(text, SqlLiteralType.Integer,
                 Location.Create(1, 1, pos, pos + text.Length));

@@ -95,6 +95,8 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
 
     private readonly SqlQueryParserOptions _parserOptions;
 
+    // The storages of the databases that are created or opened now, under the registry's lock.
+    private readonly List<SqlStorage> _constructing = [];
     private SqlStorage[] _storageSnapshot = [];
     private SqlDatabase[] _instanceSnapshot = [];
 
@@ -541,7 +543,10 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// Creates a new logical SQL database with the specified name and the binary default collation.
     /// </summary>
     /// <param name="name">The name of the database to create.</param>
-    /// <param name="cancellationToken">Observed before the database is created.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is created, and while the call waits for another create, open or
+    /// drop of the same name.
+    /// </param>
     /// <returns>The newly created database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
@@ -558,7 +563,10 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// </summary>
     /// <param name="name">The database name.</param>
     /// <param name="defaultCollation">The collation inherited by columns without an override.</param>
-    /// <param name="cancellationToken">Observed before the database is created.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is created, and while the call waits for another create, open or
+    /// drop of the same name.
+    /// </param>
     /// <returns>The created database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ArgumentNullException"><paramref name="defaultCollation"/> is null.</exception>
@@ -593,7 +601,12 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// again from its files.
     /// </summary>
     /// <param name="name">The name of the database to open.</param>
-    /// <param name="cancellationToken">Observed before the database is opened, and while the open waits for a holder's close of it.</param>
+    /// <param name="cancellationToken">
+    /// Observed before the database is opened, and while the call waits. When other callers wait
+    /// for the same open, the open goes on without this one. Otherwise the open is cancelled, and
+    /// the call ends when the open has let go of the files. It returns the database when the open
+    /// succeeds in spite of the cancellation.
+    /// </param>
     /// <returns>The opened database.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or breaks the database-name rule (1 to 128 ASCII letters, digits, <c>_</c>, <c>-</c> and <c>.</c>; no leading, trailing or doubled dot; no Windows device name).</exception>
     /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
@@ -675,27 +688,25 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         ValidateName(name);
         lock (_syncRoot)
         {
-            // A create that raced the engine's disposal cannot add a database after
-            // DisposeAsyncCore closed them.
             ThrowIfDisposed();
             if (_databases.ContainsKey(name))
             {
                 throw DatabaseException.CreateEngineFailure("CK03001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseAlreadyExists, name));
             }
-
-            if (_strategy is FileSystemSqlStorageStrategy files)
-            {
-                files.CheckCreation(name, create: true, FindDeclaration(name) is not null);
-            }
-
-            // A declared create may resume a verified bootstrap prefix. Ordinary
-            // creates still use CreateNew and cannot adopt existing files.
-            if (FindDeclaration(name) is { } declaration && _strategy.StorageExists(name))
-            {
-                return OpenFiles(name, resume: true, declaration.Collation, cancellationToken);
-            }
-            return PublishDatabase(name, _strategy.CreateStorage(name), recover: false, resume: false, collation, CancellationToken.None);
         }
+
+        if (_strategy is FileSystemSqlStorageStrategy files)
+        {
+            files.CheckCreation(name, create: true, FindDeclaration(name) is not null);
+        }
+
+        // A declared create may resume a verified bootstrap prefix. Ordinary
+        // creates still use CreateNew and cannot adopt existing files.
+        if (FindDeclaration(name) is { } declaration && _strategy.StorageExists(name))
+        {
+            return OpenFiles(name, resume: true, declaration.Collation, cancellationToken);
+        }
+        return PublishDatabase(name, _strategy.CreateStorage(name), recover: false, resume: false, collation, CancellationToken.None);
     }
 
     /// <inheritdoc />
@@ -714,10 +725,9 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     private ValueTask<DatabaseInstance> OpenDatabase(DatabaseName name, CancellationToken cancellationToken)
     {
         ValidateName(name);
+        SqlDatabase? offline = null;
         lock (_syncRoot)
         {
-            // An open that raced the engine's disposal cannot add a database after
-            // DisposeAsyncCore closed them.
             ThrowIfDisposed();
             if (_databases.TryGetValue(name, out var existing))
             {
@@ -728,33 +738,34 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                     return new ValueTask<DatabaseInstance>(existing);
                 }
 
-                // The database went offline after a failed durable flush (#1243): reopening it
-                // is the one way back. Its close writes nothing, and the open below runs
-                // recovery, which decides the outcome of every commit that was not confirmed.
-                // The engine lets it go before it closes it, and the close waits for one a holder
-                // started meanwhile, so the open below never races it for the files.
+                // The database went offline after a failed durable flush (#1243): reopening it is the
+                // one way back.
                 _databases.Remove(name);
                 RebuildStorageSnapshotLocked();
-                existing.Dispose();
+                offline = existing;
             }
+        }
 
-            if (_strategy is FileSystemSqlStorageStrategy files)
-            {
-                files.CheckCreation(name, create: false, FindDeclaration(name) is not null);
-            }
+        // The close writes nothing, and it waits for one that a holder started, so the open below
+        // never meets the old instance on the files. Its recovery decides the outcome of every
+        // commit that was not confirmed.
+        offline?.Dispose();
+        if (_strategy is FileSystemSqlStorageStrategy files)
+        {
+            files.CheckCreation(name, create: false, FindDeclaration(name) is not null);
+        }
 
-            if (!_strategy.StorageExists(name))
-            {
-                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineOpenDatabaseFilesFailure, name));
-            }
+        if (!_strategy.StorageExists(name))
+        {
+            throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineOpenDatabaseFilesFailure, name));
+        }
 
-            try { return OpenFiles(name, resume: false, Collation.Binary, cancellationToken); }
-            catch (SqlDataStorageFormatException failure) when (failure.CanResume && FindDeclaration(name) is not null)
-            {
-                // The builder retries only through CreateDatabaseAsync. That call
-                // acquires fresh handles and verifies the entire prefix again.
-                throw new DatabaseNotFoundException(failure.Message, failure.Diagnostics, failure);
-            }
+        try { return OpenFiles(name, resume: false, Collation.Binary, cancellationToken); }
+        catch (SqlDataStorageFormatException failure) when (failure.CanResume && FindDeclaration(name) is not null)
+        {
+            // The builder retries only through CreateDatabaseAsync. That call
+            // acquires fresh handles and verifies the entire prefix again.
+            throw new DatabaseNotFoundException(failure.Message, failure.Diagnostics, failure);
         }
     }
 
@@ -777,21 +788,18 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     {
         SqlDatabase.ConstructionState construction = default;
         SqlDatabase? database = null;
-        var active = _storageSnapshot;
-        SqlStorage[]? provisional = null;
         try
         {
             // Only the flusher sees a provisional storage. A grouped bootstrap
             // commit needs its worker even before any session may be admitted.
             ConfigureStorage(storage, name);
-            provisional = PublishStorageSnapshotLocked(storage);
+            PublishProvisional(storage);
             var openedName = DatabaseFileNames.GetOpenedName(name, storage.Name);
             database = new SqlDatabase(openedName, this, storage, recover, resume, collation, ref construction, cancellationToken);
             storage.OnCheckpointNeeded = _checkpointNeededSignal.Set;
             storage.CheckpointJournalSize = _options.CheckpointJournalSize;
             ConfigureJournalAdmission(database, JournalSizeLimit, storage);
-            _databases[name] = database;
-            RebuildStorageSnapshotLocked();
+            Publish(name, database);
             return new ValueTask<DatabaseInstance>(database);
         }
         // Every exception must release the unpublished instance or its partially built resources.
@@ -799,12 +807,8 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         {
             if (database is not null)
             {
-                // Wiring or snapshot allocation failed after bootstrap. Undo any
-                // registration under the registry lock, then close normally.
-                if (_databases.TryGetValue(name, out var registered) && ReferenceEquals(registered, database))
-                {
-                    _databases.Remove(name);
-                }
+                // Wiring or snapshot allocation failed after bootstrap. Close normally; the
+                // close undoes a registration.
                 database.Dispose();
                 throw;
             }
@@ -828,9 +832,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         }
         finally
         {
-            // Rebuild allocates both snapshots before publishing either one. If
-            // ours is still provisional, withdraw it without another allocation.
-            if (ReferenceEquals(_storageSnapshot, provisional)) { Volatile.Write(ref _storageSnapshot, active); }
+            WithdrawProvisional(storage);
         }
     }
 
@@ -854,25 +856,27 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
             throw DatabaseDeclarations.RefuseDrop(ModelName, Name, declared.Name, nameof(SqlDatabaseEngineBuilder));
         }
 
+        SqlDatabase? database;
         lock (_syncRoot)
         {
             ThrowIfDisposed();
-            if (_databases.TryGetValue(name, out var database))
-            {
-                // Publish the shrunken snapshot before disposing so worker passes
-                // stop touching the storage as early as possible (a pass already in
-                // flight may still race the dispose, which workers tolerate). The
-                // close waits for one a holder started, so the files are dropped only
-                // once nothing holds them.
-                _databases.Remove(name);
-                RebuildStorageSnapshotLocked();
-                database.Dispose();
-            }
 
-            // The directory uses the canonical spelling.
-            _strategy.DropStorage(name);
+            // Publish the shrunken snapshot before disposing so worker passes stop touching the
+            // storage as early as possible (a pass already in flight may still race the dispose,
+            // which workers tolerate).
+            if (_databases.Remove(name, out database))
+            {
+                RebuildStorageSnapshotLocked();
+            }
         }
 
+        // The close waits for one a holder started, so the files are dropped only once nothing holds
+        // them. The base runs one operation of a name at a time, so no open of this name comes
+        // between.
+        database?.Dispose();
+
+        // The directory uses the canonical spelling.
+        _strategy.DropStorage(name);
         return default;
     }
 
@@ -912,10 +916,20 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
 
     /// <inheritdoc />
     protected override void ForgetClosedDatabaseCore(DatabaseInstance database)
-        => DatabaseRegistry.Forget((SqlDatabase)database, _syncRoot, GetInstanceSnapshot, ForgetLocked);
+    {
+        lock (_syncRoot)
+        {
+            // A drop or a reopen let the database go before it closed it, and the name may have a
+            // new instance.
+            if (_databases.TryGetValue(database.Name, out var tracked) && ReferenceEquals(tracked, database))
+            {
+                _databases.Remove(database.Name);
+                RebuildStorageSnapshotLocked();
+            }
+        }
+    }
 
-    // The open database of that name in the published snapshot, or null: lock-free, so a worker
-    // that gives up on a database never waits for a create, open or drop holding the lock.
+    // The open database of that name in the published snapshot, or null.
     private SqlDatabase? FindOpen(DatabaseName name)
     {
         foreach (var database in GetInstanceSnapshot())
@@ -1005,49 +1019,66 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     }
 
     /// <summary>
-    /// Publishes a provisional storage snapshot containing the open databases'
-    /// storages plus the provisional one — called before instance
-    /// construction so the flush worker can serve commits the
-    /// construction itself performs.
+    /// Shows the flush worker a storage whose database is still constructed, so it serves the
+    /// commits that the construction itself performs.
     /// </summary>
     /// <param name="storage">The storage under construction.</param>
-    /// <returns>The provisional snapshot to withdraw if publication fails.</returns>
-    private SqlStorage[] PublishStorageSnapshotLocked(SqlStorage storage)
+    private void PublishProvisional(SqlStorage storage)
     {
-        var current = _storageSnapshot;
-        var storages = new SqlStorage[current.Length + 1];
-        current.CopyTo(storages, 0);
-        storages[^1] = storage;
-        Volatile.Write(ref _storageSnapshot, storages);
-        return storages;
+        lock (_syncRoot)
+        {
+            _constructing.Add(storage);
+            Volatile.Write(ref _storageSnapshot, CollectStoragesLocked());
+        }
     }
 
-    // Under the engine lock: removes a database whose close ended, when the registry still holds
-    // that instance (a reopen may have registered a new one of the same name).
-    private void ForgetLocked(SqlDatabase database)
+    // Nothing is left to withdraw once the database was registered.
+    private void WithdrawProvisional(SqlStorage storage)
     {
-        if (_databases.TryGetValue(database.Name, out var tracked) && ReferenceEquals(tracked, database))
+        lock (_syncRoot)
         {
-            _databases.Remove(database.Name);
+            if (_constructing.Remove(storage))
+            {
+                Volatile.Write(ref _storageSnapshot, CollectStoragesLocked());
+            }
+        }
+    }
+
+    // Registers a database that is ready. The engine's disposal waits for this operation, and then
+    // closes what is registered.
+    private void Publish(string name, SqlDatabase database)
+    {
+        lock (_syncRoot)
+        {
+            _databases.Add(name, database);
+            _constructing.Remove(database.DataStorage);
             RebuildStorageSnapshotLocked();
         }
     }
 
+    // The storages of the open databases, then those under construction.
+    private SqlStorage[] CollectStoragesLocked()
+    {
+        var storages = new SqlStorage[_databases.Count + _constructing.Count];
+        int index = 0;
+        foreach (var database in _databases.Values)
+        {
+            storages[index++] = database.DataStorage;
+        }
+
+        _constructing.CopyTo(storages, index);
+        return storages;
+    }
+
     /// <summary>
-    /// Rebuilds the storage snapshot the background workers iterate. Called under
-    /// the engine lock whenever the open-database set changes.
+    /// Rebuilds the snapshots the background workers iterate. Called under the lock of the
+    /// registry, which covers a lookup or a change of the set and nothing else: no file is opened,
+    /// read or closed under it.
     /// </summary>
     private void RebuildStorageSnapshotLocked()
     {
-        var storages = new SqlStorage[_databases.Count];
-        var instances = new SqlDatabase[_databases.Count];
-        int index = 0;
-
-        foreach (var database in _databases.Values)
-        {
-            storages[index] = database.DataStorage;
-            instances[index++] = database;
-        }
+        var storages = CollectStoragesLocked();
+        SqlDatabase[] instances = [.. _databases.Values];
 
         Volatile.Write(ref _storageSnapshot, storages);
         Volatile.Write(ref _instanceSnapshot, instances);
@@ -1061,13 +1092,15 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     private async IAsyncEnumerable<SqlDatabase> EnumerateDatabasesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        string[] names;
+        string[] open;
         lock (_syncRoot)
         {
             ThrowIfDisposed();
-            names = _databases.Keys.Concat(_strategy.GetDatabaseNames().Select(name => name.ToString()))
-                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            open = [.. _databases.Keys];
         }
+
+        string[] names = open.Concat(_strategy.GetDatabaseNames().Select(name => name.ToString()))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
 
         foreach (string name in names)
         {

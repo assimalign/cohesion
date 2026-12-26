@@ -9,9 +9,9 @@ little-endian EWKB with the SRID. The row walker must parse a component
 before measuring it. Embedded zero bytes are ordinary coordinate data.
 A single LineString occupies 16 bytes of MVCC stamps, 9 bytes for the table
 identifier, 1 byte for the component tag, 13 bytes of EWKB header and 16
-bytes per point. At 8092 bytes per record this admits 503 points. Other
-columns and additional parts consume space from that same limit. An
-oversized row fails with CS05042 before heap mutation.
+bytes per point. At 8092 bytes per record a row holds 503 points. Other
+columns and additional parts consume space from that same limit. A longer
+shape is [stored outside the row](#values-stored-outside-the-row).
 
 Format 49 introduced these component types. After each spatial column's
 default-recast flag, a Boolean records whether it has modifiers. When true,
@@ -20,7 +20,7 @@ modifier can omit the SRID, encoded as -1. Every geography modifier stores
 4326. Any other stored geography modifier SRID fails catalog open with
 CS06059. Bare GEOGRAPHY has no modifier record. SQL modifiers never occupy
 a shared scalar length or precision field. Older markers including 48 fail
-the read-only open probe. The same catalog and row transactions protect
+the check of the recovered pages at the open. The same catalog and row transactions protect
 spatial writes and the persisted expressions in defaults, checks, views
 and SQL functions. The result header and Execute components reuse the
 same wire identifiers in both transports. Temporary rows use a separate
@@ -56,10 +56,10 @@ comparison contract across joins, grouping, set operations and spills.
 The existing CLR value objects retain their structural equality. SQL callers
 can choose explicit output bytes when they need representation identity.
 
-## Spatial indexes in format 52
+## Spatial indexes
 
-The kind-8 marker now requires SQL record-space format 52. The read-only probe
-refuses earlier formats, including 49, with CS06041. The extension tag of
+The check at the open refuses a record space of an earlier format with CS06041.
+The extension tag of
 each kind-5 description encodes the method. Extension 4 describes a B-tree,
 5 describes full text and 6 describes one spatial key. Extension 6 carries
 an extent-present Boolean followed, when true, by four binary64 values in
@@ -437,7 +437,8 @@ ADD VALUE takes the gap immediately to the left or right of the named
 neighbor, or the open upper gap for an append. The ID is one above the
 largest stored ID. Starting with two labels (keys 40 and 80 in hexadecimal),
 254 successive insertions just after the first label fit. The 255th needs
-a 33rd byte. The one-page record limit can be reached earlier (CS05042).
+a 33rd byte. The type's own catalog record can reach its limit earlier
+(CS05042).
 PostgreSQL REL_16_6 pg_enum.c can renumber float sort positions, since its
 indexes use enum OIDs. Reordering existing binary keys here would require
 an index rewrite.
@@ -489,7 +490,8 @@ component. It contains the array tag, physical element tag, big-endian
 four-byte count, low-bit-first null map and tagless non-NULL payloads
 described in the Types design. The catalog restores CHAR and JSON from
 strings and JSONB from canonical UTF-8. A NULL component has no count or
-map. The entire row must fit in 8,092 bytes (CS05042). The count limit is
+map. An array that makes its row longer than a record is
+[stored outside the row](#values-stored-outside-the-row). The count limit is
 65,535 (CK02007). Constructor evaluation checks retained values against the
 statement grant (CS05067).
 
@@ -681,6 +683,192 @@ captured catalog, live ordinal and scalar metadata functions for both table
 and view rows. No query body needs to execute for discovery. SQL function
 declarations remain visible through COHESION_SCHEMA.FUNCTIONS.
 
+## Values stored outside the row
+
+A row and its version stamp take one slot of a page, 8,092 bytes at most. When the encoded row is
+longer, its largest values move to chunks in pages of their own and the row keeps a pointer to
+each. A row that fits is encoded, stored and read exactly as it would be without this feature, so a
+table of ordinary rows has no extra bytes, pages or allocations.
+
+```mermaid
+flowchart LR
+    row["row record<br/>stamp, values, pointer"] -- "first" --> c1["chunk<br/>8,060 bytes"]
+    c1 -- "next" --> c2["chunk<br/>8,060 bytes"]
+    c2 -- "next" --> c3["last chunk<br/>the rest"]
+    subgraph table["pages owned by the table"]
+        row
+    end
+    subgraph values["pages owned by the table's large values"]
+        c1
+        c2
+        c3
+    end
+```
+
+### Which values move
+
+`SqlRowCodec.Encode` encodes the row whole first. Over the limit, it takes the longest values
+first, until the row that is left takes 2,023 bytes, a quarter of a page. PostgreSQL's toaster
+picks its values in the same order and with the same target
+(`src/backend/access/heap/heaptoast.c:156-233`, `src/include/access/heaptoast.h:34-50`). There the
+target is also the threshold: a row of more than a quarter page is toasted. Here the threshold is
+the page, for two reasons. A row of 3 to 8 kB is read with one page access where PostgreSQL needs
+at least two and an index descent. And a row that fits keeps its layout whatever the other rows of
+the table hold.
+
+- Only a type whose value has no short upper bound moves: TEXT, VARCHAR, CHAR, JSON, JSONB, BYTEA,
+  arrays, GEOMETRY and GEOGRAPHY. A label of an enum is a short number.
+- A value under 1,024 bytes moves only while the row is still over the limit, not to reach the
+  target.
+- A value of 36 bytes or less never moves, because its pointer would be as long.
+- A row over the limit after all of that fails with CS05042 and reports the size that is left. The
+  catalog admits about 192 columns in one table definition, and 192 columns of pointers and fixed
+  types stay under the limit, so a statement does not reach this refusal today. The check stays,
+  because nothing else ties the two limits together.
+- An index key keeps its limit of 1,024 bytes and an INCLUDE payload its own. Both hold the value,
+  never a pointer.
+- A script receipt is one record that its reader takes whole, so its values do not move.
+
+One value has no limit of its own. The statement's memory budget bounds it: three times its encoded
+length has to fit, to store it and to read it, which admits about 21 MB with the default budget of
+64 MB. See [Memory](#memory) for statements over several such rows.
+
+### The pointer
+
+A pointer is a text component under the case-insensitive collation with 32 hexadecimal digits: the
+packed location of the first chunk (8 bytes), the length of the value's component (4) and its
+CRC-32C (4). A row value of any text type is written under the binary collation, so the collation
+tells a pointer from a text with the same characters. The codec of
+`Assimalign.Cohesion.Database.Types` needs no new tag, and every walker that skips components skips
+a pointer. The length in the row answers how much memory a read needs before any page is touched.
+
+A record space with this form has format 53. An earlier format is refused at open (CS06041).
+
+### Chunks
+
+A chunk is a record with a 16-byte version stamp like a row's, the checksum of the whole value (4
+bytes), the bytes left from this chunk on (4), the packed location of the next chunk (8), and up to
+8,060 bytes of the value. The form is the overflow chain of the Graph engine with the checksum
+added. The last chunk is written first, so each chunk names one that exists. The last chunks of
+several values share pages.
+
+The pages belong to `tableObjectId | 1 << 63`. Object ids count up from one, so the range is free.
+Everything that works by page owner covers the values: DROP TABLE, TRUNCATE and a rewrite free the
+owner's pages with the table's, an abandoned CREATE TABLE AS or rewrite frees them without a list,
+and the reclamation intent of a table stands for both owners. A table without large values has no
+page under the second owner, and a write to it asks for that once, in constant time.
+
+### Versions, undo and recovery
+
+A chunk is one more record of its transaction. An insert enters each chunk in the version store
+ahead of the row, so undo, which runs backwards, removes the row before the values it points to. A
+rollback, a rollback to a savepoint, a failed statement and the recovery after a crash therefore
+need no code of their own, and leave no chunk behind.
+
+The versions of a row share a value until one of them replaces it:
+
+- An UPDATE that does not assign the column copies the pointer into the new version. It reads no
+  chunk and writes none.
+- An UPDATE that replaces the value stamps the deleter on the old value's chunks with the old
+  version.
+- A DELETE stamps the chunks of every pointer of the row, those of dropped columns included.
+
+A row's pointers decide visibility. A reader that sees the row reads the chunks whatever their
+stamp says, because only the stamp of a chunk ever changes. The purge removes a chunk under the
+rule it has for rows: its deleter is below every snapshot. The pin that a read-committed statement
+holds (see "Read-committed statement pins") covers a value the statement has yet to read.
+
+Two readers can meet a row whose value is gone, and neither takes it for damage at once:
+
+- The purge walks the two owners separately, so a chunk can go before the dead row version that
+  points to it. An index build decodes such a version. It skips the version when its deleter is
+  below the bound of the purge, since no snapshot can see it. In any other version the same finding
+  is corruption.
+- A foreign key check reads the latest state, rows of undecided writers included. The undo of such a
+  writer can remove the value between the decoding of the row and the comparison. The check then
+  looks at the slot again. A row that is gone, whose writer did not commit, or that has another
+  pointer by now is no match. The locks of the check decide which rows it may not miss, and none of
+  those can still be undone. In a committed row the same finding is corruption.
+
+### Reading
+
+Decoding a row puts a `SqlLargeValue` in the place of a moved value and touches no chunk. The
+marker stays in the row for as long as the row lives. The value is read where it is used: by a
+column reference in an expression, a comparison, a key or row encoder, and an output column. So a
+scan that filters or orders by other columns, `COUNT(*)`, `COUNT(big)`, `big IS NULL`, an index
+build on other columns, an UPDATE or DELETE that leaves the column alone and the check of another
+constraint read no value. PostgreSQL passes toasted datums through its executor in the same way
+(`src/backend/access/common/detoast.c`).
+
+A row that stays inside the statement passes the marker on: the input of a grouping or a window, a
+derived table, a view and a CTE (`SqlProjection.KeepsLargeValue`). Such a row keeps it in a
+temporary file too, as the pointer and the number of its column (`SqlLargeValueSources`), so a
+sort, a join or a grouping that spills writes 21 bytes for the value and reads it back only when
+it is used. A row that leaves the statement holds the values. The marker remembers the last value
+it read through a weak reference, so an expression that uses a value twice usually reads it once
+and no row keeps it alive. A BYTEA value is a separate array for each output, because its reader
+may change it.
+
+These read a value that a finer plan would not:
+
+- `LENGTH(big)` reads the value. The pointer has the bytes of the component, not the characters.
+- A sort with LIMIT or OFFSET reads the output columns of rows it then drops.
+- The operands of a set operation and the terms of a recursive CTE hold the values.
+- `SET big = big` stores the value again.
+- An UPDATE checks the foreign keys of the rows it changes, so it reads a key that is stored
+  outside.
+- `COUNT(DISTINCT big)`, a hash or a sort on the column compares values, not checksums.
+
+### Memory
+
+A decoded row is charged 96 bytes for each marker. A value that is read belongs to the row the
+statement is on, which is working memory and not charged, as with a value from the row. It is
+admitted against the whole budget instead: three times the encoded length, for the bytes and the
+UTF-16 text they become, may not pass it (CS05067). The values of one output row are admitted
+together, because the row holds all of them before anything takes it. The rest of the budget does
+not count, because it can belong to the sort or the spool that takes the row next, and that one
+spills when the row does not fit.
+
+What a statement keeps is charged where it is kept. The rows of RETURNING are kept until the
+result is handed over. They are charged when the changed row held a marker, and a RETURNING list
+that does not fit fails with CS05067 and undoes the statement.
+
+A result row that goes to a temporary file holds its values, because the client reads it after the
+statement. It needs five times the encoded length: the encoding and the UTF-16 text of this row and
+of the row before it. These are the longest values with the default budget of 64 MB, measured as a
+fraction of the budget with rows of one text value:
+
+| Statement | Limit | Default |
+|---|---|---|
+| INSERT, also from a SELECT of another table, and a SELECT whose result fits in memory | 1/3 | 21 MB |
+| MAX or MIN of the value | 1/4 | 16 MB |
+| SELECT whose result goes to a temporary file, also with ORDER BY, a join or a window | 1/5 | 13 MB |
+| CREATE TABLE AS | 1/5 | 13 MB |
+| INSERT SELECT with DO UPDATE SET of the value | 1/5 | 13 MB |
+| DISTINCT on the value | 1/7 | 9 MB |
+| GROUP BY the value | 1/10 | 6 MB |
+
+An INSERT of VALUES, an UPDATE or a MERGE keeps all of its new rows until they are written, so the
+values it stores have to fit together. A staged row holds its record and its moved values in one
+array, and that array and the values it was encoded from are charged until the statement ends or
+gives the row up: three times the length. Joined UPDATE, MERGE and referential actions charge the
+values where they collect the rows and add the length of the array.
+
+INSERT SELECT does the same for each batch and gives the memory back after it (see "INSERT SELECT
+batches" below), so that a batch often holds one row with a large value. A row that ON CONFLICT
+updates takes three times the length there too, because its assignments made new values.
+
+CREATE TABLE AS and a rewrite work in batches of 64 rows. A batch with large values is smaller: it
+ends at 64 full records or at a sixteenth of the budget, whichever is less, so neither statement
+holds many values at once. COPY TO holds one value at a time, whatever the row holds.
+
+### Damage
+
+A chunk that is missing, has another length, remainder or checksum, or a value whose CRC-32C
+differs is a `StorageCorruptionException` with the column, the table, and the page and slot of the
+first chunk. It is raised where the value is read. The other columns of the row stay readable, and
+the row can be deleted: a missing chunk ends the walk of its value without an error.
+
 ## Set-operation and nested-loop stage spooling (#1789)
 
 The combined window/set/join, shared-CTE, CTAS and INSERT SELECT corpus pins an independently
@@ -752,7 +940,8 @@ For statements with windows the bound statement supplies this gate, including fo
 nested consumers. A later DROP cannot change the decision for an execution in progress.
 Outside window statements, catalogs with reference-bearing or pseudo-type application/SQL
 parameters, application casts or checked domains keep the base owner. Joined DML,
-parameterized LATERAL inputs, SQL/JSON and window ledgers have separate memory owners. Recursive tables and membership slots have separate spill owners.
+parameterized LATERAL inputs and window ledgers have separate memory owners. Recursive tables
+and membership slots have separate spill owners.
 Except for statement quota exhaustion on chained rows, temporary failures following a new handoff preserve the original CS05067 and message,
 with the temp cause in Data. Existing temp failures reached before a new handoff retain
 their original code. Relation-cache read failures retain their origin through located
@@ -954,15 +1143,15 @@ delivery exits dispose the result too, including early client disconnects. Cance
 preserves the initiating error and releases statement-owned files. No page latch spans
 a temporary call. Startup sweeping removes leftovers after an abrupt stop.
 
-CTAS first attempts its original source and batch reservations. The first refused
-buffer or record reservation checks copy-credit eligibility by walking the plan and
-checking inferred domains. The copy reuses that decision across rows and batches.
-A fitting copy skips this check. On an eligible refusal the copy tracks consumed cells
+CTAS first attempts its original source and batch reservations. Once a buffer or record
+reservation is refused, the copy tracks consumed cells
 locally, clearing them and releasing their payload charges while retaining and charging
 the source arrays through enumeration. Subsequent rows transfer ownership as they are
 encoded. For null/fixed-width sources that cannot release enough cell payload, the existing
 64-record batch uses its fixed 520,472 B allowance beyond the grant; successful reservations
-remain charged. This credit applies only to statements admitted by the spill root: recursive sources, SQL/JSON sources and JSON-using domain CHECKs retain their original copy admission. Eligible in-memory statements can use the credit without a temp directory. It closes #1838 without changing a fitting copy's charges or introducing a
+remain charged. A recursive source gets no such credit and retains its original copy
+admission. Eligible in-memory statements can use the credit without a temp directory. It
+closes #1838 without changing a fitting copy's charges or introducing a
 write bracket. The [builder commit](#ddl-durability-in-one-journal) covers the 64-row
 copy brackets. Fault-injected write/flush/length
 images cover unordered spooling and consumed-source credit as well as ordered spooling.
@@ -986,6 +1175,42 @@ excess check. The collector also checks G + 524,288 B at each population and lim
 from 10,000 to 30,000 rows to 64 KiB, rejecting one kept boxed value per row. Its separate
 weak-reference assertion catches a kept prefix before delivery. No persistent format or
 diagnostic identity changes.
+
+### Memory for arrays, SQL/JSON and regular expressions
+
+Array operations, SQL/JSON and regular expressions charge the ledger of the statement
+while they run. Sort, hash and output buffers charge the same ledger and take what the
+budget has left. Without a limit between the two, a full collector would leave no byte
+for the expressions of the next row, and the statement would fail in the middle of a
+spill.
+
+A statement with such an expression therefore sets 1/8 of StatementMemoryBudget aside
+before it reads a row. The buffers count this share as used and move to files at 7/8.
+An expression takes from the share first and from the rest of the budget after that. It
+gives back to the share first. What an expression needs for one call is released when the
+call returns. Compiled patterns and converted path variables stay for the whole statement
+and stay charged while its rows are in files. A row that comes back is charged by its
+reader, with all array and JSON cells.
+
+The share exists once per statement. The first operator that may use temporary files
+takes it, and it ends with the statement's expression scope. In a query that refers to
+an outer row only `IN (SELECT ...)` is such an operator, so a query without one keeps the
+whole budget. An engine without a temporary directory and an engine with a
+StatementTempSpaceQuota of zero set nothing aside. Their statements have the whole budget
+too.
+
+The share costs memory in one case. State that cannot move to files, such as the values
+of STRING_AGG and ARRAY_AGG, has 7/8 of the budget in such a statement. Between 7/8 and
+8/8 it fits without a temporary directory but gives CS05067 with one. A smaller share
+would narrow this gap, but what an expression makes of the largest array or document of a
+row has to fit in it when the buffers have taken the rest. JSON_VALUE, for example,
+charges 12 bytes for each character of a JSON text and 6 for each byte of a JSONB value.
+
+The array of a stored row needs no part of the share. It is working memory like the other
+values of the current row, whether it is in the row or [outside of it](#reading).
+
+Expressions keep their own codes. An array or a pattern that finds no room gives CS05067
+and SQL/JSON gives CS05094.
 
 ## Engine root permissions (owner decisions 115 and 121)
 
@@ -1247,9 +1472,12 @@ eight-level limit.
 
 A hash join that exceeds its memory grant without a temp directory reports CS05067
 for both column and computed keys. A build record too large for the cache also gives
-CS05067. Exhausting a configured statement temp quota gives CK05002.
+CS05067. A join on derived text or CHAR runs as a nested loop in these cases ("Text of
+derived inputs" below). Exhausting a configured statement temp quota gives CK05002.
 Correlated/lateral inputs, deferred collations, SQL/JSON,
-joined DML and application binary build cells retain their existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool.
+if no memory is set aside for it, joined DML and application binary build cells retain their
+existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible
+nested-loop buffers can still spool.
 The probe operation itself never encodes payloads. Retained buffers of a normalized join tree,
 including left inputs and intermediate outputs, can stage when their original reservation refuses.
 The source uses the shared row codec and charges a page plus the largest logical record
@@ -1341,7 +1569,8 @@ Physical fields are not cumulative I/O. Joins never increment hash_spill_batches
 hash_spill_passes; these keep aggregation's meanings when aggregation also spills.
 
 Under ANALYZE, JoinStep reports its executed permission as hash_budget=spill_on_refusal or no_spill and
-hash_status=fitting or spilled for that build. Policy is recorded when a plan starts, separately
+hash_status=fitting, spilled or not_used for that build. A hash on derived text or CHAR is
+not_used when its step ran as a nested loop. Policy is recorded when a plan starts, separately
 from candidate work, so an unbuilt step has its real policy and zero-candidate actuals remain NULL.
 The policy dictionary is allocated only when a hash step records permission or status;
 join-free analysis scopes retain only the optional field, without an eager dictionary.
@@ -1430,7 +1659,7 @@ such groups without temp space.
 | Input-order source/output spool | The source reader reserves its page and largest record. Output projection rows reserve their codec, page and decoded overlap from the same ledger. |
 | STRING_AGG, ARRAY_AGG, DISTINCT/ordered aggregates, statistical or application accumulators | Existing CS05067 refusal; no spill permission |
 | Direct window-over-group owners | The window stage passes permission through the existing conservative hash-aggregation output owner; grouping sets, ordered/statistical/application group state and deferred/correlated inputs retain their existing refusal |
-| Grouping sets, correlated/deferred frames, SQL/JSON | Existing ownership and refusal; independent nested relation bodies inherit SELECT permission through retained SELECT output spooling |
+| Grouping sets, correlated/deferred frames | Existing ownership and refusal; independent nested relation bodies inherit SELECT permission through retained SELECT output spooling |
 | DML source queries | Retained SELECT buffers share the grant and execute in memory |
 | Subquery-bearing group inputs/expressions or unproved MIN/MAX argument families | Existing refusal; hash eligibility remains conservative |
 | Deferred collation, second key family, application-binary cells, unsupported cells or insufficient working memory | CS05067; no approximate key, state or result |
@@ -1582,8 +1811,8 @@ inputs keep CS05067 and never enable a root spill that would starve a later grou
 Ordered sequence deferral stays in memory. A staged volatile input or join writes its
 already evaluated source rows in input order on refusal, finishing all predicates before
 keys and projections at their original evaluation boundary. Its temporary input and output
-share one statement quota. If SortRows key scratch refuses first, a pooled adapter captures
-LINQ's existing tuple buffer, drains its evaluated prefix and spools the unevaluated suffix
+share one statement quota. If SortRows key scratch refuses first, the refusal carries the rows
+and keys evaluated so far. The spooled sort drains that prefix and spools the unevaluated suffix
 before allocating the arena. Previously evaluated keys are never evaluated again.
 
 No TempSpace, a nonfixed ordering collation, an unsupported codec value, a second key
@@ -1711,9 +1940,10 @@ session as its spill owner and is disposed by the CTAS statement before builder 
 publication. It holds no result slot after the statement ends; no new session or lifetime
 registry is allocated for fitting sources. The existing eight-result session admission also
 applies while a CTAS source is live. WITH NO DATA still binds without executing the source.
-Independent nested SELECT sources inherit permission; excluded operator owners retain their existing memory policy. Inferred
-SQL/JSON domain checks also conservatively exclude source spill. Assignment uses a private
-SqlJsonPathExecution.ForExpression scope; it does not share the source statement owner.
+Independent nested SELECT sources inherit permission; excluded operator owners retain their
+existing memory policy. The domain checks of the new table run in the same expression
+scope as the source and use
+[the share set aside for expressions](#memory-for-arrays-sqljson-and-regular-expressions).
 
 A source whose complete copy fits retains ReserveMemory, TableAsSourceAdmitted and the existing batch/buffer charges exactly. On copy refusal the CTAS owner transfers consumed source-cell ownership as described above. With fresh metrics for every execution, fitting projection/collector and
 Release dispatch allocations are equal; Debug dispatch allocations are only lower. Debug uses
@@ -1722,11 +1952,11 @@ A separate whole-CTAS allocation bound includes source execution, copy and publi
 the review's extra 1 MiB per statement is rejected without changing the source/batch charge pins.
 A spilled source admits zero retained-result bytes and reads one row at a
 time into the existing 64-row encoded batch. Its reader owns bounded merge/decode workspace;
-CTAS reserves only its batch and fixed 536 B list buffer. The batch contains only storable
-records: SqlRowCodec.Encode rejects a record above SlottedPage.MaxRecordSize (8,092 B) with
-CS05042 before batch reservation, for fitting and spilled sources alike. At 64 records the
+CTAS reserves only its batch and fixed 536 B list buffer. At 64 records without large values the
 batch charge is at most 64 * (8,092 + 32) = 519,936 B, plus the 536 B reference buffer,
-or 520,472 B. This CTAS source cursor uses its private reader grant: workspace plus one decoded row
+or 520,472 B. An encoded row with [values outside it](#values-stored-outside-the-row) is as long as
+its values, so a batch also ends once its records pass 519,936 B: it holds at most one such row
+beyond that. This CTAS source cursor uses its private reader grant: workspace plus one decoded row
 and one old/new decoded-row overlap must fit G. Scalar/EXISTS consumers additionally reserve that workspace and overlap on the live outer statement ledger; materialized group-input and relation-cache readers reserve conversion overlap there too. For the 512-character
 text/int regression D is 1,144 B, so those two decoded rows cost 2,288 B within G. The
 retained copy bound is G + 520,472 B (67,629,336 B at the default 67,108,864 B grant),
@@ -1851,15 +2081,21 @@ identical (ordered row representations, flags, effective collation) evaluations 
 ## Refused opens preserve every file (#1744)
 
 The [open sequence](#sql-creation) preserves the three files byte for byte on a
-format refusal, including committed and uncommitted crash records. The journal
-pre-scan stops at the first full image of an existing page above zero and delegates
-to the recovered view. Only the no-image path runs full analysis. A torn page
-can be reconstructed in that view before the format check reads it.
+format refusal, including committed and uncommitted crash records. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277):
+Storage plans the recovery, shows the recovered pages and calls `SqlCreation.Check`
+before it writes any of them. A torn page is reconstructed in that view before the
+format check reads it. One storage serves the check and the database, so the journal
+is replayed once, and the database keeps the catalog that the check has loaded (#2277).
+A refused open releases the three files and changes none of them.
 
-The probe reports no Storage lifecycle events, page-read counts or gauge changes.
-A corrupt page still emits `PageChecksumFailed`. The probe refuses the open, so
-writable replay cannot double-count that corruption. The frame codec and analysis
-come from Storage's `JournalFormat` shared-source module.
+The token of the open reaches every pass over the journal of a complete database. An
+open that is canceled before the check has ended changes no file. A later cancel can
+leave recovered pages in the data file, as a crash during recovery does, and the next
+open recovers them again.
+
+A refused check reports a recovery that started and did not succeed, and counts no
+open. A corrupt page still emits `PageChecksumFailed`.
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
 
@@ -1910,8 +2146,8 @@ Table COPY uses SELECT's owner-scoped physical iterator and its visibility filte
 the table's data pages and copies no hidden version, unrelated row or index page. The iterator
 verifies ownership while copying each row;
 no later page-header lookup can race reclamation of an unrelated retired owner. It retains an
-8-byte entry per table page, one decoded row, row text, one nonlocking iterator pin and 16 KiB
-encoded bytes. The byte buffer fills across rows before delivery; rows wider after a custom cast
+8-byte entry per table page, one decoded row, the text of one value or of up to 16 KiB of small
+ones, one nonlocking iterator pin and 16 KiB encoded bytes. The byte buffer fills across rows before delivery; rows wider after a custom cast
 still encode in fixed chunks. No public storage seam or shared streaming change is needed.
 Ordinary query/DML allocations and planning are unchanged.
 
@@ -2000,9 +2236,9 @@ only to COPY. Ordinary SELECT delivery is unchanged.
 The SQL session dispatches SAVEPOINT name, RELEASE [SAVEPOINT] name and ROLLBACK TO
 [SAVEPOINT] name through protected root controls before opening autocommit work. Names and
 duplicate/descendant lifetime belong to the root transaction; row/index/lock undo remains in
-the existing model adapters. Deferred foreign-key entries and timing changes have memory
-before-images in the same ledger. ROLLBACK TO restores the mode and pending keys at the
-target, including keys consumed by a successful SET CONSTRAINTS IMMEDIATE. RELEASE keeps
+the existing model adapters. Deferred foreign key checks are entries of the same ledger, and a
+timing change has a memory before-image there. ROLLBACK TO restores the modes and the pending
+checks at the target, including checks that a SET CONSTRAINTS IMMEDIATE has passed. RELEASE keeps
 both the changes and their history for an enclosing marker. The enclosing transaction stays
 open and can commit after undo.
 SQL statement failures remain statement-atomic. SET TRANSACTION inside an active savepoint
@@ -2055,9 +2291,9 @@ advises committing in smaller transactions. The quota of one statement, `Stateme
 does not count undo, because undo outlives its statement. The coordinator
 rolls back the physical statement and discards its undo suffix. Earlier writes
 remain available for commit or rollback. The ledger includes row locations,
-encoded keys, full-text receipts, row links after a savepoint (4 or 20 bytes each) and a fixed
-charge for each retained deferred-state before-image. A successful statement retains that charge,
-independently of its statement memory grant.
+encoded keys, full-text receipts, row links after a savepoint (4 or 20 bytes each), deferred
+foreign key checks (18 bytes each) and a fixed charge for each change of a constraint mode. A
+successful statement retains that charge, independently of its statement memory grant.
 
 ## Savepoint conformance (#1726, XT-5)
 
@@ -2083,13 +2319,13 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 52 retains index
+format 36 introduced the default key order (#1787); current format 53 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v13 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
 LAST and bit 1 means DESC. Null and zero-filled key vectors, PRIMARY KEY and UNIQUE-constraint
 indexes use ASC NULLS FIRST. Format 36 and earlier databases and v11 and earlier artifacts are
-refused through the existing recovered read-only gate before any write; no upgrade is added.
+refused by the check of the recovered pages before any write; no upgrade is added.
 A format-35 refusal preserves every file byte for byte on both clean and crash opens,
 including repeated refusals after disposing the engine (#1744).
 
@@ -2104,7 +2340,8 @@ these same bounds. Component-boundary workspace uses the stack through 64 column
 pooled buffer beyond that, returned even if encoding fails. Detached-plan range oracles
 exercise the cursor even when runtime costing chooses a broad table scan.
 
-The planner derives bounds from `=`, `<`, `<=`, `>`, `>=` and BETWEEN with directed indexes. LIKE remains
+The planner derives bounds from `=`, `<`, `<=`, `>`, `>=` and BETWEEN with directed indexes. BETWEEN
+SYMMETRIC gives none: only their evaluation shows which bound is the lower one. LIKE remains
 a residual filter after an equality-prefix seek; LIKE-prefix bounds are future work beside
 SQ-K3's ordered access. Matching ORDER BY can use forward or backward index scans without
 sorting (SQ-K3, below). Conservative floating predicate admission remains unchanged even though floating key equality/order now matches SQL
@@ -2189,7 +2426,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 52 and compiled schema v13 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 53 and compiled schema v13 agree on the default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -2214,7 +2451,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 52 requires a count of included columns, including zero.
+extension 4. SQL format 53 requires a count of included columns, including zero.
 Compiled schema v13 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -2791,7 +3028,7 @@ CK05002. Neither case repeats an expression.
 An ordinary memory/quota/floor fallback
 which cannot complete preserves the original memory refusal and message, with the temp cause
 in exception data. No diagnostic, persistent format, journal or MVCC contract changes.
-Non-membership correlated/deferred frames and SQL/JSON keep their existing paths.
+Non-membership correlated/deferred frames keep their existing paths.
 An INSERT SELECT can use SELECT window spill (#1880). Other DML sources use
 the in-memory window path and charge additional SELECT buffers to the same grant.
 Grouped input uses hash aggregation's existing eligibility; grouping sets, ordered or opaque
@@ -2812,8 +3049,7 @@ window definitions, ordering, referenced CTEs, expanded views, lateral inputs,
 set operands and subqueries. Writes include assignment conversions, target
 domains, applicable defaults, generated expressions and table checks. Each
 SQL function body contributes the decisions of its callees in dependency order.
-The definition binder rejects cycles. SQL/JSON in a reached body or domain check
-keeps its existing refusal.
+The definition binder rejects cycles.
 
 A reached SQL-defined function with only value-type parameters still permits
 batch 6 spill when each explicit partition fits and the other conditions hold.
@@ -3274,8 +3510,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 The completion-pacing regression holds a real completed lane through `AfterDatabase`, then
@@ -3750,9 +3987,11 @@ including arithmetic, CAST, CASE, COALESCE and function calls. Each operand must
 depend only on its own input and have a compatible comparison type and fixed
 collation. Compound conditions still require the non-throwing proof. CS05070
 refuses unsupported forms before reading either input, including inequality-only
-or OR-only conditions, subqueries, CHAR-only keys and derived text without a
-stored-codec Unicode guarantee. Eligible root hash joins can spill as described
-under SQ-L3b above. Merged USING keys can supply later joins or grouped inner subtrees. PostgreSQL optimizer/path/joinrels.c:1157-1180
+or OR-only conditions and subqueries. Text of a derived input can be a key. FULL
+does not check it first (see "Text of derived inputs" below): the hash of a value
+that no comparison accepts raises CS05060. Eligible root hash joins can spill as
+described under SQ-L3b above. Merged USING keys can supply later joins or grouped inner
+subtrees. PostgreSQL optimizer/path/joinrels.c:1157-1180
 likewise refuses FULL when it cannot produce a merge/hash path.
 
 Column-only equalities retain direct ordinal extraction; operand-analysis sets and expression
@@ -3890,9 +4129,9 @@ that input. Pushdown admits comparisons, IS [NOT] NULL, BETWEEN, IN and LIKE ove
 columns, constants and supplied parameters only when every operand and operation is
 proven unable to raise an evaluation error. Comparisons require compatible types and a
 fixed collation; text comparisons require an index-backed collation. LIKE requires a
-validated constant/parameter pattern and escape. Text predicates over derived outputs
-remain residual because those values lack stored rows' valid-Unicode guarantee; unknown
-column types likewise provide no safety proof. Standard identity and widening numeric
+validated constant/parameter pattern and escape. A text predicate over a derived input waits
+until the executor has checked that input's text ("Text of derived inputs" below); unknown
+column types provide no safety proof. Standard identity and widening numeric
 casts qualify only without target modifiers; narrowing, text-to-number, domain and
 application casts do not. The only admitted calls are text LENGTH/CHAR_LENGTH/
 CHARACTER_LENGTH and the six captured transaction-clock forms. Volatility metadata alone
@@ -4068,8 +4307,8 @@ TEXT/VARCHAR values to CHAR comparands without padding or truncating to any oper
 during binding; computed values acquire it during evaluation. Each independent comparison retains
 its own coercions and collation. The common group evaluates its left operand once; the boolean-tree
 path evaluates it per comparison, as the equivalent explicit comparisons do. BETWEEN still evaluates
-its shared operand once. VARCHAR/TEXT, domain/base and differing DECIMAL-scale control probes remain
-unchanged.
+its shared operand once, with SYMMETRIC too. VARCHAR/TEXT, domain/base and differing DECIMAL-scale
+control probes remain unchanged.
 
 Historical script function signatures accept storage code 19 (Character) when recovering a dropped
 domain's signature from its receipt. A later catalog generation must not make the same declaration
@@ -4105,8 +4344,9 @@ consumes all input before pagination. CHAR cells cross the same output/input nor
 materialized row, and retained binary cells are detached from reusable producers.
 
 Each pipeline keeps the materialized path for recursive evaluation, every DML source, a current
-window owner, a SQL/JSON statement grant, a frame with correlated/deferred queries, or a subquery
-in its own expressions. SQL/JSON keeps staging so scalar grants never acquire a new overlap
+window owner, a frame with correlated/deferred queries, or a subquery
+in its own expressions. So does a statement with arrays, SQL/JSON or regular expressions
+that has no memory set aside for them. Its scalar grants never acquire a new overlap
 with a live input hash build. Scalar grants can overlap retained output and sort buffers;
 only newly charged plain bytes causing refusal report CS05067, while an exhausted scalar
 grant with those bytes excluded keeps CS05079 (window) or CS05094 (SQL/JSON). A plain-byte
@@ -4155,7 +4395,7 @@ failures, cancellation and abandoned enumeration. Cache reservations hold no row
 | Join output | Projection method and enumerator locals; normalized child charges release when the parent drops those lists, all remaining charges in finally. | `ProjectJoinRowsAsync` retains outputs at `rows.Add` or `SqlRowCollector.Add`; `rows` passes to the result set. `EnumerateJoinRowsAsync` retains each flat step with no index or hash in `buffered[level]` until the enumerator finishes. `EnumerateNormalizedJoinRowsAsync` retains child buffers at `Retain`; `outer.Rows` and `results[...]` live until the parent node finishes; on the materialized fallback, the root output also stays in `results[plan.Tree]` until enumeration finishes. Hash builds keep their existing admission; normalized builds are disposed after their parent consumes them, and flat builds in the enumerator's `finally`. The base counterpart is `ExecuteJoinAsync`'s matches list, held through projection until that method returns. |
 | Bounded body | Projection method until return, then subquery materializer until copying finishes. | `ExecuteBoundedSubqueryBodyAsync` passes its explicit retention argument to `ProjectAndSortRows` or `ProjectJoinRowsAsync`; their output-list additions retain at most two rows. The unordered `ProjectAndSortRows` addition is shared by every unordered SELECT using the materialized projection path, including unbounded scans and fallbacks. `rows` passes to the result set; bounded-body rows are cleared in `MaterializePlainSubqueryAsync` after copying values into the existing statement/frame cache. |
 | Unordered DISTINCT | Projection method owns both seen and rows until return; Deduplicate owns base seen until it returns. | `ProjectUnorderedDistinct` and the DISTINCT branch in `ProjectJoinRowsAsync` retain the same first output in `seen.Add` and `rows.Add`; `seen` lives until the pipeline returns, and `rows` passes to the result set after pagination following the full drain. The base counterpart is `Deduplicate` over the full projected list; its `seen` lives until `Deduplicate` returns. |
-| Ordering and output | Collector until Finish/disposal; explicit sources, selected lists and outputs until their consumer returns; SortRows owns evaluated keys until sorting returns. | All plain scan, system-view, constant, join and group outputs retain lists in `ProjectAndSortRows`, `ProjectJoinRowsAsync` or `SqlRowCollector.Add`. The collector keeps output rows, ordering-key arrays and stable-sort entries in `_rows`/`_ordered` until `Finish`, which clears entries and transfers output rows to the result set; the collector's backing-array capacity lives until its consumer returns. Unbounded or deferred-collation sorts keep every entry; bounded sorts keep at most OFFSET + LIMIT. Volatile and sequence fallbacks also retain source/completed-group lists (`sources`, `selected`, `matches`) through projection. `SortRows` keeps evaluated keys and LINQ stable-sort scratch until the sort returns; its sorted list lives through its consumer. Output list capacity survives pagination but is never an admission cost; only the kept row count is charged. |
+| Ordering and output | Collector until Finish/disposal; explicit sources, selected lists and outputs until their consumer returns; SortRows owns evaluated keys until sorting returns. | All plain scan, system-view, constant, join and group outputs retain lists in `ProjectAndSortRows`, `ProjectJoinRowsAsync` or `SqlRowCollector.Add`. The collector keeps output rows, ordering-key arrays and stable-sort entries in `_rows`/`_ordered` until `Finish`, which clears entries and transfers output rows to the result set; the collector's backing-array capacity lives until its consumer returns. Unbounded or deferred-collation sorts keep every entry; bounded sorts keep at most OFFSET + LIMIT. Volatile and sequence fallbacks also retain source/completed-group lists (`sources`, `selected`, `matches`) through projection. `SortRows` keeps evaluated keys and the array of row positions it sorts until the sort returns; its sorted list lives through its consumer. Output list capacity survives pagination but is never an admission cost; only the kept row count is charged. |
 | Correlated and sequence output | Each materialization method until return; collector entries until Finish/disposal. | `MaterializeOrdinaryCorrelatedSelectAsync` and `MaterializeSequenceSelectAsync` retain the same collector rows/keys; the latter keeps augmented source rows until its final projection completes. Their output lists, and `MaterializeUnorderedSequenceSelectAsync`'s `returned`, pass to the result set. The enclosing frame's current `Row` and prepared-expression `Evaluated` values survive until the next row or frame release. |
 | Materialized relations and subqueries | RelationRows.Reserved until executor exit (nested view scope until restoration); frame value reservations until frame release, correlated vectors until BeginRow. | `MaterializeRelationAsync` copies derived/view rows into lists cached in `_materializedRelations`; independent relation and CTE caches live for the statement executor, with catalog-view scopes restored after materialization. Join-local `derivedRows` references last through the join consumer. `MaterializePlainSubqueryAsync` copies scalar/EXISTS/IN values into statement/frame arrays: independent values live for the statement, correlated values until the frame advances or clears; child result rows and temporary copy lists also overlap during materialization. |
 | Set operands | Operand method until return, then set consumer until it returns; seen/counts have the set consumer lifetime. | `MaterializeSetOperandAsync` retains converted operand rows; `ExecuteSetOperationAsync` retains output `rows`, a UNION DISTINCT `seen`, or INTERSECT/EXCEPT `left`, `right`, `counts` and optional `seen` through the set consumer. Its final `MaterializeSelect` can overlap these with projected/sorted output; that output passes to the result set. |
@@ -4188,8 +4428,9 @@ other consumer failures, preserving the original input evaluation.
 
 The cursor/normalized traversal stacks, current joined-row frames, shared-column flags and
 collation arrays also live through their enumerator or consumer; their size follows the plan,
-not input cardinality. Recursive, window, grouping-set and SQL/JSON ledgers keep their existing charges and
-fallback paths. A window statement additionally charges join buffers, groups, relation copies
+not input cardinality. Recursive, window and grouping-set ledgers keep their existing charges and
+fallback paths, as SQL/JSON does without memory set aside.
+A window statement additionally charges join buffers, groups, relation copies
 and set state absent from its ledger. Collector/projected rows, Deduplicate scratch and
 subquery vectors remain exclusive to the window ledger. Independent vectors created there
 transfer a byte-only reservation to the enclosing registration frame when their owning
@@ -6061,7 +6302,7 @@ can request more work. The Q8D benchmark measures Build including open, recovery
 
 `SqlDatabaseEngineBuilder` declares the databases its engine owns
 through `AddDatabase(string, Action<SqlDatabaseBuilder>?)`.
-`SqlDatabaseBuilder` holds one database's default collation, scripts and
+`SqlDatabaseBuilder` holds one database's default collation, principals, scripts and
 `SqlProvisioningMode` (`Apply`, the default, or `Verify`, decision 55). `BuildAsync` is the primary
 path; `Build()` bridges it on the thread pool, so it never captures the caller's synchronization
 context. A database name must follow the area's one name rule (#1392: 1 to 128 ASCII letters,
@@ -6108,7 +6349,12 @@ stateDiagram-v2
 6. **Provisioning** runs in database declaration order. Apply opens or creates the
    database. Verify requires an existing database. Both check the collation, expand suppliers
    and validate the complete list before executing any statement of this database. Verify
-   checks receipts without executing scripts. Build checks for unresolved definitions and
+   checks receipts without executing scripts. Between that validation and the first statement,
+   Apply stores the declared
+   [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database).
+   A build that refuses a script's changed text therefore changes no principal. When a statement
+   fails later, the new principals stay. Verify refuses a declared principal that is not stored
+   exactly as it is declared (`CS03202`). Build checks for unresolved definitions and
    unregistered column domains before returning.
 7. **Return.** A failure in phases 4 to 6 disposes the engine (servers, workers, open databases)
    before the build throws; the worker pumps are joined.
@@ -6735,7 +6981,8 @@ Proposed CHECK, NOT NULL and domains run before key lookup; FK validation uses o
 actually written. Updated
 rows reuse UPDATE coercion/defaults, assigned-domain checks, CHECK/FK validation,
 released-reference locks, incoming-reference RESTRICT and MVCC/index tombstone/reinsert
-helpers. All writes and RETURNING projections share one ApplyStatementAsync bracket.
+helpers. All writes and RETURNING projections share one ApplyStatementAsync bracket, or one
+for each batch of an INSERT SELECT (see "INSERT SELECT batches" below).
 DO NOTHING and false/UNKNOWN filters produce no row or affected count.
 
 The conflict plan selects all matching unique column-set indexes or one named unique index;
@@ -6773,6 +7020,9 @@ and unchanged. DO NOTHING takes no conflicting-row lock: the arbiter key protect
 check (PostgreSQL nodeModifyTable.c:1207-1211). An all-conflict DO NOTHING has no writes to protect
 and releases its new arbitration grants after those checks, so an open no-op transaction blocks
 neither UPDATE of that parent nor a child INSERT referencing it. Pre-statement grants remain held.
+An INSERT SELECT of several batches arbitrates batch by batch: the marks, the restart at proposal
+one and the single apply bracket below are those of one batch, and the grants of earlier batches
+count as held before the mark. Its DO NOTHING decides on the release once, after the last batch.
 If refused, ReleaseSince gives back every resource first granted after the retry mark, including
 all earlier proposals' keys and rows. AcquireAsync then waits for the row through the normal
 deadlock detector, cancellation and storage-abandonment path. Its row grant is kept, a new mark
@@ -6800,8 +7050,10 @@ Reversed multi-row upserts can still deadlock while acquiring keys (especially s
 defaults). Retained waited rows also permit row-against-row deadlocks when multi-row upserts
 reach rows in opposite orders; the lock manager chooses a retryable victim. This is the residual
 deadlock risk of retaining locks to avoid symmetric back-off livelock (PostgreSQL
-src/backend/executor/execIndexing.c:85-95). Callers roll back/retry the victim transaction. Consistent input row order reduces
-that risk, as PostgreSQL advises in doc/src/sgml/mvcc.sgml:1546-1555.
+src/backend/executor/execIndexing.c:85-95). An upsert of several batches adds one: it waits for a
+row of a later batch while it holds the keys and rows of the earlier ones. Callers roll back/retry
+the victim transaction. Consistent input row order reduces that risk, as PostgreSQL advises in
+doc/src/sgml/mvcc.sgml:1546-1555.
 
 Every exception before ApplyStatementAsync begins releases grants acquired since the original
 statement mark and rethrows, including cancellation during or after a wait, CS05036,
@@ -6909,7 +7161,7 @@ project reference or InternalsVisibleTo change is required.
   conjuncts into per-column sargable predicates — `column op comparand` where
   the comparand is plan-time evaluable (literal/parameter, no column
   references), non-null, and coercible to the column's storage type; `BETWEEN`
-  contributes its two bounds — then binds candidate indexes by **equality
+  contributes its two bounds, `BETWEEN SYMMETRIC` none — then binds candidate indexes by **equality
   prefix** over its leading key columns (ties prefer a usable range
   bound, then uniqueness, then name — deterministic), extended by range bounds
   on the next key column. **Range sargability is a type matrix**: only types
@@ -6953,7 +7205,12 @@ project reference or InternalsVisibleTo change is required.
   #1342 the fetch skipped on any `StorageException`, so a corrupt page dropped
   its rows from the result instead of failing the statement. A row the fetch
   returns is the table's, so one that does not decode fails the statement too
-  (#1362; "Error model" below). Prefix ranges ride the
+  (#1362; "Error model" below). **A lookup by a complete unique key opens no cursor.** The seek asks
+  the tree for the entry of the key (`BTreeIndex.TryFindVisible`): one descent, whatever the number
+  of versions the key has. The tree also tells whether the snapshot sees another entry of the key. A
+  snapshot older than the index can see two rows of a key, and so can a transaction that inserted a
+  key it still sees as a deleted row. The seek then reads all entries of the key through a cursor,
+  as it does when the row does not agree with its entry. Prefix ranges ride the
   codec's order preservation: every composite key starting with prefix `P`
   sorts in `[P, successor(P))`; bound inclusivity maps to prefix-successor
   arithmetic on the encoded component. Per-statement observability
@@ -7051,18 +7308,21 @@ project reference or InternalsVisibleTo change is required.
   with a new storage id. With no data file, sidecar bytes or foreign entries give `CK06004`.
 
   **Open order.** A cached open touches no file. After the creation check, a cold
-  open acquires the three storage handles once. A resume, an initial header or a journal needing replay requires
-  a read-only recovered view borrowed from those handles. The strategy validates
-  that view before opening for writes. A clean established database skips the
-  recovered view. The writable open defers checkpointing. On both paths SQL loads the
+  open acquires the three storage handles once and opens one storage over them. A
+  resume of a complete database ends there: two header slots answer `CK03001`, and
+  the journal is not read. Storage checks its own format before reading the journal
+  (`CK06001`) and plans the recovery. From the recovered pages SQL then loads the
   catalog, checks the format, verifies creation state and validates the index
-  roots. Storage checks its own format before reading the journal (`CK06001`).
+  roots. Recovery writes the pages only after these checks, and the checkpoint is
+  deferred.
   SQL refuses an unsupported marker with `CS06041` or an unsupported tree
   format with `CK06101`. The server forwards these refusals to the client.
 
   `SqlDatabase` binds the definitions, creates the coordinator and attaches
   the indexes before transaction recovery. It scrubs uncommitted rows and
-  purges the same writers from the indexes. An established database completes
+  purges the same writers from the indexes. Without an uncommitted writer it
+  reads no row, so a damaged data page fails the reads of its rows with
+  `CK06003` and not the open. An established database completes
   recovery when the journal or checkpoint has outstanding work. A resumed
   creation instead checkpoints after its marker. Only the flush worker can
   see a provisional storage. Checkpoint signals, size triggers and journal
@@ -7150,13 +7410,13 @@ project reference or InternalsVisibleTo change is required.
     comes back as its rows are updated and the versions that hold it are purged,
     the behaviour `alter_table.sgml:1546-1552` documents. The NULL is a per-row
     cost: each dropped ordinal ahead of a live column adds one byte to every
-    version written afterwards and lowers the largest storable row
-    (`SlottedPage.MaxRecordSize`) by as much, as PostgreSQL's dropped attributes
+    version written afterwards and leaves as much less of the record
+    (`SlottedPage.MaxRecordSize`) to its values, as PostgreSQL's dropped attributes
     keep their null-bitmap bits in every new tuple (`doc/src/sgml/limits.sgml:133-136`).
     Stopping at the last live column keeps repeated ADD/DROP of a trailing
     column free for rows (`SqlDropColumnTests`' row-size test: a row 58 bytes
-    under the limit stays writable after a hundred such cycles, where a NULL per
-    dropped ordinal made its UPDATE fail at 8,134 bytes). A definition bound
+    under the limit keeps its value in the row after a hundred such cycles, where
+    a NULL per dropped ordinal made it 8,134 bytes). A definition bound
     before a trailing drop reads that column from the missing tail of a version
     written after it, rather than from a stored NULL; no statement decodes that
     pairing (next items).
@@ -7460,8 +7720,8 @@ project reference or InternalsVisibleTo change is required.
   (`Database.Transactions` DESIGN.md). On every database
   open the coordinator runs `TransactionRecovery.Analyze` over the recovered
   journal (the storage strategy defers the open-time checkpoint for exactly
-  this) and scrubs every unproven writer's stamps out of the record space —
-  the open-time bulk form of `VersionStore.PurgeWriterAsync`, one pass
+  this). When there is an unproven writer, it scrubs the stamps of all of them out of the record
+  space. That is the open-time bulk form of `VersionStore.PurgeWriterAsync`, one pass
   instead of one scan per writer because the in-memory ledger died with the
   process; the checkpoint worker checkpoints each database *through the
   coordinator*, so truncating checkpoint records carry in-flight logical
@@ -7627,7 +7887,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 52 and catalog registration kind 3 require a separate owner for every
+SQL record-space format 53 and catalog registration kind 3 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map. A tree owner cannot alias the catalog, a table, a sequence, a retired owner or
@@ -7695,19 +7955,34 @@ SQL shares the global 64-leaf prune grant across small per-tree managers, using 
 owner-page counts as conservative leaf-work bounds; a large tree retains the next full turn.
 No directory snapshot or page I/O occurs under the manager directory monitor.
 
-CREATE INDEX and constraint builds share IndexBuildLoop with 64 retained rows per
-bracket, bounded statement-memory charging, preserved source MVCC stamps, cursor-based unique
-validation, and one catalog publication. IX-S1 deliberately adds build-budget refusals relative to
-1eefed274, which charged no build workspace: each chunk reserves 320 + 80 + 64 × 96 =
-6,544 B before its first row, plus the charge for each retained row. CREATE [UNIQUE] INDEX,
-and UNIQUE/PRIMARY KEY constraints share this loop.
-With no temp space, the loop refuses CS05067 for two INT rows at G=4,096 B; even one INT row refuses at
-G=4,096–6,927 B. A chunk of 64 (INT, 4,000-character TEXT) rows at G=262,144 B refuses
-because it needs 555,408 B. Each of these builds completed at those grants with no temp quota
-at 1eefed274. This deliberate build-budget exception (#1808) retains the bounded bracket.
+CREATE [UNIQUE] INDEX and the UNIQUE and PRIMARY KEY constraints build their tree in sorted runs.
+The build reads the table once in storage order and copies the key, the included values, the row
+reference and the source MVCC stamps of each version into an `IndexEntryRun`. It sorts a full run by
+key, inserts it in brackets of 64 entries and empties it for the next rows. Consecutive entries then
+go to the same leaf whatever order the rows have. A run whose entries arrive in key order is not
+sorted. Unique validation with a cursor and the single catalog publication follow the last run.
+
+A run takes up to half of the statement memory budget and at most 128 MiB. The statement is charged
+for each of its two arrays before the allocation, and for the old and the new array while one grows.
+The first entry reserves 3,120 bytes: 64 places of 32 bytes, 1,024 bytes for keys and payloads, and
+two array headers. A build with less memory than that refuses CS05067. A table with more entries
+than one run holds takes several runs. The build needs no temporary file, so neither the temp quota
+nor an in-memory engine limits the size of the table.
+
+Measured on four cores with 1,500,000 rows of 90 bytes on disk and the default options:
+
+| Key | Build |
+| --- | ---: |
+| `INT`, rows in key order | 3.6 s |
+| `INT`, random order | 4.6 s |
+| `TEXT` of 26 characters, random order | 5.5 s |
+| `UNIQUE` over that `TEXT` and an `INT` | 6.7 s |
+
+With progress reporting on, a first scan counts the versions and decodes none of them. Progress
+counts rows, also for a partial index that takes only some of them.
 
 The 80,000-row regression uses a 1 MiB pool, an 11,429-page heap and a 16,666-page index;
-1,250 brackets retain at most 64 rows, with a measured checkpoint journal peak of 1,135,631 bytes.
+1,251 brackets take at most 64 entries, with a measured checkpoint journal peak of 1,135,829 bytes.
 Dropping that owner preserves the heap and a second index, whose 80,000 keys remain readable.
 
 Crash boundaries include the owner-intent commit, root commit, each chunk before/after commit,
@@ -7718,7 +7993,7 @@ The events contain no indexed values.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 52 stores the ordered names of included columns in catalog index
+SQL data-storage format 53 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
 The catalog marker gates open before writable data recovery. B-tree page format 3 stores
@@ -7732,13 +8007,13 @@ copy of the key, reference or transaction stamps. The 1,024-byte limit applies t
 encoded tuple. A matching row over that limit fails its statement with CS05042, including a
 row encountered while building an index on a populated table.
 
-Writes insert the payload on the same leaf version as the base row's reference and writer.
-Updates tombstone the old entry and insert a new reference with the replacement payload, even
-when only an included value changed. Deletes stamp the old entry's deleter. The same partial
-predicate decides membership on both paths. Unique-key locks, equality and comparisons use the
-key alone. Inserting 32 integer keys with 960-character ASCII values used one page in the
-plain index and six in the index that included the text. Each build chunk encodes the included
-values from the version it scans, including historical versions and their original stamps. The table's exclusive lock covers build and
+Writes insert the payload on the same leaf version as the base row's reference and writer. Updates
+tombstone the old entry and insert a new reference with the replacement payload, even when only an
+included value changed. Deletes stamp the old entry's deleter. The same partial predicate decides
+membership on both paths. Unique-key locks, equality and comparisons use the key alone. Inserting 32
+integer keys with 960-character ASCII values used one page in the plain index and six in the index
+that included the text. A build encodes the included values from each version it scans, including
+historical versions and their original stamps. The table's exclusive lock covers build and
 publication. Writers that acquire their lock afterwards maintain the published tree. TYPE
 replacement builds extract the included values from the converted replacement row.
 
@@ -7847,7 +8122,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
-physical scan field. SQL format 52, B-tree index extension 4, B-tree page format 3,
+physical scan field. SQL format 53, B-tree index extension 4, B-tree page format 3,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -7873,8 +8148,9 @@ description + exported registrations), the engine binds them.
   names again. IF NOT EXISTS skips an index that appeared during the wait. The engine replans
   before reserving a tree if the table identity or a key, included or predicate column changed.
   Physical ordinals identify columns, so an unrelated ADD COLUMN lets the build proceed.
-  The build uses bounded gated brackets, walks **every stored version** and
-  inserts entries carrying the version's original writer/deleter stamps — so
+  The build walks **every stored version** and inserts entries in
+  [sorted runs](#owner-lifetime-and-build-bounds) and bounded gated brackets. They
+  carry the version's original writer/deleter stamps, so
   snapshots older than the index read exactly what the row scan shows them —
   then confirms the build, metadata and registrations together in **one
   catalog self-commit** (the two catalog changes
@@ -8023,9 +8299,10 @@ The listener filters process-wide events by names reserved to the SQL worker res
 suite, including its failing, healthy and provisional databases, to prevent cross-test matches.
 
 The group-commit flusher serves both published and provisional databases (#1275).
-It captures the storage snapshot before the instance snapshot, then flushes uncovered storages
-without taking the engine lock: create/open holds that lock while its construction commits wait
-on the durability gate. Published instances retain per-database failure/backoff handling.
+The storage snapshot lists the open databases' storages and one for each database under
+construction, several when opens run side by side. The flusher captures it before the instance
+snapshot, then flushes uncovered storages, because the commits of a construction wait on the
+durability gate. Published instances retain per-database failure/backoff handling.
 Provisional offline storages are skipped, disposed storages from failed construction are tolerated,
 and other provisional flush errors reach the constructing commit without a worker failure record.
 Only SQL and Key-Value use this provisional pass; Documents, Blob and Graph retain self-help
@@ -8170,8 +8447,8 @@ is retried like any other. Either way the database goes offline. Every operation
 `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's application reopens it
 with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a
 database already offline or closed is not counted. Until the decision a failure that never cleared
@@ -8191,8 +8468,8 @@ loop, so cadence is engine configuration; observers read it through
 
 A database disposed outside the engine (directly, or through a session's
 `SqlDatabaseSession.Database`) stays registered only until its close ends (owner decision 33 of
-2026-10-06, #1289). The close then tells the engine (`SqlDatabaseEngine.ForgetClosedDatabaseCore`,
-through the root's shared `DatabaseRegistry.Forget`), which stops tracking it, so a later
+2026-10-06, #1289). The close then tells the engine (`SqlDatabaseEngine.ForgetClosedDatabaseCore`),
+which stops tracking it, so a later
 `OpenDatabaseAsync` creates a fresh instance over the committed contents. For an
 in-memory database `InMemorySqlStorageStrategy` keeps the data, journal and backup
 streams for the engine's lifetime (`DatabaseMemoryFiles`). Open copies their bytes and
@@ -8201,18 +8478,12 @@ runs the same recovery. Engine disposal releases the bytes
 databases. While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
 and `GetDatabasesAsync` wait for the close and reopen the database, honoring the caller's token.
 A create of its name is refused as existing, and a drop or the engine's disposal waits for the
-close, so nothing reuses the files under it. A drop and an
-offline reopen wait while holding the engine's lock, as the drop's own close always did, so a
-holder's close that stalls (a data fsync that does not answer) stalls every create, open, drop,
-lookup, enumeration and handshake of the engine until it ends, and the drop's token is not
-observed during that wait (root `DESIGN.md`, "A database closed outside its engine is
-forgotten"). Before
-decision 33 the database stayed registered until it was dropped, and an open handed back the
-closed instance, whose use threw `ObjectDisposedException`. The forget reads the engine's
-lock-free instance snapshot and takes the engine's lock only through a bounded
-`Monitor.TryEnter` loop: a drop, an offline reopen and the engine's disposal dispose a database
-while holding that lock, and that disposal waits for a close a holder started, so a forget that
-blocked on the lock would deadlock with them. `SqlEngineContractTests` covers the reopen in
+close, so nothing reuses the files under it. The forget removes the instance under the lock of the
+registry, and only when the registry still holds that same instance. A holder's close that stalls
+(a fsync that does not answer) holds back the creates, opens and drops of this database and the
+engine's disposal, and no other database (root `DESIGN.md`, "A stalled close holds back its own
+database").
+`SqlEngineContractTests` covers the reopen in
 memory and on disk, closed directly and through a session (the reopened instance is new, holds
 the committed rows and not an uncommitted one, takes writes, and a second close and open keeps
 them), and the window: with the close held in its shutdown checkpoint by a data fsync that does
@@ -8493,6 +8764,8 @@ lifecycle; the server starts and stops around it.
 The server machinery — accept loop, session state machine and frame pump,
 guardrails, two-phase drain — lives **inside this package** (`Server/` for the
 public surface, `Internal/` for the pump and context), not in a shared library.
+The login is [shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session)
+of the root, compiled into this package.
 This is the fifth and final placement, and the history is deliberate evidence
 discipline (each move recorded in the area DESIGN decision log): folded into
 `Database.Hosting` (2026-07-12) → resurrected as a shared `Database.Server`
@@ -8503,14 +8776,16 @@ the evidence, the evidence exceeded the prediction (even the execute pump
 proved common, because model #2 rides the root's text-execute seam), and the
 proven core was extracted back into `Database.Server` → **the owner reviewed
 the evidence and chose per-model duplication anyway** (2026-07-14): the shared
-library was removed, and each model package carries its **own full copy** of
+library was removed, and each model package carries its **own copy** of
 the machinery. The trade-off was stated and accepted — model independence
 (each model server free to evolve its pump, framing, and guardrails without
 coordinating a shared base) outweighs the duplication/drift cost; **wire-behavior
 parity is maintained by the protocol contract and per-model E2E suites, not by
 shared code**. The copies are allowed to be textually near-identical today —
 divergence over time is sanctioned, and no linked-source or shared-internals
-mechanism may be used to fake the independence. The prediction-vs-evidence
+mechanism may be used to fake the independence. The login is outside it: no model varies it,
+and its order decides what a stranger can learn, so it is one shared file, as the database area
+rule asks. The prediction-vs-evidence
 table from the extraction is preserved in the area `DESIGN.md` §3.10. The root
 bases (`DatabaseServer`/`DatabaseServerSession`, which every model's server derives from since
 phase 4 of the concrete-types plan; the `IDatabaseServer`, `IDatabaseServerContext` and
@@ -8534,7 +8809,9 @@ listener, never reuse of the disposed pair.
 An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loopback
 or listeners without a network address (in-memory, named pipe, Unix domain socket).
 A non-loopback TCP listener requires an
-explicit authenticator at server creation (`CK07103`). The engine is likewise
+explicit authenticator at server creation (`CK07103`). With an authenticator of its own a
+program also declares the principals of each database, because a caller that no principal
+stands for is refused at the login (`CK07107`). The engine is likewise
 owned by the composition root: engines are data machines (create → use →
 dispose), and the server never disposes its engine.
 
@@ -8554,9 +8831,9 @@ shared codec the client also speaks.
 `Connected → Startup received → Authenticating → Ready ⇄ Executing → Terminated`.
 Guardrails baked into the options because they are DoS-critical (the HTTP/1.1
 limits lesson, #791): unauthenticated connections are dropped after
-`AuthenticationTimeout`; `MaxSessions` bounds concurrency (rejections use the
-protocol `Unavailable` error); idle sessions are evicted; `StopAsync` drains
-within `ShutdownDrainTimeout` then aborts.
+`AuthenticationTimeout`, or after twice that when their database is still being opened;
+`MaxSessions` bounds concurrency (rejections use the protocol `Unavailable` error); idle sessions
+are evicted; `StopAsync` drains within `ShutdownDrainTimeout` then aborts.
 
 Implementation decisions (carried over from the machinery's prior homes — this
 record moves with the machinery):
@@ -8565,8 +8842,10 @@ record moves with the machinery):
   `UnsupportedVersion` and a close; the server then speaks
   `ProtocolVersion.Current` (minors are additive by the protocol's contract, so
   no per-minor branching yet).
-- **Database binding** checks `TryGetDatabase` on the server's engine, then tries to
-  open the database. A `DatabaseNotFoundException` gets `DatabaseNotFound` and a close.
+- **Database binding** checks `TryGetDatabase` on the server's engine, then waits for the
+  server's own open of the database
+  ([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
+  A `DatabaseNotFoundException` gets `DatabaseNotFound` and a close.
   For any other `DatabaseException` on open, including a format refusal (#1099), the
   server authenticates the peer first. A successful authentication gets `Unavailable`
   with the engine's reason and diagnostics, stripped of file-operation details.
@@ -8579,7 +8858,8 @@ record moves with the machinery):
   authenticators.
 - **Every request needs the owner's role**, a statement and a `COPY` alike
   ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
-  The server checks it before it parses the text.
+  The role comes from the principals that the database stores. The server checks it before it
+  parses the text.
 - **`MaxSessions` counts handshaking sessions too** — an unauthenticated
   connection holds a slot, otherwise the cap would not bound resource use at
   all. Over-limit connections get the `Unavailable` error frame immediately at
@@ -8587,7 +8867,9 @@ record moves with the machinery):
 - **Error taxonomy per exchange:** statement-level failures keep the session in
   Ready — `DatabaseParseException` → `ParseFailure`, any other
   `DatabaseException` → `ExecutionFailure` (an execution error is not a protocol
-  violation). Evaluation faults (division by zero, numeric overflow) are
+  violation). An empty or blank statement is a `ParseFailure` (`CS00003`) on the wire. In
+  process the same text is an `ArgumentException`, because there the caller passed it.
+  Evaluation faults (division by zero, numeric overflow) are
   `DatabaseException`s carrying `CS02001` or `CS02002`, respectively. They take
   this path and the session stays ready (#1069; before that fix a raw `DivideByZeroException`
   reached the `Internal` catch-all and closed the session, and so did the
@@ -8725,7 +9007,7 @@ catalog reference. Sharing avoids copying every definition for every unchanged B
 The first admitted data statement or every end path releases the configuration pin exactly once;
 construction and canceled gate waits unwind both registrations. Offline storage retains
 recovery-owned cleanup. SET takes no data locks. Lock order is root state, manager registration,
-context end latch; coordinator tracking follows manager release. No storage/page latch spans
+context end latch. No storage/page latch spans
 those operations. End cores run outside root state; operation admission excludes configuration
 during data work. Auto-commit creates no configuration pin.
 If kernel disposal has claimed the private pin, cleanup leaves its abort to the kernel and
@@ -8953,6 +9235,17 @@ generation mean that a fixed snapshot predates a replacement. The statement repo
 through `DatabaseTransactionAbortedException`. The transaction stays usable. Run the statement
 in a new transaction to see the replacement.
 
+The first of the two does not count when a publication holds its marker at that moment. The
+generation has moved by then, but a snapshot taken before the marker ends cannot see the
+replacement, so the second plan of an auto-commit or ReadCommitted statement can bind the table
+that was just replaced. That plan waits for the publisher's table lock, which outlasts the
+marker, and the snapshot of a third plan sees the replacement. A fixed snapshot also gets the
+third plan, and then reports `CS04006`.
+
+A plan binds a table and its indexes from one image. The arbiters of ON CONFLICT come from it too:
+the live catalog lists no index for a table that has been replaced. For the same reason DROP INDEX
+checks that its table is still the current one before it reports that the index is missing.
+
 ## Integrity constraints
 
 Incoming references are cached by parent ObjectId in shared statement state (#1198),
@@ -9033,7 +9326,8 @@ keys are hashed once per constraint, so validation is linear in the candidate ro
 SqlConstraintTimingTests guards ADD CONSTRAINT, ADD COLUMN REFERENCES and one INSERT SELECT
 at 10,000 and 50,000 rows (#1197). Internal statement metrics count self-reference candidate
 visits and membership probes where they occur, plus scalar constraint-key comparisons in
-hash equality and stored-key matching. Each statement must perform n candidate visits, n probes
+hash equality. A stored parent is found by its index entry, which compares no key.
+Each statement must perform n candidate visits, n probes
 and at most 2n key comparisons. Both DDL variants stream and validate one row at a time
 (#1444), using a preliminary count pass only when provisioning needs progress totals. Without progress, validation through
 the existing primary-key index reads n children and performs n-1 parent seeks with a
@@ -9071,7 +9365,9 @@ so child-first names and cyclic reference graphs provision deterministically.
 rows, and incoming references on parent deletes or key changes. Checks reject a
 false result; SQL unknown/null passes. Foreign keys with null components are
 not checked (MATCH SIMPLE). An immediate non-null child key needs a parent visible through
-the statement snapshot. A deferred constraint records the child for validation at SET
+the statement snapshot
+([Finding the parent of a key](#finding-the-parent-of-a-key)).
+A deferred constraint records the child for validation at SET
 CONSTRAINTS IMMEDIATE or commit. Delete defaults to `NO ACTION`; `CASCADE` collects the
 transitive closure of child deletions into the same statement apply bracket (see
 [The cascade walk](#the-cascade-walk-a-worklist-not-a-recursion) below); under a
@@ -9145,37 +9441,59 @@ constraint does, so the receipt check matches the index the statement drops.
 
 ### Deferred foreign-key validation
 
-A non-null child key queues its existence check in deferred mode for any parent action.
-The physical write path also records replacement child versions whose key is unchanged. This
-preserves a witness when several actions replace the same child in one statement. PostgreSQL's
-RI update trigger can omit an unchanged key on a row inserted by an earlier transaction.
-Parent deletes and parent key updates queue incoming checks for NO ACTION. RESTRICT checks at
-the statement. CASCADE, SET NULL and SET DEFAULT apply their row changes in the statement's
-physical bracket. After SET DEFAULT, a child that still references the departing key must have
-a replacement parent in the statement's final state. That check is immediate. A different
+A non-null child key gets an existence check in deferred mode for any parent action. So does a
+replacement child version whose key is unchanged: the check belongs to the version, and the old
+version's check ends with it. PostgreSQL's RI update trigger can omit an unchanged key on a row
+inserted by an earlier transaction.
+Parent deletes and parent key updates get a check of their children for NO ACTION. RESTRICT
+checks at the statement. CASCADE, SET NULL and SET DEFAULT apply their row changes in the
+statement's physical bracket. After SET DEFAULT, a child that still references the departing key
+must have a replacement parent in the statement's final state. That check is immediate. A different
 key assigned by the action follows the child's foreign-key mode, as in PostgreSQL's
-`ri_set` in `src/backend/utils/adt/ri_triggers.c`. ADD CONSTRAINT checks existing data at once. TRUNCATE retains its structural reference check and
-explicit-transaction refusal. COPY TO exports rows.
+`ri_set` in `src/backend/utils/adt/ri_triggers.c`. ADD CONSTRAINT checks existing data at once.
+TRUNCATE retains its structural reference check and explicit-transaction refusal. COPY TO exports
+rows.
 
 The SQL catalog stores the two timing bits with each foreign key. A transaction starts with
 each declaration's initial mode. SET CONSTRAINTS ALL overrides the defaults, and a named SET
 overrides the current ALL setting for its constraints. A new ALL supersedes earlier named
 settings. Unqualified names resolve in the default schema. A schema-qualified name selects
 every constraint of that name in the schema. IMMEDIATE validates its selection before changing
-any mode or consuming any pending key. A failure preserves the entries and modes for repair.
+any mode. A failure preserves the checks and the modes for repair.
 
-SqlDeferredForeignKeys groups live child version locations by constraint identity and encoded
-unique parent key. A child insert adds its new row location. A child update removes its old
-location and records the replacement. A delete removes its old location. A parent NO ACTION
-delete or key change records committed children that reference the departing key, including
-the writer's own children. Duplicate locations add no entry. These updates run with heap and
-index mutations in the same physical bracket for each INSERT SELECT batch, conflict update,
-UPDATE FROM, MERGE or cascaded write. Memory undo restores the previous locations if result
-preparation or a later effect fails. Rolling back the insert's savepoint also undoes pending
-keys from completed batches.
+**A check is a record of the undo ledger.** It holds one location and the adapter of its
+constraint: the row version a child write created, or the parent row version whose key a NO ACTION
+delete or key change removed. It takes 18 bytes and holds no key, because the row has it. The
+[ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger)
+moves old checks to the temporary space with the undo, so memory does not limit how many a
+transaction can leave. A failed statement and ROLLBACK TO take their checks off with their other
+records, with no work of their own. The writes of an INSERT SELECT batch, a conflict update,
+UPDATE FROM, MERGE and a cascade all leave their checks where they write the index entries of the
+row. `SqlDeferredForeignKeys` keeps the modes of the transaction and one adapter for each
+constraint and side. The adapter knows both tables as they were at the write, and the locks of the
+transaction keep them so while the check exists. After a ROLLBACK TO another session can change one
+of them, so the next check gets an adapter of the new version.
 
-At COMMIT or SET CONSTRAINTS IMMEDIATE, each distinct pending key needs one exact probe of
-the unique parent index unless a concurrent update or delete retires the matched version.
+**Validation reads the checks back in order**, 64 at a time. A rollback from another thread waits
+while a batch and the keys of its rows are read, and stops the validation before the next one. The
+search for the parents follows outside of that wait, because it can wait for a row lock.
+
+| Check | Passes when |
+|---|---|
+| Child version | A later statement of the transaction replaced or removed it, or its parent exists |
+| Removed parent version | No committed child, or child of this transaction, has its key, or a parent with the key exists again |
+
+The second row looks at the children at validation, not at the removal. A child that another
+transaction adds in between is not missed: its statement, or its own deferred check, waits for the
+row lock of the removed parent. One pass keeps the last 1,024 keys it found for each constraint, so
+many children of one parent need one probe.
+
+SET CONSTRAINTS IMMEDIATE notes the end of the ledger for its constraints once their checks have
+passed. The next validation begins there, so a transaction that sets the mode back and forth for
+each batch reads a check once. A write under a constraint in immediate mode leaves no check.
+
+A parent key needs one exact probe of the unique parent index, unless a concurrent update or
+delete retires the matched version.
 The probe sees the transaction's own writes and committed parents. An absent key, including
 one inserted only by another open transaction, fails immediately without a gap lock.
 For a match, validation takes Shared on `LockResource.Entry(parent.ObjectId, rowLocation)`.
@@ -9189,21 +9507,18 @@ REPEATABLE READ already holds its snapshot horizon. The matched parent writer mu
 visible to that fixed snapshot.
 
 The Shared grant lasts through kernel publication, including when SET CONSTRAINTS IMMEDIATE
-has already consumed the pending key. A later parent deleter or key updater must obtain its
+has already passed the check. A later parent deleter or key updater must obtain its
 Exclusive row lock before inspecting children, so it sees the committed child after the wait.
 Transactions validating different parent rows can proceed concurrently. A cycle between
 row locks uses ordinary deadlock detection. Concurrent deferred child inserts each validate
 their own parent. A child that releases a reference also finds and locks its parent under
 current committed visibility. Incoming checks and actions exclude undecided inserts.
 
-The transaction's deferred queue and its undo history share a byte limit equal to the engine's
-StatementMemoryBudget. Each witness change reserves 256 bytes plus encoded key length and an
-additional 512 bytes for a new distinct key. A mode change reserves 320 bytes plus 96 per
-previous named mode, selected constraint and consumed key. Checks charge before retaining the
-change, accounting for other statement buffers still live when recording it. Rollback restores
-earlier charges together with the entries. Successful validation
-retains its before-images through transaction end for savepoint rollback. CS05098 refuses an
-over-budget statement and leaves the transaction active.
+A mode change keeps the previous modes until the transaction ends, for a savepoint rollback. The
+history of these changes has a byte limit equal to the engine's StatementMemoryBudget: 320 bytes for
+a change, plus 96 for each constraint named in it or before it. CS05098 refuses the statement that
+exceeds it and leaves the transaction active. Rollback gives the bytes back. A temporary file that
+cannot be read fails the validation with the code of the temporary space.
 
 COMMIT and automatic commit report a missing parent with CS03039 and the constraint name.
 Rollback undoes all row and index writes before the session becomes available again. Disposal
@@ -9314,7 +9629,34 @@ Reference lookups select the longest usable leading-column index prefix and
 reorder equality values to match its column order. Partial prefixes retain a
 residual comparison for remaining columns; they scan the table only when no
 suitable index exists. A declared index
-whose physical tree is missing fails closed.
+whose physical tree is missing fails closed. Between two indexes with the same number of
+leading columns, a unique index that holds exactly the columns of the key is preferred.
+
+### Finding the parent of a key
+
+A child row asks one question of the parent table: is there a row with this key? The unique index
+that holds exactly the columns of the key answers it (`SqlPlanExecutor.TryFindKeyRow`). The check
+encodes the child's values as a key of that index, takes one descent to the entry the snapshot sees
+and reads the version stamps of the row behind it. It opens no cursor, copies no row and decodes no
+column of the parent, so its cost does not depend on how wide the parent's rows are. The entry's key
+is the row's key, which is what the check of a deferred constraint relies on as well.
+The same lookup finds the parent a child writer releases.
+
+The general lookup, a seek or a scan that reads and compares the rows, answers in every other case:
+
+- No unique index holds exactly the columns of the key. A parent key that the same statement
+  introduces has no published index yet.
+- The snapshot sees more than one row of the key, because it is older than the index or because its
+  transaction inserted a key it still sees as a deleted row.
+- The statement itself replaces rows of the parent table, so its pending rows can take a key away or
+  bring one. The search for a row that takes over a removed parent key is of this kind.
+- ALTER COLUMN TYPE rebuilds a table and checks the references of its rows again.
+- The row is gone or its stamps hide it, although its entry is visible.
+
+The entry stands for the row only when equal keys mean equal values, so the declaration of the
+constraint requires it: a column and the column it references have the same type, the same collation
+and, for an ENUM, the same ENUM type (`ValidateReferenceTypes`). A key of an ENUM holds the position
+of its label, so the first labels of two types have equal keys.
 
 ### The cascade walk: a worklist, not a recursion
 
@@ -9586,12 +9928,13 @@ and add it again" as the only remedy.
   Canonical `AND`/`OR` chains render to the text the nested binary form rendered,
   so text stored before chains were n-ary reads back to the same chain. Reading the
   deepest definition back needs well under a default thread's stack in a release
-  build (the parser's cost is in the Sql.Language design); on a thread with less, the
+  build (the parser's cost is in the Sql.Language design), and an open runs on a thread
+  of its own with 16 MiB, whatever its caller has; on a thread with less, the
   parser reports `CS00007` rather than `CS00006`. `Load` and the bind then raise an
   `InsufficientExecutionStackException` that names the definition and says the
   catalog is not damaged, never the restore-from-backup hint, and the caller decides
-  what it means: `BindCatalog` fails the open, adding that the database should be
-  opened on a thread with a larger stack, while inside a statement (a DDL
+  what it means: `BindCatalog` fails the open, adding that the engine gave the open
+  too little stack, while inside a statement (a DDL
   re-parsing canonical text, or a table version bound on first use) the session
   fails the statement with `CS05004` like any other walk out of stack.
 - **When binding happens.** `SqlDatabase` binds every table on the recovered catalog
@@ -9781,15 +10124,17 @@ The mappings follow PostgreSQL src/backend/utils/errcodes.txt:119,157,166-179,20
 no reference implementation code was copied. There is no public API, visibility-grant, storage
 format or wire-format change.
 
-Oversized encoded rows and index keys fail with `SqlEvaluationException` / `CS05042`,
-mapped to SQLSTATE 54000 (program_limit_exceeded), naming the table, byte size and limit (#1266).
+Oversized index keys, and rows that do not fit with their large values moved out, fail with
+`SqlEvaluationException` / `CS05042`, mapped to SQLSTATE 54000 (program_limit_exceeded), naming
+the table, byte size and limit (#1266).
 Catalog definition records and exhausted catalog DDL generations use the same code. Index-name
 collisions use 42P07, constraint names retain 42710, and FK collation mismatches use CS02063 /
 42P21. A fixed snapshot that predates a table replacement can report CS04006. Unknown declaration
 collations use 42704. A stored definition with an unknown collation raises CS01111 on use.
 Fresh CREATE VIEW rendering failures use XX000.
-`SqlRowCodec.Encode` enforces `SlottedPage.MaxRecordSize` (8,092 bytes), covering every caller,
-including script receipts. Referential SET NULL/SET DEFAULT records are encoded only after all
+`SqlRowCodec.Encode` enforces `SlottedPage.MaxRecordSize` (8,092 bytes) on the row that is left
+after [values moved outside it](#values-stored-outside-the-row), covering every caller. A script
+receipt moves none. Referential SET NULL/SET DEFAULT records are encoded only after all
 assignments to their final rows are collected, before the apply bracket. The checked index-key
 builder uses Indexing's public `BTreeIndex.MaxKeyLength` (1,024 bytes), with no interface or
 visibility grant. Every unique and nonunique write key is validated before DML apply; index
@@ -9918,9 +10263,7 @@ The related statement-path audit found no other shared application compilation m
 instances, and planner/evaluator expression maps are statement-local. The catalog and DDL admission
 locks protect metadata and counters, without calling SQL binding or application functions. Schema
 validation's cached hash is protected by the existing apply gate, which refuses competing applies
-without queuing and is not taken by ordinary statements. SQL's
-separate engine registry lock still spans database opening, including open-time binding; it is a
-lifecycle limitation, outside an existing session's statement path. PostgreSQL similarly separates
+without queuing and is not taken by ordinary statements. PostgreSQL similarly separates
 function metadata from execution state and defers plan preparation (`src/backend/executor/functions.c:80-105`);
 its session-local cache is not a cross-thread coordination implementation to copy here.
 
@@ -9935,8 +10278,9 @@ The dialect's diagnostics table lists the codes. See
 [persisted definitions](#persisted-definitions-canonical-text-parsed-once) for
 parse failures, deferred binding errors and declaring builds. No runtime
 `ArithmeticException` escapes expression evaluation. A collation mismatch reports
-`CS03102`. Verify requires an existing database (`CS03103`) and matching completed
-script receipts (`CS03202`). See [supplying scripts](#supplying-scripts-during-the-engine-build)
+`CS03102`. Verify requires an existing database (`CS03103`), and matching completed
+script receipts and principals (`CS03202`). See
+[supplying scripts](#supplying-scripts-during-the-engine-build)
 for checksum and statement refusals.
 
 A statement that tries to fetch an unreadable row page fails with the storage
@@ -10001,7 +10345,10 @@ the values of a hidden version is found by what reads them: a statement whose sn
 version, and the build of a B-tree index, which reads every version. The page checksum covers a
 hidden version's bytes like any others, so damage on the medium still fails every scan
 that loads the page. `INSERT … ON CONFLICT DO NOTHING` reads no more of the row it conflicts with
-than these bytes either, because the row's values do not enter its answer.
+than these bytes either, because the row's values do not enter its answer. The check of a foreign
+key reads the same bytes of the parent row and no value, so a damaged value in the parent does not
+fail the write of a child, unless the general lookup answers
+([Finding the parent of a key](#finding-the-parent-of-a-key)).
 
 The latest-version check under the row lock makes the same split for the stamps it reads: a live
 slot whose record is too short for them is damage, not the retryable write-write conflict it was
@@ -10387,8 +10734,8 @@ bounded peer-sent names) are in the area's
 | --- | --- | --- | --- | --- |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
@@ -10456,11 +10803,13 @@ Index registrations publish with the index DDL that event 12 reports.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
-open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
+still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+database stands for. `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
@@ -10646,7 +10995,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 52 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 53 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -10853,7 +11202,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 52 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 53 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -11574,12 +11923,13 @@ and frozen missing values are copied. CONTINUE moves the exact volatile cursor/b
 durable last reservation. RESTART removes the counter so allocation resumes at START.
 Failed preparation and crash recovery use the kind 14 reclamation intent.
 
-A short-lived coordinator snapshot pin brackets catalog publication: it is active before the
-swap and rolled back just afterwards. Its sequence is a visibility marker, with no persisted
-record. A statement whose fixed MVCC snapshot cannot see that marker reads the retired owner,
-even when binding starts after publication. This covers BEGIN, auto-commit and ReadCommitted
-statements without allocating a catalog capture or an extra planner field on ordinary stored
-reads. The fixed visibility snapshot is passed on the planning call stack.
+A short-lived visibility marker (`BeginVisibilityMarkerAsync`) brackets catalog publication: it is
+active before the swap and rolled back just afterwards. It is a coordinator snapshot pin whose
+sequence snapshots do record as active, with no persisted record. A statement whose fixed MVCC
+snapshot cannot see that marker reads the retired owner, even when binding starts after
+publication. This covers BEGIN, auto-commit and ReadCommitted statements without allocating a
+catalog capture or an extra planner field on ordinary stored reads. The fixed visibility snapshot
+is passed on the planning call stack.
 
 The statement binds names against its catalog image and reads the rows of its snapshot (#2315).
 `SqlCatalog.ShowRetiredOwners` walks each table of the image back through the replacements whose
@@ -11837,7 +12187,7 @@ Cancellation after publication cannot undo it.
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 52); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 53); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -12008,7 +12358,7 @@ deleter to prune. The payload limit is 8,076 bytes
 `SqlStorage.CatalogPayload` checks and strips the prefix. A short or nonzero
 prefix reports `CS06059` with the page and slot.
 
-The current record-space format is 52. Kinds 3, 6 and 9 store index registrations,
+The current record-space format is 53. Kinds 3, 6 and 9 store index registrations,
 views and sequences. [Open](#sql-creation) checks the kind-8 format marker. An unknown
 kind or a malformed receipt chain in an established database with the admitted format
 reports `CS06059` with the page and slot of the offending record.
@@ -12047,7 +12397,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 52 requires the complete table extension 10 record,
+after the existing constraints. Current format 53 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -12125,7 +12475,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 52 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 53 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -12200,7 +12550,7 @@ operations continue to accept namespace strings without requiring a namespace re
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 52. The engine stamps it during creation and checks it
+  identifies SQL format 53. The engine stamps it during creation and checks it
   before the first write, as described under [SQL creation](#sql-creation).
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -12339,7 +12689,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. SQL checks the format 52 marker before the first write.
+names. SQL checks the format 53 marker before the first write.
 
 #### Catalog: Persisted SQL expressions are canonical text
 
@@ -13216,15 +13566,58 @@ reverse to build the smaller estimated input. LEFT always preserves its written 
 Each later join step can build its own table once. NULL keys have no matches.
 Column keys retain the full ON check for all hash candidates. Computed keys use the
 stored comparison and residual checks described under SQ-L3b. Numeric, temporal,
-binary and collated string hashes use SqlValueComparer equality classes. CHAR keys,
-unproven compound conditions and unvalidated derived text retain the existing loop/probe path. Rewritten
+binary and collated string hashes use SqlValueComparer equality classes. A CHAR value
+compares and hashes as its text without trailing spaces, so CHAR and TEXT can be keys of
+one another. Unproven compound conditions retain the existing loop/probe path. Rewritten
 CTE definitions and references share one identity map; cached view plans are never mutated.
+
+#### Text of derived inputs
+
+Every comparison of a string with half of a surrogate pair fails with CS05060. Stored text
+cannot hold such a string. The text of a derived table, CTE, view, VALUES list or table
+function can, when it comes from a parameter, a literal or an application function. A hash
+join and a pushed restriction leave out comparisons that a nested loop makes, and the loop
+raises the error only when it reaches the value.
+
+The join holds all rows of its derived inputs before it reads the first pair. At that point
+`CheckDerivedText` reads the text columns that the hash steps and the waiting restrictions
+use, one time. UNNEST and the regular expression functions stream their rows, so it checks
+their arguments instead.
+
+- All text is valid: the hash steps stay, and each waiting restriction
+  (`SqlDerivedTextInput.TextFilter`) filters its input.
+- One value is not: all hash steps that read derived text run as nested loops, and the
+  restrictions stay in WHERE and ON only. The statement raises the error if it compares the
+  value, and gives its rows if it does not. `JoinAccessPaths` and the pair counts of EXPLAIN
+  ANALYZE show the loops. EXPLAIN shows the planned hash join.
+
+JSON_TABLE streams text that it takes out of a document. It cannot be checked before the
+first pair, so its text columns are no hash keys outside FULL, and their restrictions stay in
+WHERE and ON. In a derived table around JSON_TABLE they are ordinary rows. A join that has a
+LATERAL input compares its pairs, whatever the types of its columns.
+
+FULL has no nested loop, so it does not make the check. Its hash holds every row of the right
+input, and raises CS05060 for an invalid value there even when the left input is empty. An
+invalid value of the left input raises the error only when the right input has a row.
+
+A nested loop needs less memory than a hash where the hash cannot spill: it stages its inner
+rows, or reads the rows of a function again. So a join with a hash on derived text or CHAR
+that refuses with CS05067 before its first row starts again, with these steps as nested
+loops (`EnumerateTextJoinRowsAsync`). Every hash is complete before the first row, so no row
+is given twice.
+
+A hash join evaluates no key without a row on the other side. A key that can fail, such as
+`CAST(a.s AS INT) = b.id`, does not fail when the other input is empty. FULL evaluates the
+keys of its right input in any case.
 
 SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default 67108864
 (64 MiB), snapshotted with engine options. The engine supplies this value, or 1 MiB when the
 budget is smaller, as QueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
 statement parse under a grant that execution then refuses. Parsing can refuse with CS05114
 before execution. Caller-parsed requests have already used the caller's allowance.
+The parameter values of one wire request have an allowance of this size too, checked before they are
+decoded
+([request memory](../../Assimalign.Cohesion.Database/docs/DESIGN.md#memory-of-request-values)).
 Execution has a separate grant of the same size. It bounds concurrently retained hash builds in one
 statement, including nested queries: each table reserves 104 bytes, arrays reserve both old and
 new storage during doubling, and retained rows charge their arrays and conservatively sized
@@ -13271,29 +13664,51 @@ read where it cannot follow the code: application functions, aggregates and cast
 unresolved domains, nonstandard functions with reference or pseudo-type parameters or with
 checks on parameters or results, unprepared or collation-dependent SQL bodies, SQL function
 queries over replaceable views, deferred or failed bindings, unresolved projections and unknown
-conversions. The same order holds if the statement calls a sequence and the target has an
-identity or sequence default. All source calls must precede the target draws.
+conversions. The same order holds if the statement calls a sequence and the write can call one
+too: in an identity or sequence default, in RETURNING or in an assignment of DO UPDATE. All
+source calls precede those of the write.
 
 Otherwise the executor can keep a recursive query, plain or correlated scan, ordered or covered
 index scan or pipelined join open across batches. Other sources run as SELECT roots. Eligible
 operators can use temporary space. The writer takes one row at a time from the result and
 releases its source reservation. WITH relations belong to the source unless ON CONFLICT can use
-them too. SQL/JSON excludes value runs but permits a lazy scan.
+them too.
 
 Each batch takes at most 1,024 rows and aims to fit in 1/64 of StatementMemoryBudget. It
 closes earlier if the remaining grant cannot admit the next row. The first row always fits.
-Its charge is capped at the remaining grant. Each row counts once as input and once as a
+Its charge is capped at the remaining grant. What the statement remembers of its batches (below)
+is charged besides and may use up the grant. Each row counts once as input and once as a
 write, with one charge per distinct wide value in the batch. For two non-null INT columns
 each row costs 272 bytes (two arrays of 40 bytes, two allowances of 32 bytes and four values
 of 32 bytes). Encoded records, lock state and transaction undo have their own lifetimes
 outside this estimate. RETURNING charges each output row once until the combined result
 passes to its consumer. Exhausting the grant for these rows refuses the statement with CS05067.
 
-Three cases keep the full input in one batch. ON CONFLICT needs to arbitrate the complete
-set of proposals. An immediate self-reference may name a later row. A RETURNING sequence
-call must follow every target default. These batches charge the full row estimate against
-the statement grant and refuse with CS05067 if it does not fit. A deferred self-reference
-allows separate batches.
+ON CONFLICT arbitrates each batch against the rows of the earlier ones. DO NOTHING skips a
+proposal that meets such a row, as it does within a batch. DO UPDATE must refuse it with
+CS05036, so the statement remembers where it wrote: one bit for each slot, in words by page.
+A page costs 96 bytes and up. Rows that only failed the WHERE of DO UPDATE are not remembered.
+
+An immediate self-reference may name a row of a later batch. The statement keeps the keys that
+a batch refers to and cannot find, and drops them when a later batch brings the row. The last
+batch looks up what is left before it writes, and the first key in row order that has no parent
+fails the statement with CS03039. A key costs its row estimate and 64 bytes. A parent that the
+transaction wrote itself needs no row lock.
+
+Two cases keep the full input in one batch:
+
+- DO UPDATE whose result depends on all proposals together. `SqlPlanner.MovesUniqueKey` finds
+  an assignment to a column of a unique index: such an update can take a key that another one
+  gives up, and decides which later proposals conflict. A partial unique index counts always,
+  because its predicate may depend on any column, and so does one with a generated column.
+  A function that the clause or RETURNING calls, and that may read the target, counts too.
+- A RETURNING sequence call with DO UPDATE, with a target default that draws from a sequence, or
+  beside a function that may read the target. Such a list is evaluated before the rows are
+  written: its calls follow every other draw of the statement, and it reads the target without
+  the new rows.
+
+These batches charge the full row estimate against the statement grant and refuse with CS05067
+if it does not fit.
 
 The first row beyond a batch establishes that the statement needs a savepoint. The executor
 takes it before writing the first batch and releases it after the last. Failure rolls back
@@ -13304,8 +13719,9 @@ its own physical bracket.
 
 Each bracket finishes before the next begins. A checkpoint or another writer can run in
 between. The executor discards partial-index predicate results for the completed batch.
-Key locks follow key order within each batch and stay until transaction end. Overlapping
-inserts can deadlock across batches. The victim can roll back and retry. An early constraint
+Key locks follow key order within each batch and stay until transaction end. DO NOTHING that
+wrote no row in any batch gives them back after the last one. Overlapping inserts and upserts can
+deadlock across batches. The victim can roll back and retry. An early constraint
 failure can precede a later source error. Identity and sequence draws survive a failed insert.
 
 Parameterized LATERAL frames and retained rows use the loop reservations described above.

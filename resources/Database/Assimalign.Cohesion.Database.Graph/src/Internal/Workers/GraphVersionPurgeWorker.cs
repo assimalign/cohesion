@@ -75,7 +75,7 @@ internal sealed class GraphVersionPurgeWorker : DatabaseVersionPurgeWorker<Graph
     protected override bool IsOpen(GraphDatabase database) => _engine.IsOpen(database);
     protected override TransactionCoordinator GetCoordinator(GraphDatabase database) => database.Coordinator;
     protected override void Purge(GraphDatabase database, CancellationToken cancellationToken)
-        => database.Coordinator.RunVersionPurgePass(cancellationToken);
+        => database.Coordinator.RunVersionPurgePass(cancellationToken, finishSearch: false);
 
     protected override bool ReclaimsDuringPurge => true;
     protected override bool HasReclamation(GraphDatabase database) => database.Store.Retirement.HasWork;

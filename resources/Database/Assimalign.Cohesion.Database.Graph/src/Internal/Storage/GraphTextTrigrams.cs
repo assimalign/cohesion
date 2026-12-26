@@ -12,6 +12,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// <summary>Ordinal code-point tokens; three 21-bit scalars fit in one unsigned integer.</summary>
 internal static class GraphTextTrigrams
 {
+    internal const int KeyLength = 9;
     private const int maxSampled = 16;
 
     internal static bool IsValidPattern(object? value)
@@ -95,13 +96,24 @@ internal static class GraphTextTrigrams
 
     internal static IndexKey Key(ulong trigram)
     {
-        var bytes = new byte[9];
-        bytes[0] = 3;
-        BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(1), trigram);
+        var bytes = new byte[KeyLength];
+        WriteKey(bytes, trigram);
         return new IndexKey(bytes);
     }
 
-    private static ulong Append(ulong trigram, Rune scalar) => ((trigram << 21) | (uint)scalar.Value) & 0x7fffffffffffffffUL;
+    /// <summary>
+    /// Writes a trigram's key: its number of code points and the code points.
+    /// </summary>
+    internal static void WriteKey(Span<byte> key, ulong trigram)
+    {
+        key[0] = 3;
+        BinaryPrimitives.WriteUInt64BigEndian(key[1..], trigram);
+    }
+
+    /// <summary>
+    /// Drops the oldest of three code points and appends one.
+    /// </summary>
+    internal static ulong Append(ulong trigram, Rune scalar) => ((trigram << 21) | (uint)scalar.Value) & 0x7fffffffffffffffUL;
 
     internal static bool Matches(object? actual, object? pattern, string operation) => actual is string text && pattern is string value && operation switch
     {

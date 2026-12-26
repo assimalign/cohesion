@@ -77,7 +77,11 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         _engine = engine;
         _storage = storage;
-        _catalog = recover ? SqlCreation.Load(name, storage, storage.Data, resume) : SqlCatalog.Open(storage);
+        // The check of an open has read the catalog. Only a new storage comes without one.
+        _catalog = (SqlCatalog?)storage.CheckedCatalog ?? (recover
+            ? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageNotChecked, name))
+            : SqlCatalog.Open(storage));
+        Principals = DatabasePrincipalStore.Load(storage, storage.InsertRow, storage.DeleteRow);
 
         // Bind canonical CHECK and DEFAULT definitions once at open so a broken
         // definition fails here with the table name. Writes reuse these bindings.
@@ -133,7 +137,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
         catch (IndexFormatException exception)
         {
-            // The format gate above vouches for the trees only through the
+            // The check of the open vouches for the trees only through the
             // catalog's marker. The index manager checks each tree's own page
             // format as it attaches it, and a tree the marker does not describe —
             // a damaged root, or pages written by another engine build — fails the
@@ -290,6 +294,22 @@ public sealed partial class SqlDatabase : DatabaseInstance
     internal SqlBoundTableCache Definitions => _definitions;
 
     internal SqlPlanCache PlanCache { get; } = new();
+
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
+    }
 
     /// <summary>
     /// Gets the database's transaction coordinator (the MVCC composition sessions

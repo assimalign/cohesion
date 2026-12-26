@@ -885,8 +885,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <param name="lsn">The LSN that must be durable.</param>
     /// <remarks>
     /// The append buffer drains first, then the medium is flushed durably. An LSN that was
-    /// already durable is confirmed even after the journal went offline: its durability was
-    /// established before the failure. Any other request on an offline journal throws
+    /// already durable is confirmed even after the journal went offline or was disposed: its
+    /// durability was established before. Any other request on an offline journal throws
     /// <see cref="StorageOfflineException"/>, and a drain or a durable flush that fails takes
     /// the journal offline.
     /// </remarks>
@@ -901,17 +901,17 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <returns>True when this call made the journal durable; false when it already was.</returns>
     internal bool EnsureDurableReportingFlush(long lsn)
     {
-        ThrowIfDisposed();
         EnsureInitialized();
         try
         {
             lock (_syncRoot)
             {
-                ThrowIfDisposed();
+                // First, because the close itself can have flushed what this caller waits for.
                 if (_durableLsn >= lsn)
                 {
                     return false;
                 }
+                ThrowIfDisposed();
                 ThrowIfOfflineLocked();
             }
 
@@ -920,11 +920,11 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                 // Coalesce waiters on the durable prefix published by the previous force.
                 lock (_syncRoot)
                 {
-                    ThrowIfDisposed();
                     if (_durableLsn >= lsn)
                     {
                         return false;
                     }
+                    ThrowIfDisposed();
                     ThrowIfOfflineLocked();
                 }
                 DrainMedium(durable: true);
@@ -1236,7 +1236,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long Append(long transactionSequence, JournalRecordType type, PageId pageId, ReadOnlySpan<byte> payload,
         out long offset, out int frameLength, StorageTransaction? commit = null)
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         ThrowIfDisposed();
         EnsureInitialized();
         if (payload.Length > MaximumPayloadLength)
@@ -1494,7 +1494,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         long transactionSequence, JournalRecordType type, PageId pageId,
         ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength)
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         long lsn = _lastLsn + 1;
         offset = _length;
         frameLength = framePrefixSize + bodyHeaderSize + payload.Length + words.Length * sizeof(long) + sizeof(uint);
@@ -1522,7 +1522,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         long transactionSequence, JournalRecordType type, PageId pageId,
         ReadOnlySpan<byte> payload, ReadOnlySpan<long> words, out long offset, out int frameLength, StorageTransaction? commit = null)
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         long lsn = _lastLsn + 1;
         frameLength = framePrefixSize + bodyHeaderSize + payload.Length + words.Length * sizeof(long) + sizeof(uint);
         offset = _length;
@@ -1886,7 +1886,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// </summary>
     private void TruncateCore()
     {
-        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
+        if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         _scannedLength = 0;
         InvalidateRecovery();
         try

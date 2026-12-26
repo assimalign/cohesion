@@ -70,7 +70,7 @@ internal sealed class SqlStagedSortSource : IDisposable
     internal void Append(object?[] row, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int length) || length + 16L > _bound || !SqlTempRowCodec.TryEncode(row, out var bytes)) { Refuse(); return; }
+        if (!SqlTempRowCodec.TryGetSpillLength(row, _metrics, _budget, out int length) || length + 16L > _bound || !SqlTempRowCodec.TryEncode(row, _metrics, out var bytes)) { Refuse(); return; }
         MaximumDecodedRowBytes = Math.Max(MaximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(row));
         try { _run.Append(bytes, token); }
         catch (StorageTempException exception) { throw SqlSpilledResultSet.Translate(exception); }
@@ -105,7 +105,7 @@ internal sealed class SqlStagedSortSource : IDisposable
             var bytes = new byte[_run.MaximumRecordLength];
             while (ReadNext(reader, bytes, token, out int length))
             {
-                if (!SqlTempRowCodec.TryDecode(bytes.AsSpan(0, length), out var row))
+                if (!SqlTempRowCodec.TryDecode(bytes.AsSpan(0, length), _metrics.LargeValueSources, out var row))
                 { throw new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged); }
                 yield return row;
             }

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql;
 
@@ -8,7 +7,6 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Types;
 
 /// <summary>
 /// Represents a SQL query request: a parsed SQL statement plus optional named
@@ -128,8 +126,7 @@ public sealed class SqlQueryRequest : DatabaseRequest
 
         var statement = (SqlQueryStatement)new SqlQueryParser(parserOptions).Parse(sql);
 
-        var error = statement.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
-        if (error is not null)
+        if (statement.FirstError is { } error)
         {
             if (database is { } name && error.Code is "CS00006" or parserOutOfStackCode)
             {

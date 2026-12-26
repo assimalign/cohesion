@@ -63,7 +63,7 @@ internal sealed partial class SqlPlanner
         SqlSetOperationPlan p => p.Operator.ToString(),
         SqlRecursiveUnionPlan => "RecursiveUnion",
         SqlJoinPlan { Steps.Count: 0 } => "Select",
-        SqlJoinPlan { Steps: { } steps } when steps.Any(step => step.Hash is not null) => "HashJoin",
+        SqlJoinPlan { Steps: { } steps } when steps.Exists(step => step.Hash is not null) => "HashJoin",
         SqlJoinPlan => "NestedLoopJoin",
         SqlSystemViewPlan => "SystemView",
         SqlGroupPlan => "Group",
@@ -126,10 +126,10 @@ internal sealed partial class SqlPlanner
             bool spilled = metrics?.SpilledHash(step) == true;
             bool eligible = metrics is not null ? metrics.AllowsHashSpill(step)
                 : allowHashSpill && !recursiveDemand && !join.IsDistinct
-                && join.Bindings.All(binding => binding.Source.Derived is not { IsCorrelated: true })
-                && join.Steps.All(candidate => candidate.Hash is not null);
+                && join.Bindings.TrueForAll(binding => binding.Source.Derived is not { IsCorrelated: true })
+                && join.Steps.TrueForAll(candidate => candidate.Hash is not null);
             return "; hash_budget=" + (eligible || spilled ? metrics is null ? "spill_on_refusal_if_eligible" : "spill_on_refusal" : "no_spill")
-                + (metrics is null ? "" : "; hash_status=" + (spilled ? "spilled" : "fitting"));
+                + (metrics is null ? "" : "; hash_status=" + (metrics.ComparedInsteadOfHash(step) ? "not_used" : spilled ? "spilled" : "fitting"));
         }
 
         void Visit(SqlPlan current, int? parent, SqlSubqueryBinding? subqueryBinding = null)
@@ -188,7 +188,7 @@ internal sealed partial class SqlPlanner
                     QueryDetail(p.Where is not null, p.OrderBy, p.IsDistinct, p.Limit, p.Offset) + JoinSearchDetail(p),
                 SqlGroupPlan p => $"keys={p.Keys.Count}; aggregates={p.Aggregates.Count}; having={p.Having is not null}; " +
                     (p is not SqlGroupingSetsPlan extended ? "" : GroupingSetsDetail(extended)) +
-                    (p.Aggregates.Any(aggregate => aggregate.Filter is not null) ? $"filtered_aggregates={p.Aggregates.Count(aggregate => aggregate.Filter is not null)}; " : "") +
+                    (p.Aggregates.Exists(aggregate => aggregate.Filter is not null) ? $"filtered_aggregates={p.Aggregates.Count(aggregate => aggregate.Filter is not null)}; " : "") +
                     QueryDetail(false, p.OrderBy, p.IsDistinct, p.Limit, p.Offset),
                 SqlInsertPlan p => DmlDetail($"values rows={p.Rows.Count}", p.Returning),
                 SqlInsertSelectPlan p => DmlDetail(null, p.Returning),
@@ -498,7 +498,7 @@ internal sealed partial class SqlPlanner
                 Add("SpatialIndexScan", parent, Target(table), spatial.Index.Name, detail, actual: actual);
                 return;
             }
-            if (catalog?.GetPlanningIndexes(table.ObjectId).Any(index => index.Spatial is not null) == true)
+            if (catalog?.GetPlanningIndexes(table.ObjectId).Exists(index => index.Spatial is not null) == true)
             {
                 string reason = access switch
                 {

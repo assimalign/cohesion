@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -78,7 +77,7 @@ internal sealed partial class SqlPlanner
             candidates.Add(new SqlOrderedIndexPath(index, seek.EqualityValues, seek.Lower, seek.Upper, reverse, proof));
         }
         if (candidates is null) { return original; }
-        var ordered = candidates.First(path => path is SqlOrderedIndexPath);
+        var ordered = candidates.Find(path => path is SqlOrderedIndexPath)!;
         ordered.Cost = new(candidates);
         return ordered;
     }

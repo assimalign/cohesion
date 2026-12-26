@@ -10,11 +10,11 @@ internal sealed partial class DocumentPlanner
     // The texts that can match a pattern which no document changes. All of them start with the text before
     // the first wildcard. Without a wildcard the range is this text alone and both limits belong to it.
     // Null when the pattern begins with a wildcard or matches nothing. The predicate itself decides then.
-    private DocumentTextRange? LikeRange(OqlLikeExpression like, string? alias)
+    private DocumentTextRange? LikeRange(OqlLikeExpression like, string? alias, string? elementVariable = null)
     {
-        if (like.Negated || !IsConstant(like.Pattern) || like.Escape is not null && !IsConstant(like.Escape)) { return null; }
+        if (like.Negated || !IsKnown(like.Pattern, elementVariable) || like.Escape is not null && !IsKnown(like.Escape, elementVariable)) { return null; }
         int[]? tokens;
-        try { tokens = new DocumentExpressionEvaluator(alias, _parameters, _cancellationToken).LikeTokens(like); }
+        try { tokens = (_outer ?? new DocumentExpressionEvaluator(alias, _parameters, _cancellationToken)).LikeTokens(like); }
         catch (DocumentPlanningException)
         {
             // As for every limit, the predicate raises the error where a document reaches it.
@@ -38,13 +38,17 @@ internal sealed partial class DocumentPlanner
     // that is sooner than the end of the index entries.
     private DocumentAccessPath WithoutBroadRange(DocumentLogicalPlan logical, DocumentAccessPath access)
     {
-        if (access is not DocumentIndexPath path || logical.Limit is not { } limit || logical.IsGrouped ||
-            HasWindows(logical.Query) || logical.Query.OrderBy.Count > 0 && !logical.OrdersByIdentity) { return access; }
+        if (access is not DocumentIndexPath path || PageMatches(logical, _catalog.GetDocumentCount(path.Index.CollectionId)) is not { } most) { return access; }
         var counted = Estimated(path);
-        double matching = counted.Estimate!.Value.Count;
-        return Expected(counted) is not null || matching * matching <= ((double)logical.Offset + limit) * _catalog.GetDocumentCount(path.Index.CollectionId)
-            ? counted : new DocumentScanPath { IdentityRange = access.IdentityRange };
+        return Expected(counted) is not null || counted.Estimate!.Value.Count <= most ? counted : new DocumentScanPath { IdentityRange = access.IdentityRange };
     }
+
+    // With more matching documents than this, a page in the order of the ids is full sooner when the
+    // collection is read. Null when every match has to be read, and for EXISTS, which takes the first one of
+    // the index: in the order of the ids it can be the last document.
+    private static double? PageMatches(DocumentLogicalPlan logical, long documents)
+        => logical.Limit is not { } limit || logical.AsksForAnyRow || logical.IsGrouped || HasWindows(logical.Query) || logical.Query.OrderBy.Count > 0 && !logical.OrdersByIdentity
+            ? null : Math.Sqrt(((double)logical.Offset + limit) * documents);
 
     // The first text behind all texts that start with the scalars. Null when there is none. Ordinal order
     // compares UTF-16 units, so a scalar of two units stands between U+D7FF and U+E000.

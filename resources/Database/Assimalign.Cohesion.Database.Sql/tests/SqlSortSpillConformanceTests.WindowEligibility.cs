@@ -94,8 +94,6 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("SELECT CAST(id AS checked_int)," + rank + " FROM t")]
     [InlineData("SELECT CAST(id AS json_checked)," + rank + " FROM t",
         "CREATE DOMAIN json_checked AS INT CHECK(JSON_VALUE('[1]', '$[0]' RETURNING BIGINT)=1)")]
-    [InlineData("SELECT json_num(id)," + rank + " FROM t",
-        "CREATE FUNCTION json_num(x INT) RETURNS BIGINT IMMUTABLE RETURN JSON_VALUE('[1]', '$[0]' RETURNING BIGINT)")]
     [InlineData("SELECT upper_num(id)," + rank + " FROM t",
         "CREATE FUNCTION lower_num(x INT) RETURNS INT IMMUTABLE RETURN observe_text(CAST(x AS TEXT))",
         "CREATE FUNCTION upper_num(x INT) RETURNS INT IMMUTABLE RETURN lower_num(x)")]
@@ -167,7 +165,9 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData("SELECT matched(id)," + rank + " FROM t")]
     [InlineData("SELECT CAST(id AS INT)," + rank + " FROM t")]
     [InlineData("WITH unused AS (SELECT matched(note) FROM t) " + windowQuery)]
-    public async Task ExecuteAsync_UnreachedWindowCallback_ShouldKeepSpill(string sql)
+    [InlineData("SELECT json_num(id)," + rank + " FROM t",
+        "CREATE FUNCTION json_num(x INT) RETURNS INT IMMUTABLE RETURN x*JSON_VALUE('[1]', '$[0]' RETURNING INT)")]
+    public async Task ExecuteAsync_UnreachedWindowCallback_ShouldKeepSpill(string sql, string? setup = null)
     {
         // Arrange
         var builder = SqlDatabaseEngine.CreateBuilder("window-overloads");
@@ -180,6 +180,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session);
+        if (setup is not null) { await session.ExecuteAsync(setup); }
         await using var reference = (DatabaseResultSet)await session.ExecuteAsync(windowQuery);
         var expected = await Rows(reference);
 

@@ -19,7 +19,7 @@ internal static partial class DocumentPlanExecutor
     {
         operation.EnsureActive();
         cancellationToken.ThrowIfCancellationRequested();
-        var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         if (error is not null) { throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryRequestFromOqlDatabaseParse, error.Code, error.Message), statement.Diagnostics); }
         var plan = new DocumentPlanner(database.Catalog, operation.Context.Snapshot, parameters, cancellationToken, functions: database.Engine.Functions, inLists: operation.InLists, shared: shared).Plan(statement.OqlExpression, operation: operation);
         return plan switch

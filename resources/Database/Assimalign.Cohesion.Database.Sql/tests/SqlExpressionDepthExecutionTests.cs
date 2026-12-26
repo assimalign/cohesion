@@ -826,13 +826,13 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
 
     /// <summary>
     /// Binding a table version on a thread too small for its CHECK fails differently for the two
-    /// callers (#1151): the open says to open the database on a thread with a larger stack,
+    /// callers (#1151): the open says that the engine gave it too little stack,
     /// while binding on first use, which runs inside a statement, raises the exhausted-stack
     /// signal itself, which the session reports as CS05004 like any walk out of stack (see
-    /// the statement tests above), never advice about opening the database.
+    /// the statement tests above), and never speaks of an open.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Nesting: binding out of stack fails the open with advice and a statement with CS05004")]
-    public async Task Bind_OnSmallStack_ShouldAdviseOnlyTheOpen()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Nesting: binding out of stack fails the open and a statement with their own errors")]
+    public async Task Bind_OnSmallStack_ShouldNameTheOpenOnlyInTheOpen()
     {
         // Arrange: a stored CHECK of 128 levels.
         await using var engine = CreateEngine();
@@ -851,11 +851,11 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         // Assert
         var openFailure = open.Failure.ShouldBeOfType<DatabaseException>();
         openFailure.Message.ShouldStartWith("CHECK constraint 'ck' on table 'dbo.c' cannot be loaded on this thread", Case.Sensitive);
-        openFailure.Message.ShouldEndWith("The catalog is not damaged. Open the database on a thread with a larger stack.", Case.Sensitive);
+        openFailure.Message.ShouldEndWith("The catalog is not damaged. It needs more stack than the engine gives the open of a database.", Case.Sensitive);
         openFailure.InnerException.ShouldBeOfType<InsufficientExecutionStackException>();
         var firstUseFailure = firstUse.Failure.ShouldBeOfType<InsufficientExecutionStackException>();
         firstUseFailure.Message.ShouldStartWith("CHECK constraint 'ck' on table 'dbo.c' cannot be loaded on this thread", Case.Sensitive);
-        firstUseFailure.Message.ShouldNotContain("Open the database");
+        firstUseFailure.Message.ShouldNotContain("the open of a database");
     }
 
     /// <summary>

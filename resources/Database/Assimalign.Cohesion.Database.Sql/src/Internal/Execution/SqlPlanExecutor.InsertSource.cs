@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,7 +16,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var plan = insert.Source;
         // Read the whole source first if it could see our writes or interleave sequence draws.
-        bool lazily = insert.StreamSource && !(insert.CallsSequences && DrawsFromSequence(insert.Table));
+        bool lazily = insert.StreamSource && !(insert.CallsSequences && WriteCallsSequences(insert));
         if (lazily && RecursiveState is not null)
         {
             await foreach (var row in ReadRecursiveQueryAsync(plan, _subqueryValues, statement, cancellationToken).ConfigureAwait(false))
@@ -25,8 +24,12 @@ internal sealed partial class SqlPlanExecutor
             yield break;
         }
         var owner = statement.ExecutionSession;
-        bool spills = lazily && CanExecuteSpillSelect(plan, owner, cancellationToken);
-        if (spills) { statement = statement.WithSession(owner!); }
+        bool spills = lazily && CanExecuteSpillSelect(plan, owner);
+        if (spills)
+        {
+            statement = statement.WithSession(owner!);
+            SqlJsonPathExecution.SetAside(statement.Metrics, owner!);
+        }
         var parent = _subqueryValues;
         List<SqlSubqueryValues>? frames = null;
         try
@@ -49,7 +52,7 @@ internal sealed partial class SqlPlanExecutor
                     _ => null,
                 };
                 if (queries is null) { break; }
-                var frame = CreateSubqueryFrame(queries, queries.Any(query => query.IsDeferred));
+                var frame = CreateSubqueryFrame(queries, queries.Exists(query => query.IsDeferred));
                 (frames ??= []).Add(frame);
                 _subqueryValues = frame;
                 await FillSubqueryFrameAsync(frame, queries, statement, spills, cancellationToken).ConfigureAwait(false);

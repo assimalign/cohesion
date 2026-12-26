@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 
@@ -20,6 +19,24 @@ internal sealed partial class SqlPlanner
         foreach (var child in Children(expression)) { ValidateInference(child, scope); }
     }
 
+    // An update that moves a unique key decides which later proposals conflict, and may take a key
+    // that another update of the statement gives up. A foreign key refers to such a key as well.
+    private static bool MovesUniqueKey(SqlCatalogTable table, SqlOnConflictPlan plan)
+    {
+        foreach (var index in plan.UniqueIndexes)
+        {
+            // A predicate may depend on any column.
+            if (index.Predicate is not null) { return true; }
+            foreach (string name in index.ColumnNames)
+            {
+                int ordinal = FindColumnOrdinal(table, name);
+                if (table.Columns[ordinal].Generation is not null) { return true; }
+                for (int i = 0; i < plan.Assignments.Count; i++) { if (plan.Assignments[i].Ordinal == ordinal) { return true; } }
+            }
+        }
+        return false;
+    }
+
     private SqlOnConflictPlan? BindOnConflict(SqlInsertExpression insert, SqlCatalogTable table)
     {
         if (insert.OnConflict is not { } clause) { return null; }
@@ -36,18 +53,18 @@ internal sealed partial class SqlPlanner
             ValidatePredicate(targetWhere, scope, "ON CONFLICT target WHERE");
             inference = scope.BindPredicate(targetWhere);
         }
-        var indexes = _catalog.GetIndexes(table.ObjectId);
+        var indexes = ReadIndexes(table.ObjectId);
         var arbiters = new List<SqlCatalogIndex>();
         if (clause.TargetKind == SqlOnConflictTargetKind.None)
         {
             if (clause.Action == SqlOnConflictAction.DoUpdate) { throw Invalid(ErrorMessages.UpsertTargetRequired); }
-            arbiters.AddRange(indexes.Where(index => index.IsUnique));
+            arbiters.AddRange(indexes.FindAll(index => index.IsUnique));
         }
         else if (clause.TargetKind == SqlOnConflictTargetKind.Constraint)
         {
-            if (!_catalog.TryGetIndex(table.ObjectId, clause.ConstraintName!, out var index) || !index.IsUnique || index.Predicate is not null)
+            if (!TryReadIndex(table.ObjectId, clause.ConstraintName!, out var index) || !index.IsUnique || index.Predicate is not null)
             {
-                string reason = table.Constraints.Any(constraint => string.Equals(constraint.Name, clause.ConstraintName, StringComparison.OrdinalIgnoreCase))
+                string reason = table.Constraints.Exists(constraint => string.Equals(constraint.Name, clause.ConstraintName, StringComparison.OrdinalIgnoreCase))
                     ? ErrorMessages.UpsertConstraintNotUnique : ErrorMessages.UpsertConstraintMissing;
                 throw Invalid(reason);
             }
@@ -62,8 +79,7 @@ internal sealed partial class SqlPlanner
             }
             if (inference is null)
             {
-                // Keep the established iterator/closure allocation shape for existing syntax.
-                arbiters.AddRange(indexes.Where(index => index.IsUnique && index.Predicate is null && columns.SetEquals(index.ColumnNames)));
+                arbiters.AddRange(indexes.FindAll(index => index.IsUnique && index.Predicate is null && columns.SetEquals(index.ColumnNames)));
             }
             else
             {
@@ -112,10 +128,10 @@ internal sealed partial class SqlPlanner
         if (clause.Where is not null) { Validate(clause.Where, "ON CONFLICT DO UPDATE WHERE"); }
         if (proofs is not null)
         {
-            return new SqlPartialOnConflictPlan(arbiters, indexes.Where(index => index.IsUnique).ToArray(), clause.Action == SqlOnConflictAction.DoUpdate,
+            return new SqlPartialOnConflictPlan(arbiters, indexes.FindAll(index => index.IsUnique), clause.Action == SqlOnConflictAction.DoUpdate,
                 assignments, clause.Where is null ? null : evaluator.BindPredicate(clause.Where), proofs);
         }
-        return new(arbiters, indexes.Where(index => index.IsUnique).ToArray(), clause.Action == SqlOnConflictAction.DoUpdate, assignments,
+        return new(arbiters, indexes.FindAll(index => index.IsUnique), clause.Action == SqlOnConflictAction.DoUpdate, assignments,
             clause.Where is null ? null : evaluator.BindPredicate(clause.Where));
 
         SqlPlanningException Invalid(string reason)

@@ -1,8 +1,8 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Storage.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -24,7 +24,7 @@ internal abstract class SqlStorageStrategy
     /// </summary>
     /// <param name="databaseName">The database name, in any spelling.</param>
     /// <param name="resume">Only the create path of a declaration may complete bootstrap.</param>
-    /// <param name="cancellationToken">Cancels preflight and replay.</param>
+    /// <param name="cancellationToken">Observed while the journal is read and replayed.</param>
     /// <returns>The opened storage.</returns>
     public abstract SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default);
 
@@ -40,17 +40,17 @@ internal abstract class SqlStorageStrategy
 
     internal abstract IEnumerable<DatabaseName> GetDatabaseNames();
 
-    // Both passes use the same handles. A probe is needed only if replay may change
-    // pages or a generation-one header may belong to an unfinished creation.
+    // The recovered pages are checked before recovery writes them, so a refused database keeps its files.
     internal static SqlStorage OpenExisting(string name, StorageStream data, StorageStream journal,
         StorageStream backup, StorageCommitDurability? durability, bool resume, CancellationToken cancellationToken = default)
     {
-        if (resume || !DatabaseCreation.IsComplete(data) || StorageRecoveryJournal.RequiresRecovery(journal, data.Length, cancellationToken))
+        if (resume && DatabaseCreation.IsComplete(data))
         {
-            using var view = SqlStorage.Open(DatabaseCreation.Borrow(data), DatabaseCreation.Borrow(journal),
-                DatabaseCreation.Borrow(backup), checkpointOnOpen: false, null, cancellationToken);
-            SqlCreation.Validate(name, view, data, resume);
+            // Two header slots answer a declared create of an existing database. The journal is not read.
+            throw DatabaseException.CreateEngineFailure("CK03001",
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseAlreadyExists, name));
         }
-        return SqlStorage.Open(data, journal, backup, checkpointOnOpen: false, durability, cancellationToken);
+        return SqlStorage.Open(data, journal, backup, checkpointOnOpen: false, durability, cancellationToken,
+            storage => storage.CheckedCatalog = SqlCreation.Check(name, storage, data, resume));
     }
 }

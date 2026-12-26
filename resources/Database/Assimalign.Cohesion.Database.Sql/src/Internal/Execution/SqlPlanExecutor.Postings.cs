@@ -21,7 +21,7 @@ internal sealed partial class SqlPlanExecutor
     {
         try
         {
-            var vector = analyzer.Analyze(value switch
+            var vector = analyzer.Analyze(SqlLargeValue.Read(value) switch
             {
                 string text => text,
                 SqlCharacter character => character.Text.TrimEnd(' '),
@@ -49,7 +49,7 @@ internal sealed partial class SqlPlanExecutor
         if (live.Metadata.Spatial is { } spatial)
         {
             int ordinal = live.KeyOrdinals[0];
-            var keys = SqlSpatialIndex.Terms(SqlSpatialIndex.Grid(spatial, table.Columns[ordinal]), values[ordinal], token);
+            var keys = SqlSpatialIndex.Terms(SqlSpatialIndex.Grid(spatial, table.Columns[ordinal]), SqlLargeValue.Read(values[ordinal]), token);
             var change = insert
                 ? await posting.InsertAsync(bracket, snapshot, reference, 0, keys, token).ConfigureAwait(false)
                 : await posting.DeleteAsync(bracket, snapshot, reference, keys, token).ConfigureAwait(false);
@@ -92,7 +92,7 @@ internal sealed partial class SqlPlanExecutor
                 if (grid is not null)
                 {
                     input.AddDocument(reference, 0);
-                    foreach (var key in SqlSpatialIndex.Terms(grid, version.Values[ordinals[0]], token)) { input.AddPosting(key, reference); }
+                    foreach (var key in SqlSpatialIndex.Terms(grid, SqlLargeValue.Read(version.Values[ordinals[0]]), token)) { input.AddPosting(key, reference); }
                     continue;
                 }
                 for (int column = 0; column < ordinals.Length; column++)

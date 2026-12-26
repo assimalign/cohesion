@@ -83,7 +83,7 @@ internal sealed class DocumentOperation
         _session.LastQueryDocumentsParsed++;
         try
         {
-            if (reserve is not null) { DocumentIndexKeys.ReserveDom(content, 0, cancellationToken, reserve); }
+            if (reserve is not null) { DocumentImage.ReserveJson(content, cancellationToken, reserve); }
             return JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
         }
         catch (JsonException error)

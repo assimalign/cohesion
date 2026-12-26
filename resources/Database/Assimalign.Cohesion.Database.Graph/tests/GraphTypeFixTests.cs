@@ -230,8 +230,9 @@ public sealed class GraphTypeFixTests
         // Act
         try { await session.ExecuteAsync("MATCH (a:A) REMOVE a:A:B", cancellationToken: CancellationToken.None); }
         finally { database.Catalog.BeforeRecordRead = null; }
-        // Assert: two token reads, the current-type marker, one map declaration, its type token and one stale check.
-        reads.ShouldBe(6);
+        // Assert: one token read, because the second planning of the statement takes the plan of the first, the
+        // current-type marker, one map declaration, its type token and one stale check.
+        reads.ShouldBe(5);
         (database.Store.IncidentRangeSeeks - seeks).ShouldBe(6);
         (database.Store.IncidentRecordsDecoded - decoded).ShouldBe(0);
     }

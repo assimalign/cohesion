@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal static class SqlSpatialIndex
 {
-    // Stored keys in format 52. Changing the budget or covering requires a rebuild.
+    // Stored keys. Changing the budget or covering requires a rebuild.
     internal const int CoveringLimit = 10;
     internal static readonly IndexKey Overflow = IndexKey.FromUInt64(0);
 
@@ -98,8 +98,8 @@ internal static class SqlSpatialIndex
         return Math.Abs(value) >= distance ? value - sum + distance > 0 : distance - sum + value > 0;
     }
 
-    // Types admits depth 32, 65,536 positions and 4,096 parts. Half the
-    // aggregate limits easily accommodates any 8,092-byte SQL row.
+    // Types admits depth 32, 65,536 positions and 4,096 parts, and a wrapped
+    // shape counts twice. A larger shape takes the whole extent as its cover.
     internal static bool CanWrap(DatabaseGeometry shape, CancellationToken token)
     {
         int positions = 0, parts = 0;

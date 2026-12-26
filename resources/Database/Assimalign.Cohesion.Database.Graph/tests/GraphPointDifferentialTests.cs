@@ -35,7 +35,9 @@ public sealed class GraphPointDifferentialTests
         foreach (var session in new[] { left, right })
         {
             // A larger source population keeps the relationship type cheaper than the source label.
-            await session.ExecuteAsync("FOR k IN [1,2,3,4,5] INSERT (:Source)");
+            // Both ranges are too long to count, so the difference is larger than the error of an estimate.
+            await session.ExecuteAsync("FOR k IN $keys INSERT (:Source)",
+                new Dictionary<string, object?> { ["keys"] = Enumerable.Range(0, 10_000).ToArray() });
             foreach (var chunk in Enumerable.Range(0, points.Count).Chunk(200))
             {
                 var rows = chunk.Select(k => new Dictionary<string, object?>

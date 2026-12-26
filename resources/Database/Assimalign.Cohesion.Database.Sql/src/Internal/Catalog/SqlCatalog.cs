@@ -266,7 +266,9 @@ internal sealed partial class SqlCatalog
             lock (_sync)
             {
                 ThrowIfOffline();
-                return _tables.Values.Select(slot => slot.Table).ToList();
+                var tables = new List<SqlCatalogTable>(_tables.Count);
+                foreach (var slot in _tables.Values) { tables.Add(slot.Table); }
+                return tables;
             }
         }
     }

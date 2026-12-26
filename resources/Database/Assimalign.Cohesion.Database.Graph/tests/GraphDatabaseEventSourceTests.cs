@@ -49,6 +49,20 @@ public sealed class GraphDatabaseEventSourceTests
         return DatabaseContractTests.AssertOpenRefusalEventAsync(GraphDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - A refused caller is logged with the issuer and the subject that no principal stands for")]
+    public Task HandshakeRefused_CallerWithoutPrincipal_ShouldNameIssuerAndSubject()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertCallerRefusalEventAsync(GraphDatabaseEventSource.Log, 3);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each way a handshake ends sends its bytes and writes its events")]
+    public Task Handshake_EachEnd_ShouldHaveItsRecord()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertHandshakeRecordAsync(GraphDatabaseEventSource.Log, GraphDatabaseEventSource.Log.ResetThrottlesForTest, "Graph");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {
@@ -68,6 +82,13 @@ public sealed class GraphDatabaseEventSourceTests
             timestamp => source.SessionProtocolViolation(session, "violation", timestamp));
         EventThrottleAssertions.Verify(source, 12, EventLevel.Error, () => source.TotalStatementParseFailures,
             timestamp => source.StatementParseFailed(session, database, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(GraphDatabaseEventSource.Log, 5, 7);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each unexpected session fault remains visible")]

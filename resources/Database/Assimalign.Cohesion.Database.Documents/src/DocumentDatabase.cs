@@ -77,7 +77,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         bool keeps = text.Length <= DatabaseStatementCache<DocumentStatement>.TextLimit;
         if (keeps && Statements.Find(text) is { } known) { return known; }
         var statement = DocumentStatement.Parse(text, _engine.ParserOptions);
-        if (keeps && !statement.HasErrors()) { Statements.Add(statement); }
+        if (keeps && statement.Syntax.FirstError is null) { Statements.Add(statement); }
         return statement;
     }
 
@@ -104,12 +104,8 @@ public sealed class DocumentDatabase : DatabaseInstance
         Coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         Coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
-        // Indexing owns the B-tree page format (#1194) and checks each tree's root
-        // page as it attaches the tree. That happens inside the catalog's open, after
-        // the recovery scrub has written to the database, so the check runs here
-        // first: a database whose indexes this engine cannot read is refused before
-        // anything is written to it.
-        try { EnsureFormats(name, storage); }
+        // The scrub below writes. A damaged principal record refuses the open before that.
+        try { Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry); }
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         if (recover)
@@ -149,9 +145,27 @@ public sealed class DocumentDatabase : DatabaseInstance
             }
         };
         Catalog.IndexBuildMemoryBudget = engine.EngineOptions.StatementMemoryBudget;
+        Catalog.TempSpace = engine.TempSpace;
         Catalog.ReclamationCheckpointDue = () => engine.CheckpointNeededSignal.IsSet || storage.IsCheckpointDue(engine.EngineOptions.CheckpointInterval);
     }
 
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
+    }
+
+    // Runs inside the open of the storage, before recovery writes a page.
     internal static void EnsureFormats(DatabaseName name, DocumentStorage storage)
     {
         try
