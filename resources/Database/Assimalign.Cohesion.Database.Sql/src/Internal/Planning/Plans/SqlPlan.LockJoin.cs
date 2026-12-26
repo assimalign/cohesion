@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -22,7 +21,7 @@ internal sealed record SqlLockJoinPlan : SqlJoinPlan
         var steps = new Dictionary<SqlJoinStep, SqlJoinStep>(ReferenceEqualityComparer.Instance);
         foreach (var step in Steps)
         { steps.Add(step, step.Access is null ? step : step with { Access = null }); }
-        Steps = Steps.Select(step => steps[step]).ToArray();
+        Steps = Steps.MapToArray(step => steps[step]);
         Tree = source.Tree!.ReplaceSteps(steps);
     }
 

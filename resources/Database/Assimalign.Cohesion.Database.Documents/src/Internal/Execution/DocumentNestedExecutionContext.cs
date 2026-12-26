@@ -74,15 +74,14 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         if (entry is { } found)
         {
             scratch.Charge(384L + found.Length * 3L);
-            var document = ReadDocument(found);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
+            using var json = _operation.ReadDocument(found, out var content);
             scratch.Retain(json.RootElement);
             // DELETE RETURNING * also preserves the original UTF-8 image, including
             // surrounding whitespace. Nested joins in the same MERGE share this cache.
             if (retainRawContent && _database.SkipMergeCharge?.Invoke(DocumentMergeCharge.LookupContent) != true)
-            { scratch.Charge(document.Content.Length); }
+            { scratch.Charge(content.Length); }
             result = new DocumentEvaluationContext(json.RootElement.Clone(), found.Id, found.Version,
-                retainRawContent ? document.Content : default);
+                retainRawContent ? content : default);
         }
         // Rows own a separate conservative reservation, even while the cache also
         // retains the representation. Eviction can therefore release only its owner.
@@ -145,12 +144,6 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         _lookupOrder!.Remove(node);
         _lookupBytes -= node.Value.Bytes;
         _retained.Rewind(_retained.Bytes - node.Value.Bytes);
-    }
-
-    internal Document ReadDocument(DocumentCatalogEntry entry)
-    {
-        _operation.Session.LastQueryDocumentsRead++;
-        return _database.ReadDocument(entry);
     }
 
     internal DocumentNestedExecutionContext(DocumentDatabase database, DocumentOperation operation,

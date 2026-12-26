@@ -1,7 +1,7 @@
 using System.Collections.Generic;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -60,7 +60,7 @@ internal sealed partial class SqlPlanner
                     if (join.Condition is not null)
                     {
                         // An ON namespace contains only this comma item; the target is separate.
-                        var local = evaluator.ForRelations(bindings.Skip(start).Take(end - start).ToArray());
+                        var local = evaluator.ForRelations(BindingRange(bindings, start, end - start));
                         queries.AddRange(BindSubqueries(WalkSubqueries(join.Condition), dml: target,
                             scope: new SqlCorrelationScope(scopeId, local, OuterScope)));
                     }
@@ -90,26 +90,31 @@ internal sealed partial class SqlPlanner
     // complete residual retains volatile calls, errors and nullable-source semantics.
     private SqlJoinPlan PlanDmlAssociations(SqlJoinPlan plan, SqlBoundExpression? where)
     {
-        var steps = plan.Steps.ToArray();
+        var steps = plan.Steps.CopyToArray();
         for (int i = 0; i < steps.Length; i++)
         {
             var step = steps[i];
             if (step.Kind != SqlJoinType.Cross) { continue; }
             var binding = plan.Bindings[step.Binding];
             int end = binding.Offset + binding.Source.Columns.Count;
-            var terms = JoinConjuncts(where).OfType<SqlBoundBinary>()
-                .Where(term => term.Operator == SqlBinaryOperator.Equal &&
-                    term.Left is SqlBoundColumn left && term.Right is SqlBoundColumn right &&
+            var terms = new List<SqlBoundBinary>();
+            var equalities = new List<(int Left, int Right, Collation Collation)>();
+            foreach (var conjunct in SqlPredicateImplication.Conjuncts(where))
+            {
+                if (conjunct is SqlBoundBinary { Operator: SqlBinaryOperator.Equal, Left: SqlBoundColumn left, Right: SqlBoundColumn right } term &&
                     left.Ordinal < end && right.Ordinal < end &&
                     (left.Ordinal >= binding.Offset) != (right.Ordinal >= binding.Offset) &&
-                    JoinRestrictionColumns(term, new HashSet<int>(), plan.Columns)).ToArray();
-            if (terms.Length == 0) { continue; }
-            var equalities = terms.Select(term => (((SqlBoundColumn)term.Left).Ordinal,
-                ((SqlBoundColumn)term.Right).Ordinal, term.Collation.Resolve(null))).ToList();
+                    JoinRestrictionColumns(term, new HashSet<int>(), plan.Columns))
+                {
+                    terms.Add(term);
+                    equalities.Add((left.Ordinal, right.Ordinal, term.Collation.Resolve(null)));
+                }
+            }
+            if (terms.Count == 0) { continue; }
             steps[i] = step with
             {
                 Kind = SqlJoinType.Inner,
-                Condition = terms.Length == 1 ? terms[0] : new SqlBoundLogical(false, terms),
+                Condition = terms.Count == 1 ? terms[0] : new SqlBoundLogical(false, terms.ToArray()),
                 Access = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, step.Binding, false),
             };
         }

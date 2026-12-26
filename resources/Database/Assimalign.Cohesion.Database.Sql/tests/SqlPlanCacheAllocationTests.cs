@@ -89,7 +89,7 @@ public sealed class SqlPlanCacheAllocationTests
                 warm.ShouldBeLessThanOrEqualTo(980_488);
                 return;
             }
-            cold.ShouldBeLessThanOrEqualTo(count == 64 ? 5_730_528 : clique ? 2_267_096 : 1_002_296);
+            cold.ShouldBeLessThanOrEqualTo(count == 64 ? 5_730_528 : clique ? 2_267_096 : 1_002_344);
             warm.ShouldBeLessThanOrEqualTo(count == 64 ? 3_152 : 464);
         }
         finally

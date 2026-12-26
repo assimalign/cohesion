@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -27,7 +26,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 var location = write.OldLocation is { } old ? SqlRecordLocation.Unpack(old) : (new PageId(-1L - insertion++), 0);
                 var row = new SqlConstraintUpdate(table, location, write.OldValues ?? [], (object?[])write.Values.Clone(),
-                    write.OldLocation.HasValue ? plan.Assignments.Select(assignment => assignment.Ordinal).ToHashSet() : []);
+                    write.OldLocation.HasValue ? AssignedOrdinals(plan.Assignments) : []);
                 rows.Add((table.ObjectId, SqlRecordLocation.Pack(location.Item1, location.Item2)), row);
                 var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
                 if (write.OldValues is not null) { memory.Retain(write.OldValues); }

@@ -1,7 +1,6 @@
 using System;
 using System.Globalization;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -77,7 +76,7 @@ internal sealed partial class SqlPlanner
         {
             bindings.Add(new SqlRelationBinding(first, target, 0));
             allColumns.AddRange(first.Columns);
-            output.AddRange(Enumerable.Range(0, first.Columns.Count));
+            output.AddRange(SqlListExtensions.Ordinals(0, first.Columns.Count));
         }
         bool treeNeeded = forceTree || queryOwner?.Locking is not null;
         for (int i = 0; !treeNeeded && i < from.Count; i++)
@@ -129,19 +128,19 @@ internal sealed partial class SqlPlanner
                     for (int i = start; i < rightIndex; i++) { rightScope.Add(i); }
                 }
                 var rightPart = AddReference(join.Table, kind == SqlJoinType.LeftOuter && !join.IsNatural, rightScope);
-                var scope = new SqlExpressionEvaluator(allColumns, _parameters, bindings.Skip(start).ToArray(),
+                var scope = new SqlExpressionEvaluator(allColumns, _parameters, BindingRange(bindings, start, bindings.Count - start),
                     defaultCollation: _catalog.DefaultCollation, subquerySlots: _subquerySlots,
                     functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
                     outerScope: OuterScope, outerDependencies: OuterDependencies);
                 if (metadataOnly && join.Condition is { } scopedCondition && (queryOwner is not null || dmlScopes is not null))
                 {
-                    var local = bindings.Skip(start).Select(binding =>
+                    var local = BindingRange(bindings, start, bindings.Count - start).MapToArray(binding =>
                     {
                         var copy = new SqlRelationBinding(binding.Source, binding.Reference, binding.Offset);
                         copy.HiddenColumns.UnionWith(binding.HiddenColumns);
                         if (binding.UsingColumns is { } merged) { copy.UsingColumns = new(merged); }
                         return copy;
-                    }).ToArray();
+                    });
                     var joinedScope = new SqlExpressionEvaluator(
                         allColumns.ToArray(), _parameters, local, defaultCollation: _catalog.DefaultCollation,
                         subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants);
@@ -153,7 +152,7 @@ internal sealed partial class SqlPlanner
                 IReadOnlyList<string> usingColumns = join.UsingColumns;
                 if (join.IsNatural)
                 {
-                    bool hasMerged = bindings.Any(binding => binding.UsingColumns is not null);
+                    bool hasMerged = bindings.Exists(binding => binding.UsingColumns is not null);
                     SqlCatalogColumn NaturalColumn(int ordinal)
                     {
                         var column = (hasMerged ? scope.MergedColumn(ordinal)?.Column : null) ?? allColumns[ordinal];
@@ -164,10 +163,15 @@ internal sealed partial class SqlPlanner
                         }
                         return column;
                     }
-                    var rightNames = rightPart.Visible.Select(ordinal => NaturalColumn(ordinal).Name)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    usingColumns = visible.Select(ordinal => NaturalColumn(ordinal).Name)
-                        .Where(rightNames.Contains).ToArray();
+                    var rightNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (int ordinal in rightPart.Visible) { rightNames.Add(NaturalColumn(ordinal).Name); }
+                    var shared = new List<string>();
+                    foreach (int ordinal in visible)
+                    {
+                        string name = NaturalColumn(ordinal).Name;
+                        if (rightNames.Contains(name)) { shared.Add(name); }
+                    }
+                    usingColumns = shared;
                     if (usingColumns.Count == 0)
                     {
                         if (!metadataOnly && kind == SqlJoinType.FullOuter)
@@ -192,7 +196,7 @@ internal sealed partial class SqlPlanner
                         binding.Edits[header.Start] = (header.End - header.Start, keyword);
                         if (usingColumns.Count > 0)
                         {
-                            binding.Edits[join.Location!.End] = (0, " USING (" + string.Join(", ", usingColumns.Select(SqlObjectIdentity.Quote)) + ")");
+                            binding.Edits[join.Location!.End] = (0, " USING (" + string.Join(", ", usingColumns.MapToArray(SqlObjectIdentity.Quote)) + ")");
                         }
                         else if (kind is SqlJoinType.LeftOuter or SqlJoinType.RightOuter)
                         {
@@ -221,7 +225,7 @@ internal sealed partial class SqlPlanner
                     var predicates = new List<SqlBoundExpression>();
                     var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     List<string>? comparisons = ViewDefinitionBinding?.Rename?.ColumnName is { } renamed &&
-                        usingColumns.Contains(renamed, StringComparer.OrdinalIgnoreCase) ? [] : null;
+                        usingColumns.ContainsName(renamed) ? [] : null;
                     for (int index = 0; index < usingColumns.Count; index++)
                     {
                         string name = usingColumns[index];
@@ -236,9 +240,9 @@ internal sealed partial class SqlPlanner
                             int rightOrdinal = FindUsing(rightPart.Visible, name, "right");
                             if (ViewDefinitionBinding is not null)
                             {
-                                var leftSource = bindings.Last(binding => binding.Offset <= leftOrdinal);
+                                var leftSource = OwnerOf(bindings, leftOrdinal);
                                 RecordViewColumn(leftSource.Source, leftOrdinal - leftSource.Offset);
-                                var rightSource = bindings.Last(binding => binding.Offset <= rightOrdinal);
+                                var rightSource = OwnerOf(bindings, rightOrdinal);
                                 RecordViewColumn(rightSource.Source, rightOrdinal - rightSource.Offset);
                             }
                             if (comparisons is not null)
@@ -300,7 +304,7 @@ internal sealed partial class SqlPlanner
                             {
                                 equalities.Add((physical.Ordinal, rightOrdinal, collation.Resolve(null)));
                             }
-                            var owner = bindings.Last(binding => binding.Offset <= leftOrdinal);
+                            var owner = OwnerOf(bindings, leftOrdinal);
                             owner.UsingColumns ??= [];
                             owner.UsingColumns[leftOrdinal] = new SqlUsingColumn(
                                 new SqlCatalogColumn(name, common,
@@ -313,7 +317,7 @@ internal sealed partial class SqlPlanner
                                     domainName: domain)
                                 { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
                             merged.Add(leftOrdinal);
-                            var hiddenOwner = bindings.Last(binding => binding.Offset <= rightOrdinal);
+                            var hiddenOwner = OwnerOf(bindings, rightOrdinal);
                             hiddenOwner.HiddenColumns.Add(rightOrdinal - hiddenOwner.Offset);
                         }
                         catch (SqlPlanningException failure)
@@ -323,7 +327,7 @@ internal sealed partial class SqlPlanner
                     }
                     condition = predicates.Count == 1 ? predicates[0] : new SqlBoundLogical(false, predicates.ToArray());
                     if (comparisons is not null) { RewriteUsing(ViewDefinitionBinding!, join, comparisons); }
-                    visible = merged.Concat(visible.Except(merged)).ToList();
+                    visible = MergedFirst(merged, visible);
                 }
                 if (!metadataOnly && (!SqlLanguageProfile.SupportsJoin(kind) ||
                     (kind != SqlJoinType.Cross && condition is null) ||
@@ -336,11 +340,11 @@ internal sealed partial class SqlPlanner
                     Nullify(start, rightIndex, usingColumns);
                 }
                 if (kind == SqlJoinType.FullOuter) { Nullify(rightIndex, bindings.Count, []); }
-                visible.AddRange(rightPart.Visible.Where(ordinal =>
+                foreach (int ordinal in rightPart.Visible)
                 {
-                    var owner = bindings.Last(binding => binding.Offset <= ordinal);
-                    return !owner.HiddenColumns.Contains(ordinal - owner.Offset);
-                }));
+                    var owner = OwnerOf(bindings, ordinal);
+                    if (!owner.HiddenColumns.Contains(ordinal - owner.Offset)) { visible.Add(ordinal); }
+                }
                 var access = kind != SqlJoinType.FullOuter && bindings.Count == rightIndex + 1
                     ? SelectJoinAccessPath(bindings, allColumns, equalities, rightIndex,
                         !treeNeeded && rightIndex == 1 && start == 0 && kind == SqlJoinType.Inner) : null;
@@ -383,7 +387,7 @@ internal sealed partial class SqlPlanner
             }
             int index = bindings.Count;
             Add(reference, nullable, inaccessible);
-            return (Enumerable.Range(bindings[index].Offset, bindings[index].Source.Columns.Count).ToList(),
+            return ([.. SqlListExtensions.Ordinals(bindings[index].Offset, bindings[index].Source.Columns.Count)],
                 treeNeeded ? new(index) : null);
         }
 
@@ -397,22 +401,26 @@ internal sealed partial class SqlPlanner
                     allColumns[ordinal] = Nullable(allColumns[ordinal]);
                 }
                 if (binding.UsingColumns is not { } merged) { continue; }
-                foreach (int ordinal in merged.Keys.ToArray())
+                foreach (int ordinal in new List<int>(merged.Keys))
                 {
-                    if (preservedMerged.Contains(allColumns[ordinal].Name, StringComparer.OrdinalIgnoreCase)) { continue; }
+                    if (preservedMerged.ContainsName(allColumns[ordinal].Name)) { continue; }
                     merged[ordinal] = merged[ordinal] with { Column = Nullable(merged[ordinal].Column) };
                 }
             }
         }
 
-        int FindUsing(IEnumerable<int> ordinals, string name, string side)
+        int FindUsing(List<int> ordinals, string name, string side)
         {
-            var found = ordinals.Where(i => string.Equals(allColumns[i].Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (found.Length != 1)
+            int found = 0, match = -1;
+            foreach (int ordinal in ordinals)
             {
-                throw new SqlPlanningException("CS01015", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlPlannerBindJoinSqlPlanning4, name, (found.Length == 0 ? ErrorMessages.UsingColumnMissing : ErrorMessages.UsingColumnAmbiguous), side), statement.Location);
+                if (string.Equals(allColumns[ordinal].Name, name, StringComparison.OrdinalIgnoreCase)) { found++; match = ordinal; }
             }
-            return found[0];
+            if (found != 1)
+            {
+                throw new SqlPlanningException("CS01015", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlPlannerBindJoinSqlPlanning4, name, (found == 0 ? ErrorMessages.UsingColumnMissing : ErrorMessages.UsingColumnAmbiguous), side), statement.Location);
+            }
+            return match;
         }
 
         static SqlCatalogColumn Nullable(SqlCatalogColumn column) => column.IsNullable ? column
@@ -426,7 +434,7 @@ internal sealed partial class SqlPlanner
                     ? ResolveLateralRelation(reference, queryOwner, bindings, allColumns, inaccessible)
                     : ResolveRelation(reference, queryOwner);
             string name = reference.Alias ?? source.Name;
-            if (reference is not SqlValuesReference { Alias: null } && bindings.Any(binding =>
+            if (reference is not SqlValuesReference { Alias: null } && bindings.Exists(binding =>
                 binding.Reference is not SqlValuesReference { Alias: null } &&
                 string.Equals(name, binding.Reference.Alias ?? binding.Source.Name, StringComparison.OrdinalIgnoreCase) &&
                 (reference.Alias is not null || binding.Reference.Alias is not null ||
@@ -436,7 +444,7 @@ internal sealed partial class SqlPlanner
                 throw new SqlPlanningException("CS01019", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlPlannerBindJoinSqlPlanning5, name), statement.Location);
             }
             bindings.Add(new SqlRelationBinding(source, reference, allColumns.Count));
-            allColumns.AddRange(source.Columns.Select(column => nullable && !column.IsNullable
+            allColumns.AddRange(!nullable ? source.Columns : source.Columns.MapToArray(column => !column.IsNullable
                 ? new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls)
                     { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation, Spatial = column.Spatial }
                 : column));
@@ -451,6 +459,66 @@ internal sealed partial class SqlPlanner
             foreach (var join in item.Joins)
             { foreach (var relation in RelationLeaves(join.Table)) { yield return relation; } }
         }
+    }
+
+    private static SqlRelationBinding[] BindingRange(IReadOnlyList<SqlRelationBinding> bindings, int start, int count)
+    {
+        var range = new SqlRelationBinding[count];
+        for (int i = 0; i < range.Length; i++) { range[i] = bindings[start + i]; }
+        return range;
+    }
+
+    private static SqlRelationBinding OwnerOf(List<SqlRelationBinding> bindings, int ordinal)
+    {
+        int owner = bindings.Count - 1;
+        while (bindings[owner].Offset > ordinal) { owner--; }
+        return bindings[owner];
+    }
+
+    // The merged columns of USING precede the other visible columns, each once.
+    private static List<int> MergedFirst(List<int> merged, List<int> visible)
+    {
+        var result = new List<int>(visible.Count);
+        result.AddRange(merged);
+        foreach (int ordinal in visible) { if (!result.Contains(ordinal)) { result.Add(ordinal); } }
+        return result;
+    }
+
+    // Indexes of one table in name order; equal names keep the catalog's order.
+    internal static List<SqlCatalogIndex> IndexesByName(IReadOnlyList<SqlCatalogIndex> indexes)
+    {
+        var ordered = new List<SqlCatalogIndex>(indexes.Count);
+        for (int i = 0; i < indexes.Count; i++)
+        {
+            int position = ordered.Count;
+            while (position > 0 && StringComparer.OrdinalIgnoreCase.Compare(ordered[position - 1].Name, indexes[i].Name) > 0) { position--; }
+            ordered.Insert(position, indexes[i]);
+        }
+        return ordered;
+    }
+
+    // The pairs of columns that a condition's AND terms compare for equality.
+    private static List<(int Left, int Right, Collation Collation)> ColumnEqualities(SqlBoundExpression? condition, bool fixedCollation = false)
+    {
+        var equalities = new List<(int Left, int Right, Collation Collation)>();
+        foreach (var conjunct in SqlPredicateImplication.Conjuncts(condition))
+        {
+            if (conjunct is SqlBoundBinary { Operator: SqlBinaryOperator.Equal, Left: SqlBoundColumn left, Right: SqlBoundColumn right } term &&
+                (!fixedCollation || term.Collation.IsFixed))
+            {
+                equalities.Add((left.Ordinal, right.Ordinal, term.Collation.Resolve(null)));
+            }
+        }
+        return equalities;
+    }
+
+    private static bool IsWithin(SqlRelationReference reference, HashSet<SqlRelationReference> relations)
+    {
+        foreach (var leaf in RelationLeaves(reference))
+        {
+            if (!relations.Contains(leaf)) { return false; }
+        }
+        return true;
     }
 
     private static IEnumerable<SqlRelationReference> RelationLeaves(SqlRelationReference reference)
@@ -549,7 +617,7 @@ internal sealed partial class SqlPlanner
         {
             var innerBinding = bindings[inner];
             if (innerBinding.Source.Table is not { } table) { continue; }
-            foreach (var index in ReadIndexes(table.ObjectId).OrderBy(index => index.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var index in IndexesByName(ReadIndexes(table.ObjectId)))
             {
                 if (index.Posting is not null) { continue; }
                 string? proof = null;

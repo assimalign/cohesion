@@ -186,11 +186,52 @@ public readonly unsafe struct SlottedPage
     /// </exception>
     internal bool TryReadSlot(int index, out byte[] record)
     {
+        if (!TryFindRecord(index, out PageSlot slot))
+        {
+            record = [];
+            return false;
+        }
+
+        record = new ReadOnlySpan<byte>(_pointer + slot.Offset, slot.Length).ToArray();
+        return true;
+    }
+
+    /// <summary>
+    /// Copies the first bytes of the record at the specified slot when the slot still holds one,
+    /// under the checks of <see cref="TryReadSlot"/>.
+    /// </summary>
+    /// <param name="index">The zero-based slot index.</param>
+    /// <param name="prefix">Receives as much of the record as fits.</param>
+    /// <param name="length">
+    /// The number of bytes copied: all of <paramref name="prefix"/>, or the record's length when it is shorter.
+    /// </param>
+    /// <returns><c>true</c> when the slot holds a record; otherwise, <c>false</c>.</returns>
+    /// <exception cref="StorageCorruptionException">
+    /// The page header records more slots than a page can hold, or the slot describes a record outside the page body.
+    /// </exception>
+    internal bool TryReadSlotPrefix(int index, Span<byte> prefix, out int length)
+    {
+        if (!TryFindRecord(index, out PageSlot slot))
+        {
+            length = 0;
+            return false;
+        }
+
+        length = Math.Min(slot.Length, prefix.Length);
+        new ReadOnlySpan<byte>(_pointer + slot.Offset, length).CopyTo(prefix);
+        return true;
+    }
+
+    /// <summary>
+    /// Reads one checked snapshot of the entry at an index; false when the slot holds no record.
+    /// </summary>
+    private bool TryFindRecord(int index, out PageSlot slot)
+    {
+        slot = default;
         int slotCount = ReadPublishedSlotCount();
 
         if ((uint)index >= (uint)slotCount)
         {
-            record = [];
             return false;
         }
 
@@ -204,11 +245,10 @@ public readonly unsafe struct SlottedPage
         // that admitted it, nor half written: before ordered publication, a scan on ARM64 read
         // an insert's new count with the entry's offset still zero and reported a healthy page as
         // malformed (#1362 review).
-        PageSlot slot = ReadEntry(SlotAt(index));
+        slot = ReadEntry(SlotAt(index));
 
         if (slot.IsDeleted)
         {
-            record = [];
             return false;
         }
 
@@ -217,7 +257,6 @@ public readonly unsafe struct SlottedPage
             throw Corruption(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SlottedPageReadSlotFailure, index, slot.Offset, slot.Offset + slot.Length));
         }
 
-        record = new ReadOnlySpan<byte>(_pointer + slot.Offset, slot.Length).ToArray();
         return true;
     }
 

@@ -64,7 +64,7 @@ internal sealed partial class SqlPlanExecutor
             { throw new SqlPlanningException("CS03083", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column.Name, index.Name)); }
         }
 
-        // Lock/latch order for inline TYPE: session schema/metadata admission -> source
+        // Lock/latch order for inline TYPE: session schema admission -> definition lease -> source
         // table X -> adjacent FK tables X (ascending id) -> reserved owner X -> apply
         // gate -> tree/page latches. The lock manager detects cycles with concurrent
         // FK DDL; no page latch or apply gate spans catalog publication. Session cleanup

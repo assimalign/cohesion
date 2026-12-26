@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -19,7 +18,7 @@ internal sealed partial class SqlPlanExecutor
         if (HasUpdateActions(plan.Table, plan.Assignments))
         { return await ExecuteReferentialUpdateAsync(plan, statement, cancellationToken).ConfigureAwait(false); }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken,
-            Enumerable.Repeat(true, plan.Source!.Associations.Columns.Count).ToArray());
+            AllShared(plan.Source!.Associations.Columns.Count));
         var indexes = GetLiveIndexes(plan.Table, statement);
         var targets = new List<(PageId PageId, int SlotIndex, object?[] Values)>();
 
@@ -27,14 +26,14 @@ internal sealed partial class SqlPlanExecutor
             plan.Source, statement, cancellationToken, rejectMultiple: true).ConfigureAwait(false);
         // Fully drain and dispose the candidate cursor before row-lock waits or writes.
         // This materialization also prevents Halloween revisits when SET moves an index key.
-        targets.AddRange(associations.Values.Select(row => (row.PageId, row.SlotIndex, row.TargetValues)));
+        foreach (var row in associations.Values) { targets.Add((row.PageId, row.SlotIndex, row.TargetValues)); }
 
         var returned = plan.Returning is null ? null : new List<object?[]>(targets.Count);
         var replacements = new List<(PageId PageId, int SlotIndex, object?[] OldValues, object?[] NewValues, byte[] NewVersion)>(targets.Count);
         var bound = _definitions.Get(plan.Table, cancellationToken);
 
         // Only the columns the statement sets are assigned their domain (phase E3): listed once, not per row.
-        int[]? assigned = bound.Domains.Count > 0 ? plan.Assignments.Select(static assignment => assignment.Ordinal).ToArray() : null;
+        int[]? assigned = bound.Domains.Count > 0 ? plan.Assignments.MapToArray(static assignment => assignment.Ordinal) : null;
         foreach (var (pageId, slotIndex, values) in targets)
         {
             using var rowScope = SqlSequenceExecution.Current?.BeginRow();
@@ -76,14 +75,14 @@ internal sealed partial class SqlPlanExecutor
         await AcquireRowWriteLocksAsync(statement, plan.Table.ObjectId, targets.ConvertAll(t => (t.PageId, t.SlotIndex)), cancellationToken).ConfigureAwait(false);
 
         var references = new List<SqlParentReference>();
-        var pendingUpdates = BuildConstraintUpdates(plan.Table,
-            replacements.Select(row => (SqlRecordLocation.Pack(row.PageId, row.SlotIndex), row.OldValues, row.NewValues)), plan.Assignments);
+        var pendingUpdates = BuildConstraintUpdates(plan.Table, replacements,
+            static row => (SqlRecordLocation.Pack(row.PageId, row.SlotIndex), row.OldValues, row.NewValues), plan.Assignments);
         foreach (var replacement in replacements)
         {
             ValidateParentUpdate(plan.Table, replacement.OldValues, replacement.NewValues, statement, cancellationToken, updates: pendingUpdates);
         }
 
-        ValidateRows(plan.Table, replacements.Select(row => row.NewValues).ToList(), statement, cancellationToken,
+        ValidateRows(plan.Table, replacements.ConvertAll(static row => row.NewValues), statement, cancellationToken,
             references: references, updates: pendingUpdates);
         await AcquireParentRowLocksAsync(references, statement, cancellationToken).ConfigureAwait(false);
 
@@ -92,7 +91,7 @@ internal sealed partial class SqlPlanExecutor
         // the statement leaves alone are already covered by the locks above.
         var released = new List<SqlParentReference>();
         CollectReleasedReferences(plan.Table, replacements.ConvertAll(row => row.OldValues), released, statement, cancellationToken,
-            changed: (reference, index) => reference.ChildKey.Ordinals.Any(ordinal =>
+            changed: (reference, index) => reference.ChildKey.Ordinals.Exists(ordinal =>
             {
                 return !ValuesEqual(replacements[index].NewValues[ordinal], replacements[index].OldValues[ordinal]);
             }));
@@ -192,11 +191,11 @@ internal sealed partial class SqlPlanExecutor
                         statement, cancellationToken, cascade: true).ConfigureAwait(false);
                     await AcquireReferenceIntentLocksAsync(plan.Table, statement, cancellationToken, outgoing: false, cascade: true).ConfigureAwait(false);
                     var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken,
-                        Enumerable.Repeat(true, plan.Source!.Associations.Columns.Count).ToArray());
+                        AllShared(plan.Source!.Associations.Columns.Count));
                     var targets = new List<((PageId PageId, int SlotIndex) Location, object?[] Values)>();
                     associations ??= await CollectDmlAssociationsAsync(
                         plan.Source!, statement, cancellationToken, rejectMultiple: false).ConfigureAwait(false);
-                    targets.AddRange(associations.Values.Select(row => ((row.PageId, row.SlotIndex), row.TargetValues)));
+                    foreach (var row in associations.Values) { targets.Add(((row.PageId, row.SlotIndex), row.TargetValues)); }
 
                     // Lock the directly targeted rows as one sorted batch before the cascade
                     // walk reads any child table: a parent row must be exclusively locked
@@ -209,8 +208,11 @@ internal sealed partial class SqlPlanExecutor
                     using var attempt = _catalog.HasDeleteActions(plan.Table)
                         ? statement.Metrics.BeginReferentialAttempt(_definitions.StatementMemoryBudget) : null;
                     var returned = plan.Returning is null ? null : new List<object?[]>(targets.Count);
-                    var returningTargets = plan.Returning is null ? null : targets.Select(target =>
-                        SqlRecordLocation.Pack(target.Location.PageId, target.Location.SlotIndex)).ToHashSet();
+                    var returningTargets = plan.Returning is null ? null : new HashSet<ulong>(targets.Count);
+                    if (returningTargets is not null)
+                    {
+                        foreach (var target in targets) { returningTargets.Add(SqlRecordLocation.Pack(target.Location.PageId, target.Location.SlotIndex)); }
+                    }
                     var deletions = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>();
                     var scannedTables = new HashSet<ulong>();
                     var released = new List<SqlParentReference>();

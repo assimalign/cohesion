@@ -19,6 +19,7 @@ public sealed partial class OqlQueryParser : QueryParser
     private readonly long _parseMemoryLimit;
     private readonly bool _allowUnregisteredFunctions;
     private bool _geoObject;
+    private bool _hasWindow;
     private string _source = string.Empty;
     private readonly List<Lexeme> _tokens = [];
     private readonly List<Diagnostic> _diagnostics = [];
@@ -63,6 +64,7 @@ public sealed partial class OqlQueryParser : QueryParser
         _position = 0;
         _depth = 0;
         _selectOperationDepth = 0;
+        _hasWindow = false;
         _callPairs = [];
         _comprehensionTails = [];
 
@@ -255,7 +257,7 @@ public sealed partial class OqlQueryParser : QueryParser
                 Error("CD00002", ErrorMessages.OqlQueryParserParseCoreVoid8, token);
             }
         }
-        if (!Failed && HasWindowSuffix()) { ValidateWindowPositions(expression); }
+        if (!Failed && _hasWindow) { ValidateWindowPositions(expression); }
         expression.SetStatementText(_source);
         var statement = new OqlQueryStatement(expression);
         foreach (var (clause, token) in unsupported)
@@ -294,6 +296,7 @@ public sealed partial class OqlQueryParser : QueryParser
         int fetchHead = -2;
         int pagingHead = -2;
         int openQuantifiers = 0;
+        Stack<bool>? subscripts = null;
         var expressionScopes = new Stack<bool>();
         HashSet<int>? existsBindings = null;
         // The vector grammar owns the entire option object and all unsupported suffixes.
@@ -306,6 +309,14 @@ public sealed partial class OqlQueryParser : QueryParser
             {
                 break;
             }
+
+            // Inside a subscript a colon separates the bounds of a slice, so the word after it is an expression.
+            if (token.Type is TokenType.LeftParen or TokenType.LeftBracket or TokenType.LeftBrace)
+            {
+                bool subscript = token.Type == TokenType.LeftBracket && index > 0 && EndsOperand(index - 1);
+                if (subscript || subscripts is { Count: > 0 }) { (subscripts ??= new()).Push(subscript); }
+            }
+            else if (token.Type is TokenType.RightParen or TokenType.RightBracket or TokenType.RightBrace) { subscripts?.TryPop(out _); }
 
             if (token.Type == TokenType.LeftParen) { parentheses++; }
             else if (token.Type == TokenType.RightParen)
@@ -329,7 +340,7 @@ public sealed partial class OqlQueryParser : QueryParser
             // not a clause, subquery or unsupported operation. Syntax parsing owns it.
             if (index > 0 && (_tokens[index - 1].Type == TokenType.Dot ||
                 _tokens[index - 1].Type == TokenType.Colon && _tokens[index - 1].End == token.Start &&
-                !IsObjectMemberValue(index)))
+                !IsObjectMemberValue(index) && !(subscripts is not null && subscripts.TryPeek(out bool slices) && slices)))
             {
                 continue;
             }
@@ -414,8 +425,9 @@ public sealed partial class OqlQueryParser : QueryParser
             }
             // ColLabel accepts reserved words after AS; quantifier pins remain positional.
             if (inSelectList && index > 0 && IsWord(_tokens[index - 1], "AS")) { continue; }
-            // FROM FIRST/LAST following a call belongs to that call, including inside a SELECT list.
-            if (value == "FROM" && IsFromModifier(index) && FollowsCall(index)) { index++; continue; }
+            // FROM FIRST/LAST belongs to the call before it, including inside a SELECT list. After any
+            // other parenthesis it modifies nothing, and syntax parsing locates it.
+            if (value == "FROM" && index > 0 && _tokens[index - 1].Type == TokenType.RightParen && IsFromModifier(index)) { index++; continue; }
             if (value == "FROM") { inSelectList = false; }
             if (value == "RETURNING" && index > statementStart && parentheses == 0 && EndsOperand(index - 1) &&
                 !IsWord(_tokens[index - 1], "INTO") && !IsWord(_tokens[index - 1], "FROM") && !IsWord(_tokens[index - 1], "AS"))

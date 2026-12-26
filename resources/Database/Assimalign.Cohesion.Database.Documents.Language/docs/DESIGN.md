@@ -21,10 +21,26 @@ records the constructor, options and analyzer decisions. Grammar, diagnostics an
 corpora retain their existing behavior.
 
 
-## Path navigation boundary (#1817)
+## Steps into a value (#1817)
 
-Array subscripts attach to named paths today. DIALECT's precedence table describes that
-boundary; direct postfix subscripts on parenthesized expressions and subqueries remain #1817.
+ParseOperand reads one primary expression and then the steps behind it, before any operator.
+Two nodes carry them:
+
+- OqlPathExpression keeps the fixed steps behind a name: members and nonnegative integer
+  positions. Index matching, captures, assignment targets and index keys read this node, so a
+  fixed step joins it wherever it can, also behind parentheses: (d.o).n is the path d.o.n.
+- OqlNavigationExpression is every other step: a member, an element or a slice over the value of
+  any expression, with expressions as positions. It is a node of its own because a path segment
+  is a constant that the catalog stores and index matching compares.
+
+ParseDocumentPath reads a place instead of a value, and refuses a step that is not fixed with
+CD00002. A chain of navigation nodes nests one level for each step, so it stops at 128 steps with
+CD00005, like parentheses. The fixed steps of a path stay in one flat list without that bound.
+A parenthesis after IN opens a value list unless a step follows its closing parenthesis.
+Clause scanning runs before syntax parsing and tracks subscripts, so that a word after the colon of
+a slice is an expression there and not the parameter form :name.
+The renderer puts parentheses around an operand that is no path, because a number, a META call and
+a closing END would otherwise run into the step.
 
 ## Savepoint grammar and rendering (#1726, XT-4)
 
@@ -314,7 +330,8 @@ Expression lookahead checks each leading wrapper at its matching close, innermos
 scalar operators and IN lists following a parenthesized subquery through redundant nested wrappers.
 IN additionally requires a set operator or query tail after a leading parenthesized term to select
 query membership; redundant wrappers alone retain a one-item value list and no CD00014.
-Array subscripts currently require a named path; a subscript on a subquery result remains CD00002.
+A step behind the closing parenthesis makes the group an expression, so (SELECT ...)[0] is the
+first row of a subquery in every expression position.
 
 The [set-operation dialect](DIALECT.md#set-operations-1803-oq-s1-and-oq-s2) records value equality, T3-30's
 static header choice, result-member ORDER BY binding, paging, first-representative order, budgets
@@ -435,7 +452,12 @@ as the keyword and report a malformed target with located CD00002. Clause-word w
 must be quoted after OVER, as DIALECT records beside the copied-frame-word rule. WINDOW needs
 a name and AS. RESPECT/IGNORE NULLS follow the call or its FROM FIRST/LAST modifier. A linear stack pass records
 both opening-to-closing and closing-to-opening call pairs before capability validation, including
-malformed/deep inputs. Window-suffix validation looks back across at most two modifiers to the call's closing parenthesis. These
+malformed/deep inputs. A pair is a call when a name precedes it, except for the column list of
+INSERT INTO and UPSERT INTO and the key list of CREATE INDEX (#1857). Capability validation steps
+over FROM FIRST/LAST after any closing parenthesis, so syntax parsing locates the word where no
+call takes it. The post-parse walk over window positions runs once OVER was read as a window.
+Window-suffix
+validation looks back across at most two modifiers to the call's closing parenthesis. These
 direction-checked lookups are constant-time and leave call-argument names unchanged. The map
 is omitted when no relevant suffix follows a closing parenthesis, preserving ordinary guards.
 No shared SQL implementation or new assembly reference is introduced (T3-31).
@@ -651,8 +673,9 @@ flag to distinguish inferred names from explicit correlation aliases.
 The explicit FROM alias (or unaliased collection name) and its UNNEST bindings form one list with unique ordinal names. Quantifier
 variables may shadow outer variables and document fields. Duplicate names in one binding
 list give CD00010; a direct SELECT AST receives CD01023. Multi-binding quantifiers remain
-deferred. An omitted UNNEST alias defaults to the final named path step; expressions without
-one require an explicit alias. An inferred duplicate spans the final path-name token, including
+deferred. An omitted UNNEST alias defaults to the last member name of the expression;
+expressions without one require an explicit alias.
+An inferred duplicate spans the final path-name token, including
 bracket-string paths and parenthesized paths. UNNEST, INNER, LEFT, OUTER, EVERY and SATISFIES are contextual,
 preserving existing fields and AS-less aliases named every or satisfies. END was already
 reserved. ANY and SOME retain their existing reservations. UNNEST in UPDATE/DELETE, FLATTEN calls,
@@ -897,7 +920,8 @@ attempts to replace, add or remove an item throw `NotSupportedException`.
 Keywords and function names are case-insensitive. Collection and property names preserve case.
 Double quotes delimit identifiers; single quotes delimit strings, with a doubled single quote
 representing one quote. Property names after a dot may use a reserved word; bracket strings
-address arbitrary property names. Array indices are nonnegative, zero-based 32-bit integers.
+address arbitrary property names. Array positions in a path are nonnegative, zero-based 32-bit
+integers; every other position is a step of its own.
 Parentheses group expressions. Parameters follow the
 [shared parameter contract](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parameter-contract-1102):
 `$name`, `@name`, `$_x`, `$1` and `@1` produce bare parameter names. Empty sigils and

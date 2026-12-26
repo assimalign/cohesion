@@ -3,9 +3,9 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 
-using Assimalign.Cohesion.Database.Transactions;
-
-namespace Assimalign.Cohesion.Database.Documents.Internal;
+// Deviates from the repo RootNamespace rule per design decision: the version directory of a catalog
+// is compiled into each model. No instance crosses an assembly boundary.
+namespace Assimalign.Cohesion.Database.Transactions.Internal;
 
 /// <summary>
 /// All records of one kind in memory: their names, each under its parent, and the history of each name.
@@ -126,6 +126,7 @@ internal sealed class RecordDirectory<TRecord>
     public IEnumerable<(string Name, RecordVersion<TRecord> Version)> Enumerate(Guid parent, TransactionSnapshot snapshot,
         RecordNameRange? range = null, bool descending = false, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         foreach (var history in EnumerateHistories(parent, range, descending))
         {
             cancellationToken.ThrowIfCancellationRequested();

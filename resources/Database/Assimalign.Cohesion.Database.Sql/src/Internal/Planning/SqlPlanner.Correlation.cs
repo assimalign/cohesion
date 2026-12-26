@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -9,7 +8,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanner
 {
     private static SqlPlan WrapSubqueries(SqlPlan input, IReadOnlyList<SqlSubqueryBinding> queries)
-        => queries.Count == 0 ? input : queries.Any(query => query.IsCorrelated)
+        => queries.Count == 0 ? input : queries.Exists(query => query.IsCorrelated)
             ? new SqlCorrelatedSubqueryPlan(input, queries) : new SqlSubqueryPlan(input, queries);
 
     private SqlCorrelationScope CreateCorrelationScope(SqlSelectExpression? select, SqlTableReference? dml)
@@ -66,17 +65,20 @@ internal sealed partial class SqlPlanner
                 { Bindings = scope.Bindings, IsWindowFilter = true } : scope;
         }
         if (select.Where is not null && ContainsNode(select.Where, source) ||
-            select.GroupBy.Any(key => ContainsNode(key, source))) { return scope; }
+            select.GroupBy.Exists(key => ContainsNode(key, source))) { return scope; }
         // Aggregate operands run over source rows, before the grouped output frame exists.
-        if (select.Columns.Any(column => UnderAggregate(column.Expression, source, false)) ||
+        if (select.Columns.Exists(column => UnderAggregate(column.Expression, source, false)) ||
             select.Having is not null && UnderAggregate(select.Having, source, false) ||
-            select.OrderBy.Any(order => UnderAggregate(order.Expression, source, false)) ||
-            select.DistinctOn.Count > 0 && select.DistinctOn.Any(key => UnderAggregate(key, source, false))) { return scope; }
+            select.OrderBy.Exists(order => UnderAggregate(order.Expression, source, false)) ||
+            select.DistinctOn.Count > 0 && select.DistinctOn.Exists(key => UnderAggregate(key, source, false))) { return scope; }
         // A repeated complete group key reads its retained value, so its children bind over
         // source rows just as the original key does. A matching subquery alone is insufficient.
-        if (SubqueryRoots(select).Any(expression => WithinRepeatedGroupKey(expression))) { return scope; }
-        var groupingKeys = select.GroupBy.Any(key => key is SqlGroupingSetExpression)
-            ? GroupingKeys(select.GroupBy).Distinct(new GroupExpressionComparer(this, scope.Local)).ToArray() : select.GroupBy;
+        foreach (var root in SubqueryRoots(select))
+        {
+            if (WithinRepeatedGroupKey(root)) { return scope; }
+        }
+        var groupingKeys = select.GroupBy.Exists(key => key is SqlGroupingSetExpression)
+            ? DistinctGroupKeys(select.GroupBy, scope.Local) : select.GroupBy;
         List<SqlBoundGrouping>? groupingCalls = null;
         if (_queryScopes!.HasGroupingCalls)
         {
@@ -102,7 +104,7 @@ internal sealed partial class SqlPlanner
                     // resolves them later; an unproven match must keep the grouped scope.
                 }
             }
-            return Children(expression).Any(WithinRepeatedGroupKey);
+            return AnyChild(expression, WithinRepeatedGroupKey);
         }
     }
 
@@ -132,6 +134,6 @@ internal sealed partial class SqlPlanner
     private static bool ContainsNode(SqlExpression expression, SqlExpression source)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        return ReferenceEquals(expression, source) || Children(expression).Any(child => ContainsNode(child, source));
+        return ReferenceEquals(expression, source) || AnyChild(expression, child => ContainsNode(child, source));
     }
 }
