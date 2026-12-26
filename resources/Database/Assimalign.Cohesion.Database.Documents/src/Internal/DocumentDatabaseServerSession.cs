@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Net.Sockets;
-using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -32,11 +31,12 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 /// An internal sealed leaf of the root <see cref="DatabaseServerSession"/> (concrete-types plan,
 /// row 11): the base owns the identity, and the negotiated version and authenticated principal,
 /// which the handshake records once each; the engine session is re-exposed typed by a covariant
-/// override.
+/// override. The handshake is <see cref="DatabaseModelServerSession{TDatabase}"/>, which every
+/// model shares.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("DocumentDatabaseServerSession Id={Id}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Internal.DocumentDatabaseServerSession.DebugView))]
-internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
+internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession<DocumentDatabase>
 {
     private static readonly string _shutdownMessage = ErrorMessages.ServerShuttingDown;
 
@@ -44,7 +44,6 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     private readonly IDuplexConnection _connection;
     private readonly DocumentDatabaseServerOptions _options;
     private readonly DocumentDatabaseEngine _engine;
-    private readonly DatabaseAuthenticator _authenticator;
     private readonly CancellationTokenSource _lifetimeSource;
     private readonly long _acceptedTimestamp;
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -70,12 +69,12 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
         DocumentDatabaseServerOptions options,
         DocumentDatabaseEngine engine,
         DatabaseAuthenticator authenticator)
+        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;
         _options = options;
         _engine = engine;
-        _authenticator = authenticator;
         _lifetimeSource = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
         _acceptedTimestamp = DocumentDatabaseEventSource.Log.SessionTimestamp();
     }
@@ -185,7 +184,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             _reader = _channel.Reader;
             _writer = _channel.Writer;
 
-            if (await HandshakeAsync(softStop).ConfigureAwait(false))
+            if (await HandshakeAsync(_channel, _lifetimeSource.Token, softStop).ConfigureAwait(false))
             {
                 await ReadyLoopAsync(softStop).ConfigureAwait(false);
             }
@@ -225,6 +224,14 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             // carries; nothing is reported to the peer.
             _closeReason = reason;
         }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = DocumentDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The peer gets an internal error frame only; the event carries the failure.
@@ -251,153 +258,6 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             {
                 await CleanupAsync().ConfigureAwait(false);
             }
-        }
-    }
-
-    /// <summary>
-    /// Runs startup, version negotiation, database binding, and the authenticate
-    /// exchange under the authentication timeout. Returns true when the session
-    /// reached the ready state.
-    /// </summary>
-    private async Task<bool> HandshakeAsync(CancellationToken softStop)
-    {
-        using var handshakeSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop);
-        handshakeSource.CancelAfter(_options.AuthenticationTimeout);
-
-        try
-        {
-            ProtocolFrame? frame;
-
-            try
-            {
-                frame = await _reader!.ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-            {
-                // Authentication timeout: drop the unauthenticated connection.
-                ReportHandshakeTimeout();
-                return false;
-            }
-
-            if (frame is null)
-            {
-                _closeReason = DocumentDatabaseEventSource.CloseReason.PeerClosed;
-                return false; // The peer closed before starting up.
-            }
-
-            if (frame.Value.Type != ProtocolMessageType.Startup)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.ProtocolViolation, string.Format(ErrorMessages.StartupExpected, frame.Value.Type), string.Empty, string.Empty).ConfigureAwait(false);
-                return false;
-            }
-
-            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiated))
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            SetNegotiatedVersion(negotiated);
-
-            var state = _engine.State;
-            if (state == EngineState.Disposed || state == EngineState.Faulted && _engine.HasEngineWideFailure)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseServerEngineUnavailable, state),
-                    startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            if (DatabaseFileNames.GetRefusalMessage(startup.Database) is { } refusal)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, refusal, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            DocumentDatabase? database = null;
-            DatabaseException? openFailure = null;
-            try
-            {
-                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (DatabaseException exception)
-            {
-                // Only an authenticated peer may learn why an existing database cannot open.
-                openFailure = exception;
-            }
-
-            if (database is null && openFailure is null)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, string.Format(ErrorMessages.DatabaseNotFound, startup.Database), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            // Authenticate exchange. The MVP challenge carries no payload (trust
-            // method); the client's response bytes are handed to the authenticator
-            // as opaque evidence.
-            await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, handshakeSource.Token).ConfigureAwait(false);
-
-            try
-            {
-                frame = await _reader.ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-            {
-                ReportHandshakeTimeout();
-                return false;
-            }
-
-            if (frame is null)
-            {
-                _closeReason = DocumentDatabaseEventSource.CloseReason.PeerClosed;
-                return false;
-            }
-
-            if (frame.Value.Type != ProtocolMessageType.AuthenticateResponse)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.ProtocolViolation, string.Format(ErrorMessages.AuthenticationResponseExpected, frame.Value.Type), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
-
-            if (principal is null)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.AuthenticationFailed, string.Format(ErrorMessages.AuthenticationFailed, startup.Principal), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            if (database is null)
-            {
-                await RefuseHandshakeAsync(openFailure!, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            try
-            {
-                _databaseSession = await database.CreateSessionAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (DatabaseOfflineException exception)
-            {
-                // The database went offline after a failed durable flush (#1243): every session is
-                // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(exception, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
-
-            await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException) when (handshakeSource.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-        {
-            // The authentication timeout lapsed outside the two reads: while the database was
-            // resolved or opened, a handshake frame was written, the authenticator ran, or the
-            // session was created. The connection is dropped without an error frame, as at a
-            // read, and the pump ends the session as it did when the cancellation reached it.
-            ReportHandshakeTimeout();
-            return false;
         }
     }
 
@@ -479,7 +339,9 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             ThrowIfNotPermitted(DatabaseRole.Owner);
             if (execute is not null)
             {
-                var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, _engine.ParserOptions).Parse(execute.Statement);
+                ThrowIfTooLarge(DocumentRequestMemory.Parameters, execute.Parameters.Span);
+                var shared = _databaseSession!.Database.ReadStatement(execute.Statement);
+                var statement = shared.Syntax;
                 using var parametersJson = JsonDocument.Parse(execute.Parameters, new JsonDocumentOptions { MaxDepth = 256 });
                 var result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
@@ -504,7 +366,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                             }
                         }
                     }
-                    return new DocumentQueryRequest(statement, parameters);
+                    return new DocumentQueryRequest(shared, parameters);
                 }, cancellationToken).ConfigureAwait(false);
                 await WriteResultAsync(result, cancellationToken, statement.OqlExpression.Location).ConfigureAwait(false);
             }
@@ -535,6 +397,17 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             await WriteFrameAsync((ProtocolMessageType)DocumentProtocolMessageType.Failure,
                 CreateFailure(code, exception.Message, diagnostics).Encode(), cancellationToken).ConfigureAwait(false);
             return;
+        }
+    }
+
+    // The JSON is still text here. Its elements are counted before any of them is built.
+    private void ThrowIfTooLarge(Func<ReadOnlySpan<byte>, long> measure, ReadOnlySpan<byte> json)
+    {
+        long limit = DatabaseRequestMemory.Limit(_engine.EngineOptions.StatementMemoryBudget);
+        if (DatabaseRequestMemory.MayExceed(json.Length, limit) && measure(json) > limit)
+        {
+            throw new DocumentPlanningException("CD05018", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.RequestMemoryExceeded, limit));
         }
     }
 
@@ -620,6 +493,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             case DocumentProtocolOperation.Delete:
                 if (command.Operation == DocumentProtocolOperation.Put)
                 {
+                    ThrowIfTooLarge(DocumentRequestMemory.Content, command.Content.Span);
                     // A response too large for the frame must never be discovered after a write.
                     _ = ResultFrame(DocumentProtocolMessageType.StoredDocument,
                         new DocumentProtocolStoredDocumentMessage(new Document(command.Id, new DocumentVersion(0), command.Content)).Encode());
@@ -709,31 +583,11 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     }
 
 
-    /// <summary>
-    /// Resolves the startup-requested database on the server's one engine:
-    /// already-open databases first, then an open attempt.
-    /// </summary>
-    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
-    private async ValueTask<DocumentDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
-    {
-        if (_engine.TryGetDatabase(name, out var open))
-        {
-            return open;
-        }
+    /// <inheritdoc />
+    protected override ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken) => _reader!.ReadFrameAsync(cancellationToken);
 
-        try
-        {
-            return await _engine.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DatabaseNotFoundException)
-        {
-            // The engine has no database by that name.
-        }
-
-        return null;
-    }
-
-    private async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    protected override async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
         await _writer!.WriteFrameAsync(new ProtocolFrame(type, payload), cancellationToken).ConfigureAwait(false);
         await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -745,7 +599,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
+    protected override async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -770,37 +624,28 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    /// <summary>
-    /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
-    /// event, and sends the coded error frame (best effort).
-    /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
-    {
-        _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeRefused;
-        DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
-    }
+    /// <inheritdoc />
+    protected override DatabasePrincipalStore GetPrincipals(DocumentDatabase database) => database.Principals;
 
-    /// <summary>
-    /// Refuses the handshake of an authenticated peer because its database cannot be used. The event
-    /// keeps the engine's whole message; the peer gets it without the details of the server's files.
-    /// </summary>
-    private ValueTask RefuseHandshakeAsync(DatabaseException refusal, string database, string principal)
-    {
-        _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeRefused;
-        DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
-        string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
-        return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
-    }
+    /// <inheritdoc />
+    protected override async ValueTask CreateDatabaseSessionAsync(DocumentDatabase database, CancellationToken cancellationToken)
+        => _databaseSession = await database.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
 
-    /// <summary>
-    /// Records that the handshake outlived the authentication timeout, which drops the connection
-    /// without an error frame.
-    /// </summary>
-    private void ReportHandshakeTimeout()
+    /// <inheritdoc />
+    protected override void ReportPeerClosed() => _closeReason = DocumentDatabaseEventSource.CloseReason.PeerClosed;
+
+    /// <inheritdoc />
+    protected override void ReportHandshakeTimedOut()
     {
         _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeTimedOut;
         DocumentDatabaseEventSource.Log.HandshakeTimedOut(this, _options.AuthenticationTimeout);
+    }
+
+    /// <inheritdoc />
+    protected override void ReportHandshakeRefused(string database, string principal, ProtocolErrorCode code, string detail)
+    {
+        _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeRefused;
+        DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
     }
 
     /// <summary>

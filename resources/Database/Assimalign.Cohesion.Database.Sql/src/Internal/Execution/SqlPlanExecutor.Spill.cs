@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,25 +25,38 @@ internal sealed partial class SqlPlanExecutor
             var mode = plan.WindowSpillMode;
             _expressionFlags = (byte)((_expressionFlags & ~6) | ((byte)mode << 1));
         }
-        return (_expressionFlags & functionStatement) != 0
-            ? ExecuteFunctionStatementAsync(plan, statement, cancellationToken, spillOwner, location)
-            : spillOwner is not null && StatementInput(plan) is SqlInsertSelectPlan
+        if ((_expressionFlags & functionStatement) != 0)
+        { return ExecuteFunctionStatementAsync(plan, statement, cancellationToken, spillOwner, location); }
+        // Expressions and spill workspace share one budget, so the scope of the expressions opens first.
+        if (spillOwner?.Database.Engine.TempSpace is not null && !SqlJsonPathExecution.IsStatement(statement.Metrics)
+            && (plan is SqlCreateTableAsPlan || StatementInput(plan) is SqlRelationPlan) && PlanUsesJson(plan, cancellationToken))
+        { return ExecuteJsonRootAsync(plan, statement, cancellationToken, spillOwner, location); }
+        return spillOwner is not null && StatementInput(plan) is SqlInsertSelectPlan
             ? ExecuteAsync(plan, statement.WithSession(spillOwner).WithoutSession(), cancellationToken)
-            : plan is SqlCreateTableAsPlan tableAs && spillOwner?.Database.Engine.TempSpace is not null
-            && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken) && CanSpillTableAs(tableAs, cancellationToken)
+            : plan is SqlCreateTableAsPlan && spillOwner?.Database.Engine.TempSpace is not null && !plan.ContainsRecursion
             ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner, location)
-            : CanExecuteSpillSelect(plan, spillOwner, cancellationToken)
+            : CanExecuteSpillSelect(plan, spillOwner)
                 ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner!, location)
                 : spillOwner?.Database.Engine.TempSpace is not null && ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions &&
                     (plan is SqlSubqueryPlan or SqlCorrelatedSubqueryPlan || plan.ContainsRecursion &&
-                     StatementInput(plan) is SqlRelationPlan && !PlanUsesJson(plan, cancellationToken))
+                     StatementInput(plan) is SqlRelationPlan)
                     ? ExecuteIndexedRootAsync(plan, statement.WithSession(spillOwner), cancellationToken, location)
                     : ExecuteAsync(plan, statement, cancellationToken);
+    }
+
+    private async Task<DatabaseResult> ExecuteJsonRootAsync(SqlPlan plan, SqlStatementContext statement,
+        CancellationToken cancellationToken, SqlDatabaseSession spillOwner, Location? location)
+    {
+        using var work = SqlJsonPathExecution.ForStatement(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
+        work.Enter();
+        return await ExecuteRootAsync(plan, statement, cancellationToken, spillOwner, location).ConfigureAwait(false);
     }
 
     private Task<DatabaseResult> ExecuteIndexedRootAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken token, Location? location)
     {
         bool root = _metrics is null;
+        // In a query that refers to an outer row only IN (SELECT ...) uses files, and it sets its share aside itself.
+        if (plan.ContainsRecursion) { SqlJsonPathExecution.SetAside(statement.Metrics, statement.Session!); }
         var task = ExecuteAsync(plan, statement.WithoutSession(), token);
         if (!root) { return task; }
         if (task.IsCompletedSuccessfully)
@@ -81,30 +93,16 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private bool CanExecuteSpillSelect(SqlPlan plan, SqlDatabaseSession? spillOwner, CancellationToken cancellationToken)
+    private bool CanExecuteSpillSelect(SqlPlan plan, SqlDatabaseSession? spillOwner)
         => spillOwner?.Database.Engine.TempSpace is not null && CanPipelineSource && RecursiveState is null
             && SqlWindowMemory.For(_metrics) is null
             && _subqueryValues is not { HasCorrelatedQueries: true }
             && plan is SqlDistinctOnPlan or SqlSelectPlan or SqlJoinPlan or SqlGroupPlan or SqlSystemViewPlan or SqlConstantPlan or SqlWithPlan or SqlSubqueryPlan or SqlWindowAggregatePlan or SqlSetOperationPlan
             && StatementInput(plan) is SqlRelationPlan and not SqlLockRowsPlan
-            && plan is not SqlGroupingSetsPlan && !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken)
-            && (plan is not SqlSubqueryPlan subquery || !subquery.Queries.Any(query => query.IsCorrelated || query.IsDeferred))
+            && plan is not SqlGroupingSetsPlan && !plan.ContainsRecursion
+            && (plan is not SqlSubqueryPlan subquery || !subquery.Queries.Exists(query => query.IsCorrelated || query.IsDeferred))
             && (plan is not SqlWindowAggregatePlan window || !_definitions.ForceSelectRetentionBasePath && CanSpillWindow(window))
             && (plan is not SqlSetOperationPlan set || CanSpillSetOperation(set));
-
-    private bool CanSpillTableAs(SqlCreateTableAsPlan plan, CancellationToken token)
-    {
-        // Inferred domain checks run during assignment, although the source SELECT merely
-        // reads their columns. Conservatively exclude these checks from spill; assignment
-        // uses a private expression scope, not the source's SQL/JSON statement owner.
-        for (int ordinal = 0; ordinal < plan.Columns.Count; ordinal++)
-        {
-            var column = plan.Columns[ordinal];
-            if (column.DomainName is { } name && SqlJsonUsage.FunctionContains(
-                _definitions.Functions.Types.Find(name)?.Check, _catalog.DefaultCollation, token)) { return false; }
-        }
-        return true;
-    }
 
     private Task<DatabaseResult> ExecuteSpillWindowInputAsync(SqlPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession spillOwner)
@@ -123,6 +121,7 @@ internal sealed partial class SqlPlanExecutor
         {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
             _metrics = metrics; ContainsLike |= plan.ContainsLike;
+            SqlJsonPathExecution.SetAside(metrics, spillOwner);
             var initialized = InitializeWindow(plan, cancellationToken);
             DatabaseResult result;
             if (initialized is SqlWithPlan with)
@@ -268,7 +267,7 @@ internal sealed partial class SqlPlanExecutor
                 SqlOutputSpool.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget, owner, token); return false;
             }
             if (hashInput is not null ? !CanSpillHashGroup(hashInput, owner)
-                : owner is null || orderBy.Count == 0 || orderBy.Any(order => !order.Collation.IsFixed)) { throw; }
+                : owner is null || orderBy.Count == 0 || orderBy.Exists(order => !order.Collation.IsFixed)) { throw; }
             SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, exception);
             SqlStagedSortSource.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget, owner!, token);
             return false;
@@ -287,8 +286,8 @@ internal sealed partial class SqlPlanExecutor
         long grant = System.Math.Min(int.MaxValue, budget - _metrics!.HashMemoryBytes - source.ReadReservation);
         int bound = SqlTempSort.Bound(grant);
         if (grant < 65536 || bound < 16) { throw SqlExecutionException.StatementMemoryBudget(budget); }
-        var columns = orderBy.Select(order => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst,
-            order.Collation.Resolve(evaluator.SubqueryValues))).ToArray();
+        var columns = orderBy.MapToArray(order => new SqlTempSortKeyCodec.Column(order.IsDescending, order.NullsFirst,
+            order.Collation.Resolve(evaluator.SubqueryValues)));
         var families = new byte[columns.Length];
         long maximumDecodedRowBytes = 0;
         StorageTempSortReader reader;
@@ -312,7 +311,7 @@ internal sealed partial class SqlPlanExecutor
                 if (orderBy is SqlDistinctOnOrdering distinctOn) { distinctOn.CaptureKeys(output, keys); }
                 if (!SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key)
                     || !SqlTempRowCodec.TryGetSpillLength(output, _metrics, budget, out _)
-                    || !SqlTempRowCodec.TryEncode(output, out var value))
+                    || !SqlTempRowCodec.TryEncode(output, _metrics, out var value))
                 { throw SqlExecutionException.StatementMemoryBudget(budget); }
                 maximumDecodedRowBytes = System.Math.Max(maximumDecodedRowBytes, SqlTempRowCodec.DecodedBytes(output));
                 SqlTempSort.Append(source.Statement, ref sorter, ref bound, key, value, budget, token);
@@ -342,12 +341,12 @@ internal sealed partial class SqlPlanExecutor
         try
         { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
             source.Statement, reader, offset?.Count ?? 0, limit?.Count ?? -1, source.Owner, grant, maximumDecodedRowBytes,
-            ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+            _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
         catch (System.Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
         try
         {
             if (deferProjection) { result.Transform(row => ProjectRow(row, projections, evaluator, token), _metrics, budget, token); }
-            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(evaluator.SubqueryValues)).ToArray()), _metrics, budget, token); }
+            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.MapToArray(p => p.Collation.Resolve(evaluator.SubqueryValues))), _metrics, budget, token); }
             result.CaptureMetrics(_metrics);
             return (DatabaseResult)result;
         }
@@ -364,11 +363,11 @@ internal sealed partial class SqlPlanExecutor
         try
         { result = new SqlSpilledResultSet(((DatabaseResultSet)MaterializeProjected(projections, [])).Columns,
             source.Statement, source.TransferOutput(), offset?.Count ?? 0, limit?.Count ?? -1, source.Owner, _definitions.StatementMemoryBudget - _metrics!.HashMemoryBytes, source.MaximumDecodedRowBytes,
-            ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
+            _metrics.LargeValueSources, ownsStatement: !source.SharedStatement, stageResult: _metrics!.IsStageResult, internalResult: _metrics.IsInternalResult); }
         catch (System.Exception exception) { if (!source.SharedStatement) { SqlSpilledResultSet.ReleaseAfterFailure(source.Statement, exception); } throw; }
         try
         {
-            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.Select(p => p.Collation.Resolve(evaluator.SubqueryValues)).ToArray()), _metrics!, _definitions.StatementMemoryBudget, token); }
+            if (distinct) { result.Deduplicate(new GroupKeyComparer(projections.MapToArray(p => p.Collation.Resolve(evaluator.SubqueryValues))), _metrics!, _definitions.StatementMemoryBudget, token); }
             result.CaptureMetrics(_metrics!);
             return (DatabaseResult)result;
         }

@@ -7,8 +7,8 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static partial class DocumentPlanExecutor
 {
-    // Adds the rows of a select that takes its order from an index. False when the documents of one
-    // key do not fit in the statement's memory: the caller reads the whole input then.
+    // Adds the rows of a select that takes its order from an index, or that needs any one row of it. False
+    // when the documents of one key do not fit in the statement's memory: the caller reads the whole input then.
     private static async ValueTask<bool> TryReadOrderedAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentPlan plan, DocumentOrderedIndexCandidate consumed, DocumentExpressionEvaluator evaluator,
         DocumentNestedExecutionContext? nested, SelectedRows rows, CancellationToken cancellationToken)
@@ -30,14 +30,8 @@ internal static partial class DocumentPlanExecutor
             operation.EnsureActive();
             var current = cursor.Current;
             if (plan.Access.IdentityRange?.Contains(current.Document.Id) == false) { continue; }
-            if (bucket.Count > 0 && !current.Key.Encoded.Span.StartsWith(prefix.Span))
-            {
-                if (await AddBucketAsync().ConfigureAwait(false)) { return true; }
-                bucket.Clear();
-
-                // The backing array is used again for the next key and stays charged.
-                listed.Rewind(bucket.Capacity * 96L);
-            }
+            if (bucket.Count > 0 && !current.Key.Encoded.Span.StartsWith(prefix.Span) &&
+                await AddBucketAsync().ConfigureAwait(false)) { return true; }
             if (bucket.Count == 0)
             {
                 prefix = DocumentIndexKeys.OrderPrefix(current.Key, consumed.Ordering.OrderPrefixKeys);
@@ -54,6 +48,9 @@ internal static partial class DocumentPlanExecutor
             listed.Charge(bytes);
             bucket.Capacity = capacity;
             bucket.Add(current.Document);
+
+            // The order among equal keys means nothing here, so no document waits for the next entry.
+            if (plan.Logical.AsksForAnyRow && await AddBucketAsync().ConfigureAwait(false)) { return true; }
         }
         await AddBucketAsync().ConfigureAwait(false);
         return true;
@@ -73,12 +70,16 @@ internal static partial class DocumentPlanExecutor
                     return isRepeated;
                 });
             }
-            foreach (var row in ReadDocuments(operation, bucket, ReturnsWholeDocument(query), evaluator, cancellationToken))
+            foreach (var row in ReadDocuments(operation, bucket, readsContent: true, ReturnsWholeDocument(query), evaluator, cancellationToken))
             {
                 if (!await MatchesAsync(query.Predicate, row, null, evaluator, nested).ConfigureAwait(false)) { continue; }
                 await rows.AddAsync(row).ConfigureAwait(false);
                 if (rows.IsComplete) { return true; }
             }
+            bucket.Clear();
+
+            // The backing array is used again for the next key and stays charged.
+            listed.Rewind(bucket.Capacity * 96L);
             return false;
         }
     }

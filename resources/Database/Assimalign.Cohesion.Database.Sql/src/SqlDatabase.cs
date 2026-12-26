@@ -77,12 +77,16 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         _engine = engine;
         _storage = storage;
-        _catalog = recover ? SqlCreation.Load(name, storage, storage.Data, resume) : SqlCatalog.Open(storage);
+        // The check of an open has read the catalog. Only a new storage comes without one.
+        _catalog = (SqlCatalog?)storage.CheckedCatalog ?? (recover
+            ? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageNotChecked, name))
+            : SqlCatalog.Open(storage));
+        Principals = DatabasePrincipalStore.Load(storage, storage.InsertRow, storage.DeleteRow);
 
         // Bind canonical CHECK and DEFAULT definitions once at open so a broken
         // definition fails here with the table name. Writes reuse these bindings.
         _definitions = new SqlBoundTableCache(_catalog, new SqlFunctionEnvironment(engine.Functions, name, engine.Types), cancellationToken)
-        { StatementMemoryBudget = engine.EngineOptions.StatementMemoryBudget, ExpressionNestingLimit = engine.EngineOptions.ExpressionNestingLimit };
+        { Engine = engine, StatementMemoryBudget = engine.EngineOptions.StatementMemoryBudget, ExpressionNestingLimit = engine.EngineOptions.ExpressionNestingLimit };
         try
         {
             _definitions.BindCatalog(cancellationToken);
@@ -93,7 +97,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
 
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage),
-            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit)
+            PruneIndexesAsync, engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit)
         {
             GuardIndependentWrites = true
         };
@@ -133,7 +137,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
         catch (IndexFormatException exception)
         {
-            // The format gate above vouches for the trees only through the
+            // The check of the open vouches for the trees only through the
             // catalog's marker. The index manager checks each tree's own page
             // format as it attaches it, and a tree the marker does not describe —
             // a damaged root, or pages written by another engine build — fails the
@@ -291,6 +295,22 @@ public sealed partial class SqlDatabase : DatabaseInstance
 
     internal SqlPlanCache PlanCache { get; } = new();
 
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
+    }
+
     /// <summary>
     /// Gets the database's transaction coordinator (the MVCC composition sessions
     /// bind to), for the engine's background workers and tests.
@@ -426,7 +446,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
             _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
             _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
                 new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.Message), innerException: error),
             _ when DatabaseFailure.IsStorageFailure(error) => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CS06041", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
             _ => error,

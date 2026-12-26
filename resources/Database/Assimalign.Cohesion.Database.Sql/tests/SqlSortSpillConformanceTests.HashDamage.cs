@@ -42,9 +42,9 @@ public sealed partial class SqlSortSpillConformanceTests
                 // Widen both numeric keys by four bytes and replace COUNT's eight-byte
                 // payload with NULL: valid codec, identical total record length.
                 int length = BinaryPrimitives.ReadInt32LittleEndian(page.AsSpan(32));
-                SqlTempRowCodec.TryDecode(page.AsSpan(36, length), out var row).ShouldBeTrue();
+                SqlTempRowCodec.TryDecode(page.AsSpan(36, length), null, out var row).ShouldBeTrue();
                 row[1] = (long)row[1].ShouldBeOfType<int>(); row[2] = (long)row[2].ShouldBeOfType<int>(); row[3] = null;
-                SqlTempRowCodec.TryEncode(row, out var bytes).ShouldBeTrue(); bytes.Length.ShouldBe(length);
+                SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var bytes).ShouldBeTrue(); bytes.Length.ShouldBe(length);
                 bytes.CopyTo(page, 36);
             }
             BinaryPrimitives.WriteUInt32LittleEndian(page.AsSpan(28), 0);

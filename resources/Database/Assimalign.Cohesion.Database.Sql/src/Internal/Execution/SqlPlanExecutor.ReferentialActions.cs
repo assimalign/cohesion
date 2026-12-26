@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -14,18 +13,45 @@ internal sealed partial class SqlPlanExecutor
 {
     // UPDATE and ON CONFLICT share one final-state view, including incoming references
     // whose old parent key may be provided by a different replacement in a key swap.
-    private static SqlConstraintUpdates BuildConstraintUpdates(SqlCatalogTable table,
-        IEnumerable<(ulong Location, object?[] OldValues, object?[] NewValues)> replacements,
+    private static SqlConstraintUpdates BuildConstraintUpdates<TReplacement>(SqlCatalogTable table,
+        List<TReplacement> replacements,
+        Func<TReplacement, (ulong Location, object?[] OldValues, object?[] NewValues)> read,
         IReadOnlyList<(int Ordinal, SqlBoundExpression Value)> assignments)
     {
-        var rows = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate>();
-        var assigned = assignments.Select(assignment => assignment.Ordinal).ToHashSet();
-        foreach (var row in replacements)
+        var rows = new Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate>(replacements.Count);
+        var assigned = AssignedOrdinals(assignments);
+        foreach (var replacement in replacements)
         {
+            var row = read(replacement);
             rows.Add((table.ObjectId, row.Location), new SqlConstraintUpdate(table,
                 SqlRecordLocation.Unpack(row.Location), row.OldValues, row.NewValues, assigned));
         }
         return new SqlConstraintUpdates(rows);
+    }
+
+    private static HashSet<int> AssignedOrdinals(IReadOnlyList<(int Ordinal, SqlBoundExpression Value)> assignments)
+    {
+        var assigned = new HashSet<int>(assignments.Count);
+        for (int i = 0; i < assignments.Count; i++) { assigned.Add(assignments[i].Ordinal); }
+        return assigned;
+    }
+
+    // The replacements of each table in the order of their first row.
+    private static List<(SqlCatalogTable Table, List<SqlConstraintUpdate> Rows)> GroupByTable(
+        Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate> updates)
+    {
+        var groups = new List<(SqlCatalogTable Table, List<SqlConstraintUpdate> Rows)>();
+        foreach (var update in updates.Values)
+        {
+            List<SqlConstraintUpdate>? rows = null;
+            for (int i = 0; i < groups.Count && rows is null; i++)
+            {
+                if (ReferenceEquals(groups[i].Table, update.Table)) { rows = groups[i].Rows; }
+            }
+            if (rows is null) { groups.Add((update.Table, rows = [])); }
+            rows.Add(update);
+        }
+        return groups;
     }
 
     private static bool HasPendingParent(SqlBoundConstraintKey key, object?[] values, SqlConstraintUpdates updates,
@@ -36,7 +62,7 @@ internal sealed partial class SqlPlanExecutor
         // Keep the cached projected lookup; a physical parent probe would add work to
         // every ordinary referenced-key UPDATE (#1198). Deleted proposals cannot substitute.
         var matches = updates.Find(key, values, metrics, cancellationToken);
-        if (deletions is null || deletions.Count == 0) { return matches.Any(); }
+        if (deletions is null || deletions.Count == 0) { return HasRow(matches); }
         foreach (var row in matches)
         { if (!deletions.ContainsKey((key.Table.ObjectId, SqlRecordLocation.Pack(row.Location.PageId, row.Location.SlotIndex)))) { return true; } }
         return false;
@@ -71,18 +97,25 @@ internal sealed partial class SqlPlanExecutor
     private class SqlConstraintUpdates
     {
         private readonly Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate> _rows;
-        private readonly Dictionary<ulong, SqlConstraintUpdate[]>? _tables;
+        private readonly Dictionary<ulong, List<SqlConstraintUpdate>>? _tables;
         private readonly Dictionary<SqlBoundConstraintKey, Dictionary<object?[], List<((PageId PageId, int SlotIndex) Location, object?[] Values)>>> _indexes = [];
 
         internal SqlConstraintUpdates(Dictionary<(ulong ObjectId, ulong Location), SqlConstraintUpdate> rows, bool indexRows = true)
         {
             _rows = rows;
-            _tables = indexRows ? rows.Values.GroupBy(row => row.Table.ObjectId).ToDictionary(group => group.Key, group => group.ToArray()) : null;
+            if (!indexRows) { return; }
+            _tables = [];
+            foreach (var row in rows.Values)
+            {
+                if (!_tables.TryGetValue(row.Table.ObjectId, out var table)) { _tables.Add(row.Table.ObjectId, table = []); }
+                table.Add(row);
+            }
         }
 
         internal bool TryGet((ulong ObjectId, ulong Location) key, out SqlConstraintUpdate row) => _rows.TryGetValue(key, out row!);
         internal IEnumerable<SqlConstraintUpdate> Values => _rows.Values;
         internal bool ContainsKey((ulong ObjectId, ulong Location) key) => _rows.ContainsKey(key);
+        internal bool Holds(SqlCatalogTable table) => this is SqlMergeConstraintUpdates merge ? merge.HoldsMutable(table) : _tables!.ContainsKey(table.ObjectId);
 
         internal IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> Find(
             SqlBoundConstraintKey projection, object?[] keys, SqlStatementMetrics metrics, CancellationToken cancellationToken)
@@ -143,6 +176,8 @@ internal sealed partial class SqlPlanExecutor
 
         internal SqlDmlMemory Memory { get; }
 
+        internal bool HoldsMutable(SqlCatalogTable table) => _tables.ContainsKey(table.ObjectId);
+
         internal IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> FindMutable(
             SqlBoundConstraintKey projection, object?[] keys, SqlStatementMetrics metrics, CancellationToken cancellationToken)
         {
@@ -158,8 +193,13 @@ internal sealed partial class SqlPlanExecutor
                     Add(row, projection.Read(row.NewValues), index);
                 }
             }
-            return index.Keys.TryGetValue(keys, out var matches)
-                ? matches.Values.Select(row => (row.Location, row.NewValues)) : [];
+            return index.Keys.TryGetValue(keys, out var matches) ? ProposedRows(matches) : [];
+        }
+
+        private static IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ProposedRows(
+            Dictionary<ulong, SqlConstraintUpdate> matches)
+        {
+            foreach (var row in matches.Values) { yield return (row.Location, row.NewValues); }
         }
 
         internal void Refresh(SqlConstraintUpdate row, bool added)
@@ -211,10 +251,17 @@ internal sealed partial class SqlPlanExecutor
                 Memory.Reserve(128); // canonical projected key and bucket directory
                 index.Keys.Add(key, bucket = []);
             }
-            else { key = index.Rows[bucket.Keys.First()]; }
+            else { key = index.Rows[FirstLocation(bucket)]; }
             Memory.Reserve(192); // bucket entry, reverse location entry and growth
             bucket.Add(location, row);
             index.Rows.Add(location, key);
+        }
+
+        private static ulong FirstLocation(Dictionary<ulong, SqlConstraintUpdate> bucket)
+        {
+            using var locations = bucket.Keys.GetEnumerator();
+            locations.MoveNext();
+            return locations.Current;
         }
 
         public void Dispose()
@@ -270,7 +317,7 @@ internal sealed partial class SqlPlanExecutor
                         cancellationToken.ThrowIfCancellationRequested();
                         if (constraint.OnDelete is not (SqlCatalogReferentialAction.SetNull or SqlCatalogReferentialAction.SetDefault)) { continue; }
                         var keys = reference.ParentKey.Read(deletion.EffectiveValues ?? deletion.Values);
-                        if (keys.Any(value => value is null)) { continue; }
+                        if (keys.HasNull()) { continue; }
                         var actionView = final;
                         var matches = CollectConstraintMatches(actionView is null
                             ? FindConstraintRows(reference.ChildKey, keys, statement, cancellationToken, IncomingSnapshot(reference, statement))
@@ -319,7 +366,7 @@ internal sealed partial class SqlPlanExecutor
                                         (deletion.Table.ObjectId, SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex), constraint),
                                         child, update.NewValues[ordinal], value, statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget));
                                 }
-                                changed |= !Equals(update.NewValues[ordinal], value);
+                                changed |= !Equals(SqlLargeValue.Read(update.NewValues[ordinal]), value);
                                 update.NewValues[ordinal] = value;
                                 update.Assigned.Add(ordinal);
                             }
@@ -343,7 +390,7 @@ internal sealed partial class SqlPlanExecutor
                     var current = final ?? new SqlConstraintUpdates(updates);
                     var releasedDeletes = new List<SqlParentReference>();
                     int before = deletions.Count;
-                    foreach (var deletion in deletions.Values.ToArray())
+                    foreach (var deletion in new List<SqlConstraintDelete>(deletions.Values))
                     {
                         foreach (var reference in IncomingReferences(deletion.Table, statement, cancellationToken))
                         {
@@ -396,41 +443,48 @@ internal sealed partial class SqlPlanExecutor
         if (finalRows is not null && !validateUpdates) { return indexed; }
         var references = new List<SqlParentReference>();
         var released = new List<SqlParentReference>();
-        foreach (var group in updates.Values.GroupBy(update => update.Table))
+        var tables = GroupByTable(updates);
+        foreach (var (table, rows) in tables)
         {
-            var table = group.Key;
             var bound = _definitions.Get(table, cancellationToken);
-            foreach (var update in group)
+            var proposals = new List<object?[]>(rows.Count);
+            var stored = new List<object?[]>(rows.Count);
+            foreach (var update in rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 CheckDomains(bound, update.NewValues, ExecutionEvaluator(null, cancellationToken, transactionTimestamp: statement.TransactionStart),
-                    update.Location.PageId.Value < 0 ? null : update.Assigned.ToArray());
+                    update.Location.PageId.Value < 0 ? null : [.. update.Assigned]);
+                proposals.Add(update.NewValues);
                 if (update.Location.PageId.Value >= 0)
-                { ValidateParentUpdate(table, update.OldValues, update.NewValues, statement, cancellationToken, deletions, indexed); }
+                {
+                    ValidateParentUpdate(table, update.OldValues, update.NewValues, statement, cancellationToken, deletions, indexed);
+                    stored.Add(update.OldValues);
+                }
                 update.NewVersion = SqlRowCodec.Encode(table, update.NewValues, statement.Transaction.Sequence);
                 statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)?.Retain(update.NewVersion);
             }
             // PostgreSQL ri_triggers.c:2800-2822 uses a fresh regular (committed)
             // snapshot in ReadCommitted, not the all-writers child-discovery image.
-            ValidateRows(table, group.Select(update => update.NewValues).ToList(), statement, cancellationToken,
+            ValidateRows(table, proposals, statement, cancellationToken,
                 references: references, deletions: deletions, updates: indexed,
                 foreignKeySnapshot: statement.Transaction.IsolationLevel == IsolationLevel.ReadCommitted ? statement.Transaction.Snapshot : null);
-            CollectReleasedReferences(table, group.Where(update => update.Location.PageId.Value >= 0).Select(update => update.OldValues).ToList(), released, statement, cancellationToken);
+            CollectReleasedReferences(table, stored, released, statement, cancellationToken);
         }
         await AcquireParentRowLocksAsync(references, statement, cancellationToken, cascade: true).ConfigureAwait(false);
         await AcquireParentRowLocksAsync(released, statement, cancellationToken, validate: false, cascade: true).ConfigureAwait(false);
         // All row and reference locks precede unique-key locks and the physical bracket.
-        foreach (var group in updates.Values.GroupBy(update => update.Table).OrderBy(group => group.Key.ObjectId))
+        tables.Sort(static (left, right) => left.Table.ObjectId.CompareTo(right.Table.ObjectId));
+        foreach (var (table, rows) in tables)
         {
-            var indexes = GetLiveIndexes(group.Key, statement);
+            var indexes = GetLiveIndexes(table, statement);
             var hashes = new List<ulong>();
-            foreach (var update in group)
+            foreach (var update in rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (update.Location.PageId.Value >= 0) { CollectUniqueKeyHashes(indexes, group.Key, update.OldValues, hashes, cancellationToken); }
-                ValidateIndexKeysAndCollectUniqueHashes(indexes, group.Key, update.NewValues, hashes, cancellationToken);
+                if (update.Location.PageId.Value >= 0) { CollectUniqueKeyHashes(indexes, table, update.OldValues, hashes, cancellationToken); }
+                ValidateIndexKeysAndCollectUniqueHashes(indexes, table, update.NewValues, hashes, cancellationToken);
             }
-            await AcquireUniqueKeyLocksAsync(statement, group.Key.ObjectId, hashes, cancellationToken, cascade: true).ConfigureAwait(false);
+            await AcquireUniqueKeyLocksAsync(statement, table.ObjectId, hashes, cancellationToken, cascade: true).ConfigureAwait(false);
         }
         return indexed;
     }

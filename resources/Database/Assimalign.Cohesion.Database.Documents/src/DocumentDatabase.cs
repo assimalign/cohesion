@@ -56,6 +56,11 @@ public sealed class DocumentDatabase : DatabaseInstance
     private readonly DocumentDatabaseEngine _engine;
     private ulong _lastWriter;
 
+    /// <summary>
+    /// Gets the statements that the sessions of this database share.
+    /// </summary>
+    internal DatabaseStatementCache<DocumentStatement> Statements { get; } = new();
+
     // Test seam at the snapshot cleanup boundary, including operations without a pin.
     internal Action? BeforeSnapshotPinRelease { get; set; }
 
@@ -64,13 +69,25 @@ public sealed class DocumentDatabase : DatabaseInstance
     internal Action<DocumentMergePhase>? ObserveMergePhase { get; set; }
     internal Func<DocumentWindowCharge, bool>? SkipWindowCharge { get; set; }
 
+    /// <summary>
+    /// Parses a text, or takes the statement that an earlier execution of the same text left.
+    /// </summary>
+    internal DocumentStatement ReadStatement(string text)
+    {
+        bool keeps = text.Length <= DatabaseStatementCache<DocumentStatement>.TextLimit;
+        if (keeps && Statements.Find(text) is { } known) { return known; }
+        var statement = DocumentStatement.Parse(text, _engine.ParserOptions);
+        if (keeps && statement.Syntax.FirstError is null) { Statements.Add(statement); }
+        return statement;
+    }
+
     internal DocumentDatabase(DatabaseName name, DocumentDatabaseEngine engine, DocumentStorage storage, bool recover)
         : base(name, engine)
     {
         _engine = engine;
         DataStorage = storage;
         Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records,
-            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
+            PruneIndexesAsync, engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
@@ -87,12 +104,8 @@ public sealed class DocumentDatabase : DatabaseInstance
         Coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         Coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
-        // Indexing owns the B-tree page format (#1194) and checks each tree's root
-        // page as it attaches the tree. That happens inside the catalog's open, after
-        // the recovery scrub has written to the database, so the check runs here
-        // first: a database whose indexes this engine cannot read is refused before
-        // anything is written to it.
-        try { EnsureFormats(name, storage); }
+        // The scrub below writes. A damaged principal record refuses the open before that.
+        try { Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry); }
         catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
 
         if (recover)
@@ -132,9 +145,27 @@ public sealed class DocumentDatabase : DatabaseInstance
             }
         };
         Catalog.IndexBuildMemoryBudget = engine.EngineOptions.StatementMemoryBudget;
+        Catalog.TempSpace = engine.TempSpace;
         Catalog.ReclamationCheckpointDue = () => engine.CheckpointNeededSignal.IsSet || storage.IsCheckpointDue(engine.EngineOptions.CheckpointInterval);
     }
 
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
+    }
+
+    // Runs inside the open of the storage, before recovery writes a page.
     internal static void EnsureFormats(DatabaseName name, DocumentStorage storage)
     {
         try
@@ -484,7 +515,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
         _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
             new DocumentPlanningException("CD05018",
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.Message), innerException: error),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,

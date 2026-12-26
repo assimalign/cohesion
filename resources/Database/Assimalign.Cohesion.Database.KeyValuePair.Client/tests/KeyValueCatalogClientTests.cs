@@ -267,6 +267,40 @@ public sealed class KeyValueCatalogClientTests
         await peer.WaitAsync(token);
     }
 
+    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Client] - A result row whose bytes cannot be decoded is a protocol violation")]
+    [InlineData(200)]
+    [InlineData((int)DatabaseType.Int64, 1, 2)]
+    [InlineData((int)DatabaseType.String, 0, 65)]
+    [InlineData((int)DatabaseType.String, 0, 255, 0, 0)]
+    [InlineData((int)DatabaseType.Date, 255, 255, 255, 255)]
+    public async Task GetStatisticsAsync_UndecodableRow_ShouldReportProtocolViolationAndDiscard(params int[] row)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = timeout.Token;
+        await using var listener = CreateListener(tcp: false);
+        await listener.BindAsync(token);
+        await using var client = CreateClient(listener);
+        Task peer = ServeAsync(listener, KeyValueProtocol.Family, async channel =>
+        {
+            await ExpectStatisticsAsync(channel, token);
+            await WriteFrameAsync(channel, (ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader,
+                new ProtocolResultHeaderMessage(_statisticsColumns).Encode(), token);
+            await WriteFrameAsync(channel, (ProtocolMessageType)KeyValueProtocolMessageType.ResultRow,
+                row.Select(value => (byte)value).ToArray(), token);
+        }, token);
+        await using var connection = await client.ConnectAsync(token);
+
+        // Act
+        var error = await Should.ThrowAsync<KeyValueClientException>(async () => await connection.GetStatisticsAsync(token));
+
+        // Assert
+        error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        error.ConnectionUsable.ShouldBeFalse();
+        connection.IsOpen.ShouldBeFalse();
+        await peer.WaitAsync(token);
+    }
+
     [Fact(DisplayName = "Cohesion Test [KeyValuePair.Client] - Malformed WRITE shapes leave the connection usable")]
     public async Task WriteAsync_MalformedShapes_ShouldRefuseAndKeepConnection()
     {

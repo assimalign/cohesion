@@ -14,10 +14,11 @@ internal sealed class SqlBoundBetween : SqlBoundExpression
     /// <param name="low">The bound lower end.</param>
     /// <param name="high">The bound upper end.</param>
     /// <param name="isNegated"><see langword="true"/> for <c>NOT BETWEEN</c>.</param>
+    /// <param name="isSymmetric"><see langword="true"/> when either bound may be the lower one.</param>
     /// <param name="lowCollation">The collation of the operand and the lower end.</param>
     /// <param name="highCollation">The collation of the operand and the upper end.</param>
     internal SqlBoundBetween(SqlBoundExpression lowOperand, SqlBoundExpression highOperand,
-        SqlBoundExpression low, SqlBoundExpression high, bool isNegated,
+        SqlBoundExpression low, SqlBoundExpression high, bool isNegated, bool isSymmetric,
         SqlBoundCollation lowCollation, SqlBoundCollation highCollation)
         : base(SqlBoundExpressionKind.Between)
     {
@@ -26,6 +27,7 @@ internal sealed class SqlBoundBetween : SqlBoundExpression
         Low = low;
         High = high;
         IsNegated = isNegated;
+        IsSymmetric = isSymmetric;
         LowCollation = lowCollation;
         HighCollation = highCollation;
     }
@@ -44,6 +46,11 @@ internal sealed class SqlBoundBetween : SqlBoundExpression
 
     /// <summary>Gets whether the test is <c>NOT BETWEEN</c>.</summary>
     internal bool IsNegated { get; }
+
+    /// <summary>
+    /// Gets whether either bound may be the lower one (<c>BETWEEN SYMMETRIC</c>).
+    /// </summary>
+    internal bool IsSymmetric { get; }
 
     /// <summary>Gets the collation of the operand and the lower end.</summary>
     internal SqlBoundCollation LowCollation { get; }

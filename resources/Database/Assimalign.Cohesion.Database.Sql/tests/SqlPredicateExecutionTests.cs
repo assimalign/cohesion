@@ -355,7 +355,7 @@ public sealed class SqlPredicateExecutionTests
         var error = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
         // Assert
         error.Message.ShouldContain("uses data-storage format 24", Case.Sensitive);
-        error.Message.ShouldContain("supports only format 51", Case.Sensitive);
+        error.Message.ShouldContain("supports only format 53", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Persisted predicates: equality distinguishes truth, negation and ESCAPE")]
@@ -617,8 +617,8 @@ public sealed class SqlPredicateExecutionTests
         // Act / Assert: direct expressions, cached view expressions and a stored CHECK.
         (await RowsAsync(session, "SELECT " + projections + oneRow)).ShouldHaveSingleItem().ShouldBe(expected);
         (await RowsAsync(session, "SELECT * FROM common_view")).ShouldHaveSingleItem().ShouldBe(expected);
-        // Physical rows have an 8092-byte limit. Small values use the original
-        // column CHECK; large CHECK inputs are constructed from a stored seed.
+        // Small values use the original column CHECK; large CHECK inputs are
+        // constructed from a stored seed.
         string storedValue = length <= 1024 ? $"RPAD('x', {length}, 'x')" : "'x'";
         await ExecuteAsync(session, $"INSERT INTO checked_common VALUES ({storedValue})");
         (await RowsAsync(session, $"SELECT LENGTH({checkedValue}) FROM checked_common")).ShouldHaveSingleItem()[0].ShouldBe(length);

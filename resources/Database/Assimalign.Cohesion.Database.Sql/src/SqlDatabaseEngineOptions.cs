@@ -21,8 +21,11 @@ namespace Assimalign.Cohesion.Database.Sql;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.SqlDatabaseEngineOptions.DebugView))]
 public sealed class SqlDatabaseEngineOptions
 {
-    // Test override. Production uses the shared transaction limit.
+    // Test override: the undo bytes of a transaction, in memory and in temporary files.
     internal int? UndoLedgerLimit { get; set; }
+
+    // Test override: the undo bytes a transaction keeps in memory before it uses temporary files.
+    internal int? UndoMemoryLimit { get; set; }
 
     /// <summary>
     /// Gets or sets how commits reach stable storage across every database this
@@ -99,7 +102,9 @@ public sealed class SqlDatabaseEngineOptions
     /// Each merge head uses one page plus the largest framed record. A sort can reduce fan-in to two.
     /// Hash joins require at least 262144 bytes. Their merge allowance includes 48 bytes of framing per build row,
     /// and each decoded build record plus 152 bytes of chunk overhead must fit one quarter of the grant.
-    /// CTAS publishes only after all copying succeeds.</remarks>
+    /// CTAS publishes only after all copying succeeds.
+    /// The parameter values of one wire request have a separate allowance of this size, with a floor
+    /// of 1 MiB. A request over it is refused with CS05067 before its values are decoded.</remarks>
     public long StatementMemoryBudget { get; set; } = 64L * 1024 * 1024;
 
     // A grant too small to hold an ordinary statement's tree still has to parse the statement
@@ -128,7 +133,8 @@ public sealed class SqlDatabaseEngineOptions
 
     /// <summary>Gets or sets the engine's physical temporary-byte quota. Null fixes the quota at
     /// min(10 GiB, 25% of available volume bytes), measured after startup sweeping; an unavailable probe uses zero until the first run retries.
-    /// Zero refuses all growth. Must be nonnegative. The live free-space floor always applies.</summary>
+    /// Zero refuses all growth. Must be nonnegative. The live free-space floor always applies.
+    /// Queries share the quota with the undo that transactions keep past 64 MiB each.</summary>
     public long? TempSpaceQuota { get; set; }
 
     /// <summary>
@@ -136,6 +142,7 @@ public sealed class SqlDatabaseEngineOptions
     /// StatementMemoryBudget, saturating at Int64.MaxValue. Zero refuses growth. Must be nonnegative.
     /// Eligible root SELECT and CTAS source-root sorts, plain fixed-state hash aggregation, unordered hash DISTINCT,
     /// hash joins and retained normalized join buffers spill. Their source, partition, index and sort files share this quota.
+    /// Building a full-text or spatial index over more entries than the memory budget admits also sorts in these files.
     /// Sealing a hash join releases consumed input pages as the packed index grows. Allow up to 48 additional
     /// pages for merge inputs and rounding, plus the chunk directory and any staged inputs of the statement.
     /// </summary>
@@ -345,6 +352,7 @@ public sealed class SqlDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         UndoLedgerLimit = UndoLedgerLimit,
+        UndoMemoryLimit = UndoMemoryLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         ExpressionNestingLimit = ExpressionNestingLimit,

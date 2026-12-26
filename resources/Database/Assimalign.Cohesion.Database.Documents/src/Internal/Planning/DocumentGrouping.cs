@@ -20,6 +20,9 @@ internal sealed class DocumentGrouping
     private readonly Dictionary<OqlExpression, int> _slots = new(ReferenceEqualityComparer.Instance);
     private readonly List<OqlCallExpression> _aggregates = [];
 
+    // The paths that go on behind a key, with the number of steps that the key has taken already.
+    private Dictionary<OqlExpression, int>? _parts;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="DocumentGrouping"/> class.
     /// </summary>
@@ -44,6 +47,27 @@ internal sealed class DocumentGrouping
     public bool TryFind(OqlExpression expression, out int slot) => _slots.TryGetValue(expression, out slot);
 
     public void AddKey(OqlExpression expression, int key) => _slots[expression] = key;
+
+    /// <summary>
+    /// Lets a path read a part of a key.
+    /// </summary>
+    /// <param name="path">The path, which begins with the key.</param>
+    /// <param name="key">The place of the key.</param>
+    /// <param name="start">The first step behind the key.</param>
+    public void AddKeyPart(OqlPathExpression path, int key, int start)
+    {
+        _slots[path] = key;
+        (_parts ??= new(ReferenceEqualityComparer.Instance))[path] = start;
+    }
+
+    /// <summary>
+    /// Gets whether an expression reads a part of its key, and where its own steps begin.
+    /// </summary>
+    public bool TryFindPart(OqlExpression expression, out int start)
+    {
+        start = 0;
+        return _parts is not null && _parts.TryGetValue(expression, out start);
+    }
 
     public void AddAggregate(OqlCallExpression call)
     {

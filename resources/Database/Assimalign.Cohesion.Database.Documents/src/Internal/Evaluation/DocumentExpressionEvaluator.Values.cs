@@ -27,8 +27,8 @@ internal sealed partial class DocumentExpressionEvaluator
     internal static object? ValuesEqual(object? left, object? right, System.Threading.CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        left = left is JsonElement leftJson ? ReadJson(leftJson) : Normalize(left);
-        right = right is JsonElement rightJson ? ReadJson(rightJson) : Normalize(right);
+        left = ReadValue(left);
+        right = ReadValue(right);
         if (left is DocumentMissing || right is DocumentMissing) { return DocumentMissing.Instance; }
         if (left is null || right is null) { return null; }
         if (Kind(left) != Kind(right)) { return false; }

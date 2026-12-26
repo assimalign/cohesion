@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
@@ -35,6 +36,28 @@ public sealed partial class BTreeIndex
             return;
         }
         ReplacePhysicalPayload(bracket, key, 0, value, default);
+    }
+
+    internal void RemoveDictionaryValue(StorageTransaction bracket, IndexKey key)
+    {
+        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, 0, 0);
+        var path = new List<PathEntry>();
+        long id = Descend(position, path);
+        long previous, next;
+        bool empty;
+        using (var page = _storage.OpenPageForWrite(bracket, (PageId)id, _latch))
+        {
+            var leaf = OpenNode(page.Page.AsBodySpan(), id);
+            int slot = leaf.FindLowerBound(position);
+            if (slot == leaf.EntryCount || leaf.CompareToEntry(position, slot) != 0) { return; }
+            leaf.RemoveLeafEntry(slot);
+            page.MarkDirty();
+            (previous, next, empty) = (leaf.PrevLeaf, leaf.NextLeaf, leaf.EntryCount == 0);
+        }
+
+        // The last leaf of the tree stays, as it does when a prune empties it.
+        int depth = empty ? FindBranch(path) : -1;
+        if (depth >= 0) { UnlinkLeaf(bracket, path, depth, id, previous, next); }
     }
 
     internal bool TryGetDictionaryKey(IndexKey start, bool inclusive, out IndexKey key)

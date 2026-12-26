@@ -298,7 +298,7 @@ public sealed class DocumentEngineTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Format: earlier index records refuse the constructor recheck without writes and dispose the coordinator (#1530)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Format: earlier index records are refused by the open of the storage without writes (#1530)")]
     [InlineData((byte)4, (byte)7)]
     [InlineData((byte)5, (byte)7)]
     [InlineData((byte)4, (byte)6)]
@@ -311,7 +311,7 @@ public sealed class DocumentEngineTests
     [InlineData((byte)5, (byte)1)]
     [InlineData((byte)4, (byte)2)]
     [InlineData((byte)5, (byte)2)]
-    public async Task Constructor_EarlierIndexRecord_ShouldRefuseWithoutWritesAndDisposeCoordinator(byte kind, byte version)
+    public void OpenExisting_EarlierIndexRecord_ShouldRefuseWithoutWrites(byte kind, byte version)
     {
         // Construct each earlier layout independently of the current codec.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-documents-catalog-format-" + Guid.NewGuid().ToString("N"));
@@ -354,17 +354,13 @@ public sealed class DocumentEngineTests
                 bracket.Commit();
             }
             var before = Directory.GetFiles(root).ToDictionary(path => path, File.ReadAllBytes);
-            using var openedStorage = DocumentStorage.Open(StorageStream.FromFile(dataPath, FileMode.Open, FileShare.None),
-                StorageStream.FromFile(journalPath, FileMode.Open, FileShare.None), StorageStream.FromFile(backupPath, FileMode.Open, FileShare.None), checkpointOnOpen: false);
-            await using var engine = DocumentDatabaseEngine.Create("document-engine", new()
-            {
-                RootPath = root
-            });
 
             // Act.
-            var failure = Should.Throw<DatabaseException>(() => new DocumentDatabase("legacy", engine, openedStorage, recover: true));
+            var failure = Should.Throw<DatabaseException>(() => DocumentStorageStrategy.OpenExisting("legacy",
+                StorageStream.FromFile(dataPath, FileMode.Open, FileShare.None), StorageStream.FromFile(journalPath, FileMode.Open, FileShare.None),
+                StorageStream.FromFile(backupPath, FileMode.Open, FileShare.None), durability: null));
 
-            // Assert: the manager's disposed guard must fire, even though storage has also closed.
+            // Assert: the reads below also need the refused open to have released the files.
             failure.Message.ShouldStartWith($"Database 'legacy' cannot be opened. Document catalog kind {kind} format: found {version}, supported 8.", Case.Sensitive);
             failure.Message.ShouldContain("Recreate the database", Case.Sensitive);
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
@@ -372,13 +368,6 @@ public sealed class DocumentEngineTests
             refused.IsFormatRefusal.ShouldBeTrue();
             refused.PageId.ShouldNotBeNull();
             refused.SlotIndex.ShouldNotBeNull();
-            engine.TryGetDatabase("legacy", out _).ShouldBeFalse();
-            var coordinator = openedStorage.OnOffline.ShouldNotBeNull().Target.ShouldBeOfType<TransactionCoordinator>();
-            var disposed = await Should.ThrowAsync<ObjectDisposedException>(async () =>
-                await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None));
-            disposed.ObjectName.ShouldBe(typeof(TransactionManager).FullName);
-            openedStorage.Dispose(); // The direct constructor's caller owns the rejected storage.
-            await engine.DisposeAsync();
             Directory.GetFiles(root).Order(StringComparer.Ordinal).ShouldBe(before.Keys.Order(StringComparer.Ordinal));
             foreach (var (path, bytes) in before)
             {

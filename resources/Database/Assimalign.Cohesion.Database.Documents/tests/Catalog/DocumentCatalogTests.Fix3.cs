@@ -120,7 +120,7 @@ public sealed partial class DocumentCatalogTests
     [Fact(DisplayName = "Cohesion Test [Documents] - The UNIQUE cursor reserves its 64 longest keys (#1808)")]
     public async Task CreateIndexAsync_Fix3LongUniqueBatch_ShouldRefuseRemainingGrant()
     {
-        // Arrange: extraction/chunks fit; the final cursor's owned 64-key batch does not.
+        // Arrange: extraction and two runs fit; the final cursor's owned 64-key batch does not.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await using var fixture = await Fixture.Create();
         for (int i = 0; i < 128; i++) { await fixture.Write(i.ToString("D3"), i % 2 == 0 ? "{\"v\":\"" + new string('x', 320) + i.ToString("D3") + "\"}" : "{\"v\":null}"); }
@@ -134,7 +134,7 @@ public sealed partial class DocumentCatalogTests
             var error = await Should.ThrowAsync<DocumentCatalogException>(async () =>
                 await fixture.Catalog.CreateIndexAsync(fixture.Collection.Id, "ix", ["v"], true, context, guard.Token));
             error.Code.ShouldBe("CD05018");
-            chunks.ShouldBe(2);
+            chunks.ShouldBe(3);
         }
         finally { await fixture.Coordinator.RollbackAsync(context, guard.Token); }
     }

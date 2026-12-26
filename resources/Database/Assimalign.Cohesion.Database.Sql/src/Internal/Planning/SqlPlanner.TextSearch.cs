@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -77,11 +76,11 @@ internal sealed partial class SqlPlanner
         return expression switch
         {
             SqlBoundConstant or SqlBoundParameter => true,
-            SqlBoundSpecialForm special => special.Arguments.All(Independent),
-            SqlBoundCall call => call.Function.Volatility == SqlFunctionVolatility.Immutable && call.Arguments.All(Independent),
+            SqlBoundSpecialForm special => special.Arguments.TrueForAll(Independent),
+            SqlBoundCall call => call.Function.Volatility == SqlFunctionVolatility.Immutable && call.Arguments.TrueForAll(Independent),
             SqlBoundBinary binary => Independent(binary.Left) && Independent(binary.Right),
             SqlBoundCast cast => Independent(cast.Operand) && !cast.Target.IsDomain,
-            SqlBoundCoalesce coalesce => coalesce.Arguments.All(Independent),
+            SqlBoundCoalesce coalesce => coalesce.Arguments.TrueForAll(Independent),
             SqlBoundUnary unary => Independent(unary.Operand),
             _ => false,
         };

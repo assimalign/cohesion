@@ -57,6 +57,43 @@ public sealed class BTreePayloadTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Payload: Should return each entry's own payload while the room of a cursor grows")]
+    [InlineData(0, 1)]
+    [InlineData(1, 3)]
+    [InlineData(4, 7)]
+    [InlineData(8, 2)]
+    [InlineData(9, 64)]
+    [InlineData(64, 5)]
+    [InlineData(65, 200)]
+    public async Task MoveNextAsync_PayloadsInSomeEntries_ShouldReturnEachOwn(int first, int step)
+    {
+        // Arrange: the first payload stands at different places of the first batches.
+        const int count = 300;
+        await using var harness = new IndexTestHarness();
+        var setup = await harness.BeginAsync();
+        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("ix_some"));
+        for (int key = 0; key < count; key++)
+        { await index.InsertAsync(setup, IndexKey.FromInt64(key), (ulong)key + 1, Payload(key)); }
+        await harness.CommitAsync(setup);
+        var reader = await harness.Manager.BeginAsync();
+
+        // Act and assert
+        foreach (bool reverse in new[] { false, true })
+        {
+            await using var cursor = index.OpenCursor(reader.Snapshot, IndexKeyRange.All, reverse);
+            for (int position = 0; position < count; position++)
+            {
+                (await cursor.MoveNextAsync()).ShouldBeTrue();
+                int key = reverse ? count - 1 - position : position;
+                cursor.CurrentEntryReference.ShouldBe((ulong)key + 1);
+                cursor.CurrentPayload.ToArray().ShouldBe(Payload(key));
+            }
+            (await cursor.MoveNextAsync()).ShouldBeFalse();
+        }
+
+        byte[] Payload(int key) => key >= first && (key - first) % step == 0 ? [(byte)key, (byte)(key >> 8), 7] : [];
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Payload: three maximum entries fit and survive leaf and internal root growth (#1809)")]
     public async Task InsertAsync_MaximumKeyAndPayload_ShouldPreserveThroughRootGrowth()
     {

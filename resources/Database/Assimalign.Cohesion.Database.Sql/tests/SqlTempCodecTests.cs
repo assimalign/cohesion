@@ -55,7 +55,7 @@ public sealed class SqlTempCodecTests
                         SqlTempSortKeyCodec.TryEncode(keys[i], columns, families, out encoded[i]).ShouldBeTrue(domain.Name);
                         widest = Math.Max(widest, encoded[i].Length);
                         RoundTrip(keys[i]); rows++;
-                        SqlTempRowCodec.TryEncode(keys[i], out var representation).ShouldBeTrue();
+                        SqlTempRowCodec.TryEncode(keys[i], new SqlStatementMetrics(), out var representation).ShouldBeTrue();
                         string identity = Convert.ToHexString(representation);
                         if (!rowIds.TryGetValue(identity, out int id)) { id = rowIds.Count; rowIds.Add(identity, id); }
                         identities[i] = id;
@@ -141,11 +141,11 @@ public sealed class SqlTempCodecTests
 
     private void RoundTrip(object?[] row)
     {
-        SqlTempRowCodec.TryEncode(row, out var bytes).ShouldBeTrue();
+        SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var bytes).ShouldBeTrue();
         var scratch = _scratch;
-        SqlTempRowCodec.TryWrite(row, scratch, out int written).ShouldBeTrue();
+        SqlTempRowCodec.TryWrite(row, new SqlStatementMetrics(), scratch, out int written).ShouldBeTrue();
         scratch.AsSpan(0, written).ToArray().ShouldBe(bytes);
-        SqlTempRowCodec.TryDecode(scratch.AsSpan(0, written), out var decoded).ShouldBeTrue();
+        SqlTempRowCodec.TryDecode(scratch.AsSpan(0, written), null, out var decoded).ShouldBeTrue();
         decoded.Length.ShouldBe(row.Length);
         for (int i = 0; i < row.Length; i++)
         {
@@ -301,16 +301,16 @@ public sealed class SqlTempCodecTests
 
         // Act and assert
         RoundTrip(row);
-        SqlTempRowCodec.TryEncode([new object()], out var unsupported).ShouldBeFalse(); unsupported.ShouldBeEmpty();
+        SqlTempRowCodec.TryEncode([new object()], new SqlStatementMetrics(), out var unsupported).ShouldBeFalse(); unsupported.ShouldBeEmpty();
         SqlTempSortKeyCodec.TryEncode([new object()], binary, new byte[1], out unsupported).ShouldBeFalse(); unsupported.ShouldBeEmpty();
         SqlTempSortKeyCodec.TryEncode([row[0]], binary, new byte[1], out unsupported).ShouldBeFalse(); unsupported.ShouldBeEmpty();
         SqlTempSortKeyCodec.TryEncode([1], [], [], out unsupported).ShouldBeFalse();
-        SqlTempRowCodec.TryWrite(row, new byte[1], out int written).ShouldBeFalse(); written.ShouldBe(0);
-        SqlTempRowCodec.TryEncode(row, out var bytes).ShouldBeTrue();
-        for (int length = 0; length < bytes.Length; length++) { SqlTempRowCodec.TryDecode(bytes.AsSpan(0, length), out _).ShouldBeFalse(); }
-        SqlTempRowCodec.TryDecode(bytes.Concat(new byte[] { 0 }).ToArray(), out _).ShouldBeFalse();
-        bytes[0]++; SqlTempRowCodec.TryDecode(bytes, out _).ShouldBeFalse();
-        SqlTempRowCodec.TryDecode([2, 255, 255, 255, 127], out _).ShouldBeFalse();
+        SqlTempRowCodec.TryWrite(row, new SqlStatementMetrics(), new byte[1], out int written).ShouldBeFalse(); written.ShouldBe(0);
+        SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var bytes).ShouldBeTrue();
+        for (int length = 0; length < bytes.Length; length++) { SqlTempRowCodec.TryDecode(bytes.AsSpan(0, length), null, out _).ShouldBeFalse(); }
+        SqlTempRowCodec.TryDecode(bytes.Concat(new byte[] { 0 }).ToArray(), null, out _).ShouldBeFalse();
+        bytes[0]++; SqlTempRowCodec.TryDecode(bytes, null, out _).ShouldBeFalse();
+        SqlTempRowCodec.TryDecode([2, 255, 255, 255, 127], null, out _).ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Temp sort keys: wide composite keys and stable equality survive external merging")]
@@ -332,7 +332,7 @@ public sealed class SqlTempCodecTests
                 object?[] keys = [i % 13 == 0 ? null : new string(i % 2 == 0 ? 'a' : 'A', 1100) + (i % 7), i % 3 == 0 ? (object)1.00m : 1];
                 object?[] row = [i, keys[0], 1.10m, -0d, new SqlCharacter("a  "), new byte[] { 0, 255 }];
                 SqlTempSortKeyCodec.TryEncode(keys, columns, families, out var key).ShouldBeTrue();
-                SqlTempRowCodec.TryEncode(row, out var value).ShouldBeTrue();
+                SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var value).ShouldBeTrue();
                 collector.Add(row, keys); sorter.Append(key, value);
             }
 
@@ -342,7 +342,7 @@ public sealed class SqlTempCodecTests
             int count = 0;
             while (reader.MoveNext())
             {
-                SqlTempRowCodec.TryDecode(reader.Value.Span, out var actual).ShouldBeTrue();
+                SqlTempRowCodec.TryDecode(reader.Value.Span, null, out var actual).ShouldBeTrue();
                 actual[0].ShouldBe(expected[count][0]);
                 RoundTrip(actual); count++;
             }
@@ -364,6 +364,7 @@ public sealed class SqlTempCodecTests
         object?[] row = [1, new string('a', characters)];
         SqlTempRowCodec.TryGetLength(row, out int length).ShouldBeTrue(); length.ShouldBe(rowBytes);
         var scratch = new byte[length];
+        var metrics = new SqlStatementMetrics();
         SqlTempSortKeyCodec.TryEncode([row[1]], [new(false, true, Collation.Binary)], new byte[1], out var key).ShouldBeTrue(); key.Length.ShouldBe(keyBytes);
         const int operations = 10000;
         long before = long.MaxValue, after = long.MaxValue;
@@ -372,11 +373,11 @@ public sealed class SqlTempCodecTests
         {
             // Act: warm up, then minimum of three allocation rounds, never a duration threshold.
             long start = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < operations; i++) { SqlTempRowCodec.TryEncode(row, out var bytes); checksum += bytes.Length; }
+            for (int i = 0; i < operations; i++) { SqlTempRowCodec.TryEncode(row, metrics, out var bytes); checksum += bytes.Length; }
             long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
             if (round >= 0) { before = Math.Min(before, allocated); }
             start = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < operations; i++) { SqlTempRowCodec.TryWrite(row, scratch, out int written); checksum += written; }
+            for (int i = 0; i < operations; i++) { SqlTempRowCodec.TryWrite(row, metrics, scratch, out int written); checksum += written; }
             allocated = GC.GetAllocatedBytesForCurrentThread() - start;
             if (round >= 0) { after = Math.Min(after, allocated); }
         }
@@ -399,7 +400,7 @@ public sealed class SqlTempCodecTests
             object?[] row = [1, new string(character, characters)];
             SqlSelectMemory memory = default;
             memory.EntryBytes(row, [row[1]], out _).ShouldBe(charge);
-            SqlTempRowCodec.TryEncode(row, out var value).ShouldBeTrue();
+            SqlTempRowCodec.TryEncode(row, new SqlStatementMetrics(), out var value).ShouldBeTrue();
             SqlTempSortKeyCodec.TryEncode([row[1]], [new(false, true, Collation.Binary)], new byte[1], out var key).ShouldBeTrue();
             using var space = StorageTempSpace.Create(directory, 268435456, () => 0);
             using var statement = space.CreateStatement(268435456);
@@ -427,13 +428,13 @@ public sealed class SqlTempCodecTests
 
         // Act and assert
         RoundTrip(row);
-        SqlTempRowCodec.TryEncode(["a"], out var valid).ShouldBeTrue();
-        SqlTempRowCodec.TryEncode(["\ud800"], out var malformed).ShouldBeTrue();
+        SqlTempRowCodec.TryEncode(["a"], new SqlStatementMetrics(), out var valid).ShouldBeTrue();
+        SqlTempRowCodec.TryEncode(["\ud800"], new SqlStatementMetrics(), out var malformed).ShouldBeTrue();
         valid[5].ShouldNotBe(malformed[5]);
         malformed[5].ShouldBe((byte)DatabaseType.String);
         valid[10] = 255;
-        SqlTempRowCodec.TryDecode(valid, out _).ShouldBeFalse();
+        SqlTempRowCodec.TryDecode(valid, null, out _).ShouldBeFalse();
         malformed[6] = 1; // A raw UTF-16 payload must have an even byte length.
-        SqlTempRowCodec.TryDecode(malformed, out _).ShouldBeFalse();
+        SqlTempRowCodec.TryDecode(malformed, null, out _).ShouldBeFalse();
     }
 }

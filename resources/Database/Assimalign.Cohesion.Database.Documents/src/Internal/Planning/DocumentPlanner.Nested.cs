@@ -98,6 +98,8 @@ internal sealed partial class DocumentPlanner
             if (HasSubquery(membership.Operand) || HasSubquery(membership.Array)) { return true; }
             for (int index = 0; index < membership.Values.Count; index++) { if (HasSubquery(membership.Values[index])) { return true; } }
         }
+        if (expression is OqlNavigationExpression step)
+        { return HasSubquery(step.Operand) || HasSubquery(step.Index) || HasSubquery(step.Start) || HasSubquery(step.End); }
         if (expression is OqlBetweenExpression between) { return HasSubquery(between.Operand) || HasSubquery(between.Lower) || HasSubquery(between.Upper); }
         if (expression is OqlLikeExpression like) { return HasSubquery(like.Operand) || HasSubquery(like.Pattern) || HasSubquery(like.Escape); }
         if (expression is OqlCaseExpression conditional)
@@ -114,6 +116,7 @@ internal sealed partial class DocumentPlanner
         var queryOuterNames = new Dictionary<OqlQueryExpression, IReadOnlySet<string>>(ReferenceEqualityComparer.Instance);
         var queries = new Dictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>(ReferenceEqualityComparer.Instance);
         _queries = queries;
+        OqlSubqueryExpression? belowExists = null;
         var empty = new Dictionary<string, bool>(StringComparer.Ordinal);
         var free = new HashSet<string>(StringComparer.Ordinal);
         string? unboundValuesName = null;
@@ -262,9 +265,11 @@ internal sealed partial class DocumentPlanner
                 { throw new DocumentPlanningException("CD01034", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     ErrorMessages.FromVariableUnbound, name), node.Location); }
             }
+            if (node is OqlUnaryExpression { Operator: "EXISTS", Operand: OqlSubqueryExpression asked }) { belowExists = asked; }
             if (node is OqlSubqueryExpression subquery)
             {
                 if (queries.ContainsKey(subquery)) { return; }
+                bool isBelowExists = ReferenceEquals(subquery, belowExists);
                 var enclosing = new Dictionary<string, bool>(outer, StringComparer.Ordinal);
                 foreach (var declaration in nestedOrder ?? local) { enclosing[declaration.Key] = declaration.Value; }
                 var outerNames = new HashSet<string>(StringComparer.Ordinal);
@@ -274,6 +279,7 @@ internal sealed partial class DocumentPlanner
                 finally { subqueryDepth--; }
                 foreach (var dependency in outerNames)
                 { if (!(nestedOrder ?? local).ContainsKey(dependency)) { free.Add(dependency); } }
+                _existence = isBelowExists ? normalized : null;
                 queries.Add(subquery, new DocumentNestedQueryPlan(PlanCore(normalized, queries, outerNames, queryOuterNames),
                     outerNames.Count == 0 && CanCache(normalized), owner, outerNames));
                 return;

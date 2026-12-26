@@ -53,14 +53,13 @@ public sealed class BlobDatabase : DatabaseInstance
     // Test seam at the snapshot cleanup boundary, including operations without a pin.
     internal Action? BeforeSnapshotPinRelease { get; set; }
 
-    internal BlobDatabase(DatabaseName name, BlobDatabaseEngine engine, BlobStorage storage, bool recover, bool formatsChecked = false)
+    internal BlobDatabase(DatabaseName name, BlobDatabaseEngine engine, BlobStorage storage, bool recover)
         : base(name, engine)
     {
         _engine = engine;
         DataStorage = storage;
-        Coordinator = engine.EngineOptions.UndoLedgerLimit is int limit
-            ? new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, static (_, _) => new ValueTask<long>(0), limit)
-            : new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
+        Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, indexPruner: null,
+            engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
 
         // A wait for a writer's lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
@@ -77,23 +76,35 @@ public sealed class BlobDatabase : DatabaseInstance
         Coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         Coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
+        // The scrub below writes. A damaged principal record refuses the open before that.
+        try { Principals = DatabasePrincipalStore.Load(storage, storage.InsertOwned, storage.DeleteEntry); }
+        catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
+
         if (recover)
         {
-            try
-            {
-                if (!formatsChecked)
-                {
-                    engine.FormatCheckStarting?.Invoke();
-                    EnsureFormats(storage);
-                }
-            }
-            catch { Coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult(); throw; }
             Coordinator.AnalyzeAndScrub();
             Coordinator.CompleteRecovery();
         }
         Catalog = BlobCatalog.Open(storage, Coordinator);
     }
 
+    // The principals whose callers may log in to this database through a server.
+    internal DatabasePrincipalStore Principals { get; }
+
+    // Stores the principals that the program declares, before a server starts.
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    {
+        try
+        {
+            Principals.Apply(declared, ReportUndeclaredPrincipal, cancellationToken);
+        }
+        catch (Exception failure) when (TranslateFailure(failure) is var translated && !ReferenceEquals(translated, failure))
+        {
+            throw translated;
+        }
+    }
+
+    // Runs inside the open of the storage, before recovery writes a page.
     internal static void EnsureFormats(BlobStorage storage)
     {
         using var records = storage.GetUnitIterator(0);
@@ -292,7 +303,7 @@ public sealed class BlobDatabase : DatabaseInstance
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
         _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
             CodedFailure("CB05001", error, string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.UndoLedgerLimit, limit.ChargedBytes)),
+                ErrorMessages.UndoLedgerLimit, limit.Message)),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,

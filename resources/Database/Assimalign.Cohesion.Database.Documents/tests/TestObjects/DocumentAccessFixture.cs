@@ -37,9 +37,11 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
 
     public DocumentCollection Items { get; }
 
-    public static async Task<DocumentAccessFixture> CreateAsync(DocumentDatabaseEngineOptions? options = null)
+    public static Task<DocumentAccessFixture> CreateAsync(DocumentDatabaseEngineOptions? options = null)
+        => OpenAsync(DocumentDatabaseEngine.Create("access", options ?? new()));
+
+    public static async Task<DocumentAccessFixture> OpenAsync(DocumentDatabaseEngine engine)
     {
-        var engine = DocumentDatabaseEngine.Create("access", options ?? new());
         var database = await engine.CreateDatabaseAsync("access", CancellationToken.None);
         var session = await database.CreateSessionAsync(CancellationToken.None);
         return new DocumentAccessFixture(engine, database, session, await session.CreateCollectionAsync("items", CancellationToken.None));
@@ -78,8 +80,14 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
     /// </summary>
     public async Task<List<string>> RowsAsync(string query, IReadOnlyDictionary<string, object?>? parameters = null,
         DocumentDatabaseSession? session = null)
+        => await ReadAsync(await (session ?? Session).ExecuteAsync(query, parameters, CancellationToken.None));
+
+    public async Task<List<string>> RowsAsync(DocumentQueryRequest request)
+        => await ReadAsync(await Session.ExecuteAsync(request, CancellationToken.None));
+
+    private static async Task<List<string>> ReadAsync(DatabaseResult executed)
     {
-        await using var result = (DatabaseResultSet)await (session ?? Session).ExecuteAsync(query, parameters, CancellationToken.None);
+        await using var result = (DatabaseResultSet)executed;
         var rows = new List<string>();
         await foreach (var row in result.GetRowsAsync(CancellationToken.None))
         {
@@ -150,6 +158,8 @@ internal sealed class DocumentAccessFixture : IAsyncDisposable
         {
             case DocumentScanPath:
                 return "scan" + DescribeRange(access);
+            case DocumentSearchPath search:
+                return "search beside " + Describe(search.Input);
             case DocumentIdentityPath identity:
                 return identity.Ids.Count == 0 ? "nothing" : "ids " + string.Join(",", identity.Ids);
             case DocumentDeferredPath deferred:

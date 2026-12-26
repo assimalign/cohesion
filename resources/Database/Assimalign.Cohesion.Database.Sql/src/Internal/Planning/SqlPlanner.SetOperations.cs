@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -131,10 +130,12 @@ internal sealed partial class SqlPlanner
             }
             else if (order.Expression is SqlColumnReferenceExpression { TableAlias: null, SchemaName: null } name)
             {
-                var matches = projections.Select((projection, index) => (projection, index))
-                    .Where(item => string.Equals(item.projection.Name, name.ColumnName, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (matches.Length == 1) { ordinal = matches[0].index; }
-                else if (matches.Length > 1)
+                int matches = 0;
+                for (int i = 0; i < projections.Count; i++)
+                {
+                    if (string.Equals(projections[i].Name, name.ColumnName, StringComparison.OrdinalIgnoreCase)) { matches++; ordinal = i; }
+                }
+                if (matches > 1)
                 {
                     throw new SqlPlanningException("CS01019", string.Format(CultureInfo.CurrentCulture,
                         ErrorMessages.SetOrderAmbiguous, name.ColumnName), order.Expression.Location);
@@ -153,9 +154,16 @@ internal sealed partial class SqlPlanner
         bool CanFlatten(SqlPlan child, IReadOnlyList<SqlBoundExpression> values)
             => set.Operator == SqlSetOperator.Union && child is SqlSetOperationPlan union &&
                 union.Operator == set.Operator && union.IsAll == set.IsAll && union.OrderBy.Count == 0 &&
-                union.Limit is null && union.Offset is null && values.All(value => value is SqlBoundSlot) &&
-                union.Columns.Select(column => column.Type).SequenceEqual(columns.Select(column => column.Type)) &&
-                union.Projections.Select(projection => projection.Collation).SequenceEqual(projections.Select(projection => projection.Collation));
+                union.Limit is null && union.Offset is null && values.TrueForAll(value => value is SqlBoundSlot) &&
+                SameOutput(union.Columns, union.Projections);
+
+        bool SameOutput(IReadOnlyList<SqlCatalogColumn> childColumns, IReadOnlyList<SqlProjection> childProjections)
+        {
+            if (childColumns.Count != columns.Count || childProjections.Count != projections.Count) { return false; }
+            for (int i = 0; i < columns.Count; i++) { if (!childColumns[i].Type.Equals(columns[i].Type)) { return false; } }
+            for (int i = 0; i < projections.Count; i++) { if (!childProjections[i].Collation.Equals(projections[i].Collation)) { return false; } }
+            return true;
+        }
 
         var operands = CanFlatten(left, leftValues) ? ((SqlSetOperationPlan)left).Operands
             : new List<SqlSetOperand> { new(left, leftValues) };

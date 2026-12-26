@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -56,7 +55,8 @@ internal sealed partial class SqlPlanExecutor
         var input = stageInput as SqlMaterializedResultSet;
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         var rows = new List<object?[]>();
-        int width = plan.InputWidth + plan.Groups.Sum(group => group.Functions.Count);
+        int width = plan.InputWidth;
+        foreach (var group in plan.Groups) { width += group.Functions.Count; }
         WindowPartitionOrder sorted = WindowPartitionOrder.Empty;
         object?[][]? keys = null;
         Collation[]? collations = null;
@@ -87,7 +87,7 @@ internal sealed partial class SqlPlanExecutor
             input.ClearRows();
             memory.Release(inputBufferBytes);
             memory.Reserve(128L + 4L * rows.Count); // exact sort index plus fixed sort scratch
-            sorted = new WindowPartitionOrder(Enumerable.Range(0, rows.Count).ToArray());
+            sorted = new WindowPartitionOrder(SqlListExtensions.Ordinals(0, rows.Count));
             foreach (var group in plan.Groups)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -97,7 +97,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (keyBytes > 0) { ReleaseKeys(); }
                     ReserveKeys(128L + (group.Partition.Count + group.Ordering.Count) * 64L + 8L * rows.Count);
-                    var ordering = group.Partition.Concat(group.Ordering).ToArray();
+                    SqlBoundOrdering[] ordering = [.. group.Partition, .. group.Ordering];
                     keys = new object?[rows.Count][];
                     collations = new Collation[ordering.Length];
                     for (int i = 0; i < rows.Count; i++)
@@ -290,8 +290,10 @@ internal sealed partial class SqlPlanExecutor
             var buckets = new long?[group.Functions.Count];
             var accumulators = new SqlAggregateAccumulator?[group.Functions.Count];
             var nextInputs = new int[group.Functions.Count];
-            var previousStarts = Enumerable.Repeat(-1, group.Functions.Count).ToArray();
-            var previousEnds = Enumerable.Repeat(-1, group.Functions.Count).ToArray();
+            var previousStarts = new int[group.Functions.Count];
+            var previousEnds = new int[group.Functions.Count];
+            Array.Fill(previousStarts, -1);
+            Array.Fill(previousEnds, -1);
             var results = new object?[group.Functions.Count];
             reserveScratch(96L + (sorted.Disk?.AdditionalScratch ?? 8L * (size + 1)) + 80L * group.Functions.Count);
             var peerGroups = sorted.Disk is null ? new int[size] : [];
@@ -454,7 +456,8 @@ internal sealed partial class SqlPlanExecutor
                             {
                                 foreach (var argument in aggregate.Arguments)
                                 { await PrepareSubqueriesAsync(argument, inputRow, statement, cancellationToken).ConfigureAwait(false); }
-                                object? value = aggregate.Arguments.Length == 0 ? SqlMovingWindowState.CountedRow : evaluator.Evaluate(aggregate.Arguments[0], inputRow);
+                                object? value = aggregate.Arguments.Length == 0 || IsCountedLargeValue(aggregate, inputRow)
+                                    ? SqlMovingWindowState.CountedRow : evaluator.Evaluate(aggregate.Arguments[0], inputRow);
                                 if (value is not null) { memory.RetainValue(value); }
                                 cached[index][at] = value;
                             }
@@ -477,7 +480,7 @@ internal sealed partial class SqlPlanExecutor
                 var aggregate = function.Aggregate!;
                 // PostgreSQL nodeWindowAgg.c:3002-3033: inverse transitions must
                 // not suppress calls that the restart path would evaluate again.
-                bool restartSensitive = aggregate.Arguments.Any(WindowRestartSensitive) || WindowRestartSensitive(aggregate.Filter);
+                bool restartSensitive = aggregate.Arguments.Exists(WindowRestartSensitive) || WindowRestartSensitive(aggregate.Filter);
                 bool ignoresOrdering = SqlStandardLibrary.IgnoresWindowOrdering(aggregate.Function);
                 if (ignoresOrdering && !restartSensitive)
                 {
@@ -695,9 +698,9 @@ internal sealed partial class SqlPlanExecutor
             foreach (var when in choice.Whens)
             { if (WindowRestartSensitive(when.Condition) || WindowRestartSensitive(when.Result)) { return true; } }
         }
-        if (expression is SqlBoundLogical logical && logical.Operands.Any(WindowRestartSensitive)) { return true; }
-        if (expression is SqlBoundCoalesce coalesce && coalesce.Arguments.Any(WindowRestartSensitive)) { return true; }
-        return BoundChildren(expression).Any(WindowRestartSensitive);
+        if (expression is SqlBoundLogical logical && logical.Operands.Exists(WindowRestartSensitive)) { return true; }
+        if (expression is SqlBoundCoalesce coalesce && coalesce.Arguments.Exists(WindowRestartSensitive)) { return true; }
+        return AnyChild(expression, WindowRestartSensitive);
     }
 
     private static WindowMembers Members(SqlWindowFunction function, int first, int last, int position, int peerFirst, int peerLast)

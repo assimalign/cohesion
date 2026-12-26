@@ -20,11 +20,12 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 /// </summary>
 internal static class SqlSchemaScriptRenderer
 {
-    internal static void Render(SqlSchemaMigrationPlan plan, Action<Operation, string>? emit)
+    internal static void Render(SqlCompiledSchema? current, SqlSchemaMigrationPlan plan, Action<Operation, string>? emit)
     {
         var statements = new List<(Operation Operation, string Sql)>();
         foreach (var op in plan.Operations)
         {
+            bool dropsKey = SqlSchemaScriptOrder.DropsPrimaryKey(current, op);
             try
             {
                 if (op.Kind == Kind.AlterColumn)
@@ -32,13 +33,13 @@ internal static class SqlSchemaScriptRenderer
                     RenderAlterColumns(op, (step, sql, _) => statements.Add((step, sql)),
                         SqlMigrationDefaultLiteral.CanonicalDefault);
                 }
-                else { statements.Add((op, Statement(op))); }
+                else { statements.Add((op, Statement(op, dropsKey))); }
             }
             catch (Exception error) when (error is DatabaseException or ArgumentException or NotSupportedException)
             {
                 string subject = op.ParentName is null ? op.ObjectName : $"{op.ParentName}.{op.ObjectName}";
                 string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.MigrationScriptGeneratorRenderFailure,
-                    op.Kind, subject, error.Message);
+                    dropsKey ? ErrorMessages.PrimaryKeyDropStep : op.Kind.ToString(), subject, error.Message);
                 throw new SqlSchemaMigrationException(message, error is DatabaseException failure
                     ? failure.Diagnostics
                     : [new Diagnostic { Code = "CS03105", Message = message, Severity = DiagnosticSeverity.Error }], error);
@@ -48,7 +49,7 @@ internal static class SqlSchemaScriptRenderer
         foreach (var statement in statements) { emit(statement.Operation, statement.Sql); }
     }
 
-    private static string Statement(Operation op)
+    private static string Statement(Operation op, bool dropsKey)
     {
         string name = Identifier(op.ObjectName);
         string table = QualifiedTable(op.ParentName ?? op.ObjectName);
@@ -106,7 +107,8 @@ internal static class SqlSchemaScriptRenderer
                 string where = index.Predicate is null ? "" : $" WHERE {Scalar(index.Name, index.Predicate)}";
                 return $"CREATE {(index.IsUnique ? "UNIQUE " : "")}INDEX {name} ON {table} ({columns}){where};";
             case Kind.DropIndex:
-                return $"DROP INDEX {name} ON {table};";
+                // The engine refuses DROP INDEX on a primary key's index and drops the key as a constraint.
+                return dropsKey ? $"ALTER TABLE {table} DROP CONSTRAINT {name};" : $"DROP INDEX {name} ON {table};";
             case Kind.AddConstraint:
                 var constraint = op.Constraint!;
                 string prefix = $"ALTER TABLE {table} ADD CONSTRAINT {name} ";

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Language;
@@ -136,8 +135,8 @@ internal static class SqlPersistedExpression
     /// It stays an exhausted-stack signal rather than a <see cref="DatabaseException"/>, because
     /// what to do about it depends on who was reading: a definition bound on first use inside a
     /// statement fails that statement with <c>CS05004</c> like any other walk out of stack,
-    /// and <see cref="SqlBoundTableCache.BindCatalog"/> fails the open with advice to open the
-    /// database on a thread with a larger stack.
+    /// and <see cref="SqlBoundTableCache.BindCatalog"/> fails the open and says that the open's
+    /// stack was too small.
     /// </remarks>
     /// <param name="subject">Names the definition.</param>
     /// <param name="innerException">The exhausted-stack signal a walker raised, when one did.</param>
@@ -266,7 +265,7 @@ internal static class SqlPersistedExpression
         // definition a DDL stored under one engine's limit opens under every other, and canonical
         // text never nests deeper than the declaration the DDL accepted.
         var statement = new SqlQueryParser(SqlQueryRequest.CeilingParserOptions).Parse($"SELECT * FROM {carrierTable} WHERE {text}");
-        var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         outOfStack = error?.Code == parserOutOfStackCode;
         if (error is not null)
         {
@@ -358,7 +357,7 @@ internal static class SqlPersistedExpression
         (SqlJsonFunctionExpression a, SqlJsonFunctionExpression b) => SqlPersistedExpression.SameJsonFunction(a, b),
         (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind && a.WithUniqueKeys == b.WithUniqueKeys,
         (SqlIsNullExpression a, SqlIsNullExpression b) => a.IsNegated == b.IsNegated,
-        (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated,
+        (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated && a.IsSymmetric == b.IsSymmetric,
         (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive && a.IsSimilar == b.IsSimilar,
         (SqlInExpression a, SqlInExpression b) => a.IsNegated == b.IsNegated &&
             (a.Values is null) == (b.Values is null) && (a.Values?.Count ?? 0) == (b.Values?.Count ?? 0) &&

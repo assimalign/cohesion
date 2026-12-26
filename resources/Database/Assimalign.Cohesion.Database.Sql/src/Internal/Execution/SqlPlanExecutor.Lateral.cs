@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,8 +36,8 @@ internal sealed partial class SqlPlanExecutor
     {
         using var cache = parent?.MemoryMetrics is null ? CreateLateralCache(parent, statement) : null;
         var evaluator = ExecutionEvaluator(parent, token);
-        statement.Metrics.JoinAccessPaths = plan.Steps.Select(step => step is SqlLateralLoopStep ? "lateral-loop" :
-            step.Hash is null ? "join-scan" : "join-hash").ToArray();
+        statement.Metrics.JoinAccessPaths = plan.Steps.MapToArray(step => step is SqlLateralLoopStep ? "lateral-loop" :
+            step.Hash is null ? "join-scan" : "join-hash");
         using var output = new LateralRows(this, "joined");
         await Fill(plan.Tree!, null, output).ConfigureAwait(false);
         foreach (var row in output.Rows) { token.ThrowIfCancellationRequested(); yield return row; }
@@ -189,7 +188,7 @@ internal sealed partial class SqlPlanExecutor
                 token.ThrowIfCancellationRequested();
                 var values = new object?[row.FieldCount];
                 for (int index = 0; index < values.Length; index++)
-                { values[index] = SqlBinaryValue.CopyShared(SqlMaterializedRow.ReadValue(row, index, result.Columns[index].Type)); }
+                { values[index] = SqlMaterializedRow.RetainValue(row, index, result.Columns[index].Type); }
                 rows.Add(values);
                 if (work is not null) { work.Candidates++; }
             }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
+using Assimalign.Cohesion.Database.Graph.Protocol;
 
 namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
@@ -44,7 +45,7 @@ public sealed class GraphReduceWireTests
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Reduce shapes: scalar entity-group projections and mutations execute; entity results refuse before writes")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Reduce shapes: Should run scalars, lists and mutations and refuse an entity result before writes")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task QueryAsync_EntityGroupsAndUpdates_ShouldRetainAdmissionAsync(bool tcp)
@@ -59,11 +60,16 @@ public sealed class GraphReduceWireTests
         (await connection.QueryAsync(match + "RETURN reduce(s=0,r IN rs | s+r.w),all(r IN rs WHERE r.w>0)", cancellationToken: harness.Token)).ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { 5L, true });
         (await connection.QueryAsync(match + "WITH reduce(n=a,r IN rs | endNode(r)) AS n RETURN n.k", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(3L);
         (await connection.QueryAsync(match + "RETURN (reduce(n=a,r IN rs | endNode(r))).k", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(3L);
-        foreach (string value in new[] { "reduce(n=a,r IN rs | endNode(r))", "reduce(n=0,r IN rs | r)", "reduce(n=0,r IN [] | a)", "reduce(n=a,r IN [] | 0)", "reduce(n=[],r IN rs | [n,r])", "reduce(n={r:a},r IN rs | n)" })
+        foreach (string value in new[] { "reduce(n=a,r IN rs | endNode(r))", "reduce(n=0,r IN rs | r)", "reduce(n=0,r IN [] | a)", "reduce(n=a,r IN [] | 0)" })
         {
             var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(match + "INSERT (:Unwritten) RETURN " + value, cancellationToken: harness.Token));
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05001");
         }
+        var composites = (await connection.QueryAsync(match + "RETURN reduce(n=[],r IN rs | [n,r]),reduce(n={r:a},r IN rs | n)", cancellationToken: harness.Token)).ShouldHaveSingleItem();
+        var pair = composites[0].ShouldBeOfType<object?[]>();
+        pair[0].ShouldBeOfType<object?[]>()[1].ShouldBeOfType<GraphRelationship>().Properties["w"].ShouldBe(2L);
+        pair[1].ShouldBeOfType<GraphRelationship>().Properties["w"].ShouldBe(3L);
+        composites[1].ShouldBeAssignableTo<IReadOnlyDictionary<string, object?>>()!["r"].ShouldBeOfType<GraphNode>().Properties["k"].ShouldBe(1L);
         foreach (var (value, code) in new[] { ("all(x IN [] WHERE 1)", "CG02013"), ("any(x IN NULL WHERE [])", "CG02013"), ("reduce(a=0,x IN 1 | a)", "CG02015"), ("reduce(a=0,x IN [] | sum(x))", "CG05025"), ("reduce(x=0,x IN [] | x)", "CG01018") })
         {
             foreach (string prefix in new[] { "INSERT (:Unwritten) RETURN ", "EXPLAIN RETURN " })

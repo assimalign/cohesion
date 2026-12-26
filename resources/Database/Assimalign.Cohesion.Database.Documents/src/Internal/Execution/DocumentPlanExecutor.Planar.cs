@@ -21,15 +21,18 @@ internal static partial class DocumentPlanExecutor
         DocumentOperation operation, DocumentSpatialRangePath path, DocumentSearchLimits limits, DocumentExpressionEvaluator evaluator,
         CancellationToken token)
     {
-        using var workspace = evaluator.Memory.Reserve();
         // Covering queue, up to 31 ranges per cell with ancestors, cursor batch
         // and one catalog lookup. The caller adopts the staged list on return.
-        workspace.Charge(64 * 1024);
+        const int searchBytes = 64 * 1024;
+        if (evaluator.Memory.Remaining < searchBytes) { return null; }
+        using var workspace = evaluator.Memory.Reserve();
+        workspace.Charge(searchBytes);
         SpatialKeyRange[] ranges;
         HashSet<ulong>? seen = null;
         if (path.Index.IsGeo)
         {
             var query = evaluator.GeoShape(path.Predicate);
+            if (evaluator.Memory.Remaining < query.Workspace) { return null; }
             workspace.Charge(query.Workspace);
             var grid = DocumentGeoShape.Grid;
             ranges = grid.Ranges(grid.Cover(query.Geography, query.Metres, token));
@@ -91,10 +94,18 @@ internal static partial class DocumentPlanExecutor
         return cells.Ranges(cells.Cover(envelope, shape.Radius, token));
     }
 
+    // Ends a search that has read as many documents as the access without the distance reads. The page then
+    // costs at most twice as much as without the search.
+    private static void CountRead(ref long read, long limit)
+    {
+        if (read == limit) { throw new DocumentPlanningException("CD05020", ErrorMessages.NestedWorkExceeded); }
+        read++;
+    }
+
     // Adds the documents of the page. False when the nearest search stopped at its bound.
     private static async ValueTask<bool> TrySpatialPageAsync(DocumentDatabase database, DocumentOperation operation,
-        DocumentPlan plan, DocumentSpatialNearestPath path, DocumentExpressionEvaluator evaluator, SelectedRows rows,
-        CancellationToken token)
+        DocumentPlan plan, DocumentSpatialNearestPath path, DocumentExpressionEvaluator evaluator,
+        DocumentNestedExecutionContext? nested, SelectedRows rows, CancellationToken token)
     {
         var query = plan.Logical.Query;
         var geo = path.Index.IsGeo ? evaluator.GeoShape(path.Distance) : null;
@@ -113,6 +124,7 @@ internal static partial class DocumentPlanExecutor
         HashSet<string>? retained = geo is null ? null : new(StringComparer.Ordinal);
         var winners = new PriorityQueue<DocumentCatalogEntry, SpatialRank>(path.Count);
         double distance = 0;
+        long read = 0;
         if (!last) { await ReadNullsAsync().ConfigureAwait(false); }
         if (winners.Count < path.Count)
         {
@@ -126,7 +138,7 @@ internal static partial class DocumentPlanExecutor
         using var listed = evaluator.Memory.Reserve();
         listed.Charge(128L + 128L * winners.Count);
         var entries = SortById(winners.UnorderedItems.Select(winner => winner.Element));
-        foreach (var row in ReadDocuments(operation, entries, ReturnsWholeDocument(query), evaluator, token))
+        foreach (var row in ReadDocuments(operation, entries, readsContent: true, ReturnsWholeDocument(query), evaluator, token))
         { await rows.AddAsync(row).ConfigureAwait(false); }
         return true;
 
@@ -152,7 +164,7 @@ internal static partial class DocumentPlanExecutor
                 var cursor = takeMissing ? missing : other;
                 var suffix = cursor.CurrentKey.Encoded[1..];
                 if (!boundary.IsEmpty && !suffix.Span.SequenceEqual(boundary.Span)) { break; }
-                Consider(cursor.CurrentEntryReference, true);
+                await ConsiderAsync(cursor.CurrentEntryReference, true).ConfigureAwait(false);
                 if (winners.Count == path.Count)
                 {
                     // Only a truncated ID can tie another visible posting.
@@ -179,7 +191,7 @@ internal static partial class DocumentPlanExecutor
             {
                 operation.Session.LastQueryIndexEntriesRead++;
                 ulong reference = cursor.CurrentEntryReference;
-                if (Consider(reference, false)) { yield return reference; }
+                if (await ConsiderAsync(reference, false).ConfigureAwait(false)) { yield return reference; }
             }
         }
 
@@ -190,7 +202,7 @@ internal static partial class DocumentPlanExecutor
         ValueTask<double> ScoreAsync(ulong reference, CancellationToken cancellationToken) =>
             ValueTask.FromResult(Math.BitIncrement(distance + 1e-28));
 
-        bool Consider(ulong reference, bool withoutCell)
+        async ValueTask<bool> ConsiderAsync(ulong reference, bool withoutCell)
         {
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
@@ -200,6 +212,7 @@ internal static partial class DocumentPlanExecutor
             {
                 return Rank(entry, true, 0);
             }
+            CountRead(ref read, path.MaxDocuments);
             using var scratch = evaluator.Memory.Reserve();
             scratch.Charge(128L + entry.Length);
             using var json = operation.ReadDocument(entry, out _, scratch.Charge, token);
@@ -210,7 +223,7 @@ internal static partial class DocumentPlanExecutor
                 stored = DocumentGeoShape.Read(evaluator.Evaluate(path.Distance.Arguments[0], row), scratch.Charge, token);
                 if (stored is null || stored.Geometry.IsEmpty) { return false; }
             }
-            if (!evaluator.Matches(query.Predicate, row)) { return false; }
+            if (!await MatchesAsync(query.Predicate, row, null, evaluator, nested).ConfigureAwait(false)) { return false; }
             distance = withoutCell ? 0 : geo is not null ? geo.Measure(stored!, token)!.Value
                 : shape.Measure(DocumentPlanarOptions.Point(evaluator.Evaluate(path.Distance.Arguments[0], row))!.Value, token);
             return Rank(entry, withoutCell, distance);

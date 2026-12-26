@@ -76,6 +76,8 @@ internal sealed class SqlHashJoinTable : IDisposable
     internal IEnumerable<object?[]> Probe(object?[] outer, CancellationToken cancellationToken,
         SqlDatabaseSession? owner = null, SqlJoinStep? step = null)
     {
+        // Without a build row there is no pair, and a key that can fail is not evaluated.
+        if (_count == 0 && !IsSpilled) { return []; }
         if (_keys.OuterExpressions is not null) { outer = PrepareProbe(outer, owner, step, cancellationToken); }
         return _state is SqlHashJoinSpill spill ? spill.ProbeRows(outer, cancellationToken) : ProbeMemory(outer, cancellationToken);
     }
@@ -138,6 +140,7 @@ internal sealed class SqlHashJoinTable : IDisposable
     internal IEnumerable<int> ProbeEntries(object?[] outer, CancellationToken cancellationToken,
         SqlDatabaseSession? owner = null, SqlJoinStep? step = null)
     {
+        if (_count == 0 && !IsSpilled) { return []; }
         if (_keys.OuterExpressions is not null) { outer = PrepareProbe(outer, owner, step, cancellationToken); }
         return _state is SqlHashJoinSpill spill ? spill.Probe(outer, cancellationToken) : ProbeMemoryEntries(outer, cancellationToken);
     }
@@ -268,6 +271,7 @@ internal sealed class SqlHashJoinTable : IDisposable
         DatabaseGeography geography => 24 + SqlSpatial.RetainedBytes(geography.Geometry),
         DatabaseGeometry geometry => SqlSpatial.RetainedBytes(geometry),
         SqlArray array => array.Size,
+        SqlLargeValue => SqlLargeValue.RetainedBytes,
         SqlJsonbValue jsonb => 32L + ((24L + jsonb.Text.Length + 7) & ~7L) + ((24L + jsonb.Key.Length + 7) & ~7L),
         // CHAR retains both its padded payload and its trimmed comparison text.
         // Charge both conservatively even when the strings happen to be identical.

@@ -787,7 +787,8 @@ public sealed class GraphWorkerResilienceTests
         var gate = Assimalign.Cohesion.Database.Transactions.TransactionCheckpointInterlock.ForStorage(database.DataStorage);
         using var outside = database.DataStorage.BeginTransaction("LongHolder");
         gate.JournalSizeLimit = 2;
-        Should.Throw<StorageTransactionException>(() => database.Coordinator.TryCheckpoint(TimeSpan.Zero, ceiling.Token));
+        // The engine's own checkpoint worker may hold the gate for a moment, so this one waits for its turn.
+        Should.Throw<StorageTransactionException>(() => database.Coordinator.TryCheckpoint(TimeSpan.FromSeconds(30), ceiling.Token));
         gate.ObserveAdmissionPause().ShouldBeTrue();
         var writer = Task.Factory.StartNew(() => { using var admission = gate.Enter("ParkedWriter", cancellationToken: ceiling.Token); },
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);

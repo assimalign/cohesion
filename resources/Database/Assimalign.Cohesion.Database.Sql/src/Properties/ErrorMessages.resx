@@ -6,11 +6,11 @@
   <data name="CopyAlreadyActive" xml:space="preserve"><value>A COPY export is already active.</value></data>
   <data name="CopySessionBusy" xml:space="preserve"><value>A statement or transaction control (BEGIN or SAVEPOINT) already holds this session.</value></data>
   <data name="CopyStatementMissing" xml:space="preserve"><value>A COPY statement is required.</value></data>
+  <data name="StatementMissing" xml:space="preserve"><value>A SQL statement is required.</value></data>
   <data name="CopyGeneratedColumn" xml:space="preserve"><value>Generated column '{0}' cannot appear in a COPY table column list. Use COPY (SELECT ...) TO STDOUT to export its value.</value></data>
   <data name="CopyColumnInvalid" xml:space="preserve"><value>A COPY column selection is repeated, or FORCE_QUOTE names a column outside the export.</value></data>
   <data name="CopyDestinationInvalid" xml:space="preserve"><value>The COPY destination must be writable.</value></data>
   <data name="CopyExplicitTransaction" xml:space="preserve"><value>COPY is refused inside an explicit transaction.</value></data>
-  <data name="CopyRowMalformed" xml:space="preserve"><value>A scanned SQL row is shorter than its version header.</value></data>
   <data name="CopyPhysicalTableRequired" xml:space="preserve"><value>COPY TO supports physical tables only.</value></data>
   <data name="CopyStatementRequired" xml:space="preserve"><value>The streaming operation requires COPY table TO STDOUT.</value></data>
   <data name="CopyStreamRequired" xml:space="preserve"><value>COPY TO requires the streaming consumer API.</value></data>
@@ -55,6 +55,8 @@
     <value>A lock wait exceeded the configured lock timeout.</value>
   </data>
   <data name="RowTooLarge" xml:space="preserve"><value>Row for table '{0}' is too big: size {1} bytes, maximum size {2} bytes.</value></data>
+  <data name="LargeValuePointerInvalid" xml:space="preserve"><value>The pointer to a value stored outside the row is malformed.</value></data>
+  <data name="LargeValueDamaged" xml:space="preserve"><value>The value of column '{0}' of table '{1}.{2}' is stored outside its row, and a part of it is missing or damaged.</value></data>
   <data name="PartialPredicateDependencies" xml:space="preserve"><value>Persisted index predicate column dependencies do not match its expression.</value></data>
   <data name="PartialPredicateMetadataInvalid" xml:space="preserve"><value>Index predicate metadata requires nonempty text and cannot declare dependencies without a predicate.</value></data>
   <data name="InvalidIndexInclude" xml:space="preserve"><value>INCLUDE requires distinct column names outside the key, at most 32 key and included columns together, and a secondary index.</value></data>
@@ -304,7 +306,8 @@
   <data name="AlterColumnRewrite" xml:space="preserve"><value>ALTER COLUMN '{0}' would rewrite existing values; use ALTER COLUMN TYPE to convert them.</value></data>
   <data name="ExecutionColumnExists" xml:space="preserve"><value>Column '{0}' already exists.</value></data>
   <data name="ExecutionConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist on '{1}'.</value></data>
-  <data name="ConstraintIndexDependent" xml:space="preserve"><value>Index '{0}' supports a primary key or foreign key and cannot be dropped.</value></data>
+  <data name="KeyReferencedByForeignKey" xml:space="preserve"><value>'{0}' on table '{1}.{2}' cannot be dropped because foreign key '{3}' on table '{4}.{5}' references its columns.</value></data>
+  <data name="PrimaryKeyIndexDrop" xml:space="preserve"><value>Index '{0}' is the primary key of table '{1}.{2}'. Drop the key with ALTER TABLE {1}.{2} DROP CONSTRAINT {0}.</value></data>
   <data name="ConstraintIndexUnavailable" xml:space="preserve"><value>Constraint index '{0}' is unavailable.</value></data>
   <data name="ConstraintNameExists" xml:space="preserve"><value>Constraint or index '{0}' already exists on '{1}'.</value></data>
   <data name="CheckPredicateRequired" xml:space="preserve"><value>CHECK requires a valid scalar predicate.</value></data>
@@ -370,7 +373,7 @@
   <data name="DefaultLoadNotLiteral" xml:space="preserve"><value>{0} cannot be loaded: its persisted definition '{1}' is not a literal value. {2}</value></data>
   <data name="PersistedRowExpressionInvalid" xml:space="preserve"><value>Parameters, subqueries and * have no value in a persisted row expression.</value></data>
   <data name="PersistedAggregateInvalid" xml:space="preserve"><value>Aggregate function '{0}' has no value in a persisted row expression.</value></data>
-  <data name="CatalogStackInsufficient" xml:space="preserve"><value>{0} Open the database on a thread with a larger stack.</value></data>
+  <data name="CatalogStackInsufficient" xml:space="preserve"><value>{0} It needs more stack than the engine gives the open of a database.</value></data>
   <data name="MissingValueNotLiteral" xml:space="preserve"><value>Missing value of column '{0}' must be a literal.</value></data>
   <data name="CheckFunctionResultMismatch" xml:space="preserve"><value>Function '{0}' returns {1}, where the CHECK needs {2}.</value></data>
   <data name="ScalarSubqueryCardinality" xml:space="preserve"><value>Scalar subquery returned more than one row; at most one row is allowed.</value></data>
@@ -474,6 +477,7 @@
   <data name="TablePendingReclamation" xml:space="preserve"><value>Catalog table '{0}.{1}' has object id {2} pending reclamation.</value></data>
   <data name="TableNameDuplicate" xml:space="preserve"><value>Two catalog table records name '{0}.{1}'.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
+  <data name="DatabaseStillOpening" xml:space="preserve"><value>Database '{0}' is still being opened. Connect again later.</value></data>
 
   <data name="IdentityRangeExhausted" xml:space="preserve"><value>Identity column '{0}' has exhausted its {1} range ({2}).</value></data>
 
@@ -509,8 +513,10 @@
   <data name="ResultRowTooLarge" xml:space="preserve"><value>The encoded result row is {0} bytes, exceeding the wire payload limit of {1} bytes.</value></data>
   <data name="TransactionFailureCause" xml:space="preserve"><value> Cause: {0}</value></data>
   <data name="FunctionReplacementTransaction" xml:space="preserve"><value>A transaction can replace one existing SQL function. Run data changes, SET CONSTRAINTS and other definition changes in separate transactions.</value></data>
+  <data name="DefinitionLeaseDeadlock" xml:space="preserve"><value>Transaction {0} was chosen as the deadlock victim requesting {1} on the SQL definitions of database {2}.</value></data>
   <data name="FunctionReplacementConflict" xml:space="preserve"><value>The catalog changed while the function replacement was pending. Retry the replacement in a new transaction.</value></data>
   <data name="StatementTableChanged" xml:space="preserve"><value>Table '{0}.{1}' was replaced after this transaction began. Run the statement in a new transaction.</value></data>
+  <data name="RetiredOwnerMissing" xml:space="preserve"><value>A retirement entry does not hold the description of its own retired owner.</value></data>
   <data name="ResultHeaderTooLarge" xml:space="preserve"><value>The encoded result header is {0} bytes, exceeding the wire payload limit of {1} bytes.</value></data>
   <data name="ColumnTextConversionFailed" xml:space="preserve"><value>Column '{0}': cannot store text as {1}. {2}</value></data>
   <data name="TemporalDateTextInvalid" xml:space="preserve"><value>DATE text must be a valid ISO 8601 date, yyyy-mm-dd.</value></data>
@@ -539,11 +545,9 @@
   <data name="SpillRowBudgetExceeded" xml:space="preserve">
     <value>The temporary row of {0} encoded bytes and its workspace exceed the statement memory budget of {1} bytes.</value>
   </data>
+  <data name="RequestMemoryExceeded" xml:space="preserve"><value>The values of the request need more memory than the limit of {0} bytes.</value></data>
   <data name="StatementMemoryBudgetExceeded" xml:space="preserve">
     <value>The statement memory budget of {0} bytes was exceeded.</value>
-  </data>
-  <data name="SortBufferReadOnly" xml:space="preserve">
-    <value>The evaluated sort buffer is read-only.</value>
   </data>
   <data name="SortBudgetHandoff" xml:space="preserve">
     <value>The evaluated sort buffer requires temporary storage.</value>
@@ -707,6 +711,7 @@
   <data name="SqlDatabaseServerSessionAbortFailure" xml:space="preserve"><value>The server is shutting down.</value></data>
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="ErrorWithContext" xml:space="preserve"><value>{0}: {1}</value></data>
   <data name="CopyRequestInvalid" xml:space="preserve"><value>The SQL export request is invalid.</value></data>
@@ -864,6 +869,7 @@
   <data name="DeclaredDatabaseProvisionAsyncFailure2" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2} Repair the definition through an engine that does not declare the database.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure3" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2}. The engine declares this database, so its build fails before the engine accepts work: register the domain on the engine's builder (SqlDatabaseEngineBuilder.Types), or drop the column through an engine that does not declare the database.</value></data>
   <data name="VerifyOpenFailed" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': {3}</value></data>
+  <data name="VerifyMissingPrincipal" xml:space="preserve"><value>SQL engine '{0}' cannot verify database '{1}'. The declared principal '{2}' is not stored as it is declared. Verify mode does not store it. Declare the database in Apply mode first.</value></data>
   <data name="VerifyCreationIncomplete" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': creation did not finish. Verify mode cannot finish it. Declare the database in Apply mode to complete creation.</value></data>
   <data name="DatabaseOpenOrCreateAsyncFailure" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': the database does not exist. It is declared in Verify mode, so it is not created; create and migrate it out of band, or declare it in Apply mode.</value></data>
   <data name="ScriptSupplierNullList" xml:space="preserve"><value>Database '{0}', script supplier {1} returned a null list. Return an empty list for no scripts.</value></data>
@@ -908,6 +914,7 @@
   <data name="StorageStrategyCreateStorageDatabase" xml:space="preserve"><value>In-memory storage for database '{0}' already exists.</value></data>
   <data name="StorageStrategyCreateStorageDatabase2" xml:space="preserve"><value>In-memory storage '{0}' already exists.</value></data>
   <data name="SqlStorageStrategyOpenStorageDatabase2" xml:space="preserve"><value>In-memory storage '{0}' does not exist.</value></data>
+  <data name="StorageNotChecked" xml:space="preserve"><value>The storage strategy opened database '{0}' without its format check.</value></data>
   <data name="CoveredIndexTupleInvalid" xml:space="preserve"><value>The index entry cannot be decoded through its catalog definition.</value></data>
   <data name="SqlRowCodecDecodeDatabaseType" xml:space="preserve"><value>The record holds {0} bytes, fewer than its {1}-byte version-stamp header.</value></data>
   <data name="SqlRowCodecDecodeDatabaseType2" xml:space="preserve"><value>The record's object-id prefix names object {0}, not the table's object {1}.</value></data>
@@ -1015,7 +1022,7 @@
   <data name="IndexShapeInvalid" xml:space="preserve">
     <value>An index has invalid page geometry or ownership.</value>
   </data>
-  <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
+  <data name="RecoveredViewRequired" xml:space="preserve"><value>A format check reads the recovered view of a storage, and this storage can write its files.</value></data>
   <data name="ReclamationContextBarrierTimeout" xml:space="preserve">
     <value>Timed out waiting for the reclamation context snapshot barrier.</value>
   </data>
@@ -1050,7 +1057,7 @@
   <data name="ConstraintNotDeferrable" xml:space="preserve"><value>Constraint '{0}' is not deferrable.</value></data>
   <data name="NamedConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist in schema '{1}'.</value></data>
   <data name="SetConstraintsOutside" xml:space="preserve"><value>SET CONSTRAINTS has no effect outside a transaction block.</value></data>
-  <data name="DeferredForeignKeyBudgetExceeded" xml:space="preserve"><value>Deferred foreign-key checks and their rollback records exceed the transaction memory budget of {0} bytes.</value></data>
+  <data name="ConstraintModeBudgetExceeded" xml:space="preserve"><value>The history of SET CONSTRAINTS in this transaction exceeds the statement memory budget of {0} bytes. Change the modes less often, or commit.</value></data>
   <data name="DistinctOnOrderingMismatch" xml:space="preserve">
     <value>SELECT DISTINCT ON expressions must match the initial ORDER BY expressions.</value>
   </data>
@@ -1155,7 +1162,7 @@
   <data name="SpatialOperationUnsupported" xml:space="preserve"><value>{0} does not support {1}({2}) and {1}({3}).</value></data>
   <data name="SpatialOperationInvalid" xml:space="preserve"><value>{0} failed ({1}). {2}</value></data>
   <data name="SpatialComparison" xml:space="preserve"><value>Geometry and geography values cannot be compared, grouped, ordered or used as B-tree keys.</value></data>
-  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>{0} Commit in smaller transactions.</value></data>
   <data name="SpatialIndexColumn" xml:space="preserve"><value>USING SPATIAL requires a stored GEOMETRY or GEOGRAPHY column.</value></data>
   <data name="SpatialIndexSrid" xml:space="preserve"><value>A GEOMETRY index requires a declared SRID, including 0.</value></data>
   <data name="SpatialIndexExtent" xml:space="preserve"><value>Specify WITH (xmin, ymin, xmax, ymax) for GEOMETRY unless the declared SRID is 4326.</value></data>
@@ -1165,4 +1172,10 @@
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
   <data name="DatabaseFilesWithoutData" xml:space="preserve"><value>Database '{0}' has files without a data file. If the database was being dropped, finish with DropDatabaseAsync on an engine that does not declare the database. Otherwise preserve the files and restore the complete set from backup.</value></data>
   <data name="DatabaseServerEngineUnavailable" xml:space="preserve"><value>The SQL engine is {0}.</value></data>
+  <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
+  <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
+  <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

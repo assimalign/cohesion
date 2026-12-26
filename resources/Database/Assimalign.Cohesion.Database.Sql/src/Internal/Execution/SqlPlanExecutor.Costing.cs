@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing;
@@ -21,6 +20,13 @@ internal sealed partial class SqlPlanExecutor
     // a probe. All counts are statement-local observations, never catalog statistics.
     internal SqlPlan Cost(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
         bool forceHeapForCoveredReads = false)
+    {
+        var costed = CostStatement(plan, statement, cancellationToken, forceHeapForCoveredReads);
+        return costed is SqlNearestSelectPlan nearest ? ChooseNearest(nearest, statement, cancellationToken) : costed;
+    }
+
+    private SqlPlan CostStatement(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
+        bool forceHeapForCoveredReads)
     {
         if (StatementInput(plan) is SqlRelationPlan) { statement.Metrics.MeasureSelectReads(); }
         // LockRows requires heap identities and normalized join leaves. Preserve the
@@ -68,12 +74,12 @@ internal sealed partial class SqlPlanExecutor
             SqlRowScanPlan { Body: { } body } p => p with { Body = body with { Query = Rewrite(body.Query) } },
             SqlWindowAggregatePlan p => p with { Input = Rewrite(p.Input) },
             SqlGroupPlan p => p with { Input = Rewrite(p.Input) },
-            SqlSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = p.Queries.Select(q => q with { Query = Rewrite(q.Query) }).ToArray() },
-            SqlCorrelatedSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = p.Queries.Select(q => q with { Query = Rewrite(q.Query) }).ToArray() },
-            SqlSetOperationPlan p => p with { Operands = p.Operands.Select(q => q with { Query = Rewrite(q.Query) }).ToList() },
+            SqlSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = p.Queries.MapToArray(q => q with { Query = Rewrite(q.Query) }) },
+            SqlCorrelatedSubqueryPlan p => p with { Input = Rewrite(p.Input), Queries = p.Queries.MapToArray(q => q with { Query = Rewrite(q.Query) }) },
+            SqlSetOperationPlan p => p with { Operands = [.. p.Operands.MapToArray(q => q with { Query = Rewrite(q.Query) })] },
             SqlRecursiveUnionPlan p => p with { Working = RewriteRelation(p.Working),
                 Anchor = p.Anchor with { Query = Rewrite(p.Anchor.Query) }, Recursive = p.Recursive with { Query = Rewrite(p.Recursive.Query) } },
-            SqlWithPlan p => p with { Input = Rewrite(p.Input), Relations = p.Relations.Select(RewriteRelation).ToArray() },
+            SqlWithPlan p => p with { Input = Rewrite(p.Input), Relations = p.Relations.MapToArray(RewriteRelation) },
             SqlInsertSelectPlan p => p with { Source = Rewrite(p.Source) },
             _ => plan,
         };
@@ -81,10 +87,14 @@ internal sealed partial class SqlPlanExecutor
         // join direction and hash selection must retain binding's path after invalidation.
         return definitionChanged ? plan : costed;
 
-        SqlPlan Rewrite(SqlPlan child) => child is SqlSelectPlan { Access: SqlScanPath } scan && !MayUseSpatial(scan.Where) ||
-            child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
-                seek.EqualityValues.Count == seek.Index.ColumnNames.Count
-                ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
+        SqlPlan Rewrite(SqlPlan child)
+        {
+            var rewritten = child is SqlSelectPlan { Access: SqlScanPath } scan && !MayUseSpatial(scan.Where) ||
+                child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
+                    seek.EqualityValues.Count == seek.Index.ColumnNames.Count
+                    ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
+            return rewritten is SqlNearestSelectPlan nearest ? ChooseNearest(nearest, statement, cancellationToken) : rewritten;
+        }
 
         SqlDerivedRelation RewriteRelation(SqlDerivedRelation relation)
         {
@@ -219,7 +229,7 @@ internal sealed partial class SqlPlanExecutor
             bool Covered(SqlBoundExpression term, SqlIndexSeekPath path)
             {
                 int? ordinal = term is SqlBoundBinary binary && !SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ? ComparisonColumn(binary)
-                    : term is SqlBoundBetween { IsNegated: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
+                    : term is SqlBoundBetween { IsNegated: false, IsSymmetric: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
                 if (ordinal is null) { return false; }
                 string name = select.Table.Columns[ordinal.Value].Name;
                 for (int key = 0; key < path.EqualityValues.Count; key++)
@@ -231,16 +241,6 @@ internal sealed partial class SqlPlanExecutor
             static int? ComparisonColumn(SqlBoundBinary binary)
                 => binary.Left is SqlBoundColumn left && binary.Right is SqlBoundConstant or SqlBoundParameter ? left.Ordinal
                     : binary.Right is SqlBoundColumn right && binary.Left is SqlBoundConstant or SqlBoundParameter ? right.Ordinal : null;
-
-            // Never execute count expressions during costing: volatile/deferred values
-            // initialize once at execution. Fixed integers and supplied parameters are safe.
-            static double CostCount(SqlRowCount? count, double absent)
-            {
-                if (count is null) { return absent; }
-                if (count.Expression is null) { return count.Count; }
-                object? value = count.Expression switch { SqlBoundConstant constant => constant.Value, SqlBoundParameter parameter => parameter.Value, _ => null };
-                return value switch { sbyte n when n >= 0 => n, short n when n >= 0 => n, int n when n >= 0 => n, long n when n >= 0 => n, _ => double.PositiveInfinity };
-            }
         }
 
         BTreeRangeCount? Probe(SqlCatalogTable table, SqlIndexSeekPath? seek)
@@ -288,8 +288,8 @@ internal sealed partial class SqlPlanExecutor
             // ordinary path, including its closure layout, remains the original coster.
             if (join.InputEstimates is null)
             {
-                join = join with { Bindings = join.Bindings.Select(binding => binding.Source.Derived is { } derived
-                    ? binding with { Source = new SqlRelationSource(RewriteRelation(derived)) } : binding).ToArray() };
+                join = join with { Bindings = join.Bindings.MapToArray(binding => binding.Source.Derived is { } derived
+                    ? binding with { Source = new SqlRelationSource(RewriteRelation(derived)) } : binding) };
             }
             if (join.Steps.Count == 0) { return join; }
             if (HasLateralLoop(join)) { return join; }
@@ -314,23 +314,22 @@ internal sealed partial class SqlPlanExecutor
                     if (node.Step is not { } step) { continue; }
                     pending.Push(node.Left!);
                     pending.Push(node.Right!);
-                    var leaves = node.Right!.Leaves().ToArray();
-                    int firstInner = leaves.Min(), lastInner = leaves.Max();
+                    var (firstInner, lastInner) = node.Right!.LeafBounds();
                     var keys = step.Hash ?? (step.Access is null
                         ? SqlPlanner.HashKeys(step.Condition, join.Bindings, join.Columns, firstInner, lastInner,
                             fullFrame: true, allowFallibleKeys: !pinFirst) : null);
                     normalized.Add(step, step with { Hash = keys });
                 }
-                var normalizedSteps = join.Steps.Select(step => normalized[step]).ToArray();
+                var normalizedSteps = join.Steps.MapToArray(step => normalized[step]);
                 join = join with { Steps = normalizedSteps };
                 return join with { Tree = root.ReplaceSteps(normalized) };
             }
-            var inputs = join.Inputs.Select((input, i) => join.InputEstimates is null && join.Bindings[i].Source.Table is { } table
+            var inputs = join.Inputs.MapToArray((input, i) => join.InputEstimates is null && join.Bindings[i].Source.Table is { } table
                 ? input with { Access = MayUseSpatial(join.Where, join.Bindings[i].Offset, table.Columns.Count) &&
-                    UniqueEquality(input.Access) is { } unique ? unique : Choose(table, input.Access) } : input).ToArray();
+                    UniqueEquality(input.Access) is { } unique ? unique : Choose(table, input.Access) } : input);
             BTreeRangeCount?[]? estimates = null;
             bool[]? estimated = null;
-            var steps = join.Steps.ToArray();
+            var steps = join.Steps.CopyToArray();
             int first = join.FirstBinding;
             if (!pinFirst && steps[0] is { Kind: SqlJoinType.Inner, Access.Alternatives: { Count: > 1 } alternatives } initial &&
                 !UniqueProbe(initial.Access) && !UniqueInput(first) && GetEstimate(0) is not null && GetEstimate(1) is not null)
@@ -459,8 +458,20 @@ internal sealed partial class SqlPlanExecutor
     }
 
     internal static SqlCatalogIndex? FullRangeIndex(IReadOnlyList<SqlCatalogIndex> indexes)
-        => indexes.OrderBy(index => index.IsPrimaryKey ? 0 : index.IsUnique ? 1 : 2)
-            .ThenBy(index => index.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(index => index.Posting is null && index.Predicate is null);
+    {
+        SqlCatalogIndex? best = null;
+        for (int i = 0; i < indexes.Count; i++)
+        {
+            var index = indexes[i];
+            if (index.Posting is not null || index.Predicate is not null) { continue; }
+            int order = best is null ? -1 : Rank(index).CompareTo(Rank(best));
+            if (order == 0) { order = string.Compare(index.Name, best!.Name, StringComparison.OrdinalIgnoreCase); }
+            if (order < 0) { best = index; }
+        }
+        return best;
+
+        static int Rank(SqlCatalogIndex index) => index.IsPrimaryKey ? 0 : index.IsUnique ? 1 : 2;
+    }
 
     // Search saw one full-range observation per scan. The key fixes the table
     // and index descriptions, including the absence of any index. Re-open by
@@ -484,6 +495,16 @@ internal sealed partial class SqlPlanExecutor
             if (observed != plan.InputEstimates![i]) { return false; }
         }
         return true;
+    }
+
+    // Never execute count expressions during costing: volatile/deferred values
+    // initialize once at execution. Fixed integers and supplied parameters are safe.
+    private static double CostCount(SqlRowCount? count, double absent)
+    {
+        if (count is null) { return absent; }
+        if (count.Expression is null) { return count.Count; }
+        object? value = count.Expression switch { SqlBoundConstant constant => constant.Value, SqlBoundParameter parameter => parameter.Value, _ => null };
+        return value switch { sbyte n when n >= 0 => n, short n when n >= 0 => n, int n when n >= 0 => n, long n when n >= 0 => n, _ => double.PositiveInfinity };
     }
 
     private static double InputRows(SqlJoinPlan plan, int index, BTreeRangeCount? count)

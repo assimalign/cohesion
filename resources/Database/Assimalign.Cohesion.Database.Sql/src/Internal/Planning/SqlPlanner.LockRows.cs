@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
 
@@ -74,7 +73,7 @@ internal sealed partial class SqlPlanner
             { throw new SqlPlanningException("CS01091", ErrorMessages.LockRowsOuter, select.Location); }
             targets.Add((i, table, name));
         }
-        if (names.Count != 0 && (targets.Count != names.Count || !names.SetEquals(targets.Select(t => t.Name))))
+        if (names.Count != 0 && (targets.Count != names.Count || !names.SetEquals(targets.ConvertAll(t => t.Name))))
         { throw new SqlPlanningException("CS01092", ErrorMessages.LockRowsTarget, select.Location); }
         if (input is SqlJoinPlan joined) { input = new SqlLockJoinPlan(joined, targets); }
         return new SqlLockRowsPlan(input, clause, targets);

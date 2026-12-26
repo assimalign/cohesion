@@ -112,7 +112,8 @@ public sealed class DocumentVectorRecoveryTests
         }
         finally { database.Catalog.AfterIndexPostingApplied = null; }
         changes.ShouldBe(0);
-        await DocumentSearchTests.RefuseAsync(session, query, "CD05018");
+        // The search for the nearest has no room, and the documents are read and sorted.
+        (await DocumentSubqueryTests.RowsAsync(session, query)).Single().GetString(0).ShouldBe("a");
         var rows = await DocumentSubqueryTests.RowsAsync(session, "SELECT VECTOR_DISTANCE(v,[0,0],'L2') AS dist FROM items");
         rows.Single().GetValue(0).ShouldBe(2m);
         database.IsOffline.ShouldBeFalse();

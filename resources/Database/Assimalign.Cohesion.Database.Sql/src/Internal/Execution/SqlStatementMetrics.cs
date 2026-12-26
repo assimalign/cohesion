@@ -59,8 +59,8 @@ internal sealed class SqlStatementMetrics
     internal bool IsPlanned { get; set; }
 
     /// <summary>
-    /// Gets or sets the number of stored records the statement examined: units
-    /// decoded by a scan, or entries fetched by an index seek.
+    /// Gets or sets the number of stored records the statement examined: the versions
+    /// a scan met, hidden ones included, or the entries an index seek fetched.
     /// </summary>
     internal long RecordsExamined { get; set; }
 
@@ -148,6 +148,9 @@ internal sealed class SqlStatementMetrics
         return state;
     }
 
+    // The columns that temporary rows point into. A statement without such a row has none.
+    internal SqlLargeValueSources? LargeValueSources => Spill?.LargeValues;
+
     // Keep wire-only state in the shared statement object, rather than every context copy.
     internal SqlResultPreparation? ResultPreparation { get; set; }
 
@@ -176,7 +179,10 @@ internal sealed class SqlStatementMetrics
         }
     }
 
-    /// <summary>All row reads during joined DML, including stamp checks and tombstone pre-images.</summary>
+    /// <summary>
+    /// All row reads during joined DML, including stamp checks and tombstone pre-images. A version
+    /// its stamps hide is passed over and counts in <see cref="RecordsExamined"/> alone.
+    /// </summary>
     internal long RowReads => (_accessPath as JoinedDmlWork)?.RowReads ?? 0;
 
     internal void RecordRowRead()
@@ -328,6 +334,26 @@ internal sealed class SqlStatementMetrics
         return work;
     }
 
+    // The nested loop that runs in place of a planned hash counts its pairs for the planned step.
+    // Every run of a correlated join shares one, so the analysis does not grow with the runs.
+    internal SqlJoinStep CompareInsteadOfHash(SqlJoinStep step)
+    {
+        if ((_accessPath as JoinWork)?.Operators?.Scope is not { } scope) { return step with { Hash = null }; }
+        var policies = scope.HashPolicies ??= new(ReferenceEqualityComparer.Instance);
+        policies.TryGetValue(step, out var policy);
+        if (policy.Loop is null)
+        {
+            policy.Loop = step with { Hash = null };
+            policies[step] = policy;
+            scope.Work[policy.Loop] = Analysis(step)!;
+        }
+        return policy.Loop;
+    }
+
+    internal bool ComparedInsteadOfHash(SqlJoinStep step)
+        => (_accessPath as JoinWork)?.Operators?.Scope.HashPolicies is { } policies
+            && policies.TryGetValue(step, out var policy) && policy.Loop is not null;
+
     internal long? ActualCandidates(object operation)
         => (_accessPath as JoinWork)?.Operators?.Scope.Work is { } operators && operators.TryGetValue(operation, out var work)
             ? work.Candidates : null;
@@ -337,7 +363,7 @@ internal sealed class SqlStatementMetrics
         if ((_accessPath as JoinWork)?.Operators?.Scope is not { } scope) { return; }
         var policies = scope.HashPolicies ??= new(ReferenceEqualityComparer.Instance);
         policies.TryGetValue(operation, out var policy);
-        policies[operation] = (policy.Allowed || allowed, policy.Spilled);
+        policies[operation] = policy with { Allowed = policy.Allowed || allowed };
     }
 
     internal bool AllowsHashSpill(object operation)
@@ -349,7 +375,7 @@ internal sealed class SqlStatementMetrics
         if ((_accessPath as JoinWork)?.Operators?.Scope is not { } scope) { return; }
         var policies = scope.HashPolicies ??= new(ReferenceEqualityComparer.Instance);
         policies.TryGetValue(operation, out var policy);
-        policies[operation] = (policy.Allowed, policy.Spilled || spilled);
+        policies[operation] = policy with { Spilled = policy.Spilled || spilled };
     }
 
     internal bool SpilledHash(object operation)
@@ -561,7 +587,7 @@ internal sealed class SqlStatementMetrics
     private sealed class AnalysisScope
     {
         internal readonly Dictionary<object, SqlOperatorWork> Work = new(ReferenceEqualityComparer.Instance);
-        internal Dictionary<object, (bool Allowed, bool Spilled)>? HashPolicies;
+        internal Dictionary<object, (bool Allowed, bool Spilled, SqlJoinStep? Loop)>? HashPolicies;
         internal readonly Dictionary<SqlDerivedRelation, AnalysisScope> Relations = new(ReferenceEqualityComparer.Instance);
 
         private sealed class DebugView

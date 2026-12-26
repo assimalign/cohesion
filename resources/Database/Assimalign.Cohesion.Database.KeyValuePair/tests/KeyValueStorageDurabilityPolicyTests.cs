@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -155,7 +156,7 @@ public sealed class KeyValueStorageDurabilityPolicyTests : IDisposable
             return LastStorage = KeyValueStorage.Create(data, journal, backup, databaseName);
         }
 
-        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
         {
             var data = new MemoryStream();
             var journal = new MemoryStream();

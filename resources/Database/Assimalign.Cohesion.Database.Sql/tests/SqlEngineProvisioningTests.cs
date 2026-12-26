@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Types;
 
@@ -97,6 +98,33 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03202");
         failure.Message.ShouldContain("functions");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Verify requires each declared principal as it is declared, and a build that a script stops stores none")]
+    public async Task BuildAsync_ChangedPrincipal_ShouldBeStoredOnlyInApplyMode()
+    {
+        // Arrange
+        SqlDatabaseEngineBuilder Declare(SqlProvisioningMode mode, DatabaseRole role, string table = "orders") => CreateBuilder("verify")
+            .AddDatabase("sales", database =>
+            {
+                database.Provisioning = mode;
+                database.AddPrincipal("app", role, principal => principal.FromExternal("https://id.example", "svc-app"));
+                database.Script("tables", $"CREATE TABLE {table} (id INT PRIMARY KEY)");
+            });
+        await using (await Declare(SqlProvisioningMode.Apply, DatabaseRole.Reader).BuildAsync())
+        {
+        }
+
+        // Act
+        await Should.ThrowAsync<SqlScriptException>(async () => await Declare(SqlProvisioningMode.Apply, DatabaseRole.Owner, "other").BuildAsync());
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await Declare(SqlProvisioningMode.Verify, DatabaseRole.Owner).BuildAsync());
+
+        // Assert: the role is still the first one.
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03202");
+        failure.Message.ShouldBe("SQL engine 'verify' cannot verify database 'sales'. The declared principal 'app' is not stored as it is declared. "
+            + "Verify mode does not store it. Declare the database in Apply mode first.");
+        await using var verified = await Declare(SqlProvisioningMode.Verify, DatabaseRole.Reader).BuildAsync();
+        verified.State.ShouldBe(EngineState.Running);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Provisioning: a failed provisioning disposes the engine and leaves no worker thread running")]
@@ -286,6 +314,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
             MaintenanceInterval = TimeSpan.FromMinutes(4),
             DeferredUndoRetryDelay = TimeSpan.FromMilliseconds(250),
             UndoLedgerLimit = 512 * 1024,
+            UndoMemoryLimit = 48 * 1024,
             TimeProvider = clock,
             ExpressionNestingLimit = 99,
         };
@@ -315,6 +344,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         copy.MaintenanceInterval.ShouldBe(options.MaintenanceInterval);
         copy.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
         copy.UndoLedgerLimit.ShouldBe(options.UndoLedgerLimit);
+        copy.UndoMemoryLimit.ShouldBe(options.UndoMemoryLimit);
         copy.TimeProvider.ShouldBeSameAs(clock);
         copy.ExpressionNestingLimit.ShouldBe(options.ExpressionNestingLimit);
         copy.RootPath.ShouldNotBeNull();
@@ -326,7 +356,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         typeof(SqlDatabaseEngineOptions).GetProperties().Length.ShouldBe(19);
         typeof(SqlDatabaseEngineOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(23);
+            .Length.ShouldBe(24);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Provisioning: a name that breaks the database-name rule is refused at the declaration")]

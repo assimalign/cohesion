@@ -236,7 +236,7 @@ public sealed partial class SqlSortSpillConformanceTests
         }
         string key = form switch { "window" => "id", "scalar" or "empty" => "0", _ => "g" };
         string tail = form switch { "window" or "scalar" => "", "empty" => " WHERE id<0", _ => " GROUP BY g" };
-        // SQL/JSON and array expressions do not grant spill permission. Check them
+        // Collected arrays and SQL/JSON values stay in memory. Check them
         // at both grants directly, including the NULL-only group and the empty frame.
         string collectionSql = $"SELECT {key} AS k,{string.Join(',', collections)} FROM vals{tail} ORDER BY k";
         await using var reference = (DatabaseResultSet)await a.ExecuteAsync(collectionSql);

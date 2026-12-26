@@ -412,10 +412,10 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
         _database.EnsureNotDisposed();
         _database.ThrowIfOffline();
         if (request.Statement.OqlExpression is not OqlTransactionExpression { Command: OqlTransactionCommand.Rollback or OqlTransactionCommand.RollbackToSavepoint }
-            || request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            || request.Statement.FirstError is not null)
         { ThrowIfPartialUndoPending(); }
         if (request.Statement.OqlExpression is OqlTransactionExpression transaction &&
-            !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            request.Statement.FirstError is null)
         {
             if (request.Parameters is not null)
             {
@@ -431,12 +431,9 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
             LastQuerySubqueriesExecuted = 0;
             LastQueryIndexEntriesRead = 0;
             // Preserve the typed seam's parse diagnostics before touching an error-recovery AST.
-            foreach (var diagnostic in request.Statement.Diagnostics)
+            if (request.Statement.FirstError is not null)
             {
-                if (diagnostic.Severity == DiagnosticSeverity.Error)
-                {
-                    return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, request.Parameters, cancellationToken);
-                }
+                return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, request.Parameters, cancellationToken);
             }
             if (request.Statement.OqlExpression is
                 (OqlCreateCollectionExpression or OqlDropCollectionExpression or OqlCreateIndexExpression or OqlDropIndexExpression) &&
@@ -457,7 +454,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
                 return ValueTask.FromResult<DatabaseResult>(DocumentPlanner.Describe(plan, request.Statement.Diagnostics));
             }
             new DocumentExpressionEvaluator(null, parameters, cancellationToken, operation: operation).ValidateInputs(request.Statement.OqlExpression);
-            return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, parameters, cancellationToken);
+            return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, parameters, cancellationToken, request.Shared);
         }, cancellationToken);
     }
 
@@ -538,12 +535,13 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
 
     /// <inheritdoc />
     /// <remarks>
-    /// The document session's text seam: the statement is parsed as OQL
-    /// (<see cref="DocumentQueryRequest.FromOql"/>) into the request the typed member takes, and a
-    /// statement that fails to parse aborts an explicit transaction as an execution failure does.
+    /// The document session's text seam: the text becomes the request that the typed member takes. It
+    /// is parsed as OQL (<see cref="DocumentQueryRequest.FromOql"/>), unless the database kept the
+    /// statement of an earlier execution. A statement that fails to parse aborts an explicit
+    /// transaction as an execution failure does.
     /// </remarks>
     protected override ValueTask<DatabaseResult> ExecuteCoreAsync(string statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => ExecuteStatementAsync(() => DocumentQueryRequest.FromOql(_database.Engine.ParserOptions, statement, parameters), cancellationToken);
+        => ExecuteStatementAsync(() => DocumentQueryRequest.Read(_database, statement, parameters), cancellationToken);
 
     /// <inheritdoc />
     /// <remarks>

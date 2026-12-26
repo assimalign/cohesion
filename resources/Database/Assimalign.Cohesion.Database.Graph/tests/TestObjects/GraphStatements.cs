@@ -13,6 +13,11 @@ namespace Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
 
 internal static class GraphStatements
 {
+    /// <summary>
+    /// A property value that fits an element once and passes its 16 MiB limit twice.
+    /// </summary>
+    internal static readonly string HalfElement = new('h', 8 * 1024 * 1024);
+
     internal static ValueTask<GraphDatabaseEngine> DeclaredAsync(params string[] statements)
         => GraphDatabaseEngine.CreateBuilder("declarations")
             .AddDatabase("graph", database => database.Script((_, _) => ValueTask.FromResult<IReadOnlyList<string>>(statements)))

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -14,7 +15,9 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<long>? TableAsSourceAdmitted { get; set; }
     internal static Action<SqlSpilledResultSet, DatabaseRow>? TableAsSourceReading { get; set; }
     internal static Action<byte[]>? TableAsRecordEncoded { get; set; }
-    internal static Action? TableAsCopyCreditChecked { get; set; }
+
+    // The charge of the largest record that is a row by itself.
+    private const long tableAsRecordBytes = 32L + SlottedPage.MaxRecordSize;
 
     private async Task<DatabaseResult> ExecuteCreateTableAsAsync(SqlCreateTableAsPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
@@ -31,7 +34,7 @@ internal sealed partial class SqlPlanExecutor
         }
         if (plan.Source is null) { throw new SqlDefinitionChangedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementTableChanged, plan.Schema, plan.Name)); }
 
-        // Lock/latch order: session DDL admission -> metadata lease -> reserved owner X
+        // Lock/latch order: session DDL admission -> definition lease -> reserved owner X
         // -> coordinator apply gate -> data page latches. Take the catalog writer for
         // reservation and publication outside data applies and latches. Source SELECT uses
         // the statement's pinned MVCC snapshot; joins retain source IS locks. The epoch
@@ -58,7 +61,6 @@ internal sealed partial class SqlPlanExecutor
                 const long bufferBytes = 24L + 64L * 8;
                 long sourceBytes = 0, batchBytes = 0;
                 bool bufferReserved = false;
-                bool? copyCredit = null;
                 SqlMaterializedResultSet.ConsumedMemory? consumed = null;
                 statement.Metrics.BeginInternalResult();
                 try
@@ -78,7 +80,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                             && source is SqlMaterializedResultSet or SqlSpilledResultSet
-                            && (copyCredit ??= CanCreditTableAsCopy(plan, cancellationToken)))
+                            && !plan.ContainsRecursion)
                         { /* The first consumed row credits its cells before this fixed buffer is admitted. */ }
                         var batch = new List<byte[]>(64);
                         var domains = bound.Domains.Count == 0 ? null : ExecutionEvaluator(null, cancellationToken,
@@ -99,6 +101,8 @@ internal sealed partial class SqlPlanExecutor
                             byte[] record = SqlRowCodec.Encode(table, values, builder.Sequence);
                             TableAsRecordEncoded?.Invoke(record);
                             long bytes = 32L + record.Length;
+                            // A record with values to store outside the row can be of any size, so it joins only a small batch.
+                            if (batch.Count != 0 && bytes > tableAsRecordBytes && batchBytes + bytes > LargeBatchBytes) { await FlushAsync().ConfigureAwait(false); }
                             if (source is SqlMaterializedResultSet materializedSource && (!bufferReserved || consumed is not null))
                             {
                                 consumed ??= new(materializedSource);
@@ -109,7 +113,7 @@ internal sealed partial class SqlPlanExecutor
                             try { statement.Metrics.ReserveHashMemory(bytes, _definitions.StatementMemoryBudget); }
                             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                                 && source is SqlMaterializedResultSet or SqlSpilledResultSet
-                                && (copyCredit ??= CanCreditTableAsCopy(plan, cancellationToken)))
+                                && !plan.ContainsRecursion)
                             {
                                 if (source is SqlMaterializedResultSet retained)
                                 {
@@ -136,7 +140,7 @@ internal sealed partial class SqlPlanExecutor
                                     cancellationToken.ThrowIfCancellationRequested();
                                     // The abandonment intent undoes the entire unreachable owner;
                                     // no per-row undo ledger needs to survive each bounded bracket.
-                                    _storage.InsertRow(bracket, table.ObjectId, record);
+                                    _storage.InsertVersion(bracket, table.ObjectId, record, versions: null);
                                 }
                                 return ValueTask.FromResult(true);
                             }, false, cancellationToken).ConfigureAwait(false);
@@ -207,18 +211,13 @@ internal sealed partial class SqlPlanExecutor
             => statement.PrepareResultAsync(new SqlQueryResult(DatabaseResultStatus.Success, count), cancellationToken);
     }
 
-    private bool CanCreditTableAsCopy(SqlCreateTableAsPlan plan, CancellationToken cancellationToken)
-    {
-        TableAsCopyCreditChecked?.Invoke();
-        return !plan.ContainsRecursion && !PlanUsesJson(plan, cancellationToken) && CanSpillTableAs(plan, cancellationToken);
-    }
-
     private long ReserveBoundedTableAsCopy(SqlStatementContext statement, long bytes)
     {
         // Called only after the original copy admission refuses. A null/fixed-width
         // source may release too few cell bytes to admit even the first batch. Its
-        // existing 64 storable records and 536 B list have a fixed 520,472 B bound.
-        if (bytes > _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes) { return 0; }
+        // existing 64 storable records and 536 B list have a fixed 520,472 B bound. A record
+        // that carries values to store outside the row has no such bound and needs its admission.
+        if (bytes <= tableAsRecordBytes && bytes > _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes) { return 0; }
         statement.Metrics.ReserveHashMemory(bytes, _definitions.StatementMemoryBudget); return bytes;
     }
 

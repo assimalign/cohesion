@@ -17,7 +17,7 @@ internal sealed partial class SqlCatalog
 {
     internal static Action? ReplacementMarkerExamined { get; set; }
 
-    private readonly Dictionary<ulong, (ulong ReplacementObjectId, TransactionSequence Marker, SqlCatalogSnapshot Before)> _truncatedTables = new();
+    private readonly Dictionary<ulong, (ulong ReplacementObjectId, TransactionSequence Marker, SqlCatalogSnapshot Before, SqlCatalogTable? Replacement)> _truncatedTables = new();
     private (ulong ObjectId, ulong ReplacementObjectId, TransactionSequence Marker)[] _orderedTruncations = [];
     private readonly Dictionary<SqlCatalogIndex, BTreeIndex> _truncatedIndexes = new(ReferenceEqualityComparer.Instance);
     // Unreachable build owners for TRUNCATE/rewrite replacements and CTAS alike.
@@ -37,6 +37,13 @@ internal sealed partial class SqlCatalog
             // still take _sync; generation-only checks need no reservation flush.
             return (Volatile.Read(ref _ddlGeneration), Volatile.Read(ref _storageBindingGeneration));
         }
+    }
+
+    // True between a publication and the end of its marker. A snapshot taken in between cannot
+    // see the replacement, although the binding generation has already moved.
+    internal bool IsPublishingReplacement
+    {
+        get { lock (_sync) { return _truncateRetirementsPublishing.Count != 0; } }
     }
 
     // BEGIN holds this only across creation of its MVCC snapshot and catalog capture;
@@ -77,35 +84,7 @@ internal sealed partial class SqlCatalog
         lock (_sync)
         {
             ThrowIfOffline();
-            var tables = new Dictionary<(string Schema, string Name), SqlCatalogTable>(TableNameComparer.Instance);
-            var indexes = new List<SqlCatalogIndex>();
-            var views = new Dictionary<string, SqlCatalogView>(StringComparer.OrdinalIgnoreCase);
-            var sequences = new Dictionary<ulong, SqlCatalogSequence>();
-            foreach (var retired in _orderedTruncations)
-            {
-                if (snapshot.IsVisible(retired.Marker)) { continue; }
-                if (image is not null && image.Tables.Any(table => table.ObjectId == retired.ObjectId)) { continue; }
-                var before = _truncatedTables[retired.ObjectId].Before;
-                var table = before.Tables.Single(table => table.ObjectId == retired.ObjectId);
-                // Multiple truncations can overlap one reader: keep the first owner it
-                // predates, rather than a later empty replacement of the same table.
-                if (!tables.TryAdd((table.Schema, table.Name), table)) { continue; }
-                indexes.AddRange(before.GetIndexes(table.ObjectId));
-                foreach (var sequence in before.Sequences.Where(sequence => sequence.OwnerTableId == table.ObjectId)) { sequences.TryAdd(sequence.ObjectId, sequence); }
-                foreach (var view in before.Views.Where(view => view.TableDependencies.Contains(table.ObjectId)))
-                {
-                    views.TryAdd(SqlObjectIdentity.View(view.Schema, view.Name), view);
-                }
-            }
-            if (tables.Count == 0) { return image; }
-            image ??= CaptureSnapshot();
-            var remaining = image.Tables.Where(table => !tables.ContainsKey((table.Schema, table.Name)));
-            return new SqlCatalogSnapshot(remaining.Concat(tables.Values),
-                remaining.SelectMany(table => image.GetIndexes(table.ObjectId)).Concat(indexes),
-                image.DefaultCollation, image.Functions, image.Domains, image.Namespaces,
-                image.Views.Where(view => !views.ContainsKey(SqlObjectIdentity.View(view.Schema, view.Name))).Concat(views.Values))
-                { Sequences = Array.AsReadOnly(image.Sequences.Where(sequence =>
-                    !sequences.ContainsKey(sequence.ObjectId)).Concat(sequences.Values).ToArray()) };
+            return ShowRetiredOwners(snapshot, image);
         }
     }
 
@@ -349,7 +328,11 @@ internal sealed partial class SqlCatalog
                         _pendingReclamations.Add(retired[index].ObjectId, retirements[index]);
                         _truncateRetirementsPublishing.Add(retired[index].ObjectId);
                     }
-                    foreach (var table in expected) { _truncatedTables.Add(table.ObjectId, (mapping.GetValueOrDefault(table.ObjectId)?.ObjectId ?? 0, marker, before)); }
+                    foreach (var table in expected)
+                    {
+                        var replacement = mapping.GetValueOrDefault(table.ObjectId);
+                        _truncatedTables.Add(table.ObjectId, (replacement?.ObjectId ?? 0, marker, before, replacement));
+                    }
                     foreach (var pair in retiredIndexes) { _truncatedIndexes.Add(pair.Key, pair.Value); }
                     Volatile.Write(ref _orderedTruncations, ordered);
                     Volatile.Write(ref _storageBindingGeneration, bindingGeneration);
@@ -381,7 +364,8 @@ internal sealed partial class SqlCatalog
         {
             if (ReferenceEquals(retired.Before.Tables[index], table)) { return true; }
         }
-        return false;
+        // A shown description carries the retired owner's identity and layout.
+        return _shownOwners.TryGetValue(table, out _);
     }
 
     internal bool TryGetTruncatedIndex(SqlCatalogTable table, SqlCatalogIndex planned, out BTreeIndex index)
@@ -391,8 +375,11 @@ internal sealed partial class SqlCatalog
         lock (_sync)
         {
             ThrowIfOffline();
-            return IsTruncatedTableCore(table) &&
-                _truncatedIndexes.TryGetValue(planned, out index!);
+            if (!IsTruncatedTableCore(table)) { return false; }
+            if (_truncatedIndexes.TryGetValue(planned, out index!)) { return true; }
+            // A shown index names the present columns and reads the retired owner's tree.
+            return _shownOwners.TryGetValue(table, out var shown) && shown.Sources.TryGetValue(planned, out var source) &&
+                _truncatedIndexes.TryGetValue(source, out index!);
         }
     }
 

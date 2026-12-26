@@ -21,7 +21,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - Spill deferred keys: drained LINQ tuples are collectible before the arena exists (#1789)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Spill deferred keys: drained sort keys are collectible before the arena exists (#1789)")]
     public async Task ExecuteAsync_DeferredKeyHandoff_ShouldReleaseLiveKeys()
     {
         if (!HeapProcess.IsChild)
@@ -108,11 +108,11 @@ public sealed partial class SqlSortSpillConformanceTests
         await batch.CompleteAsync();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Spill fitting sort: lending LINQ its buffer preserves warm allocation exactly (#1789)")]
-    public async Task SortRows_FittingBufferAdapter_ShouldPreserveAllocation()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Spill fitting sort: a sort that may hand its rows over allocates no more than one that may not (#1789)")]
+    public async Task SortRows_FittingBudget_ShouldAllocateTheSameWithHandoff()
     {
-        // Arrange: compare the original private sort with the root-enabled private sort.
-        await using var engine = await Create("fitting-adapter", 1048576);
+        // Arrange
+        await using var engine = await Create("fitting-handoff", 1048576);
         var db = await engine.CreateDatabaseAsync("db");
         var executor = new SqlPlanExecutor(db.DataStorage, db.Catalog, db.IndexManager, db.Definitions);
         var metrics = new SqlStatementMetrics(); ExecutorMetrics(executor) = metrics;
@@ -125,7 +125,7 @@ public sealed partial class SqlSortSpillConformanceTests
         long before = Measure(false), after = Measure(true);
 
         // Assert
-        _output.WriteLine($"FITTING_ADAPTER|before={before}|after={after}|rows=100");
+        _output.WriteLine($"FITTING_HANDOFF|before={before}|after={after}|rows=100");
         after.ShouldBe(before);
         Sort(executor, rows, ordering, evaluator, default, true).ShouldBe(rows);
         metrics.HashMemoryBytes.ShouldBe(0); metrics.PlainSelectMemoryBytes.ShouldBe(0);

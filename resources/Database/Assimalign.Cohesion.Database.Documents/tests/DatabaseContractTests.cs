@@ -11,7 +11,6 @@ using Assimalign.Cohesion.Database.Documents;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 
 // Deviates from RootNamespace to bind the shared engine tests to this model.
@@ -57,8 +56,13 @@ public sealed partial class DatabaseContractTests
     // Whether the session ends after a failed request.
     private static bool EndsAfterFailure => false;
 
-    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
-        => ((DocumentDatabaseServer)server).AcceptedRole = role;
+    private static void AddPrincipals(DocumentDatabaseBuilder database, DeclaredPrincipal[] principals)
+    {
+        foreach (var principal in principals)
+        {
+            database.AddPrincipal(principal.Name, principal.Role, principal.Choose);
+        }
+    }
 
     private static bool EndsResponse(ProtocolMessageType type) => type == ProtocolMessageType.Ready;
 
@@ -87,18 +91,36 @@ public sealed partial class DatabaseContractTests
     {
         public override DocumentStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
             => throw new NotSupportedException();
-        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
-            => OpenFiles(readOnly, (data, journal, backup) => DocumentStorage.Open(data, journal, backup, checkpointOnOpen: false, durability));
+        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => OpenFiles((data, journal, backup) => OpenExisting(databaseName, data, journal, backup, durability));
         public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
         public override bool StorageExists(DatabaseName databaseName) => true;
         public override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];
+    }
+
+    private static ValueTask<DocumentDatabaseEngine> BuildAsync(ImageStrategy strategy)
+    {
+        var builder = CreateBuilder();
+        builder.Options.StorageStrategy = strategy;
+        return builder.BuildAsync(CancellationToken.None);
+    }
+
+    private sealed partial class ImageStrategy : DocumentStorageStrategy
+    {
+        public override DocumentStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => throw new NotSupportedException();
+        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability)
+            => OpenImage((data, journal, backup) => OpenExisting(databaseName, data, journal, backup, durability));
+        public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
+        public override bool StorageExists(DatabaseName databaseName) => true;
+        public override IEnumerable<DatabaseName> GetDatabaseNames() => ["sales"];
     }
 
     private sealed partial class FailingStrategy : DocumentStorageStrategy
     {
         public override DocumentStorage CreateStorage(DatabaseName databaseName, StorageCommitDurability? durability)
             => throw _failure;
-        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false)
+        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability)
             => throw _failure;
         public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
         public override bool StorageExists(DatabaseName databaseName) => _exists;
@@ -120,7 +142,7 @@ public sealed partial class DatabaseContractTests
             return DocumentStorage.Create(files.Data, files.Journal, files.Backup, databaseName, _pause.Durability);
         }
 
-        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability, bool readOnly = false) => throw new NotSupportedException();
+        public override DocumentStorage OpenStorage(DatabaseName databaseName, StorageCommitDurability? durability) => throw new NotSupportedException();
         public override void DropStorage(DatabaseName databaseName) => throw new NotSupportedException();
         public override bool StorageExists(DatabaseName databaseName) => false;
         public override IEnumerable<DatabaseName> GetDatabaseNames() => [];

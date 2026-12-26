@@ -113,7 +113,7 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
         return true;
     }
 
-    internal int PendingForeignKeyCount => (Context.BeforeCommit?.Target as SqlDeferredForeignKeys)?.PendingKeyCount ?? 0;
+    internal int PendingForeignKeyCount => SqlDeferredForeignKeys.Find(Context)?.CountPendingForTest() ?? 0;
 
     internal SqlDeferredForeignKeys GetDeferredForeignKeys()
         => SqlDeferredForeignKeys.Find(Context) ?? new SqlDeferredForeignKeys(

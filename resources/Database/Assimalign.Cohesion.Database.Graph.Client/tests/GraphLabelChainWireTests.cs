@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -16,8 +17,8 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 /// Graph.Client over Connections.InMemory: 10,000-name chains in MATCH, WHERE and INSERT return the
 /// expected rows, and a statement nested deeper than the server thread's stack is a CG05008
 /// execution failure that keeps the pooled session, where Neo4j reports its transient
-/// StackOverFlowError and keeps the connection. An insertion past the 8,092-byte graph record is a
-/// CG02009 execution failure that keeps the session the same way.
+/// StackOverFlowError and keeps the connection. An insertion past the 16 MiB an element may take is
+/// a CG02009 execution failure that keeps the session the same way.
 /// </summary>
 public sealed class GraphLabelChainWireTests
 {
@@ -68,15 +69,12 @@ public sealed class GraphLabelChainWireTests
     }
 
     /// <summary>
-    /// With no label cap, a long conjunction can outgrow the one graph record a node's labels and
-    /// properties share, as a long property always could. The store refuses the record, and the
-    /// server reports the CG02009 execution failure, where the uncoded storage error used to end
-    /// the session; the same pooled session serves the next query.
+    /// Two properties of one request can pass the 16 MiB an element may take. The store refuses the
+    /// element, the server reports the CG02009 execution failure, and the same pooled session
+    /// serves the next query.
     /// </summary>
-    /// <param name="gql">An insertion whose record exceeds 8,092 bytes.</param>
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Element size: a record past 8,092 bytes is a CG02009 execution failure that keeps the session")]
-    [MemberData(nameof(OversizedInsertions))]
-    public async Task ExecuteAsync_OversizedRecord_ShouldFailAsCohdbg009AndKeepSession(string gql)
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Element size: an element past 16 MiB is a CG02009 execution failure that keeps the session")]
+    public async Task ExecuteAsync_OversizedElement_ShouldFailAndKeepSession()
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
@@ -86,7 +84,8 @@ public sealed class GraphLabelChainWireTests
 
         // Act
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
-            await connection.ExecuteAsync(gql, cancellationToken: harness.Token));
+            await connection.ExecuteAsync("INSERT (:L0 {a: $half, b: $half})",
+                new Dictionary<string, object?> { ["half"] = new string('h', 8 * 1024 * 1024) }, harness.Token));
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
@@ -98,12 +97,27 @@ public sealed class GraphLabelChainWireTests
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
 
-    /// <summary>300 labels of 33 characters, and a 9,000-character property.</summary>
-    public static TheoryData<string> OversizedInsertions => new()
+    /// <summary>
+    /// A node with 10,000 labels and a 1 MB property goes over the wire both ways.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Element size: 10,000 labels and a 1 MB property go in and come back")]
+    public async Task ExecuteAsync_ManyLabelsAndLargeProperty_ShouldRoundTrip()
     {
-        "INSERT (:" + string.Join("&", Enumerable.Range(0, 300).Select(i => "Label_with_a_fairly_long_name_" + i.ToString("D3", CultureInfo.InvariantCulture))) + ")",
-        "INSERT (:L0 {s: '" + new string('s', 9_000) + "'})",
-    };
+        // Arrange
+        await using var harness = await GraphClientTestHarness.StartAsync();
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        string text = string.Concat(Enumerable.Range(0, 125_000).Select(i => i.ToString("D7", CultureInfo.InvariantCulture) + ","));
+
+        // Act
+        await connection.ExecuteAsync("INSERT (:" + string.Join("&", Enumerable.Range(0, chainLength).Select(i => "Label" + i.ToString(CultureInfo.InvariantCulture))) + " {text: $text})",
+            new Dictionary<string, object?> { ["text"] = text }, harness.Token);
+        var rows = await connection.QueryAsync("MATCH (n:Label9999) RETURN n.text", cancellationToken: harness.Token);
+        var labels = await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token);
+
+        // Assert
+        rows.ShouldHaveSingleItem()[0].ShouldBe(text);
+        labels.Count.ShouldBe(chainLength);
+    }
 
     /// <summary>
     /// A 10,000-name INSERT disjunction cannot label a node: a coded execution failure, with a
@@ -139,9 +153,10 @@ public sealed class GraphLabelChainWireTests
     /// language; the thread is too small for it), and the same pooled session serves the next query.
     /// </summary>
     /// <remarks>
-    /// The server parses on a thread pool thread, whose default stack is 8 MB on Linux
-    /// (RLIMIT_STACK) against 1 to 1.5 MB on Windows. Each depth is about twice or more of what
-    /// 8 MB hold of its group in a Release build, and its tokens still fit in the server's parse
+    /// The server parses on a thread pool thread, whose stack is 1.5 MB in this test project (see its
+    /// project file). One level needs least once the JIT has optimized the parser: 177 bytes for
+    /// <c>(</c> and <c>(L1|</c>, 214 for <c>!(</c> and 1,237 for the predicate, so at most 8,900
+    /// levels fit. Each depth is 5 times that or more, and its tokens still fit in the server's parse
     /// memory limit, which refuses a longer text with CG05034 before the parse can nest.
     /// </remarks>
     /// <param name="template">The statement, with the nested text at <c>{0}</c>.</param>

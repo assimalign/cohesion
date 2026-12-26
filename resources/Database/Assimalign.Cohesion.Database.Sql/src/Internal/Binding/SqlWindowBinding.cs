@@ -16,7 +16,6 @@ internal enum SqlWindowUsage : byte
     KeepBase = 4,
     View = 8,
     UnknownRead = 16,
-    Json = 32,
 }
 
 /// <summary>
@@ -87,7 +86,7 @@ internal readonly struct SqlWindowBinding : IDisposable
     }
 
     internal static SqlValueSpillMode Mode(SqlWindowUsage usage)
-        => (usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.Json)) != 0 ? SqlValueSpillMode.None
+        => (usage & SqlWindowUsage.KeepBase) != 0 ? SqlValueSpillMode.None
             : (usage & SqlWindowUsage.SqlFunction) != 0 ? SqlValueSpillMode.ValueRuns
             : SqlValueSpillMode.ValueRunsAndIndexedPartitions;
 
@@ -160,9 +159,13 @@ internal readonly struct SqlWindowBinding : IDisposable
         { Include(SqlWindowUsage.KeepBase); }
     }
 
+    // What the statement bound so far can read rows of the table, or it cannot tell.
+    internal static bool MayRead(SqlCatalogTable table)
+        => !_collectTables || (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) != 0
+            || _tables?.Contains(SqlObjectIdentity.Table(table.Schema, table.Name)) == true;
+
     internal bool CanStream(SqlInsertSelectPlan insert)
-        => insert.OnConflict is null && _collectTables && (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) == 0
-            && _tables?.Contains(SqlObjectIdentity.Table(insert.Table.Schema, insert.Table.Name)) != true
+        => !insert.HoldsConflicts && !MayRead(insert.Table)
             && SqlPlanExecutor.StatementInput(insert.Source) is SqlSelectPlan or SqlSystemViewPlan or SqlConstantPlan
                 or SqlJoinPlan or SqlGroupPlan or SqlSetOperationPlan or SqlWindowAggregatePlan or SqlDistinctOnPlan;
 

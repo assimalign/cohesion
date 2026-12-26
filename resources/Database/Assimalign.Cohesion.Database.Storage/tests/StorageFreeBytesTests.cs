@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage.Units;
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
@@ -100,6 +102,39 @@ public sealed partial class StorageFreeBytesTests
         {
             storage.ReadBytes(locations[i].PageId, locations[i].SlotIndex).ShouldBe(Filled(500, values[i]));
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Free bytes: an insert passes over a damaged page and does not read it again")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void InsertRecord_DamagedCandidate_ShouldUseTheOtherPages(int damaged)
+    {
+        // Arrange: three pages with room for one more record each.
+        (byte[] Data, byte[] Journal) images;
+        PageId[] pages;
+        using (var writing = TornStorage.Create())
+        {
+            pages = [Insert(writing, Filled(4500, 0x11)).PageId, Insert(writing, Filled(4500, 0x22)).PageId, Insert(writing, Filled(4500, 0x33)).PageId];
+            writing.Checkpoint();
+            images = writing.CaptureDurable();
+        }
+        images.Data[(long)pages[damaged] * Page.Size + Page.HeaderSize + 100] ^= 0x80;
+        using var storage = TornStorage.Open(images);
+        int selected = 0;
+        storage.RecordPageSelectedForReuse = page => selected += page == pages[damaged] ? 1 : 0;
+
+        // Act
+        var inserted = new List<PageId>();
+        for (int record = 0; record < 5; record++) { inserted.Add(Insert(storage, Filled(3000, 0x77)).PageId); }
+
+        // Assert
+        inserted.ShouldNotContain(pages[damaged]);
+        inserted.Intersect(pages).Count().ShouldBe(2);
+        // An insert after the open begins with the owner's last page, which nobody selected.
+        selected.ShouldBe(damaged == 2 ? 0 : 1);
+        Should.Throw<StorageCorruptionException>(() => storage.ReadBytes(pages[damaged], 0)).PageId.ShouldBe(pages[damaged]);
+        foreach (var page in pages.Where(page => page != pages[damaged])) { storage.ReadBytes(page, 1).ShouldBe(Filled(3000, 0x77)); }
     }
 
     private static (PageId PageId, int SlotIndex) Insert(TornStorage storage, byte[] bytes)

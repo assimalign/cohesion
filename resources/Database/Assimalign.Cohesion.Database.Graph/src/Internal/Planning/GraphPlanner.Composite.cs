@@ -11,10 +11,11 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal sealed partial class GraphPlanner
 {
     internal GraphCompositePlan PlanComposite(GqlQueryExpression query, IReadOnlyDictionary<string, object?>? parameters,
-        bool paths, CancellationToken token)
+        bool paths, CancellationToken token, GraphStatement? shared = null)
     {
         ValidateCompositeReadOnly(query, token, insideCall: false);
-        return PlanCompositeBody(query, GraphParameters.Normalize(parameters, query.Location), paths, token);
+        var bindings = GraphParameters.Normalize(parameters, query.Location);
+        return shared is null ? PlanCompositeBody(query, bindings, paths, token) : PlanShared(query, bindings, paths, token, shared).Composite!;
     }
 
     private GraphCompositePlan PlanCompositeBody(GqlQueryExpression query, GraphParameters? parameters,
@@ -80,7 +81,7 @@ internal sealed partial class GraphPlanner
             // Each planner owns its lexical and correlated caches; operands never import bindings.
             var shapes = new List<GraphBindingShape>();
             var planner = new GraphPlanner(_database, _snapshot)
-            { _parsed = query.Text is not null || _parsed,
+            { _parsed = query.Text is not null || _parsed, _keeps = _keeps,
                 _nativeExpressions = new ReductionPlanningState(null) { SharedWork = reductionWork } };
             var plan = planner.PlanBody(operand, parameters, paths, token,
                 resultShapes: shapes, inputShapes: inputShapes, tokens: tokens, callImports: callImports);
@@ -129,7 +130,7 @@ internal sealed partial class GraphPlanner
                     { throw new GraphPlanningException("CG02017", ErrorMessages.CompositeShapes, operand.Location); }
                     kinds![i] = kinds[i] == GraphFunctionKind.Unknown ? kind : kinds[i] & kind;
                 }
-                // Nested entity lists preserve the existing scalar/entity wire boundary.
+                // Lists of entities agree on one entity kind at each level.
                 int depth = Math.Min(entityKinds![i].Length, shapes[i].EntityKinds.Length);
                 for (int level = 1; level < depth; level++)
                 {

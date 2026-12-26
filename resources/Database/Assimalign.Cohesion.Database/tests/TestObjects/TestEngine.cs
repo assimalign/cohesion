@@ -16,9 +16,8 @@ namespace Assimalign.Cohesion.Database.Tests;
 /// </summary>
 /// <remarks>
 /// A created database exists until it is dropped, like a database's files: the engine tracks the
-/// open instance of each, forgets an instance whose close ended (as a model leaf does, through
-/// its lock-free snapshot first), and an open of an existing database it does not track creates
-/// a new instance, a reopen.
+/// open instance of each, forgets an instance whose close ended (as a model leaf does), and an open
+/// of an existing database it does not track creates a new instance, a reopen.
 /// </remarks>
 internal sealed class TestEngine : DatabaseEngine
 {
@@ -125,6 +124,16 @@ internal sealed class TestEngine : DatabaseEngine
 
     public Func<ValueTask>? DropOperation { get; set; }
 
+    /// <summary>
+    /// Gets or sets what runs before each lookup of a database or of its offline error.
+    /// </summary>
+    public Action? BeforeLookup { get; set; }
+
+    /// <summary>
+    /// Gets or sets what the offline-error core returns; without it every database is online.
+    /// </summary>
+    public Func<DatabaseName, StorageOfflineException?>? OfflineError { get; set; }
+
     public override IReadOnlyList<DatabaseName> OfflineDatabases => Offline;
 
     public bool Disposed => IsDisposed;
@@ -161,6 +170,23 @@ internal sealed class TestEngine : DatabaseEngine
 
     public ValueTask<DatabaseInstance> CreateCoreDirectly(DatabaseName name)
         => CreateDatabaseCoreAsync(name, null, CancellationToken.None);
+
+    /// <summary>
+    /// Runs the open core without the operation a test put in its place.
+    /// </summary>
+    public DatabaseInstance OpenCoreDirectly(DatabaseName name) => OpenTracked(name);
+
+    /// <summary>
+    /// Stops tracking an instance, as a model leaf does before it replaces an offline one.
+    /// </summary>
+    public void LetGo(DatabaseInstance database)
+    {
+        lock (_databases)
+        {
+            _databases.Remove(database.Name);
+            Publish();
+        }
+    }
 
     protected override ValueTask<DatabaseInstance> CreateDatabaseCoreAsync(DatabaseName name, object? creationState, CancellationToken cancellationToken)
     {
@@ -235,6 +261,7 @@ internal sealed class TestEngine : DatabaseEngine
     {
         Interlocked.Increment(ref _coreCalls);
         if (DropOperation is { } operation) { return operation(); }
+        TestDatabase? database;
         lock (_databases)
         {
             if (!_existing.Remove(name))
@@ -242,15 +269,14 @@ internal sealed class TestEngine : DatabaseEngine
                 throw new DatabaseNotFoundException($"Database '{name}' does not exist.", [new Types.Diagnostic { Code = "CK03002", Severity = Types.DiagnosticSeverity.Error }], null);
             }
 
-            // Let go of the instance first, then close it under the lock: the close waits for one a
-            // holder started, whose forget finds the instance gone from the snapshot.
-            if (_databases.Remove(name, out var database))
+            if (_databases.Remove(name, out database))
             {
                 Publish();
-                database.Dispose();
             }
         }
 
+        // A model leaf's shape: the close waits for one a holder started, outside the lock.
+        database?.Dispose();
         return ValueTask.CompletedTask;
     }
 
@@ -275,6 +301,7 @@ internal sealed class TestEngine : DatabaseEngine
 
     protected override bool TryGetDatabaseCore(DatabaseName name, [MaybeNullWhen(false)] out DatabaseInstance database)
     {
+        BeforeLookup?.Invoke();
         Interlocked.Increment(ref _coreCalls);
         lock (_databases)
         {
@@ -286,14 +313,14 @@ internal sealed class TestEngine : DatabaseEngine
 
     protected override StorageOfflineException? GetOfflineErrorCore(DatabaseName name)
     {
+        BeforeLookup?.Invoke();
         Interlocked.Increment(ref _coreCalls);
         lock (OfflineErrorLookups)
         {
             OfflineErrorLookups.Add(name);
         }
 
-        // The double has no storage whose offline error it could report.
-        return null;
+        return OfflineError?.Invoke(name);
     }
 
     /// <summary>
@@ -335,28 +362,12 @@ internal sealed class TestEngine : DatabaseEngine
             return;
         }
 
-        // A model leaf's shape: the lock-free snapshot first, then the lock, never waited on
-        // indefinitely, because the leaf may hold it while it waits for this very close.
-        while (Array.IndexOf(Volatile.Read(ref _snapshot), database) >= 0)
+        lock (_databases)
         {
-            if (!Monitor.TryEnter(_databases, TimeSpan.FromMilliseconds(10)))
+            if (_databases.TryGetValue(database.Name, out var tracked) && ReferenceEquals(tracked, database))
             {
-                continue;
-            }
-
-            try
-            {
-                if (_databases.TryGetValue(database.Name, out var tracked) && ReferenceEquals(tracked, database))
-                {
-                    _databases.Remove(database.Name);
-                    Publish();
-                }
-
-                return;
-            }
-            finally
-            {
-                Monitor.Exit(_databases);
+                _databases.Remove(database.Name);
+                Publish();
             }
         }
     }
@@ -383,7 +394,7 @@ internal sealed class TestEngine : DatabaseEngine
         }
     }
 
-    // Under the lock: publishes the tracked databases for the lock-free check of the forget.
+    // Under the lock: publishes the tracked databases for the reads without it.
     private void Publish() => Volatile.Write(ref _snapshot, [.. _databases.Values]);
 
     /// <summary>A call the base made to take a database offline, and whether the leaf did.</summary>

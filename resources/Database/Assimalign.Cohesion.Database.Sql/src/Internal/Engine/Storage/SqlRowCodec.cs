@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -56,12 +57,27 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 51;
+    internal const int RecordSpaceFormatVersion = 53;
+
+    // What a row that moves values is brought down to, so that four of them share a page
+    // (PostgreSQL's TOAST_TUPLE_TARGET, src/include/access/heaptoast.h:34-50).
+    internal const int LargeRowTarget = SlottedPage.MaxRecordSize / 4;
+
+    // The shortest value that moves to reach the target.
+    internal const int MinimumLargeValue = 1024;
+
+    private const int maxStackColumns = 256;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
     /// </summary>
     internal const int StampHeaderSize = RecordVersionStamp.HeaderSize;
+
+    /// <summary>
+    /// The size of what names a record: the version stamps and the owning table's object id, a
+    /// type tag and eight bytes.
+    /// </summary>
+    internal const int VersionPrefixSize = StampHeaderSize + 1 + sizeof(ulong);
 
     /// <summary>
     /// Encodes a row version under a table definition: one component per physical column up
@@ -70,7 +86,8 @@ internal static class SqlRowCodec
     /// <param name="table">The definition the version is written under.</param>
     /// <param name="values">The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>.</param>
     /// <param name="writer">The writing transaction's stamp.</param>
-    /// <returns>The stamped record.</returns>
+    /// <returns>The stamped record, or a staged row when values are moved out of it (<see cref="SqlStagedRow"/>).</returns>
+    /// <exception cref="SqlEvaluationException">The row does not fit, not even without its large values.</exception>
     internal static byte[] Encode(SqlCatalogTable table, object?[] values, TransactionSequence writer)
     {
         var writerCodec = new DatabaseKeyWriter();
@@ -84,9 +101,11 @@ internal static class SqlRowCodec
             while (last >= 0 && table.Columns[last].IsVirtual) { last--; }
         }
         int stored = last < 0 ? 0 : table.GetPhysicalOrdinal(last) + 1;
+        Span<int> starts = stored < maxStackColumns ? stackalloc int[stored + 1] : new int[stored + 1];
         var dropped = table.DroppedColumnOrdinals;
         for (int physical = 0, column = 0, next = 0; physical < stored; physical++)
         {
+            starts[physical] = writerCodec.Length;
             if (next < dropped.Count && dropped[next] == physical)
             {
                 next++;
@@ -99,21 +118,94 @@ internal static class SqlRowCodec
             {
                 writerCodec.AppendInt32(type.Convert(value).Label.Id);
             }
-            else { AppendValue(writerCodec, table.Columns[column].Type.Type, values[column]); }
+            else if (values[column] is SqlLargeValue large && large.IsStoredFor(table))
+            {
+                // The new version keeps pointing to the value the old one stored.
+                writerCodec.AppendString(large.Pointer.ToText(), SqlLargeValuePointer.Marker);
+            }
+            else { AppendValue(writerCodec, table.Columns[column].Type.Type, SqlLargeValue.Read(values[column])); }
             column++;
         }
 
+        if (StampHeaderSize + writerCodec.Length > SlottedPage.MaxRecordSize)
+        {
+            starts[stored] = writerCodec.Length;
+            return MoveLargeValues(table, values, writer, writerCodec.WrittenSpan, starts);
+        }
         byte[] payload = writerCodec.ToArray();
         var record = new byte[StampHeaderSize + payload.Length];
         RecordVersionStamp.WriteWriter(record, writer);
         // Deleter starts at zero (no visible delete); bytes are already zeroed.
         payload.CopyTo(record.AsSpan(StampHeaderSize));
-        if (record.Length > SlottedPage.MaxRecordSize)
+        return record;
+    }
+
+    // The row does not fit. Move its largest values out, as PostgreSQL's toaster does
+    // (src/backend/access/heap/heaptoast.c:156-233), until the row that is left takes a quarter
+    // of a page. A value shorter than one kilobyte moves only when the row would not fit otherwise.
+    private static byte[] MoveLargeValues(SqlCatalogTable table, object?[] values, TransactionSequence writer,
+        ReadOnlySpan<byte> payload, ReadOnlySpan<int> starts)
+    {
+        var moved = new bool[starts.Length - 1];
+        var candidates = new List<(int Length, int Physical)>();
+        for (int column = 0; column < values.Length; column++)
+        {
+            var definition = table.Columns[column];
+            if (values[column] is null || definition.IsVirtual || !IsMovable(definition)) { continue; }
+            int physical = table.GetPhysicalOrdinal(column);
+            int length = starts[physical + 1] - starts[physical];
+            if (length > SqlLargeValuePointer.Size) { candidates.Add((length, physical)); }
+        }
+        candidates.Sort(static (left, right) => left.Length != right.Length ? right.Length.CompareTo(left.Length) : left.Physical.CompareTo(right.Physical));
+
+        long size = (long)StampHeaderSize + payload.Length;
+        int movedLength = 0;
+        int count = 0;
+        foreach (var (length, physical) in candidates)
+        {
+            if (size <= (length < MinimumLargeValue ? SlottedPage.MaxRecordSize : LargeRowTarget)) { break; }
+            moved[physical] = true;
+            size -= length - SqlLargeValuePointer.Size;
+            movedLength += length;
+            count++;
+        }
+        if (size > SlottedPage.MaxRecordSize)
         {
             // PostgreSQL heap/hio.c:527-534 rejects an oversized tuple before heap mutation.
-            throw SqlEvaluationException.RowTooLarge($"{table.Schema}.{table.Name}", record.Length, SlottedPage.MaxRecordSize);
+            throw SqlEvaluationException.RowTooLarge($"{table.Schema}.{table.Name}", (int)size, SlottedPage.MaxRecordSize);
         }
-        return record;
+
+        Span<byte> stamp = stackalloc byte[StampHeaderSize];
+        stamp.Clear();
+        RecordVersionStamp.WriteWriter(stamp, writer);
+        return SqlStagedRow.Create(stamp, payload, starts, moved, (int)size, movedLength, count);
+    }
+
+    // A label is stored as its number and every other type here has a fixed or short component.
+    private static bool IsMovable(SqlCatalogColumn column) => column.Enum is null && column.Type.Type is
+        DatabaseType.String or DatabaseType.Character or DatabaseType.Json or DatabaseType.JsonBinary or
+        DatabaseType.Binary or DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography;
+
+    /// <summary>
+    /// Lists the pointers of a stored row, those at dropped ordinals included.
+    /// </summary>
+    /// <param name="record">The stored record.</param>
+    /// <returns>The pointers, or null when every value is in the row.</returns>
+    /// <exception cref="DatabaseTypeException">The record is malformed.</exception>
+    internal static List<SqlLargeValuePointer>? ReadPointers(ReadOnlySpan<byte> record)
+    {
+        // Most rows have no pointer, and their texts need no decoding to tell.
+        if (record[StampHeaderSize..].IndexOf([(byte)DatabaseType.String, SqlLargeValuePointer.Marker.Id]) < 0) { return null; }
+        List<SqlLargeValuePointer>? pointers = null;
+        var reader = new DatabaseKeyReader(record[StampHeaderSize..]);
+        while (!reader.IsAtEnd)
+        {
+            if (reader.PeekType() != DatabaseType.String) { reader.Skip(); continue; }
+            string text = reader.ReadString(out var collation);
+            if (collation.Id == SqlLargeValuePointer.Marker.Id && SqlLargeValuePointer.TryParse(text, out var pointer))
+            { (pointers ??= []).Add(pointer); }
+        }
+        return pointers;
     }
 
     /// <summary>
@@ -121,6 +213,39 @@ internal static class SqlRowCodec
     /// </summary>
     internal static (TransactionSequence Writer, TransactionSequence Deleter) ReadStamps(ReadOnlySpan<byte> record)
         => RecordVersionStamp.ReadStamps(record);
+
+    /// <summary>
+    /// Reads the version stamps when a record's first bytes name a version of the table.
+    /// </summary>
+    /// <param name="record">
+    /// The record, or at least its first <see cref="VersionPrefixSize"/> bytes when it has as many.
+    /// </param>
+    /// <param name="objectId">The table's object id.</param>
+    /// <param name="writer">The record's writer stamp.</param>
+    /// <param name="deleter">The record's deleter stamp.</param>
+    /// <returns>
+    /// <c>false</c> when the record is shorter than the prefix or names another object: no version
+    /// of the table starts that way, and <see cref="Decode"/> reports each of the cases.
+    /// </returns>
+    internal static bool TryReadStamps(ReadOnlySpan<byte> record, ulong objectId,
+        out TransactionSequence writer, out TransactionSequence deleter)
+    {
+        writer = default;
+        deleter = default;
+        if (record.Length < VersionPrefixSize)
+        {
+            return false;
+        }
+
+        var reader = new DatabaseKeyReader(record.Slice(StampHeaderSize));
+        if (reader.PeekType() != DatabaseType.Int64 || (ulong)reader.ReadInt64() != objectId)
+        {
+            return false;
+        }
+
+        (writer, deleter) = ReadStamps(record);
+        return true;
+    }
 
     /// <summary>
     /// Returns a same-length copy of a stamped record with the deleter stamp set —
@@ -139,11 +264,12 @@ internal static class SqlRowCodec
 
     /// <summary>Attaches the physical location to a confirmed row that fails to decode.</summary>
     internal static object?[] DecodeStored(ReadOnlySpan<byte> record, PageId pageId, int slotIndex,
-        SqlCatalogTable table, out TransactionSequence writer, out TransactionSequence deleter, out int storedColumnCount)
+        SqlCatalogTable table, out TransactionSequence writer, out TransactionSequence deleter, out int storedColumnCount,
+        SqlPlanExecutor? executor = null)
     {
         try
         {
-            return Decode(record, table, out writer, out deleter, out storedColumnCount);
+            return Decode(record, table, out writer, out deleter, out storedColumnCount, executor);
         }
         catch (DatabaseTypeException defect)
         {
@@ -178,14 +304,19 @@ internal static class SqlRowCodec
     /// <param name="writer">The record's writer stamp.</param>
     /// <param name="deleter">The record's deleter stamp.</param>
     /// <param name="storedColumnCount">How many of the definition's live columns the record stores.</param>
-    /// <returns>The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>.</returns>
+    /// <param name="executor">The executor that reads the values stored outside the row when they are used.</param>
+    /// <returns>
+    /// The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>. A value stored
+    /// outside the row is a <see cref="SqlLargeValue"/>, and no page of it was read.
+    /// </returns>
     /// <exception cref="DatabaseTypeException">The record is not a version of the table that decodes through the definition.</exception>
     internal static object?[] Decode(
         ReadOnlySpan<byte> record,
         SqlCatalogTable table,
         out TransactionSequence writer,
         out TransactionSequence deleter,
-        out int storedColumnCount)
+        out int storedColumnCount,
+        SqlPlanExecutor? executor = null)
     {
         storedColumnCount = 0;
 
@@ -222,7 +353,7 @@ internal static class SqlRowCodec
                 }
 
                 var column = table.Columns[storedColumnCount];
-                values[storedColumnCount] = ReadColumn(ref reader, column);
+                values[storedColumnCount] = ReadStored(ref reader, table, column, executor);
                 storedColumnCount++;
             }
 
@@ -249,6 +380,7 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendKeyValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation collation)
     {
+        value = SqlLargeValue.Read(value);
         if (value is SqlEnumValue label)
         {
             writer.AppendBinary(label.Label.Key.Span);
@@ -309,6 +441,7 @@ internal static class SqlRowCodec
 
     private static void AppendValueCore(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation)
     {
+        value = SqlLargeValue.Read(value);
         if (value is null)
         {
             writer.AppendNull();
@@ -394,7 +527,7 @@ internal static class SqlRowCodec
             _ => element.Type,
         };
         if (Types.Internal.ArrayElements.Identify(values) != expected) { throw new DatabaseTypeException(ErrorMessages.InvalidArray); }
-        return SqlArray.Create(element, values);
+        return SqlArray.Create(element, values, isStored: true);
     }
 
     private static byte[] ReadBinary(ref DatabaseKeyReader reader)
@@ -402,6 +535,28 @@ internal static class SqlRowCodec
         byte[] value = reader.ReadBinary();
         // ReadEscaped owns nonempty payloads; its empty List.ToArray uses Array.Empty<byte>().
         return value.Length == 0 ? new byte[0] : value;
+    }
+
+    // A row value is written under the binary collation, so a text component under the pointer's
+    // collation is a pointer, whatever the column's type.
+    private static object? ReadStored(ref DatabaseKeyReader reader, SqlCatalogTable table, SqlCatalogColumn column, SqlPlanExecutor? executor)
+    {
+        if (reader.PeekType() != DatabaseType.String || !IsMovable(column)) { return ReadColumn(ref reader, column); }
+        var component = reader;
+        string text = reader.ReadString(out var collation);
+        if (collation.Id == SqlLargeValuePointer.Marker.Id)
+        {
+            return SqlLargeValuePointer.TryParse(text, out var pointer) ? new SqlLargeValue(executor, table, column, pointer)
+                : throw new DatabaseTypeException(ErrorMessages.LargeValuePointerInvalid);
+        }
+        switch (column.Type.Type)
+        {
+            case DatabaseType.String or DatabaseType.Json: return text;
+            case DatabaseType.Character: return new SqlCharacter(text);
+            default:
+                reader = component;
+                return ReadColumn(ref reader, column);
+        }
     }
 
     internal static object? ReadColumn(ref DatabaseKeyReader reader, SqlCatalogColumn column)

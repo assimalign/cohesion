@@ -105,18 +105,17 @@ public sealed partial class DatabaseContractTests
         internal bool Enabled { get; set; } = true;
         internal Action<Storage.Storage>? OnWritableOpen { get; set; }
 
-        private T OpenFiles<T>(bool readOnly, Func<StorageStream, StorageStream, StorageStream, T> open)
+        private T OpenFiles<T>(Func<StorageStream, StorageStream, StorageStream, T> open)
             where T : Storage.Storage
         {
-            var access = readOnly ? FileAccess.Read : FileAccess.ReadWrite;
-            var data = new StorageStream(new HeaderStream(_path + ".dat", access, this));
+            var data = new StorageStream(new HeaderStream(_path + ".dat", this));
             StorageStream? journal = null, backup = null;
             try
             {
-                journal = new StorageStream(new FileStream(_path + ".log", FileMode.Open, access, FileShare.Read));
-                backup = new StorageStream(new FileStream(_path + ".bak", FileMode.Open, access, FileShare.Read));
+                journal = new StorageStream(new FileStream(_path + ".log", FileMode.Open, FileAccess.ReadWrite, FileShare.Read));
+                backup = new StorageStream(new FileStream(_path + ".bak", FileMode.Open, FileAccess.ReadWrite, FileShare.Read));
                 var storage = open(data, journal, backup);
-                if (!readOnly) { OnWritableOpen?.Invoke(storage); }
+                OnWritableOpen?.Invoke(storage);
                 return storage;
             }
             catch
@@ -132,8 +131,8 @@ public sealed partial class DatabaseContractTests
         {
             private readonly HeaderReadStrategy _strategy;
 
-            internal HeaderStream(string path, FileAccess access, HeaderReadStrategy strategy)
-                : base(path, FileMode.Open, access, FileShare.Read, bufferSize: 1)
+            internal HeaderStream(string path, HeaderReadStrategy strategy)
+                : base(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1)
             {
                 _strategy = strategy;
             }

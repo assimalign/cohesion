@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
-using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -30,11 +29,12 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// An internal sealed leaf of the root <see cref="DatabaseServerSession"/> (concrete-types plan,
 /// row 11): the base owns the identity, and the negotiated version and authenticated principal,
 /// which the handshake records once each; the engine session is re-exposed typed by a covariant
-/// override.
+/// override. The handshake is <see cref="DatabaseModelServerSession{TDatabase}"/>, which every
+/// model shares.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("GraphDatabaseServerSession Id={Id}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Internal.GraphDatabaseServerSession.DebugView))]
-internal sealed class GraphDatabaseServerSession : DatabaseServerSession
+internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<GraphDatabase>
 {
     private static readonly string _errorDatabaseServerSessionAbortFailure = ErrorMessages.DatabaseServerSessionAbortFailure;
 
@@ -42,7 +42,6 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     private readonly IDuplexConnection _connection;
     private readonly GraphDatabaseServerOptions _options;
     private readonly GraphDatabaseEngine _engine;
-    private readonly DatabaseAuthenticator _authenticator;
     private readonly CancellationTokenSource _lifetimeSource;
     private readonly long _acceptedTimestamp;
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -75,12 +74,12 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         GraphDatabaseServerOptions options,
         GraphDatabaseEngine engine,
         DatabaseAuthenticator authenticator)
+        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;
         _options = options;
         _engine = engine;
-        _authenticator = authenticator;
         _lifetimeSource = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed);
         _acceptedTimestamp = GraphDatabaseEventSource.Log.SessionTimestamp();
     }
@@ -190,7 +189,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             _reader = _channel.Reader;
             _writer = _channel.Writer;
 
-            if (await HandshakeAsync(softStop).ConfigureAwait(false))
+            if (await HandshakeAsync(_channel, _lifetimeSource.Token, softStop).ConfigureAwait(false))
             {
                 await ReadyLoopAsync(softStop).ConfigureAwait(false);
             }
@@ -238,6 +237,14 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             // carries; nothing is reported to the peer.
             _closeReason = reason;
         }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = GraphDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The peer gets an internal error frame only; the event carries the failure.
@@ -263,153 +270,6 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             {
                 await CleanupAsync().ConfigureAwait(false);
             }
-        }
-    }
-
-    /// <summary>
-    /// Runs startup, version negotiation, database binding, and the authenticate
-    /// exchange under the authentication timeout. Returns true when the session
-    /// reached the ready state.
-    /// </summary>
-    private async Task<bool> HandshakeAsync(CancellationToken softStop)
-    {
-        using var handshakeSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, softStop);
-        handshakeSource.CancelAfter(_options.AuthenticationTimeout);
-
-        try
-        {
-            ProtocolFrame? frame;
-
-            try
-            {
-                frame = await ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-            {
-                // Authentication timeout: drop the unauthenticated connection.
-                ReportHandshakeTimeout();
-                return false;
-            }
-
-            if (frame is null)
-            {
-                _closeReason = GraphDatabaseEventSource.CloseReason.PeerClosed;
-                return false; // The peer closed before starting up.
-            }
-
-            if (frame.Value.Type != ProtocolMessageType.Startup)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StartupExpected, frame.Value.Type), string.Empty, string.Empty).ConfigureAwait(false);
-                return false;
-            }
-
-            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiated))
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            SetNegotiatedVersion(negotiated);
-
-            var state = _engine.State;
-            if (state == EngineState.Disposed || state == EngineState.Faulted && _engine.HasEngineWideFailure)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseServerEngineUnavailable, state),
-                    startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            if (DatabaseFileNames.GetRefusalMessage(startup.Database) is { } refusal)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, refusal, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            GraphDatabase? database = null;
-            DatabaseException? openFailure = null;
-            try
-            {
-                database = await ResolveDatabaseAsync(startup.Database, handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (DatabaseException exception)
-            {
-                // Only an authenticated peer may learn why an existing database cannot open.
-                openFailure = exception;
-            }
-
-            if (database is null && openFailure is null)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.DatabaseNotFound, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseNotFound, startup.Database), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            // Authenticate exchange. The MVP challenge carries no payload (trust
-            // method); the client's response bytes are handed to the authenticator
-            // as opaque evidence.
-            await WriteFrameAsync(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, handshakeSource.Token).ConfigureAwait(false);
-
-            try
-            {
-                frame = await ReadFrameAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-            {
-                ReportHandshakeTimeout();
-                return false;
-            }
-
-            if (frame is null)
-            {
-                _closeReason = GraphDatabaseEventSource.CloseReason.PeerClosed;
-                return false;
-            }
-
-            if (frame.Value.Type != ProtocolMessageType.AuthenticateResponse)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AuthenticationResponseExpected, frame.Value.Type), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
-
-            if (principal is null)
-            {
-                await RefuseHandshakeAsync(ProtocolErrorCode.AuthenticationFailed, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AuthenticationFailed, startup.Principal), startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            if (database is null)
-            {
-                await RefuseHandshakeAsync(openFailure!, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            try
-            {
-                _databaseSession = await database.CreateSessionAsync(handshakeSource.Token).ConfigureAwait(false);
-            }
-            catch (DatabaseOfflineException exception)
-            {
-                // The database went offline after a failed durable flush (#1243): every session is
-                // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(exception, startup.Database, startup.Principal).ConfigureAwait(false);
-                return false;
-            }
-
-            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
-
-            await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
-            return true;
-        }
-        catch (OperationCanceledException) when (handshakeSource.IsCancellationRequested && !_lifetimeSource.IsCancellationRequested && !softStop.IsCancellationRequested)
-        {
-            // The authentication timeout lapsed outside the two reads: while the database was
-            // resolved or opened, a handshake frame was written, the authenticator ran, or the
-            // session was created. The connection is dropped without an error frame, as at a
-            // read, and the pump ends the session as it did when the cancellation reached it.
-            ReportHandshakeTimeout();
-            return false;
         }
     }
 
@@ -481,9 +341,15 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
+    private long RequestMemoryLimit => DatabaseRequestMemory.Limit(_engine.EngineOptions.QueryMemoryBudget);
+
     private async Task ExecuteAsync(ProtocolFrame frame, DatabaseKeyWriter rowWriter, CancellationToken cancellationToken)
     {
-        GraphProtocolExecuteMessage message = GraphProtocolExecuteMessage.Decode(frame.Payload.Span);
+        // Values that need more memory than one statement may retain are left encoded.
+        bool tooLarge = DatabaseRequestMemory.Exceeds(frame.Payload.Span, RequestMemoryLimit, GraphRequestMemory.Value);
+        GraphProtocolExecuteMessage message = tooLarge
+            ? GraphProtocolExecuteMessage.Create(DatabaseRequestMemory.ReadStatement(frame.Payload.Span))
+            : GraphProtocolExecuteMessage.Decode(frame.Payload.Span);
         // Result-shape validation has no AST of its own; retain this exchange's complete text span.
         _statementLocation = Location.Create(1, 1 + message.Statement.Count(character => character == '\n'), 0, message.Statement.Length);
         Dictionary<string, object?>? parameters = null;
@@ -541,6 +407,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             {
                 result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
+                    if (tooLarge)
+                    {
+                        throw new GraphPlanningException("CG05020", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                            ErrorMessages.RequestMemoryExceeded, RequestMemoryLimit));
+                    }
                     if (invalidScalar) { throw new GraphPlanningException("CG03003", ErrorMessages.PropertyKindUnsupported); }
                     return paths ? ParsePathsRequest(message.Statement, parameters) : ParseScalarRequest(message.Statement, parameters);
                 }, cancellationToken).ConfigureAwait(false);
@@ -607,10 +478,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
-        catch (ObjectDisposedException exception) when (!_transportDisposed)
+        catch (ObjectDisposedException exception) when (!_transportDisposed && !_databaseSession!.Database.IsClosed)
         {
-            // Early session/database guards precede the engine's statement bracket. Preserve
-            // their direct-API contract while answering a disposed wire statement with a code.
+            // Early session guards precede the engine's statement bracket. Preserve their
+            // direct-API contract while answering a disposed wire statement with a code. The pump
+            // answers for a database that is closed.
             var reported = (DatabaseException)_databaseSession!.Database.TranslateKernelFailure(exception);
             await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(reported.Diagnostics), cancellationToken).ConfigureAwait(false);
             await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, reported.Message, cancellationToken).ConfigureAwait(false);
@@ -622,7 +494,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    // The Execute exchange carries scalar and composite rows; entity and path projections use ExecutePaths.
+    // The Execute exchange carries scalar, list and map columns, also with nodes, relationships and paths
+    // inside a list or map. A column that is itself an entity or a path uses ExecutePaths.
     // A parse or validation failure is written and propagates unchanged. The filter takes the
     // failures ExecuteAsync answers as statement failures; anything else is an unexpected fault,
     // which the pump reports once, as SessionFaulted.
@@ -630,8 +503,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     {
         try
         {
-            var request = GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters);
-            return new GraphQueryRequest(request.Statement, parameters) { ScalarsOnly = true };
+            var shared = _databaseSession!.Database.ReadStatement(statement);
+            return new GraphQueryRequest(shared.Syntax, parameters) { ScalarsOnly = true, Shared = shared };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {
@@ -646,7 +519,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     {
         try
         {
-            return new GraphPathsQueryRequest(GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters).Statement, parameters);
+            var shared = _databaseSession!.Database.ReadStatement(statement);
+            return new GraphPathsQueryRequest(shared.Syntax, parameters) { Shared = shared };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {
@@ -750,34 +624,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         await WriteFrameAsync((ProtocolMessageType)GraphProtocolMessageType.ResultComplete, new GraphProtocolResultCompleteMessage(result.AffectedCount).Encode(), cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Resolves the startup-requested database on the server's one engine:
-    /// already-open databases first, then an open attempt.
-    /// </summary>
-    /// <exception cref="DatabaseException">The engine refused to open the database.</exception>
-    private async ValueTask<GraphDatabase?> ResolveDatabaseAsync(string name, CancellationToken cancellationToken)
-    {
-        if (_engine.TryGetDatabase(name, out var open))
-        {
-            return open;
-        }
-
-        try
-        {
-            return await _engine.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DatabaseNotFoundException)
-        {
-            // The engine has no database by that name.
-        }
-
-        return null;
-    }
-
     private ValueTask WriteDiagnosticsAsync(byte[]? payload, CancellationToken cancellationToken)
         => payload is null ? ValueTask.CompletedTask : WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken);
 
-    private async ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken)
+    /// <inheritdoc />
+    protected override async ValueTask<ProtocolFrame?> ReadFrameAsync(CancellationToken cancellationToken)
     {
         try { return await _reader!.ReadFrameAsync(cancellationToken).ConfigureAwait(false); }
         catch (ObjectDisposedException)
@@ -787,8 +638,12 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
+    /// <inheritdoc />
+    protected override ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+        => WriteFrameAsync(type, payload, cancellationToken, flush: false);
+
     private async ValueTask WriteFrameAsync(ProtocolMessageType type, ReadOnlyMemory<byte> payload,
-        CancellationToken cancellationToken, bool flush = false)
+        CancellationToken cancellationToken, bool flush)
     {
         try
         {
@@ -815,7 +670,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
+    protected override async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -840,37 +695,28 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    /// <summary>
-    /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
-    /// event, and sends the coded error frame (best effort).
-    /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
-    {
-        _closeReason = GraphDatabaseEventSource.CloseReason.HandshakeRefused;
-        GraphDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
-    }
+    /// <inheritdoc />
+    protected override DatabasePrincipalStore GetPrincipals(GraphDatabase database) => database.Principals;
 
-    /// <summary>
-    /// Refuses the handshake of an authenticated peer because its database cannot be used. The event
-    /// keeps the engine's whole message; the peer gets it without the details of the server's files.
-    /// </summary>
-    private ValueTask RefuseHandshakeAsync(DatabaseException refusal, string database, string principal)
-    {
-        _closeReason = GraphDatabaseEventSource.CloseReason.HandshakeRefused;
-        GraphDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
-        string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
-        return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
-    }
+    /// <inheritdoc />
+    protected override async ValueTask CreateDatabaseSessionAsync(GraphDatabase database, CancellationToken cancellationToken)
+        => _databaseSession = await database.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
 
-    /// <summary>
-    /// Records that the handshake outlived the authentication timeout, which drops the connection
-    /// without an error frame.
-    /// </summary>
-    private void ReportHandshakeTimeout()
+    /// <inheritdoc />
+    protected override void ReportPeerClosed() => _closeReason = GraphDatabaseEventSource.CloseReason.PeerClosed;
+
+    /// <inheritdoc />
+    protected override void ReportHandshakeTimedOut()
     {
         _closeReason = GraphDatabaseEventSource.CloseReason.HandshakeTimedOut;
         GraphDatabaseEventSource.Log.HandshakeTimedOut(this, _options.AuthenticationTimeout);
+    }
+
+    /// <inheritdoc />
+    protected override void ReportHandshakeRefused(string database, string principal, ProtocolErrorCode code, string detail)
+    {
+        _closeReason = GraphDatabaseEventSource.CloseReason.HandshakeRefused;
+        GraphDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
     }
 
     /// <summary>

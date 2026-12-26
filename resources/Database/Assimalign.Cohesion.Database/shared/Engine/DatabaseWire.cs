@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Claims;
 
 using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Types;
 
 // Deviates from the namespace-matches-assembly rule: shared engine code retains its owning namespace.
@@ -47,6 +49,14 @@ internal static class DatabaseWire
             if (diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Message is { } message) { return message; }
         }
         return exception.Message;
+    }
+
+    // The last answer of a session whose database was closed or dropped beside it.
+    internal static string PrepareClosedDatabase(string database, out byte[] diagnostics)
+    {
+        string message = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.SessionDatabaseClosed, database);
+        diagnostics = ErrorDiagnostic("CK07006", message);
+        return message;
     }
 
     internal static byte[] EncodeError(ProtocolErrorCode code, string message)
@@ -92,6 +102,18 @@ internal static class DatabaseWire
                 ? string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.DatabaseOpenFailed, database, string.Empty).TrimEnd()
                 : message;
         }
+    }
+
+    // The refusal of an authenticated caller that no principal of the database stands for. The peer
+    // learns only that. The detail is for the server's event and names what a principal has to match.
+    internal static string PrepareRefusal(ClaimsPrincipal caller, string database, string principal, out string detail, out byte[] diagnostics)
+    {
+        var subject = CallerClaims.FindSubject(caller);
+        detail = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.CallerWithoutPrincipalDetail,
+            subject?.Value, subject?.Issuer, CallerClaims.FindGroups(caller).Count());
+        string message = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.CallerWithoutPrincipal, database, principal);
+        diagnostics = ErrorDiagnostic("CK07107", message);
+        return message;
     }
 
     // Prepare the complete bounded payload before any result or Error reaches the wire.

@@ -32,13 +32,22 @@ internal sealed class GraphStorage : Assimalign.Cohesion.Database.Storage.Storag
 
     // Recovery needs the policy before its first flush. The engine defers checkpointing
     // until it has read the transaction records that truncation would discard.
-    // A read-only data stream gives a recovered probe that refuses mutations (#1744).
-    public static GraphStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen, StorageCommitDurability? durability)
+    // The check reads the recovered pages before recovery writes them, so a file it refuses stays as it was.
+    public static GraphStorage Open(StorageStream data, StorageStream journal, StorageStream backup, bool checkpointOnOpen,
+        StorageCommitDurability? durability, Action<GraphStorage>? validate = null)
     {
         var result = new GraphStorage(data, journal, backup);
-        result.ConfigureCommitDurability(durability, nameof(GraphStorage));
-        result.OpenExisting(checkpointOnOpen);
-        return result;
+        try
+        {
+            result.ConfigureCommitDurability(durability, nameof(GraphStorage));
+            result.OpenExisting(checkpointOnOpen, validate: validate is null ? null : () => validate(result));
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     /// <summary>

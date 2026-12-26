@@ -95,14 +95,27 @@ public sealed class LockManager
     // its modes' rows.
     private static readonly byte[] _heldConflicts = BuildHeldConflicts();
 
-    private readonly Dictionary<LockResource, LockEntry> _table = new();
+    // An entry carries its resource, so the table needs no key beside it. A table with more places
+    // than keptCapacity gives memory back when most of them are free (TrimTable).
+    private readonly HashSet<LockEntry> _table;
+    private readonly HashSet<LockEntry>.AlternateLookup<LockResource> _byResource;
+    private const int keptCapacity = 1024;
+
+    // The entries and the places of the table, used or free.
+    internal (int Entries, int Places) TableSize
+    {
+        get
+        {
+            lock (_sync) { return (_table.Count, _table.EnsureCapacity(0)); }
+        }
+    }
 
     // First grants have a monotonic stamp. Re-grants and upgrades keep it, so a statement
     // mark records the existing holdings without copying them or allocating on the fast path.
     private ulong _grantSequence;
 
-    // Allocated only by marker creation. Under _sync, each grant remembers the holding
-    // it replaced, including re-acquisitions whose mode mask does not change.
+    // Allocated only by marker creation. Under _sync, each grant that changes a holding
+    // remembers what it replaced.
     private Dictionary<ulong, List<ScopeGrant>>? _scopeGrants;
 
     internal (int Writers, int Grants)? ScopeGrantCounts
@@ -119,14 +132,18 @@ public sealed class LockManager
         }
     }
 
-    // Every resource an owner was granted or queued for, so its release and AbandonPending visit
-    // only the owner's entries instead of enumerating the whole table, which cost every transaction
-    // end time in proportion to every other transaction's locks and to the table's high-water mark
-    // (#1363 review). PostgreSQL's LockReleaseAll walks the backend's own lock table and proc-lock
-    // lists the same way, never the shared table (src/backend/storage/lmgr/lock.c:2338, :2377,
-    // :2511-2540). A resource stays listed after a canceled wait; the release then finds no grant
-    // or request of the owner there.
-    private readonly Dictionary<ulong, HashSet<LockResource>> _owned = new();
+    // The entries each owner holds, in the order of their first grants, so its release visits only
+    // these instead of enumerating the whole table, which cost every transaction end time in
+    // proportion to every other transaction's locks and to the table's high-water mark (#1363
+    // review). PostgreSQL's LockReleaseAll walks the backend's own lock table and proc-lock lists
+    // the same way, never the shared table (src/backend/storage/lmgr/lock.c:2338, :2377,
+    // :2511-2540). An owner is listed from its first grant or queued request.
+    private readonly Dictionary<ulong, List<LockEntry>> _owned = new();
+
+    // How many owners _owned lists, by the low bits of their sequences. Written under _sync. An end
+    // reads its owner's count without it, to learn that the owner asked for no lock (MayOwn).
+    private readonly int[] _ownerCounts = new int[ownerCountMask + 1];
+    private const int ownerCountMask = 63;
 
     // The requests each owner has queued and not yet had granted, failed or canceled. The deadlock
     // detector reads an owner's wait-for edges from these, the grants of their entries and the
@@ -173,6 +190,18 @@ public sealed class LockManager
     // standalone lock manager: a request that would wait there is refused (WaitInsideApply).
     private Func<bool>? _insideApply;
 
+    // The requests that look for their grant right now and do not sleep yet (LookForGrant). A look that finds its
+    // grant adds one to the credit and a look in vain takes one. Without credit one request of sixteen looks, and
+    // each look in vain then doubles that number, up to its limit. The first look that finds its grant gives the
+    // whole credit back. _unlooked counts those that did not look.
+    private int _looking;
+    private int _lookCredit = maxLookCredit;
+    private int _lookEvery = minLookEvery;
+    private int _unlooked;
+    private const int maxLookCredit = 8;
+    private const int minLookEvery = 16;
+    private const int maxLookEvery = 64;
+
     // How a lock request's wait ended, as the LockWaitStop event names it.
     private const string waitGranted = "Granted";
     private const string waitCancelled = "Cancelled";
@@ -192,12 +221,21 @@ public sealed class LockManager
     /// <summary>Initializes a standalone FIFO lock table with deadlock detection.</summary>
     public LockManager()
     {
+        _table = new HashSet<LockEntry>(new LockEntryComparer());
+        _byResource = _table.GetAlternateLookup<LockResource>();
     }
 
     // Per-manager test seams; all run outside _sync.
     internal Action<CancellationTokenSource>? WaitTimerArmed { get; set; }
     internal Action? BeforeWaitOutcome { get; set; }
     internal Action? BeforeGrantNotification { get; set; }
+
+    // How long the first request of a queue looks for its grant before it sleeps. The second one waits for two
+    // transactions and looks twice as long. MaxLooking is how many requests look at a time, and how many places from
+    // the front of its queue a request may stand for it: none with one core. A test sets them.
+    internal TimeSpan LookTime { get; set; } = TimeSpan.FromMicroseconds(150);
+    internal int MaxLooking { get; set; } = Math.Min(2, Environment.ProcessorCount / 2);
+    internal int LookingCount => Volatile.Read(ref _looking);
 
 /// <summary>
     /// Acquires a lock on the specified resource for the specified transaction,
@@ -234,6 +272,11 @@ public sealed class LockManager
     /// In the coordinator's engine mode a request the table grants at once costs no more than a
     /// standalone one. One that has to wait observes the caller's token, any scoped lock timeout,
     /// and the storage going offline, which fails it (<see cref="Abandon"/>).
+    /// </para>
+    /// <para>
+    /// One of the first requests in a queue may hold the calling thread for up to 300 microseconds
+    /// to see whether its grant comes at once. The returned task is then complete although the
+    /// request waited.
     /// </para>
     /// </remarks>
     public ValueTask AcquireAsync(
@@ -384,6 +427,7 @@ public sealed class LockManager
         List<Waiter>? granted = null;
         List<Waiter>? victims = null;
         bool deadlocked = false;
+        int place = 0;
 
         lock (_sync)
         {
@@ -396,7 +440,7 @@ public sealed class LockManager
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorLockManagerAcquireCoreAsyncFailure, owner, mode, resource));
             }
 
-            if (CanGrantNewLocked(entry, owner.Value, mode, out int place))
+            if (CanGrantNewLocked(entry, owner.Value, mode, out place))
             {
                 GrantLocked(entry, owner.Value, mode, queued: null, ref victims);
                 WakeScheduledLocked(ref granted, ref victims);
@@ -466,6 +510,7 @@ public sealed class LockManager
             using var registration = cancellationToken.Register(static state => ((Waiter)state!).Cancel(waitCancelled), waiter);
             using var timeoutRegistration = timeoutToken.Register(static state => ((Waiter)state!).Cancel(waitTimedOut), waiter);
             using var abandonRegistration = abandonToken.Register(static state => ((Waiter)state!).Cancel(waitAbandoned), waiter);
+            if (place < MaxLooking) { LookForGrant(waiter.Completion.Task, place); }
             await waiter.Completion.Task.ConfigureAwait(false);
         }
         finally
@@ -475,6 +520,61 @@ public sealed class LockManager
             {
                 TransactionEventSource.Log.LockWaitStop(_database, owner, resource, mode, WaitOutcome(waiter), startWritten, started);
             }
+        }
+    }
+
+    /// <summary>
+    /// Watches a request at the front of its queue for a moment, so that a grant that comes soon finds it awake.
+    /// </summary>
+    /// <param name="outcome">The end of the request's wait.</param>
+    /// <param name="place">The number of requests before it in the queue.</param>
+    /// <remarks>
+    /// Waking a request that sleeps takes a thread of the pool and about as long as a short transaction. An engine
+    /// that lets one writer in at a time would leave its lock unused for that long after every transaction. The
+    /// request is in the queue already, so nothing changes in the order of the grants, the search for deadlocks, or
+    /// what a cancellation, a timeout and an offline storage do to it. Where the waits are longer than a look, as
+    /// behind a durable commit, the looks end in vain and the requests nearly stop to look. HotSpot's monitors spin
+    /// before they block in the same way, for a time that grows and shrinks with their success (objectMonitor.cpp).
+    /// </remarks>
+    private void LookForGrant(Task outcome, int place)
+    {
+        if (Volatile.Read(ref _lookCredit) == 0)
+        {
+            if (Interlocked.Increment(ref _unlooked) < Volatile.Read(ref _lookEvery)) { return; }
+            Volatile.Write(ref _unlooked, 0);
+        }
+
+        if (Interlocked.Increment(ref _looking) <= MaxLooking)
+        {
+            long started = Stopwatch.GetTimestamp();
+            while (!outcome.IsCompleted && Stopwatch.GetElapsedTime(started) < LookTime * (place + 1))
+            {
+                Thread.SpinWait(8);
+            }
+
+            CountLook(outcome.IsCompletedSuccessfully);
+        }
+
+        Interlocked.Decrement(ref _looking);
+    }
+
+    // Two requests may count at the same time and one of the two is lost. Nobody relies on the exact numbers.
+    private void CountLook(bool found)
+    {
+        int credit = Volatile.Read(ref _lookCredit);
+
+        if (found)
+        {
+            Volatile.Write(ref _lookCredit, credit == 0 ? maxLookCredit : Math.Min(credit + 1, maxLookCredit));
+            Volatile.Write(ref _lookEvery, minLookEvery);
+        }
+        else if (credit != 0)
+        {
+            Volatile.Write(ref _lookCredit, credit - 1);
+        }
+        else
+        {
+            Volatile.Write(ref _lookEvery, Math.Min(Volatile.Read(ref _lookEvery) * 2, maxLookEvery));
         }
     }
 
@@ -571,16 +671,15 @@ public sealed class LockManager
         List<Waiter>? victims = null;
         lock (_sync)
         {
-            if (!_abandoned.Contains(mark.Owner.Value) && _owned.TryGetValue(mark.Owner.Value, out var resources))
+            if (!_abandoned.Contains(mark.Owner.Value) && _owned.TryGetValue(mark.Owner.Value, out var entries))
             {
-                foreach (var resource in resources)
+                // The entries are listed in the order of their stamps.
+                while (entries.Count != 0 && entries[^1].GetGrant(mark.Owner.Value).Sequence > mark.GrantSequence)
                 {
-                    if (_table.TryGetValue(resource, out var entry) &&
-                        entry.Granted.TryGetValue(mark.Owner.Value, out var grant) && grant.Sequence > mark.GrantSequence)
-                    {
-                        entry.Granted.Remove(mark.Owner.Value);
-                        LeftLocked(entry);
-                    }
+                    var entry = entries[^1];
+                    entries.RemoveAt(entries.Count - 1);
+                    entry.RemoveHolder(mark.Owner.Value);
+                    LeftLocked(entry);
                 }
             }
 
@@ -606,7 +705,7 @@ public sealed class LockManager
     // other owners may queue/cancel/end at any point. _sync linearizes their graph changes.
     internal byte HeldModes(TransactionSequence owner, LockResource resource)
     {
-        lock (_sync) { return _table.TryGetValue(resource, out var entry) && entry.Granted.TryGetValue(owner.Value, out var grant) ? grant.Modes : (byte)0; }
+        lock (_sync) { return _byResource.TryGetValue(resource, out var entry) ? entry.GetGrant(owner.Value).Modes : (byte)0; }
     }
 
     internal void CreateUndoMarker(TransactionSequence owner, TransactionUndoMarker marker)
@@ -646,29 +745,17 @@ public sealed class LockManager
                 for (int i = changes.Count - 1; i >= marker.LockPosition; i--)
                 {
                     var change = changes[i];
-                    if (!_table.TryGetValue(change.Resource, out var entry)) { continue; }
-                    if (change.Before.Modes == 0) { entry.Granted.Remove(owner.Value); }
-                    else { entry.Granted[owner.Value] = change.Before; }
-                    LeftLocked(entry);
+                    // A statement that was given back may have released the entry already.
+                    if (change.Entry.GetGrant(owner.Value).Modes == 0) { continue; }
+                    if (change.Before.Modes == 0) { change.Entry.RemoveHolder(owner.Value); }
+                    else { change.Entry.SetGrant(owner.Value, change.Before); }
+                    LeftLocked(change.Entry);
                 }
                 if (_owned.TryGetValue(owner.Value, out var owned))
                 {
-                    for (int i = marker.LockPosition; i < changes.Count; i++)
-                    {
-                        var resource = changes[i].Resource;
-                        bool used = false;
-                        if (_table.TryGetValue(resource, out var entry))
-                        {
-                            used = entry.Granted.ContainsKey(owner.Value);
-                            if (!used)
-                            {
-                                foreach (var waiter in entry.Waiters)
-                                { if (waiter.Owner == owner.Value) { used = true; break; } }
-                            }
-                        }
-                        if (!used) { owned.Remove(resource); }
-                    }
-                    if (owned.Count == 0) { _owned.Remove(owner.Value); }
+                    // Every entry first granted since the marker was given back, and these are the last ones.
+                    while (owned.Count != 0 && owned[^1].GetGrant(owner.Value).Modes == 0) { owned.RemoveAt(owned.Count - 1); }
+                    if (owned.Count == 0 && !_waiting.ContainsKey(owner.Value) && _owned.Remove(owner.Value)) { OwnerCount(owner.Value)--; }
                 }
                 changes.RemoveRange(marker.LockPosition, changes.Count - marker.LockPosition);
             }
@@ -716,6 +803,18 @@ public sealed class LockManager
     }
 
     /// <summary>
+    /// Gets whether the owner may hold or wait for a lock, without taking the table's lock.
+    /// </summary>
+    /// <param name="owner">The transaction to look for.</param>
+    /// <returns>
+    /// False when the owner has made no request that this call can see; true when it has, or when
+    /// another owner that shares its count has.
+    /// </returns>
+    internal bool MayOwn(TransactionSequence owner) => Volatile.Read(ref OwnerCount(owner.Value)) != 0;
+
+    private ref int OwnerCount(ulong owner) => ref _ownerCounts[(int)(owner & ownerCountMask)];
+
+    /// <summary>
     /// Releases every lock of the owner and fails its pending requests, whatever the engine
     /// mode: the transaction manager's own release, at the moment the owner leaves its active
     /// table.
@@ -726,6 +825,7 @@ public sealed class LockManager
         List<Waiter>? granted = null;
         List<Waiter>? ended = null;
         List<Waiter>? victims = null;
+        bool trim;
 
         lock (_sync)
         {
@@ -737,24 +837,30 @@ public sealed class LockManager
             // Only the owner's entries can change: a request waits only for the grants and the
             // requests queued ahead of it on its own entry, so the owner's grants and requests
             // block nobody anywhere else.
-            if (_owned.Remove(owner.Value, out var resources))
+            if (_owned.Remove(owner.Value, out var entries))
             {
-                foreach (var resource in resources)
+                OwnerCount(owner.Value)--;
+
+                foreach (var entry in entries)
                 {
-                    if (_table.TryGetValue(resource, out var entry) && entry.Granted.Remove(owner.Value))
-                    {
-                        LeftLocked(entry);
-                    }
+                    entry.RemoveHolder(owner.Value);
+                    LeftLocked(entry);
                 }
             }
 
             // Wake the requests queued there in FIFO order.
             WakeScheduledLocked(ref granted, ref victims);
+            trim = HasManyFreePlacesLocked();
         }
 
         CompleteGranted(granted);
         FailEnded(owner, ended);
         FailDeadlocked(victims);
+
+        if (trim)
+        {
+            TrimTable();
+        }
     }
 
     /// <summary>
@@ -889,24 +995,45 @@ public sealed class LockManager
     /// </summary>
     private bool RefuseAbandonedLocked(LockEntry entry, ulong owner, LockMode mode)
         => _abandoned.Contains(owner)
-            && !(entry.Granted.TryGetValue(owner, out var held) && (_conflicts[(int)mode] & ~_heldConflicts[held.Modes]) == 0);
+            && (_conflicts[(int)mode] & ~_heldConflicts[entry.GetGrant(owner).Modes]) != 0;
 
     // A refused request, a dequeued waiter or a release may have left the entry with nothing in it.
     // An entry the wake list still holds is removed when the list is walked.
     private void RemoveIfUnusedLocked(LockEntry entry)
     {
-        if (entry.Granted.Count == 0 && entry.Waiters.Count == 0 && !entry.WakeScheduled)
+        if (entry.IsHeld || entry.Waiters.Count != 0 || entry.WakeScheduled)
         {
-            _table.Remove(entry.Resource);
+            return;
+        }
+
+        _table.Remove(entry);
+    }
+
+    // A trim visits every place, so it waits until many entries have left since the last one.
+    private bool HasManyFreePlacesLocked()
+    {
+        int capacity = _table.EnsureCapacity(0);
+        return capacity > keptCapacity && _table.Count < capacity / 8;
+    }
+
+    // Runs after a release has told every waiter, because a trim allocates the smaller table.
+    private void TrimTable()
+    {
+        lock (_sync)
+        {
+            if (HasManyFreePlacesLocked())
+            {
+                _table.TrimExcess();
+            }
         }
     }
 
     private LockEntry GetEntryLocked(LockResource resource)
     {
-        if (!_table.TryGetValue(resource, out var entry))
+        if (!_byResource.TryGetValue(resource, out var entry))
         {
             entry = new LockEntry(resource);
-            _table[resource] = entry;
+            _table.Add(entry);
         }
 
         return entry;
@@ -976,7 +1103,7 @@ public sealed class LockManager
     {
         byte held = 0;
         bool blocked = false;
-        foreach (var (holder, modes) in entry.Granted)
+        foreach (var (holder, modes) in entry.Holders)
         {
             if (holder == owner)
             {
@@ -1021,7 +1148,7 @@ public sealed class LockManager
     /// <param name="ahead">A superset of the modes requested ahead of it, which saves the walk of the queue when none conflicts.</param>
     private static bool CanGrantQueuedLocked(LockEntry entry, Waiter queued, byte ahead)
     {
-        foreach (var (holder, held) in entry.Granted)
+        foreach (var (holder, held) in entry.Holders)
         {
             if (holder != queued.Owner && Conflicts(held.Modes, queued.Mode))
             {
@@ -1070,19 +1197,19 @@ public sealed class LockManager
     /// <param name="victims">Collects the queued requests the grant leaves on a wait-for cycle, failed by the caller outside the lock.</param>
     private void GrantLocked(LockEntry entry, ulong owner, LockMode mode, Waiter? queued, ref List<Waiter>? victims)
     {
-        bool holder = entry.Granted.TryGetValue(owner, out var grant);
+        var grant = entry.GetGrant(owner);
         byte held = grant.Modes;
         byte holds = (byte)(held | Bit(mode));
         if (holds != held)
         {
             if (_scopeGrants is not null && _scopeGrants.TryGetValue(owner, out var changes))
-            { changes.Add(new ScopeGrant(entry.Resource, grant)); }
-            entry.Granted[owner] = new LockGrant(holds, holder ? grant.Sequence : Interlocked.Increment(ref _grantSequence));
+            { changes.Add(new ScopeGrant(entry, grant)); }
+            entry.SetGrant(owner, new LockGrant(holds, held != 0 ? grant.Sequence : Interlocked.Increment(ref _grantSequence)));
         }
 
-        if (!holder)
+        if (held == 0)
         {
-            TrackLocked(owner, entry.Resource);
+            GetOwnedLocked(owner).Add(entry);
         }
 
         if (queued is not null)
@@ -1107,27 +1234,32 @@ public sealed class LockManager
     }
 
     /// <summary>
-    /// Lists a resource the owner was granted or queued for, for its release.
+    /// Gets the entries the owner holds, and lists the owner first when it is new.
     /// </summary>
-    private void TrackLocked(ulong owner, LockResource resource)
+    private List<LockEntry> GetOwnedLocked(ulong owner)
     {
-        if (!_owned.TryGetValue(owner, out var resources))
+        if (!_owned.TryGetValue(owner, out var entries))
         {
-            resources = new HashSet<LockResource>();
-            _owned[owner] = resources;
+            entries = new List<LockEntry>();
+            _owned[owner] = entries;
+            OwnerCount(owner)++;
+
+            // Pairs with the fence of an end, which writes the owner's state and then reads the count
+            // (TransactionManager.TryEndReader): either that end sees this owner, or the caller's
+            // check of its transaction after the grant sees the end.
+            Interlocked.MemoryBarrier();
         }
 
-        resources.Add(resource);
+        return entries;
     }
 
     /// <summary>
-    /// Queues a request: at its place in its entry's queue (<see cref="CanGrantNewLocked"/>), among
-    /// its owner's queued requests (the detector's edges), and among its owner's resources (the
-    /// release's walk).
+    /// Queues a request: at its place in its entry's queue (<see cref="CanGrantNewLocked"/>) and
+    /// among its owner's queued requests (the detector's edges and the release's walk).
     /// </summary>
     private void EnqueueLocked(Waiter waiter, int place)
     {
-        waiter.Entry.Waiters.Insert(place, waiter);
+        waiter.Entry.Enqueue(waiter, place);
 
         if (!_waiting.TryGetValue(waiter.Owner, out var queued))
         {
@@ -1136,7 +1268,7 @@ public sealed class LockManager
         }
 
         queued.Add(waiter);
-        TrackLocked(waiter.Owner, waiter.Resource);
+        GetOwnedLocked(waiter.Owner);
     }
 
     /// <summary>Takes a queued request off its entry and its owner's queued requests.</summary>
@@ -1372,7 +1504,7 @@ public sealed class LockManager
                     dependencies = new();
                     blockers.Add(waiter.Owner, dependencies);
                 }
-                foreach (var (holder, held) in waiter.Entry.Granted)
+                foreach (var (holder, held) in waiter.Entry.Holders)
                 {
                     if (holder != waiter.Owner && Conflicts(held.Modes, waiter.Mode))
                     {
@@ -1384,7 +1516,7 @@ public sealed class LockManager
         }
         if (OrderOwners(blockers) is null) { return false; }
 
-        foreach (var entry in _table.Values)
+        foreach (var entry in _table)
         {
             var queue = entry.Waiters;
             for (int later = 1; later < queue.Count; later++)
@@ -1404,7 +1536,7 @@ public sealed class LockManager
             }
         }
         var order = OrderOwners(blockers)!;
-        foreach (var entry in _table.Values)
+        foreach (var entry in _table)
         {
             var queue = entry.Waiters;
             bool changed = false;
@@ -1474,7 +1606,7 @@ public sealed class LockManager
     private static void PushBlockersLocked(Waiter waiter, Stack<ulong> frontier)
     {
         var entry = waiter.Entry;
-        foreach (var (holder, held) in entry.Granted)
+        foreach (var (holder, held) in entry.Holders)
         {
             if (holder != waiter.Owner && Conflicts(held.Modes, waiter.Mode))
             {
@@ -1532,7 +1664,7 @@ public sealed class LockManager
         int described = 0;
         int more = 0;
 
-        foreach (var (holder, held) in waiter.Entry.Granted)
+        foreach (var (holder, held) in waiter.Entry.Holders)
         {
             if (holder == waiter.Owner || !Conflicts(held.Modes, waiter.Mode))
             {
@@ -1696,11 +1828,51 @@ public sealed class LockManager
         }
     }
 
+    // What an owner holds on a resource: its modes, as a mask with bit (int)mode set for each mode
+    // granted, and the stamp of the first grant.
     private readonly record struct LockGrant(byte Modes, ulong Sequence);
-    private readonly record struct ScopeGrant(LockResource Resource, LockGrant Before);
 
+    // A grant that changed what its owner holds since it made a savepoint, with what it held before.
+    private readonly record struct ScopeGrant(LockEntry Entry, LockGrant Before);
+
+    /// <summary>
+    /// Finds an entry by its resource.
+    /// </summary>
+    private sealed class LockEntryComparer : IEqualityComparer<LockEntry>, IAlternateEqualityComparer<LockResource, LockEntry>
+    {
+        public bool Equals(LockEntry? left, LockEntry? right) => ReferenceEquals(left, right);
+
+        public int GetHashCode(LockEntry entry) => entry.Resource.GetHashCode();
+
+        public bool Equals(LockResource resource, LockEntry entry) => entry.Resource == resource;
+
+        public int GetHashCode(LockResource resource) => resource.GetHashCode();
+
+        public LockEntry Create(LockResource resource) => new(resource);
+    }
+
+    /// <summary>
+    /// A resource that is locked or that a request waits for: its holders and its queue.
+    /// </summary>
+    /// <remarks>
+    /// A transaction that writes a million keys has a million entries, and nearly every one has one
+    /// holder and never a queue. So the entry stores one holder in place. The list of further
+    /// holders and the queue exist from the moment somebody needs them.
+    /// </remarks>
+    [global::System.Diagnostics.DebuggerDisplay("LockEntry")]
+    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Transactions.LockManager.LockEntry.DebugView))]
     private sealed class LockEntry
     {
+        // The queue of every entry that has none. Nothing is ever added to it.
+        private static readonly List<Waiter> _noWaiters = new();
+
+        // The holder stored in place. It has no modes when nobody is, also beside further holders.
+        private ulong _holder;
+        private ulong _sequence;
+        private byte _modes;
+        private Dictionary<ulong, LockGrant>? _furtherHolders;
+        private List<Waiter>? _waiters;
+
         public LockEntry(LockResource resource)
         {
             Resource = resource;
@@ -1708,16 +1880,141 @@ public sealed class LockManager
 
         public LockResource Resource { get; }
 
-        // Each holder's granted modes, as a mask with bit (int)mode set for each mode granted.
-        public Dictionary<ulong, LockGrant> Granted { get; } = new();
+        public bool IsHeld => _modes != 0 || _furtherHolders is { Count: > 0 };
 
-        // The queued requests, in the order they queued.
-        public List<Waiter> Waiters { get; } = new();
+        // Each holder with its grant.
+        public HolderEnumerator Holders => new(_holder, new LockGrant(_modes, _sequence), _furtherHolders);
+
+        // The queued requests, in the order they queued. Only Enqueue adds one.
+        public List<Waiter> Waiters => _waiters ?? _noWaiters;
 
         public int OrderVersion { get; set; }
 
         // Whether the entry is on the wake list (WakeScheduledLocked).
         public bool WakeScheduled { get; set; }
+
+        /// <summary>
+        /// Gets what the owner holds, a grant of no modes when it is no holder.
+        /// </summary>
+        public LockGrant GetGrant(ulong owner)
+        {
+            if (_modes != 0 && _holder == owner)
+            {
+                return new LockGrant(_modes, _sequence);
+            }
+
+            return _furtherHolders is not null && _furtherHolders.TryGetValue(owner, out var grant) ? grant : default;
+        }
+
+        /// <summary>
+        /// Replaces what the owner holds.
+        /// </summary>
+        public void SetGrant(ulong owner, LockGrant grant)
+        {
+            bool isInPlace = _modes == 0 ? _furtherHolders?.ContainsKey(owner) != true : _holder == owner;
+
+            if (isInPlace)
+            {
+                _holder = owner;
+                _sequence = grant.Sequence;
+                _modes = grant.Modes;
+            }
+            else
+            {
+                (_furtherHolders ??= new())[owner] = grant;
+            }
+        }
+
+        /// <summary>
+        /// Takes the owner off the holders.
+        /// </summary>
+        public void RemoveHolder(ulong owner)
+        {
+            if (_modes != 0 && _holder == owner)
+            {
+                _modes = 0;
+            }
+            else
+            {
+                _furtherHolders?.Remove(owner);
+            }
+        }
+
+        public void Enqueue(Waiter waiter, int place) => (_waiters ??= new()).Insert(place, waiter);
+
+        private sealed class DebugView
+        {
+            private readonly global::Assimalign.Cohesion.Database.Transactions.LockManager.LockEntry _target;
+
+            public DebugView(global::Assimalign.Cohesion.Database.Transactions.LockManager.LockEntry value)
+            {
+                _target = value;
+            }
+
+            public global::Assimalign.Cohesion.Database.Transactions.LockResource Resource => _target.Resource;
+            public bool IsHeld => _target.IsHeld;
+            public int Queued => _target.Waiters.Count;
+        }
+    }
+
+    /// <summary>
+    /// Walks the holders of an entry: the one stored in place, then the further ones.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerDisplay("HolderEnumerator")]
+    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Transactions.LockManager.HolderEnumerator.DebugView))]
+    private struct HolderEnumerator
+    {
+        private readonly KeyValuePair<ulong, LockGrant> _inPlace;
+        private readonly bool _hasFurther;
+        private Dictionary<ulong, LockGrant>.Enumerator _further;
+        private bool _isStarted;
+
+        public HolderEnumerator(ulong holder, LockGrant grant, Dictionary<ulong, LockGrant>? furtherHolders)
+        {
+            _inPlace = new(holder, grant);
+
+            if (furtherHolders is not null)
+            {
+                _hasFurther = true;
+                _further = furtherHolders.GetEnumerator();
+            }
+        }
+
+        public KeyValuePair<ulong, LockGrant> Current { get; private set; }
+
+        public readonly HolderEnumerator GetEnumerator() => this;
+
+        public bool MoveNext()
+        {
+            if (!_isStarted)
+            {
+                _isStarted = true;
+
+                if (_inPlace.Value.Modes != 0)
+                {
+                    Current = _inPlace;
+                    return true;
+                }
+            }
+
+            if (!_hasFurther || !_further.MoveNext())
+            {
+                return false;
+            }
+
+            Current = _further.Current;
+            return true;
+        }
+
+        private sealed class DebugView
+        {
+            public DebugView(global::Assimalign.Cohesion.Database.Transactions.LockManager.HolderEnumerator value)
+            {
+                Current = value.Current;
+            }
+
+            public KeyValuePair<ulong, LockGrant> Current { get; }
+        }
     }
 
     [global::System.Diagnostics.DebuggerDisplay("LockTimeoutScope")]

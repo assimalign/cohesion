@@ -56,4 +56,26 @@ public sealed class SqlUpdateForeignKeyTests
         for (int i = 0; i < rows.Count; i++) { rows[i].ShouldBe(expected[i]); }
         await transaction.CommitAsync(CancellationToken.None);
     }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Update: Should refuse a change of any column of a referenced key (#2272)")]
+    [InlineData("a = 9")]
+    [InlineData("b = 9")]
+    [InlineData("c = 9")]
+    public async Task ExecuteAsync_OneColumnOfReferencedKey_ShouldFail(string assignment)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("update-composite-key", new());
+        var database = await engine.CreateDatabaseAsync("app");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE p (a INT, b INT, c INT, v INT, PRIMARY KEY (a, b, c))");
+        await session.ExecuteAsync("CREATE TABLE f (a INT, b INT, c INT, FOREIGN KEY (a, b, c) REFERENCES p(a, b, c))");
+        await session.ExecuteAsync("INSERT INTO p VALUES (1, 2, 3, 4)");
+        await session.ExecuteAsync("INSERT INTO f VALUES (1, 2, 3)");
+
+        // Act
+        await SqlConstraintAssertions.ThrowAsync(async () => await session.ExecuteAsync("UPDATE p SET " + assignment));
+
+        // Assert
+        (await session.ExecuteAsync("UPDATE p SET v = 5")).AffectedCount.ShouldBe(1);
+    }
 }

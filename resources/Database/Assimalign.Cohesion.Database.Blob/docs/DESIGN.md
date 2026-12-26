@@ -82,20 +82,21 @@ same time, each with the locks of its own blob.
 
 ## Refused opens preserve every file (#1744)
 
-The preflight decodes owner-zero catalog metadata through Storage's recovered read-only view,
-including the catalog record version refusal. Chunk pages have no independent open-time format
-gate. Cache has no persisted-format open gate.
-A refusal preserves the data, journal and backup files byte for byte, including
-committed and uncommitted crash records. Acceptance discards the probe, opens the original files
-and runs the existing physical and logical recovery. A torn current-format page is rebuilt from
-its journal before the gate reads it. No format version or diagnostic identity changes.
-The journal-only pre-scan stops at the first full image of an existing page above zero and delegates to the recovered probe; only the no-image path runs full analysis. When that analysis finds no applicable page records (in the data set), the engine skips the full recovered
-probe. The writable open defers checkpointing, physical recovery has no writes, and all format
-gates precede logical scrub/checkpoint. Otherwise the recovered probe remains read-only, is
-asserted read-only at the strategy boundary, and is disposed before writable handles open.
-Blob catalog decoding precedes AnalyzeAndScrub and CompleteRecovery on the clean writable path; a successful recovered probe suppresses that duplicate constructor decode. BlobCatalog.Open still decodes the catalog after scrub. A failed constructor gate disposes its coordinator before propagating the refusal.
-The probe reports no Storage lifecycle events, page-read counts or gauge changes. A corrupt page still emits PageChecksumFailed (Error): the probe refuses the open, so no writable replay can double-count that corruption. Its frame codec and analysis come from Storage's JournalFormat shared-source module. The Storage DESIGN records the
-source-shared journal analysis, common replay rules, retained-byte bound and gate inventory.
+The strategy opens the three files once. Every open is
+[checked](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#checked-open-2277): Storage
+plans the recovery, shows the recovered pages, and calls `BlobDatabase.EnsureFormats` before it
+writes any of them. One storage serves the check and the database, so the journal is replayed once.
+A torn page is rebuilt from the journal before the check reads it. An open that has started ignores
+its cancellation token: a handshake that runs out of time must not send the next client back to the
+start of a long recovery.
+
+A refused open releases the three files and changes none of them, committed and uncommitted crash
+records included. It reports a recovery that started and did not succeed, and counts no open. The
+Storage DESIGN records the replay rules, the retained-byte bound and the inventory of the checks.
+
+The check decodes owner-zero catalog metadata, including the catalog record version. Chunk pages
+have no format check of their own at an open. BlobCatalog.Open decodes the catalog again after the
+scrub. Cache stores no format that an open could check.
 
 ## Checkpoint bracket attribution (#1283, EN-C1)
 
@@ -201,8 +202,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo
 and owed purge work. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -444,8 +446,8 @@ operation is refused with `CB06002`, its lock waits end, nothing more is written
 engine lists it in `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's
 application reopens it with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a database already offline or closed is not counted. Until the
 failing database's work succeeds or it goes offline the engine is `Faulted`, but
@@ -464,8 +466,8 @@ they keep a database failing on purpose.
 
 **A database closed outside the engine is forgotten once its close ends** (owner decision 33 of
 2026-10-06, #1289). A holder may dispose a database directly or through `session.Database`; the
-close then tells the engine (`BlobDatabaseEngine.ForgetClosedDatabaseCore`, through the root's
-shared `DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens
+close then tells the engine (`BlobDatabaseEngine.ForgetClosedDatabaseCore`), which stops tracking
+it, so a later `OpenDatabaseAsync` opens
 it again from its files: a new instance with every committed blob. An in-memory database reopens
 with its blobs too, because the engine keeps each in-memory file set's streams until its own
 disposal releases them (`DatabaseMemoryFiles`) and the open copies the closed streams' bytes and
@@ -474,14 +476,10 @@ While the close runs, the engine still tracks the closing database, so the worke
 closed-database skips ("Concrete types", option B) still cover it; an open waits for the close,
 `TryGetDatabase` does not report
 the database, and a drop or the engine's disposal waits for it, so nothing reuses the files under
-the close. Before decision 33 the database stayed registered until it was dropped, and the open
-refused it with `ObjectDisposedException`. The forget reads the engine's lock-free instance
-snapshot and takes the engine's lock only through a bounded `Monitor.TryEnter` loop, because a
-drop, an offline reopen and the engine's disposal dispose a database while holding that lock,
-and that disposal waits for a close a holder started. The same wait means a holder's close that
-stalls (a fsync that does not answer) stalls the engine's other registry operations, the wire
-server's handshake among them, until it ends, and a drop's token is not observed meanwhile (root
-`DESIGN.md`, "A stalled close stalls the engine's registry").
+the close. The forget removes the instance under the lock of the registry, and only when the
+registry still holds that same instance. A holder's close that stalls (a fsync that does not
+answer) holds back the creates, opens and drops of this database and the engine's disposal, and no
+other database (root `DESIGN.md`, "A stalled close holds back its own database").
 `BlobEngineTests.OpenDatabaseAsync_DatabaseClosedOutsideTheEngine_ShouldReopenItWithItsBlobs`
 closes a database both ways, in memory and on disk, with an upload of an uncommitted transaction:
 the reopened instance is new, holds the committed blobs (a small one and a 100,000-byte one)
@@ -748,9 +746,11 @@ removed yet (#1226, `Database.Transactions` DESIGN.md, "Ending a transaction").
 
 ### Failed operations in explicit transactions (#1225)
 
-The 64 MiB transaction undo limit counts the packed locations of content chunks
-and catalog records. Blob content stays in storage. Replacing a blob records
-both the old and the new chunk chains. CB05001 gives the bytes already charged
+The [transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger)
+holds the packed locations of content chunks and catalog records, 17 bytes each. Blob content
+stays in storage. Replacing a blob records both the old and the new chunk chains. A file engine
+moves undo past 64 MiB to `RootPath/.cohesion-temp/blob`. CB05001 means that the temporary
+space is full or unavailable. It gives the reason and the bytes already charged
 and advises committing in smaller transactions. This refusal follows the same
 abort rule as any other failed operation.
 
@@ -1197,11 +1197,15 @@ later start throws `ObjectDisposedException`. Before phase 4 that refusal left t
 so a later start could retry and a later stop disposed the listener. Owner decision 31 (2026-10-06) kept the
 base's terminal start.
 
-A connection must finish startup and authentication within AuthenticationTimeout. The configured
-authenticator receives the selected database, claimed principal and opaque evidence. Only after
-successful authentication does the server create an engine session. All request handlers run
+A connection must finish startup and authentication within AuthenticationTimeout, or within twice
+that when its database is still being opened
+([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
+The configured authenticator receives the selected database, claimed principal and opaque evidence.
+Only after successful authentication, and only for a caller that a principal of the database stands
+for, does the server create an engine session. All request handlers run
 that `BlobDatabaseSession`'s own container operations; request payloads cannot switch databases,
-create/drop them, or address another engine. Every request needs the owner's role
+create/drop them, or address another engine. A caller's role comes from the principals that the
+database stores. Every request needs the owner's role
 ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)),
 and a refused request ends the connection, as every failed request does.
 MaxSessions includes connections awaiting authentication. Over-limit
@@ -1365,8 +1369,10 @@ engine-level shape:
   engine refuses to drop a declared database with `DatabaseObjectLockedException` (owner decision
   56 of 2026-10-09), worded as the
   SQL engine words it.
-- During the build, each supplied database callback runs once. Its `BlobDatabaseBuilder` accepts
-  container names by the same nonblank-name check as runtime creation. Names compare ordinally,
+- During the build, each supplied database callback runs once, before the engine is created. A
+  declaration that fails therefore leaves no database behind. The callback's `BlobDatabaseBuilder`
+  accepts the principals of the database and its
+  container names, by the same nonblank-name check as runtime creation. Names compare ordinally,
   and a duplicate is refused at `AddContainer`.
 - Provisioning waits for every writer of the database and reconciles its container declarations in
   one transaction. It creates missing containers and adopts existing containers by writing a
@@ -1375,6 +1381,10 @@ engine-level shape:
   retain the container identity and its blobs. A failed transaction rolls back the entire set.
   Opening with identical declarations appends no provisioning records to the catalog or journal.
   Runtime drop refuses every `Schema`-owned container with `DatabaseObjectLockedException`.
+- The build stores the
+  [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+  of a database before its containers, right after it opened the database, in a storage
+  transaction of their own.
 - `AddServer(Action<BlobDatabaseServerOptions>)` creates a `BlobDatabaseServer` over the
   engine from options the callback configures, and disposes the listener the options carry when
   the server cannot be created. The server keeps its own copy of the options, as the engine does.
@@ -1585,8 +1595,8 @@ four servers.
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
@@ -1608,13 +1618,15 @@ including suppressed reports and failures while nobody listens.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, `ExchangeRefused` (an exchange refused for the
-engine's or the database's state), `ExchangeFailed`, or `Unknown` (an out-of-memory failure,
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, `ExchangeRefused` (an exchange refused for the engine's or the
+database's state), `ExchangeFailed`, or `Unknown` (an out-of-memory failure,
 which the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` an engine that refuses
 every database, a database a failing worker refuses (owner decision 42), or a database that
-cannot open or is offline (#1243). An engine refusal counts alongside `SessionRejected` at accept
+cannot open, is still being opened or is offline (#1243), and with `NotAuthorized` a caller that no
+principal of the database stands for. An engine refusal counts alongside `SessionRejected` at accept
 or `HandshakeRefused` at handshake. A database refusal at handshake counts alongside
 `HandshakeRefused`. Each refusal event shares one interval across its phases.
 
@@ -1785,6 +1797,8 @@ snapshots see for each name.
 undo and the purge decode the record they change. A page that fails its checksum fails all of them,
 and a malformed record fails those that decode it, with a catalog error that names its place.
 Neither makes a blob absent. A lookup does not read the record, and its answer stays right.
+A damaged content page does not stop an open that has no writer to undo. It fails the reads of its
+blobs with `CK06003`.
 
 **Memory.** The directory grows with the number of blobs and not with their size. A blob
 with one version takes about 300 bytes, measured with 100,000 blobs whose names have 20 characters.
@@ -1891,7 +1905,9 @@ A database has the kernel's data, journal, and backup streams. Data pages are
 record directory entries. Kernel page CRC covers every persisted page, including
 the chunk header and content. Blob adds no separate physical file header.
 
-Catalog records occupy owner-zero data pages. Every chunk page carries one
+Catalog records occupy owner-zero data pages. The database's
+[principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+have the owner that every engine reserves for them. Every chunk page carries one
 content owner, `1UL << 63` (`BlobStorage.ContentOwner`), which separates payload
 pages from metadata. All transactions share it. The kernel fills only an owner's
 current write page, so the former owner per creating transaction gave every

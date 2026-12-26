@@ -26,8 +26,8 @@ public sealed class SqlDmlSourceMemoryTests
     {
         const int rows = 16;
         const long peak = 272 * rows;
-        // Conflict arbitration retains the whole batch. The source releases each row as it moves.
-        const string insert = "INSERT INTO dst SELECT id,k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0) ON CONFLICT DO NOTHING";
+        // An action that assigns the key keeps every row. The source releases each row as it moves.
+        const string insert = "INSERT INTO dst SELECT id,k FROM src WHERE NOT EXISTS (SELECT 1 FROM dst WHERE id=0) ON CONFLICT(id) DO UPDATE SET id=0";
         foreach (long grant in new[] { peak, peak - 1 })
         {
             // Arrange
@@ -36,7 +36,7 @@ public sealed class SqlDmlSourceMemoryTests
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await session.ExecuteAsync("CREATE TABLE src(id INT,k INT)", cancellationToken: CancellationToken.None);
-            await session.ExecuteAsync("CREATE TABLE dst(id INT,k INT)", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("CREATE TABLE dst(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync("INSERT INTO dst VALUES(-1,-1)", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync("INSERT INTO src VALUES" + string.Join(',', Enumerable.Range(1, rows).Select(i => $"({i},{i})")),
                 cancellationToken: CancellationToken.None);
@@ -63,7 +63,7 @@ public sealed class SqlDmlSourceMemoryTests
                 (await SqlDmlSourceMemoryFixture.ReadAsync(session, "SELECT id,k FROM dst"))
                     .ShouldBe(new int[][] { [-1, -1] });
             }
-            var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT id,k FROM src", cancellationToken: CancellationToken.None);
+            var streamed = await session.ExecuteAsync("INSERT INTO dst SELECT id+100,k FROM src", cancellationToken: CancellationToken.None);
             streamed.AffectedCount.ShouldBe(rows);
             session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(272);
         }

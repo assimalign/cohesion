@@ -94,6 +94,8 @@ internal sealed partial class GraphCatalog
         var key = (record.Kind, record.Parent, record.Name);
         lock (_sync)
         {
+            // The names of properties lose a version that no snapshot sees.
+            _version++;
             if (!_versions.TryGetValue(key, out var versions)) { return; }
             for (int i = versions.Count - 1; i >= 0; i--)
             {
@@ -513,6 +515,7 @@ internal sealed partial class GraphCatalog
 
     private async ValueTask SaveAsync(CatalogRecord record, Found? previous, TransactionContext context, CancellationToken cancellationToken)
     {
+        NoteChange(context.Sequence);
         byte[] bytes = GraphCatalogCodec.Encode(record, context.Sequence);
         var location = await _coordinator.ApplyStatementAsync(context, bracket =>
         {
@@ -534,6 +537,7 @@ internal sealed partial class GraphCatalog
 
     private async ValueTask DeleteAsync(IReadOnlyList<Found?> records, TransactionContext context, CancellationToken cancellationToken)
     {
+        NoteChange(context.Sequence);
         for (int i = 0; i < records.Count; i++)
         {
             if (records[i] is { } found) { TrackPropertyRule(context, found.Record, false); }

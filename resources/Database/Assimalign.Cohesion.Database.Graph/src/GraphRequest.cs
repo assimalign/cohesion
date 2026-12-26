@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Language;
 using Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -62,6 +63,11 @@ public abstract class GraphRequest : DatabaseRequest
 
     /// <summary>Gets whether this request returns paths instead of rows.</summary>
     internal bool Paths => _paths;
+
+    /// <summary>
+    /// Gets the statement that the sessions of the database share, or null when the caller brought its own syntax tree.
+    /// </summary>
+    internal GraphStatement? Shared { get; init; }
 
     /// <summary>The wire Execute exchange requires statically scalar result columns.</summary>
     internal bool ScalarsOnly { get; init; }

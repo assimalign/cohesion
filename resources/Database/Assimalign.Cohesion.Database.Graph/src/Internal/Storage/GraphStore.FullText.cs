@@ -15,6 +15,15 @@ internal sealed partial class GraphStore
 {
     private PostingIndexManager _postings = null!;
 
+    private PostingIndexManager PostingIndexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _postings;
+        }
+    }
+
     // The engine resolves the catalog generation and applies its analyzer. Storage
     // sees only the version and encoded terms, including an empty document marker.
     internal delegate (PostingTerm[] Terms, int Length)? TextReader(string name, TransactionSnapshot snapshot,
@@ -26,7 +35,14 @@ internal sealed partial class GraphStore
         => new(registration.ObjectId, treeName, registration.RootPageId);
 
     private volatile bool _hasSearchIndexes;
-    internal bool HasSearchIndexes => _hasSearchIndexes || HasPointIndexes;
+    internal bool HasSearchIndexes
+    {
+        get
+        {
+            RefreshIndexes();
+            return _hasSearchIndexes || HasPointIndexes;
+        }
+    }
 
     // Keep the accounting callbacks out of the ordinary insert closure.
     private ValueTask<ulong> ApplyInsertAsync(TransactionContext context, Func<StorageTransaction, ValueTask<ulong>> insert,
@@ -43,12 +59,12 @@ internal sealed partial class GraphStore
             return location;
         }, token);
 
-    private PostingIndex Postings(ulong owner) => _postings.TryGetIndex(owner, treeName, out var index)
+    private PostingIndex Postings(ulong owner) => PostingIndexes.TryGetIndex(owner, treeName, out var index)
         ? index : throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
 
     private Found? SearchDefinition(string name, TransactionSnapshot snapshot, ulong revision)
     {
-        foreach (ulong id in Ids(3))
+        foreach (ulong id in DefinitionIds())
         {
             if (Find(3, id, snapshot) is { } found && found.Record.Revision == revision && found.Record.Label == name) { return found; }
         }
@@ -69,7 +85,7 @@ internal sealed partial class GraphStore
     {
         var analyze = AnalyzeText ?? throw new InvalidOperationException(ErrorMessages.FullTextUnavailable);
         var latest = Latest(context);
-        foreach (ulong id in Ids(3))
+        foreach (ulong id in DefinitionIds())
         {
             // A writer predating a drop maintains the pinned generation too.
             // Resolve by owner before looking up the possibly reused name.
@@ -127,8 +143,7 @@ internal sealed partial class GraphStore
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
         var snapshot = Latest(context);
         var analyze = AnalyzeText ?? throw new InvalidOperationException(ErrorMessages.FullTextUnavailable);
-        ulong id;
-        do { id = (ulong)_storage.ReserveTransactionSequence(); } while (id <= 2);
+        ulong id = ReserveIndexId();
         // A kind-3 posting marker carries the ordinal catalog name and an empty key.
         var definition = new GraphRecord(3, id, Label: name, PropertyKey: "", Revision: 2);
         byte[] bytes = await EncodeAsync(definition, context.Sequence).ConfigureAwait(false);
@@ -161,7 +176,7 @@ internal sealed partial class GraphStore
         }
         else
         {
-            foreach (var node in StreamLabels(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node.Id); }
+            foreach (ulong node in StreamLabelIds(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node); }
         }
         documents.Sort(static (left, right) => left.Reference.CompareTo(right.Reference));
         postings.Sort(static (left, right) =>
@@ -215,8 +230,7 @@ internal sealed partial class GraphStore
                 ulong location = Insert(bracket, bytes, context);
                 AfterTextIndexMutation?.Invoke("publish-definition");
                 return ValueTask.FromResult(location);
-            }, token).ConfigureAwait(false);
-            OpenIndexes();
+            }, token, publishes: true).ConfigureAwait(false);
             Add(definition, inserted, context.Sequence);
             AfterTextIndexMutation?.Invoke("build-published");
             succeeded = true;

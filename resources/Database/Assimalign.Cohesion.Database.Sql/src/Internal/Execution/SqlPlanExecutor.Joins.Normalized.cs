@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -78,10 +77,10 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (outer.Rows.Count == 0 && outer.Rows.Memory.Spool is null && step.Kind != SqlJoinType.FullOuter)
                     {
-                        var leaves = node.Leaves().ToArray();
-                        var last = plan.Bindings[leaves.Max()];
+                        var (lowest, highest) = node.LeafBounds();
+                        var last = plan.Bindings[highest];
                         results.Remove(node.Left!);
-                        results.Add(node, ([], plan.Bindings[leaves.Min()].Offset, last.Offset + last.Source.Columns.Count));
+                        results.Add(node, ([], plan.Bindings[lowest].Offset, last.Offset + last.Source.Columns.Count));
                         continue;
                     }
                     if (step.Hash is { } keys)
@@ -194,9 +193,8 @@ internal sealed partial class SqlPlanExecutor
                         {
                             var access = step.Access!;
                             var values = JoinProbeValues(access, left);
-                            candidates = values is null ? [] : SeekRows(plan.Bindings[access.InnerBinding].Source.Table!,
-                                new SqlIndexSeekPath(access.Index, values, null, null), index!, statement, cancellationToken)
-                                .Select(row => row.Values);
+                            candidates = values is null ? [] : RowValues(SeekRows(plan.Bindings[access.InnerBinding].Source.Table!,
+                                new SqlIndexSeekPath(access.Index, values, null, null), index!, statement, cancellationToken));
                         }
                         foreach (var row in candidates) { yield return (row, -1); }
                     }

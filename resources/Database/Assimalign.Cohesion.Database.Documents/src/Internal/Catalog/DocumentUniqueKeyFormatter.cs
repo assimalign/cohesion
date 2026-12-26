@@ -19,7 +19,8 @@ internal static class DocumentUniqueKeyFormatter
     {
         long pathCharacters = 0;
         foreach (string path in paths) { pathCharacters += path.Length; }
-        DocumentIndexKeys.ReserveDom(content, pathCharacters, cancellationToken, reserve);
+        reserve(DocumentIndexKeys.PathBytes(pathCharacters));
+        DocumentImage.ReserveJson(content, cancellationToken, reserve);
         using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
         Span<char> values = stackalloc char[MaxValueCharacters];
         int length = 0, cut = 0;

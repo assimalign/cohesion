@@ -13,12 +13,12 @@ internal sealed partial class SqlPlanExecutor
     private bool CanSpillMembership(SqlSubqueryBinding query, SqlStatementContext statement)
         => CanPipelineSource && query.Kind == SqlSubqueryKind.Set && query.UseSite.Comparison is not null &&
             ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions && !_definitions.ForceSelectRetentionBasePath &&
-            statement.ExecutionSession?.Database.Engine.TempSpace is not null &&
-            !SqlJsonPathExecution.IsStatement(statement.Metrics);
+            statement.ExecutionSession?.Database.Engine.TempSpace is not null;
 
     private Task<DatabaseResult> ExecuteMembershipChildAsync(SqlSubqueryBinding query, SqlStatementContext statement, CancellationToken token)
     {
         if (!CanSpillMembership(query, statement)) { return ExecuteAsync(query.Query, statement, token); }
+        SqlJsonPathExecution.SetAside(statement.Metrics, statement.ExecutionSession!);
         var child = statement.ForMembershipChild(nestedSpill: query.Query is not (SqlSelectPlan or SqlConstantPlan or SqlSystemViewPlan));
         return statement.Metrics.IsAnalyzing ? ExecuteAnalyzedMembershipBodyAsync(query, child, token) : ExecuteMembershipBodyAsync(query, child, token);
     }

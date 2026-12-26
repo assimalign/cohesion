@@ -442,7 +442,7 @@ public sealed partial class SqlQueryParser
             AddExpectedDiagnostic(ref lexer, "an enum label in single quotes");
             return string.Empty;
         }
-        string label = UnquoteStringLiteral(CurrentText(ref lexer));
+        string label = CurrentStringValue(ref lexer);
         Advance(ref lexer);
         return label;
     }

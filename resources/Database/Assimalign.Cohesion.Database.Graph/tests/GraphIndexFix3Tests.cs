@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 
 using Shouldly;
@@ -8,7 +8,6 @@ using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Indexing;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -18,28 +17,49 @@ public sealed class GraphIndexFix3Tests
     private readonly ITestOutputHelper _output;
     public GraphIndexFix3Tests(ITestOutputHelper output) { _output = output; }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - Oversized exact keys refuse before encoding (#1808)")]
-    public void Key_Fix3OversizedString_ShouldRefuseWithoutMaterializing()
+    [Fact(DisplayName = "Cohesion Test [Graph] - Long exact keys encode only their beginning (#1808)")]
+    public void Key_Fix3LongString_ShouldEncodeOnlyItsBeginning()
     {
-        // Arrange: storage bounds nodes, but the codec also accepts caller values.
+        // Arrange
         string text = new('x', 1024 * 1024);
-        string oversizedControl = new('x', 400);
-        for (int i = 0; i < 8; i++)
-        {
-            GraphRecordCodec.Key("warm");
-            // Warm resource lookup and assertion infrastructure in an isolated run.
-            Should.Throw<GraphElementTooLargeException>(() => GraphRecordCodec.Key(oversizedControl));
-        }
+        string control = new('x', 400);
+        for (int i = 0; i < 8; i++) { GraphRecordCodec.Key(control); }
         long before = GC.GetAllocatedBytesForCurrentThread();
 
         // Act.
-        Should.Throw<GraphElementTooLargeException>(() => GraphRecordCodec.Key(text));
+        var key = GraphRecordCodec.Key(text);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         // Assert.
         _output.WriteLine($"GRAPH_KEY|allocated={allocated}");
         allocated.ShouldBeLessThan(16 * 1024);
+        key.ShouldBe(GraphRecordCodec.Key(control));
         GC.KeepAlive(text);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - An exact key is the encoding of the longest beginning that fits")]
+    [InlineData("x", 337, 1014)]
+    [InlineData("\0", 253, 1015)]
+    [InlineData("\u4100", 337, 1014)]
+    [InlineData("\u4142", 506, 1015)]
+    [InlineData("\U0001F600", 202, 1013)]
+    public void Key_LongString_ShouldCutBeforeTheFirstCharacterThatDoesNotFit(string character, int characters, int length)
+    {
+        // Arrange
+        string fits = string.Concat(Enumerable.Repeat(character, characters));
+
+        // Act
+        var key = GraphRecordCodec.Key(fits);
+        var longer = GraphRecordCodec.Key(fits + character);
+        var different = GraphRecordCodec.Key(string.Concat(Enumerable.Repeat(character, characters - 1)));
+
+        // Assert
+        key.Length.ShouldBe(length);
+        GraphRecordCodec.KeyLength(fits).ShouldBe(length);
+        GraphRecordCodec.KeyLength(fits + character).ShouldBe(length);
+        longer.ShouldBe(key);
+        different.ShouldNotBe(key);
+        different.CompareTo(key).ShouldBeLessThan(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Text keys reserve before yielding their fixed-size encoding (#1808)")]
@@ -59,32 +79,22 @@ public sealed class GraphIndexFix3Tests
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - Exact numeric extraction reserves every temporary encoding buffer (#1808)")]
-    public void BuildExactKeys_Fix3NumericWorkspace_ShouldCoverAllocatedBuffers()
+    public void BuildExactKey_Number_ShouldReserveAllocatedBuffers()
     {
-        // Arrange: resolve the private generator before measuring its execution.
-        for (int i = 0; i < 16; i++) { GraphRecordCodec.Key(1L); }
+        // Arrange
+        object value = 1L;
         long charge = 0;
         Action<long> reserve = bytes => charge += bytes;
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
-        // The regression copies use the formerly shared extraction generator.
-        var factory = typeof(GraphStore).GetMethod("BuildExactKeys", flags) ?? typeof(GraphStore).GetMethod("PropertyKeys", flags)!;
-        object?[] arguments = factory.Name == "BuildExactKeys" ? [1L, 1UL, reserve]
-            : [new GraphRecord(3, 1000), 1L, 1UL, CancellationToken.None, reserve, null];
-        for (int i = 0; i < 8; i++)
-        {
-            var warm = (IEnumerable<IndexKey>)factory.Invoke(null, arguments)!;
-            foreach (var key in warm) { GC.KeepAlive(key); }
-        }
+        for (int i = 0; i < 16; i++) { GraphStore.BuildExactKey(value, 1, reserve); }
         charge = 0;
-        var sequence = (IEnumerable<IndexKey>)factory.Invoke(null, arguments)!;
-        using var iterator = sequence.GetEnumerator();
         long before = GC.GetAllocatedBytesForCurrentThread();
-        // Act.
-        bool found = iterator.MoveNext();
+
+        // Act
+        var key = GraphStore.BuildExactKey(value, 1, reserve);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        // Assert.
-        found.ShouldBeTrue();
-        iterator.Current.Length.ShouldBe(17);
+
+        // Assert
+        key.Length.ShouldBe(17);
         allocated.ShouldBeGreaterThan(0);
         charge.ShouldBeGreaterThanOrEqualTo(allocated);
         _output.WriteLine($"GRAPH_NUMERIC_WORKSPACE|charge={charge}|allocated={allocated}");

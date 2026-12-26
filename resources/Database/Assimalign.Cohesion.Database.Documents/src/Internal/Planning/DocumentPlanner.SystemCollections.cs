@@ -10,7 +10,7 @@ internal sealed partial class DocumentPlanner
 {
     private DocumentSystemCollectionPlan PlanSystemCollection(OqlSelectExpression query, string name, IReadOnlySet<string>? outerNames)
     {
-        var logical = CreateLogicalPlan(query, _cancellationToken, _parameters, _functions, outerNames);
+        var logical = PlanLogical(query, outerNames);
         return name == DocumentSystemCollections.Fields
             ? new DocumentFieldSamplePlan(logical, FieldCollectionFilter(logical.Query, outerNames))
             : new DocumentSystemCollectionPlan(logical, name);

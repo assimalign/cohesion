@@ -65,12 +65,11 @@ public sealed class KeyValueClientException : Exception
 
     /// <summary>
     /// Indicates whether the failure left the connection usable. Command-level
-    /// failures and completed malformed results allow reuse.
+    /// failures and completed malformed results allow reuse. A refused login gives no connection.
     /// </summary>
     public bool ConnectionUsable => Kind is KeyValueClientErrorKind.ParseFailure
         or KeyValueClientErrorKind.ExecutionFailure
         or KeyValueClientErrorKind.TransactionAborted
-        or KeyValueClientErrorKind.NotAuthorized
         or KeyValueClientErrorKind.MalformedResult;
 
     /// <summary>

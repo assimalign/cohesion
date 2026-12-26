@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -120,7 +119,7 @@ internal sealed partial class SqlPlanner
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
             outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table);
 
-        var source = columns.Select((column, index) => PassThrough(column.Name, index, columns, sourceScope)).ToArray();
+        var source = columns.MapToArray((column, index) => PassThrough(column.Name, index, columns, sourceScope, keepsLargeValue: true));
         var where = select.Where is null ? null : evaluator.BindPredicate(select.Where);
         SqlPlan input = bindings is not null
             ? PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, source, where, [], null, null, false) { Tree = tree })
@@ -146,7 +145,7 @@ internal sealed partial class SqlPlanner
             var arguments = sourceScope.BindAggregateArguments(call, function, out var collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
                 SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
-                call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
+                call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.MapToArray(sourceScope.BindCollation) : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
         }
@@ -231,8 +230,8 @@ internal sealed partial class SqlPlanner
                         ValidateExpression(argument, evaluator, _subqueryTypes);
                     }
                 }
-                if (call.Quantifier == SqlSetQuantifier.Distinct && call.OrderBy.Any(key =>
-                    !call.Arguments.Any(argument => SameGroupExpression(argument, key.Expression, evaluator))))
+                if (call.Quantifier == SqlSetQuantifier.Distinct && call.OrderBy.Exists(key =>
+                    !call.Arguments.Exists(argument => SameGroupExpression(argument, key.Expression, evaluator))))
                 {
                     throw new SqlPlanningException("CS05032", ErrorMessages.DistinctOrderingArgument, call.Location);
                 }
@@ -275,7 +274,7 @@ internal sealed partial class SqlPlanner
             bool ContainsOutput(SqlExpression candidate)
             {
                 RuntimeHelpers.EnsureSufficientExecutionStack();
-                return outputSlots is not null && (outputSlots.ContainsKey(candidate) || Children(candidate).Any(ContainsOutput));
+                return outputSlots is not null && (outputSlots.ContainsKey(candidate) || AnyChild(candidate, ContainsOutput));
             }
         }
     }
@@ -337,7 +336,7 @@ internal sealed partial class SqlPlanner
         bool ContainsOutput(SqlExpression expression)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
-            return outputSlots is not null && (outputSlots.ContainsKey(expression) || Children(expression).Any(ContainsOutput));
+            return outputSlots is not null && (outputSlots.ContainsKey(expression) || AnyChild(expression, ContainsOutput));
         }
     }
 
@@ -386,8 +385,34 @@ internal sealed partial class SqlPlanner
     private bool SameGroupExpression(SqlExpression left, SqlExpression right, SqlExpressionEvaluator evaluator)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        return SameGroupNode(left, right, evaluator)
-            && Children(left).SequenceEqual(Children(right), new GroupExpressionComparer(this, evaluator));
+        if (!SameGroupNode(left, right, evaluator)) { return false; }
+        if (left is SqlColumnReferenceExpression or SqlLiteralExpression or SqlParameterExpression) { return true; }
+        using var leftChildren = Children(left).GetEnumerator();
+        using var rightChildren = Children(right).GetEnumerator();
+        while (leftChildren.MoveNext())
+        {
+            if (!rightChildren.MoveNext() || !SameGroupExpression(leftChildren.Current, rightChildren.Current, evaluator)) { return false; }
+        }
+        return !rightChildren.MoveNext();
+    }
+
+    private SqlExpression[] DistinctGroupKeys(IReadOnlyList<SqlExpression> elements, SqlExpressionEvaluator evaluator)
+    {
+        var keys = new List<SqlExpression>();
+        foreach (var key in GroupingKeys(elements))
+        {
+            if (!keys.Exists(known => SameGroupExpression(known, key, evaluator))) { keys.Add(key); }
+        }
+        return keys.ToArray();
+    }
+
+    private static bool SameDirections(IReadOnlyList<SqlOrderByColumn> left, IReadOnlyList<SqlOrderByColumn> right)
+    {
+        for (int i = 0; i < left.Count; i++)
+        {
+            if (left[i].IsDescending != right[i].IsDescending || left[i].NullPlacement != right[i].NullPlacement) { return false; }
+        }
+        return true;
     }
 
     private static bool SameGroupNode(SqlExpression left, SqlExpression right, SqlExpressionEvaluator evaluator)
@@ -419,7 +444,7 @@ internal sealed partial class SqlPlanner
                 && a.HasWithinGroupOrdering == b.HasWithinGroupOrdering && SqlPersistedExpression.SameJsonConstructor(a.JsonConstructor, b.JsonConstructor)
                 && (a.Filter is null) == (b.Filter is null)
                 && a.Arguments.Count == b.Arguments.Count && a.OrderBy.Count == b.OrderBy.Count
-                && a.OrderBy.Select(key => (key.IsDescending, key.NullPlacement)).SequenceEqual(b.OrderBy.Select(key => (key.IsDescending, key.NullPlacement))),
+                && SameDirections(a.OrderBy, b.OrderBy),
             (SqlCollateExpression a, SqlCollateExpression b) => ResolveExpressionCollation(a) == ResolveExpressionCollation(b),
             (SqlCastExpression a, SqlCastExpression b) => a.TargetTypeInfo?.Type == b.TargetTypeInfo?.Type
                 && a.TargetTypeInfo?.ElementType?.Type == b.TargetTypeInfo?.ElementType?.Type
@@ -433,7 +458,7 @@ internal sealed partial class SqlPlanner
             (SqlJsonFunctionExpression a, SqlJsonFunctionExpression b) => SqlPersistedExpression.SameJsonFunction(a, b),
             (SqlIsJsonExpression a, SqlIsJsonExpression b) => a.IsNegated == b.IsNegated && a.Kind == b.Kind && a.WithUniqueKeys == b.WithUniqueKeys,
             (SqlIsNullExpression a, SqlIsNullExpression b) => a.IsNegated == b.IsNegated,
-            (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated,
+            (SqlBetweenExpression a, SqlBetweenExpression b) => a.IsNegated == b.IsNegated && a.IsSymmetric == b.IsSymmetric,
             (SqlInExpression a, SqlInExpression b) => a.IsNegated == b.IsNegated &&
                 SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
             (SqlLikeExpression a, SqlLikeExpression b) => a.IsNegated == b.IsNegated && a.IsCaseInsensitive == b.IsCaseInsensitive && a.IsSimilar == b.IsSimilar,
@@ -475,36 +500,6 @@ internal sealed partial class SqlPlanner
                             _ => false,
                         }) && outerA.Reference.Column.Type.Type == outerB.Reference.Column.Type.Type
                     : ReferenceEquals(first, second);
-        }
-    }
-
-    /// <summary>Structural equality is used for binding only, without expression hashing.</summary>
-    [global::System.Diagnostics.DebuggerDisplay("GroupExpressionComparer")]
-    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanner.GroupExpressionComparer.DebugView))]
-    private sealed class GroupExpressionComparer : IEqualityComparer<SqlExpression>
-    {
-        private readonly SqlPlanner _planner;
-        private readonly SqlExpressionEvaluator _evaluator;
-
-        /// <summary>Initializes a new instance of the <see cref="GroupExpressionComparer"/> class.</summary>
-        /// <param name="planner">The planner whose structural comparison decides equality.</param>
-        /// <param name="evaluator">The evaluator that binds column references during comparison.</param>
-        public GroupExpressionComparer(SqlPlanner planner, SqlExpressionEvaluator evaluator)
-        {
-            _planner = planner;
-            _evaluator = evaluator;
-        }
-
-        public bool Equals(SqlExpression? left, SqlExpression? right)
-            => left is not null && right is not null && _planner.SameGroupExpression(left, right, _evaluator);
-        public int GetHashCode(SqlExpression expression) => 0;
-
-        private sealed class DebugView
-        {
-            public DebugView(global::Assimalign.Cohesion.Database.Sql.Internal.SqlPlanner.GroupExpressionComparer value)
-            {
-                _ = value;
-            }
         }
     }
 

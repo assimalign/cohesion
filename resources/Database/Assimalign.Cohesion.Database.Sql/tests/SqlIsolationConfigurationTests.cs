@@ -38,12 +38,19 @@ public sealed class SqlIsolationConfigurationTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: CancellationToken.None);
         var transaction = await session.BeginTransactionAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
+        var holder = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
+        await database.Coordinator.LockManager.AcquireAsync(holder.Sequence, SqlDdlInterlock.DefinitionResource,
+            definition ? LockMode.Exclusive : LockMode.Shared);
 
-        // Act: the lease is the same admission refusal held by another session's DDL.
-        using (database.DdlInterlock.EnterMetadata("db", definition))
+        // Act: another transaction holds the definition lease, and the refusal does not wait for it.
+        try
         {
-            await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
+            DatabaseResult? refused = null;
+            try { refused = await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(30)); }
+            catch (DatabaseException) { }
+            refused?.Diagnostics.ShouldContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         }
+        finally { await database.Coordinator.RollbackAsync(holder, CancellationToken.None); }
         var result = await session.ExecuteAsync("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", cancellationToken: CancellationToken.None);
 
         // Assert
@@ -66,11 +73,16 @@ public sealed class SqlIsolationConfigurationTests
         var request = new SqlQueryRequest(new SqlQueryParser().Parse("CREATE TABLE attempted(id INT, )").ShouldBeOfType<SqlQueryStatement>());
         request.Statement.Diagnostics.ShouldContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
+        var holder = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
+        await database.Coordinator.LockManager.AcquireAsync(holder.Sequence, SqlDdlInterlock.DefinitionResource, LockMode.Exclusive);
+
         // Act / Assert
-        using (database.DdlInterlock.EnterMetadata("db", true))
+        try
         {
-            await Should.ThrowAsync<DatabaseParseException>(async () => await session.ExecuteAsync(request, CancellationToken.None));
+            await Should.ThrowAsync<DatabaseParseException>(async () =>
+                await session.ExecuteAsync(request, CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(30)));
         }
+        finally { await database.Coordinator.RollbackAsync(holder, CancellationToken.None); }
         (await session.ExecuteAsync("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
         transaction.IsolationLevel.ShouldBe(IsolationLevel.Snapshot);
     }
@@ -124,12 +136,12 @@ public sealed class SqlIsolationConfigurationTests
             // the gate is held. Publication completes before BEGIN captures its context.
             truncating = writer.ExecuteAsync("TRUNCATE t", cancellationToken: ceiling.Token).AsTask();
             prepared.ShouldBe(1);
-            // Discovery briefly registers its own snapshot pin for the prepared
-            // owner. Finish that work before counting the two application contexts.
+            // Discovery briefly registers its own snapshot pin for the prepared owner. Finish that
+            // work before counting the truncate's transaction and statement pin and the reader's pin.
             database.TableReclamation.Request();
             database.TableReclamation.RunBatch(ceiling.Token);
             beginning = reader.BeginTransactionAsync(IsolationLevel.ReadCommitted, ceiling.Token).AsTask();
-            database.TableReclamation.CaptureOpenContextsForTesting().Count.ShouldBe(2);
+            database.TableReclamation.CaptureOpenContextsForTesting().Count.ShouldBe(3);
         }
         finally
         {

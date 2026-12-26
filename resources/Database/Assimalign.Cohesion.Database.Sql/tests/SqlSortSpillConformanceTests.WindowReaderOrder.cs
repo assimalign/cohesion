@@ -98,7 +98,7 @@ public sealed partial class SqlSortSpillConformanceTests
         using var sorter = StorageTempSorter.Create(statement, 131072, 1024, 64);
         for (int i = 0; i < 128; i++)
         {
-            SqlTempRowCodec.TryEncode([i], out var encoded).ShouldBeTrue();
+            SqlTempRowCodec.TryEncode([i], new SqlStatementMetrics(), out var encoded).ShouldBeTrue();
             sorter.Append([(byte)i], encoded);
         }
         using var reader = sorter.Complete();

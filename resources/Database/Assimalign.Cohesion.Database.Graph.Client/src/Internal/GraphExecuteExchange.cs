@@ -113,7 +113,15 @@ internal sealed class GraphExecuteExchange
                 if (tag != 0) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
             }
             int length = ScalarLength(payload);
-            values[index] = DatabaseValueCodec.DecodeComponent(payload[..length]); payload = payload[length..];
+            try
+            {
+                values[index] = DatabaseValueCodec.DecodeComponent(payload[..length]);
+            }
+            catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException or FormatException)
+            {
+                throw new ProtocolException(ErrorMessages.CompositeRowMalformed, exception);
+            }
+            payload = payload[length..];
         }
         if (!payload.IsEmpty) { throw new ProtocolException(ErrorMessages.GraphExecuteExchangeDecodeRowProtocol); }
         return values;

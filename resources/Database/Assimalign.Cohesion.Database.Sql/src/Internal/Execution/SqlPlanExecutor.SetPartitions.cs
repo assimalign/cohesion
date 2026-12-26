@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
@@ -42,7 +41,7 @@ internal sealed partial class SqlPlanExecutor
             _executor = executor; _plan = plan; _metrics = context.Metrics;
             _budget = executor._definitions.StatementMemoryBudget; _refusal = refusal;
             SqlOperatorSpillRefusal.Record(_metrics, refusal);
-            var collations = plan.Projections.Select(projection => projection.Collation.Resolve(executor._subqueryValues)).ToArray();
+            var collations = plan.Projections.MapToArray(projection => projection.Collation.Resolve(executor._subqueryValues));
             _comparer = new GroupKeyComparer(collations); _families = new byte[collations.Length];
             _partitionHash = HashSpillPartitionHash;
             _unionSeen = union && !plan.IsAll ? unionSeen : null;
@@ -311,7 +310,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (record[0] is not long ordinal) { Refuse(new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged)); }
                     var key = SqlHashSpillPartitioning.OrdinalKey((long)record[0]!);
-                    if (!SqlTempRowCodec.TryEncode(record[1..], out var value) || value.Length + 24L > bound)
+                    if (!SqlTempRowCodec.TryEncode(record[1..], _metrics, out var value) || value.Length + 24L > bound)
                     { Refuse(SqlExecutionException.StatementMemoryBudget(_budget)); }
                     sorter.Append(key, value, token);
                     ObserveHashSpill?.Invoke("set-ordinal-append", grant - 32768);
@@ -335,7 +334,7 @@ internal sealed partial class SqlPlanExecutor
                 var buffer = new byte[run.MaximumRecordLength];
                 while (reader.TryRead(buffer, out int size, token))
                 {
-                    if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), out var row))
+                    if (!SqlTempRowCodec.TryDecode(buffer.AsSpan(0, size), _metrics.LargeValueSources, out var row))
                     { Refuse(new SqlExecutionException(StorageTempException.DamageCode, ErrorMessages.SpillRowDamaged)); }
                     SqlRowCollector.ObserveBuffer?.Invoke("set-decoded", row);
                     yield return row;

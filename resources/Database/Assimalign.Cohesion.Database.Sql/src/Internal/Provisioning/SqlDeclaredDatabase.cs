@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,13 +10,15 @@ using Assimalign.Cohesion.Database.Types;
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// Opens or creates a declared database, checks its collation and applies or verifies its scripts.
-/// The engine keeps the declaration to protect the database against DROP.
+/// Opens or creates a declared database, checks its collation and applies or verifies its
+/// principals and scripts. The engine keeps the declaration to protect the database against DROP.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlDeclaredDatabase")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlDeclaredDatabase.DebugView))]
 internal sealed partial class SqlDeclaredDatabase
 {
+    private IReadOnlyList<DatabasePrincipal> _principals = [];
+
     private SqlDeclaredDatabase(DatabaseName name, Collation collation, SqlProvisioningMode mode)
     {
         Name = name;
@@ -36,6 +40,7 @@ internal sealed partial class SqlDeclaredDatabase
         var scripts = declaration.DeclaredScripts.ConvertAll(script => new SqlDeclaredScript(script.Name, script.Sql, parserOptions));
         return new SqlDeclaredDatabase(declaration.Name, declaration.DefaultCollation ?? Collation.Binary, declaration.Provisioning)
         {
+            _principals = declaration.Principals,
             _scripts = scripts.AsReadOnly(),
             _suppliers = declaration.ScriptSuppliers.ToArray(),
             _scriptHash = declaration.ScriptSuppliers.Count == 0 ? SqlDeclaredScript.Hash(scripts) : null,
@@ -62,6 +67,12 @@ internal sealed partial class SqlDeclaredDatabase
             _suppliers = []; // The engine retains the declaration, but only the build needs the callbacks.
         }
         ValidateScripts(database, cancellationToken);
+        if (Mode == SqlProvisioningMode.Verify && database.Principals.FindMissing(_principals) is { } principal)
+        {
+            throw DatabaseException.CreateEngineFailure(SqlProvisioningCodes.Unverified,
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.VerifyMissingPrincipal, engine.Name, Name, principal.Name));
+        }
+        database.ApplyPrincipals(_principals, cancellationToken);
         await ApplyScriptsAsync(database, cancellationToken).ConfigureAwait(false);
 
         if (database.Definitions.FindUnresolved(cancellationToken) is { } unresolved)

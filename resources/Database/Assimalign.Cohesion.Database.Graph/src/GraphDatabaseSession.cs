@@ -310,10 +310,10 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         _database.EnsureNotDisposed();
         _database.ThrowIfOffline();
         if (request.Statement.GqlExpression is not GqlQueryExpression { TransactionCommand: GqlTransactionCommand.Rollback or GqlTransactionCommand.RollbackToSavepoint }
-            || request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            || request.Statement.FirstError is not null)
         { ThrowIfPartialUndoPending(); }
         if (request.Statement.GqlExpression.TransactionCommand != GqlTransactionCommand.None &&
-            !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            request.Statement.FirstError is null)
         {
             if (request.Parameters is not null)
             {
@@ -322,14 +322,14 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
             return ExecuteTransactionControlAsync(request, cancellationToken);
         }
         if (request.Statement.GqlExpression.SchemaCommand is { } schema &&
-            !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            request.Statement.FirstError is null)
         { return ExecuteSchemaAsync(request, schema, cancellationToken); }
         return _database.RunAsync(this, operation =>
         {
             StartQueryBudget(operation, request.Limits, request.Statement.GqlExpression.Location);
             // Error-recovery trees still go through the normal diagnostic refusal path.
             if (request.Statement.GqlExpression.IsExplain &&
-                !request.Statement.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+                request.Statement.FirstError is null)
             {
                 operation.EnsureActive();
                 cancellationToken.ThrowIfCancellationRequested();
@@ -347,7 +347,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
                 return ValueTask.FromResult<DatabaseResult>(planner.Describe(plan, operation.QueryBudget));
             }
             return GraphPlanExecutor.ExecuteAsync(_database, operation, request.Statement,
-                request.Parameters, cancellationToken, paths: request.Paths, scalarsOnly: request.ScalarsOnly);
+                request.Parameters, cancellationToken, paths: request.Paths, scalarsOnly: request.ScalarsOnly, shared: request.Shared);
         }, cancellationToken);
     }
 
@@ -498,14 +498,18 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
 
     /// <inheritdoc />
     /// <remarks>
-    /// The graph session's text seam: the statement is parsed as GQL
-    /// (<see cref="GraphQueryRequest.FromGql"/>) into the request the typed member takes, and a
+    /// The graph session's text seam: the text becomes the request that the typed member takes. It is
+    /// parsed as GQL, unless the database kept the statement of an earlier execution. A
     /// statement that fails to parse aborts an explicit transaction as an execution failure does.
-    /// The wire server parses its statements itself and runs them through
+    /// The wire server takes its statements from the same place and runs them through
     /// <see cref="ExecuteStatementAsync"/>.
     /// </remarks>
     protected override ValueTask<DatabaseResult> ExecuteCoreAsync(string statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
-        => ExecuteStatementAsync(() => GraphQueryRequest.FromGql(_database.Engine.ParserOptions, statement, parameters), cancellationToken);
+        => ExecuteStatementAsync(() =>
+        {
+            var shared = _database.ReadStatement(statement);
+            return new GraphQueryRequest(shared.Syntax, parameters) { Shared = shared };
+        }, cancellationToken);
 
     /// <inheritdoc />
     /// <remarks>

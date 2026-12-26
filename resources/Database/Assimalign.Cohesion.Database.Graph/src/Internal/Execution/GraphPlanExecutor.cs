@@ -18,10 +18,11 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal static partial class GraphPlanExecutor
 {
     internal static async ValueTask<DatabaseResult> ExecuteAsync(GraphDatabase database, GraphOperation operation,
-        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false)
+        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false,
+        GraphStatement? shared = null)
     {
         operation.EnsureActive();
-        var error = statement.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
+        var error = statement.FirstError;
         if (error is not null)
         {
             if (error.Code == GraphStatementTooComplex.ParserCode) { throw GraphStatementTooComplex.FromParse(error); }
@@ -29,7 +30,7 @@ internal static partial class GraphPlanExecutor
         }
         if (statement.GqlExpression.Composite is not null)
         {
-            var composite = new GraphPlanner(database, operation.Context.Snapshot).PlanComposite(statement.GqlExpression, parameters, paths, token);
+            var composite = new GraphPlanner(database, operation.Context.Snapshot).PlanComposite(statement.GqlExpression, parameters, paths, token, shared);
             return await ExecuteCompositeAsync(database, operation, composite, token, paths, scalarsOnly).ConfigureAwait(false);
         }
         if (paths && statement.GqlExpression.CatalogSurface is not null)
@@ -42,16 +43,14 @@ internal static partial class GraphPlanExecutor
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), statement.GqlExpression.Location), GraphCompositeValues.ValidateParameterTypes);
             return GraphCatalogIntrospection.Execute(database, operation, statement.GqlExpression, surface, token);
         }
-        var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token);
+        var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token, shared);
         parameters = plan.Parameters;
         // Validate result shape before locking a writer, expanding a MATCH or applying mutations.
         long headerLength = 4;
         foreach (var projection in plan.Projections) { headerLength += 5L + System.Text.Encoding.UTF8.GetByteCount(projection.Name); }
         if (headerLength > GraphValueCodec.MaxPayloadLength)
         { throw new GraphPlanningException("CG02013", ErrorMessages.CompositeLimit, plan.Query.Location); }
-        if (scalarsOnly && plan.Projections.Any(projection => projection.Kind == GraphProjectionKind.EntityValue && projection.MayBeComposite))
-        { throw new GraphPlanningException("CG05001", ErrorMessages.EntityListWireUnsupported, plan.Query.Location); }
-        if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar))
+        if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar && !projection.MayBeComposite))
         { throw new GraphPlanningException("CG05001", ErrorMessages.ExecuteScalarRequired, plan.Query.Location); }
         if (plan.Writes)
         {
@@ -65,7 +64,9 @@ internal static partial class GraphPlanExecutor
             }
             // Bindings have already been normalized and snapshotted. Re-normalizing would strip
             // another sigil from an unused key such as "$$unused" and can invent a collision.
-            plan = new GraphPlanner(database, operation.Context.Snapshot).PlanBody(statement.GqlExpression, plan.Parameters, paths, token);
+            var writing = new GraphPlanner(database, operation.Context.Snapshot);
+            plan = shared is null ? writing.PlanBody(statement.GqlExpression, plan.Parameters, paths, token)
+                : writing.PlanShared(statement.GqlExpression, plan.Parameters, paths, token, shared).Plan!;
         }
         operation.FunctionBindings = plan.FunctionBindings;
         operation.FunctionCancellation = token;
@@ -102,6 +103,9 @@ internal static partial class GraphPlanExecutor
     {
         var parameters = plan.Parameters;
         long affected = 0;
+        // The stages that only read since the last complete table. They pass on one row at a time, as in a statement
+        // without a write, so a LIMIT stops them. Their result is complete before the next stage writes.
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>>? reading = null;
         for (int stageIndex = 0; stageIndex < plan.Stages.Count; stageIndex++)
         {
             token.ThrowIfCancellationRequested();
@@ -109,6 +113,11 @@ internal static partial class GraphPlanExecutor
             var current = plan.Stages[stageIndex];
             var stage = current.Stage;
             var stagePlan = current.Plan;
+            if (reading is not null && !ReadsRowByRow(plan.Stages, stageIndex))
+            {
+                await table.ReplaceAsync(budget, token, reading).ConfigureAwait(false);
+                reading = null;
+            }
             switch (stage)
             {
                 case GqlCompositeStage when current is GraphCompositeStagePlan composite:
@@ -118,21 +127,20 @@ internal static partial class GraphPlanExecutor
                     break;
                 case GqlMatchStage:
                     foreach (var clause in stagePlan.MatchClauses)
-                    {
-                        await table.ReplaceAsync(budget, token, StreamMatchClauseAsync(database, operation, clause,
-                            StreamBindingsAsync(table.Bindings, token), layout, budget, parameters, token)).ConfigureAwait(false);
-                    }
+                    { reading = StreamMatchClauseAsync(database, operation, clause, reading ?? table.DrainAsync(token), layout, budget, parameters, token); }
+                    break;
+                case GqlCallStage when current is GraphCallStagePlan { Inner.Writes: false } readingCall:
+                    reading = StreamCallAsync(database, operation, readingCall, reading ?? table.DrainAsync(token), layout, budget, token);
                     break;
                 case GqlCallStage:
                     var call = (GraphCallStagePlan)current;
-                    var callCount = call.Inner.Writes ? new System.Runtime.CompilerServices.StrongBox<long>() : null;
+                    var callCount = new System.Runtime.CompilerServices.StrongBox<long>();
                     await table.ReplaceAsync(budget, token, StreamCallAsync(database, operation, call, StreamBindingsAsync(table.Bindings, token),
                         layout, budget, token, callCount)).ConfigureAwait(false);
-                    if (callCount is not null) { affected += callCount.Value; }
+                    affected += callCount.Value;
                     break;
                 case GqlLetStage or GqlFilterStage or GqlForStage:
-                    await table.ReplaceAsync(budget, token, StreamStageAsync(current, StreamBindingsAsync(table.Bindings, token),
-                        layout, budget, operation, parameters, token)).ConfigureAwait(false);
+                    reading = StreamStageAsync(current, reading ?? table.DrainAsync(token), layout, budget, operation, parameters, token);
                     break;
                 case GqlMergeStage merge:
                     // Capturing affected in a callback allocates a closure for ordinary queries too.
@@ -160,8 +168,13 @@ internal static partial class GraphPlanExecutor
                     await operation.Updates.ApplyAsync(stage, table.Bindings, parameters, token, table.Memory).ConfigureAwait(false);
                     break;
                 case GqlReturnStage projection when stageIndex != plan.Stages.Count - 1:
-                    await table.ReplaceAsync(budget, token, StreamBoundaryAsync(stagePlan, projection, StreamBindingsAsync(table.Bindings, token),
-                        layout, budget, operation, parameters, token, imports)).ConfigureAwait(false);
+                    reading = StreamBoundaryAsync(stagePlan, projection, reading ?? table.DrainAsync(token), layout, budget, operation, parameters, token, imports);
+                    // Groups, a sort and the values that DISTINCT has seen stay in memory until their stage ends.
+                    if (stagePlan.Grouping is not null || stagePlan.Distinct is not null || stagePlan.SortPage is { Keys.Count: > 0 })
+                    {
+                        await table.ReplaceAsync(budget, token, reading).ConfigureAwait(false);
+                        reading = null;
+                    }
                     break;
                 case GqlNextStage when plan.Stages[stageIndex - 1].Stage is not (GqlReturnStage or GqlCompositeStage):
                     await table.ReplaceAsync(budget, token, imports is null ? SeedBindingAsync(layout, budget, token) :
@@ -169,7 +182,13 @@ internal static partial class GraphPlanExecutor
                     break;
             }
         }
+        if (reading is not null) { await table.ReplaceAsync(budget, token, reading).ConfigureAwait(false); }
         return affected;
+
+        static bool ReadsRowByRow(IReadOnlyList<GraphStagePlan> stages, int index)
+            => stages[index] is GraphCallStagePlan { Inner.Writes: false } ||
+                stages[index].Stage is GqlMatchStage or GqlLetStage or GqlFilterStage or GqlForStage or GqlReturnStage ||
+                stages[index].Stage is GqlNextStage && stages[index - 1].Stage is GqlReturnStage or GqlCompositeStage;
     }
 
     internal static async ValueTask<long> DeleteAsync(GraphDatabase database, GraphOperation operation, GqlDeleteStage deletion,
@@ -249,7 +268,7 @@ internal static partial class GraphPlanExecutor
     {
         for (var property = candidate.Deferred; property is not null; property = property.Previous)
         {
-            if (!property.Exists || !GraphExpressionEvaluator.Equal(
+            if (!property.Exists || !PropertyMatches(
                 GraphExpressionEvaluator.PropertyScalar(property.Expression, candidate.Bindings, context, parameters), property.Value)) { return false; }
         }
         return true;
@@ -289,7 +308,12 @@ internal static partial class GraphPlanExecutor
     }
     private static bool PropertiesMatch(IReadOnlyDictionary<string, GqlExpression> expected, IReadOnlyDictionary<string, object?> actual, IReadOnlyDictionary<string, object?> bindings, GraphEvaluationContext context, IReadOnlyDictionary<string, object?>? parameters, bool deferUnbound = false)
         => expected.All(item => deferUnbound && GraphValueExpressions.ReferencesUnbound(item.Value, bindings, context.Operation?.FunctionBindings as GraphCorrelatedBindings) ||
-            actual.TryGetValue(item.Key, out var value) && GraphExpressionEvaluator.Equal(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value));
+            actual.TryGetValue(item.Key, out var value) && PropertyMatches(GraphExpressionEvaluator.PropertyScalar(item.Value, bindings, context, parameters), value));
+
+    // A property map is a conjunction of `=`: NULL matches nothing, not even a stored NULL. Equal is the
+    // equality of DISTINCT and grouping, which takes two NULLs as equal.
+    private static bool PropertyMatches(object? expected, object? actual)
+        => expected is not null && GraphExpressionEvaluator.Equal(expected, actual);
 
     private static async ValueTask<long> CreateAsync(GraphDatabase database, GraphOperation operation, GqlPathPattern path,
         Dictionary<string, object?> bindings, IReadOnlyDictionary<string, object?>? parameters, Location? location, CancellationToken token)

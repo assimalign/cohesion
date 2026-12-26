@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -20,7 +19,7 @@ internal sealed partial class SqlPlanExecutor
         Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, bool retainedFrames, CancellationToken cancellationToken)
     {
         int start = sourceOnly ? 1 : 0, count = plan.Bindings.Count - start;
-        var inputs = plan.Inputs.Select((input, i) => input with { Access = choose(plan.Bindings[i].Source.Table!, input.Access) }).ToArray();
+        var inputs = plan.Inputs.MapToArray((input, i) => input with { Access = choose(plan.Bindings[i].Source.Table!, input.Access) });
         var estimates = new BTreeRangeCount?[plan.Bindings.Count];
         var baseRows = new double[count];
         var logRows = new double[count];
@@ -69,7 +68,7 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < terms.Count; i++) { termPositions.Add(terms[i].Expression, i); }
         for (int i = 1; i < count; i++)
         {
-            foreach (var term in Conjuncts(oldSteps[boundOrder[i]]?.Condition))
+            foreach (var term in SqlPredicateImplication.Conjuncts(oldSteps[boundOrder[i]]?.Condition))
             {
                 if (termPositions.TryGetValue(term, out int index)) { placement[index] = Math.Min(placement[index], i); }
             }
@@ -95,7 +94,7 @@ internal sealed partial class SqlPlanExecutor
         // The certificate pins these flat orders. Pushdown can still improve them;
         // no other order can be admitted, so do not search it on every execution.
         (int[] Order, long Pairs, int States, double Cost, double Memory) result =
-            sourceOnly || retainedFrames || oldSteps.Any(step => step?.Hash is not null)
+            sourceOnly || retainedFrames || oldSteps.Exists(step => step?.Hash is not null)
             ? (boundOrder, 0, 2 * count - 1, identity.Cost, identity.Memory)
             : SqlGreedyJoinSearch.Find(baseRows, Evaluate, cancellationToken);
         int comparison = SqlJoinSearch.CompareCost(result.Cost, chosenCost);
@@ -108,9 +107,9 @@ internal sealed partial class SqlPlanExecutor
         }
         // SQ-Z1 normalizes this historical reversed-first-pair binding on searched records.
         if (!accepted && selected.FirstBinding == 1)
-        { selected = selected with { Steps = selected.Steps.Select((step, i) => i == 0 ? step with { Binding = 0 } : step).ToArray() }; }
-        bool reordered = selected.FirstBinding != 0 ||
-            !selected.Steps.Select(step => step.Binding).SequenceEqual(Enumerable.Range(1, selected.Bindings.Count - 1));
+        { selected = selected with { Steps = selected.Steps.MapToArray((step, i) => i == 0 ? step with { Binding = 0 } : step) }; }
+        bool reordered = selected.FirstBinding != 0 || selected.Steps.Count != selected.Bindings.Count - 1;
+        for (int i = 0; i < selected.Steps.Count && !reordered; i++) { reordered = selected.Steps[i].Binding != i + 1; }
         return new SqlHeuristicJoinPlan(selected, result.States, result.Pairs, result.Pairs + 2L * (count - 1),
             bound.Cost, chosenCost, bound.Memory, chosenMemory, Order(selected), reordered, sourceOnly, accepted);
 
@@ -163,19 +162,23 @@ internal sealed partial class SqlPlanExecutor
                 steps[i - 1] = new(inner + start, condition is null ? SqlJoinType.Cross : SqlJoinType.Inner, condition, access) { Hash = hash };
                 included[inner] = true;
             }
-            var filtered = inputs.ToArray();
+            var filtered = inputs.CopyToArray();
             for (int i = 0; i < count; i++)
             {
-                var local = Conjuncts(inputs[i + start].Filter).Concat(terms.Where(term => term.Bindings.Length == 1 && term.Bindings[0] == i)
-                    .Select(term => term.Expression)).Distinct<SqlBoundExpression>(ReferenceEqualityComparer.Instance).ToArray();
-                if (local.Length != 0) { filtered[i + start] = filtered[i + start] with { Filter = Combine(local) }; }
+                HashSet<SqlBoundExpression>? known = null;
+                var local = DistinctConjuncts(inputs[i + start].Filter, ref known);
+                foreach (var term in terms)
+                {
+                    if (term.Bindings.Length == 1 && term.Bindings[0] == i) { AddDistinct(local, ref known, term.Expression); }
+                }
+                if (local.Count != 0) { filtered[i + start] = filtered[i + start] with { Filter = Combine(local) }; }
             }
             var proposed = plan with { Inputs = filtered, InputEstimates = estimates, Tree = null, Steps = steps,
                 FirstBinding = order[0] + start, Where = null };
             if (sourceOnly)
             {
                 proposed = proposed with { FirstBinding = 0, Where = Combine(targetTerms), Steps =
-                    new[] { new SqlJoinStep(order[0] + start, SqlJoinType.Cross, null, null) }.Concat(steps).ToArray() };
+                    [new SqlJoinStep(order[0] + start, SqlJoinType.Cross, null, null), .. steps] };
             }
             return proposed;
         }

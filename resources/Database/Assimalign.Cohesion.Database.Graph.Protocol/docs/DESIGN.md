@@ -6,7 +6,7 @@ list tag 1. Values assignable to `byte[]` use the binary scalar encoding.
 ## Vector and point encoding
 
 Value tags 8 and 9 and path property tags 15 and 16 belong to the single Graph
-wire format on both InMemory and TCP. Peers do not negotiate these tags.
+wire format on both InMemory and TCP. Peers do not negotiate value tags.
 
 | Value | Parameter or GraphValueCodec tag | Path property tag | Bytes after tag |
 | --- | --- | --- | --- |
@@ -20,6 +20,29 @@ Declared types use `DatabaseType.Vector` and `DatabaseType.Geometry` respectivel
 The same values can occur in a list or map. A malformed component or an invalid
 result header is a protocol violation. SQL arrays, vectors and general spatial
 values in a scalar envelope fail parameter admission with `CG03003`.
+
+## Nodes, relationships and paths in results
+
+A result list or map can contain nodes, relationships and paths. Each one is a value of its own tag.
+All integers are little-endian. A text is an Int32 byte count and UTF-8 bytes.
+
+| Value | Tag | Bytes after tag |
+| --- | --- | --- |
+| `GraphNode` | 10 | UInt64 identity, Int32 label count, the labels as texts, the properties |
+| `GraphRelationship` | 11 | UInt64 identity, UInt64 start node, UInt64 end node, the type as a text, the properties |
+| `GraphPath` | 12 | Int32 node count, the nodes, then one relationship fewer, each without its tag |
+
+Properties are an Int32 count, then a text and a tagged value for each. A property value is a
+scalar, a vector or a point (tags 0 and 3 to 9). The decoder refuses any other tag there, so
+entities never nest. A zero identity, a repeated property name, a path without a node and a path
+whose relationship does not connect its two neighbors are malformed. A decoded value has the same
+type as the value of an in-process result.
+
+An entity counts as one value at its own depth. Its labels, type and properties count toward the
+16,777,216 bytes of a value and of a row. An entity that occurs twice is written twice.
+
+Only results carry these tags. A request parameter with one is a protocol violation, and
+`GraphValueCodec.Encode`, the request side, refuses the value with `DatabaseTypeException`.
 
 This independently consumable contract library owns Graph framing payloads, validation and transferred values. Its direct contract references are Database.Protocol and Database.Types for scalar and diagnostic values. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 

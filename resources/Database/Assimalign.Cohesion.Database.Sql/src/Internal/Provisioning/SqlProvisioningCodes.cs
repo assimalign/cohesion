@@ -16,6 +16,11 @@ internal static class SqlProvisioningCodes
     /// </summary>
     internal const string Drift = "CS03103";
 
+    /// <summary>
+    /// A database declared in Verify mode lacks a script or a principal as it is declared.
+    /// </summary>
+    internal const string Unverified = "CS03202";
+
     /// <summary>A startup script statement was refused.</summary>
     internal const string ScriptStatementRefused = "CS03204";
 

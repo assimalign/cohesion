@@ -19,8 +19,52 @@ satellites were empty and were removed in the model consolidation.
 - **Authorization** — `DatabaseRole` names what a principal may do in one database:
   `Reader`, `Writer` and `Owner`, each with the rights of the ones before it. The
   server session of every model checks the role before each request. Role claims do
-  not count. Every accepted caller is an owner, because a database stores no
-  principals yet.
+  not count. A caller gets its role from the principals that the database stores.
+  Every model still refuses all requests of a `Reader` or a `Writer`.
+
+## Principals of a database
+
+An authenticator answers who a caller is. The builder of a database declares who may use it. This
+Key-Value program lets a deployment job in as an owner and a group of people as readers:
+
+```csharp
+builder.AddKeyValueEngine("sessions", engine =>
+{
+    engine.AddDatabase("Sessions", database => database
+        .AddPrincipal("ci-deploy", DatabaseRole.Owner,
+            principal => principal.FromExternal("https://id.example", "svc-deploy"))
+        .AddPrincipal("analysts", DatabaseRole.Reader,
+            principal => principal.FromExternalGroup("https://id.example", "data-analysts")));
+    engine.AddServer(server =>
+    {
+        server.Listen(endpoint, tlsOptions);
+        server.Authenticator = new TokenAuthenticator();
+    });
+});
+```
+
+The other four engines have the same `AddPrincipal`. The authenticator has to say three things about
+a caller that it accepts: a subject, the issuer of the subject, and the groups with their issuer.
+
+```csharp
+var caller = new ClaimsPrincipal(new ClaimsIdentity(
+[
+    new Claim("sub", "svc-deploy", ClaimValueTypes.String, "https://id.example"),
+    new Claim("groups", "data-analysts", ClaimValueTypes.String, "https://id.example"),
+], authenticationType: "Token"));
+```
+
+- **Give each claim its issuer.** The runtime writes `LOCAL AUTHORITY` for a claim without one, and
+  then a principal with the issuer `https://id.example` does not stand for this caller.
+- **One claim for each group**, not one claim with a list. The bearer handler of the Web area makes
+  its callers in this form (`Web.Authentication.Bearer`).
+- **A caller with several principals gets the highest role.** A caller with none is refused with
+  `CK07107`. A server with `AllowAll` asks for no principal: every caller is an owner.
+
+Each build stores what the program declares. Removing a line does not remove the stored principal:
+it keeps its role, and the root's event `PrincipalUndeclared` names it at every start. See
+[Principals stored in a database](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)
+for the rules.
 
 ## Dependencies
 
@@ -31,7 +75,8 @@ None — a leaf contract project.
 The model servers call `DatabaseAuthenticator` during the session handshake.
 An unset `Authenticator` selects `AllowAll` on loopback and on listeners without
 a network address (in-memory, named pipe, Unix domain socket).
-For other TCP addresses, including wildcards, set an authenticator
-explicitly before creating the server.
+For other TCP addresses, including wildcards, set an authenticator explicitly before creating the
+server. The engines read the claims of a caller through `shared/CallerClaims`, which this project
+compiles too, so the event of a login and the role that the login gives come from the same claims.
 
 See [DESIGN.md](DESIGN.md) for the seam decisions and the MVP posture.

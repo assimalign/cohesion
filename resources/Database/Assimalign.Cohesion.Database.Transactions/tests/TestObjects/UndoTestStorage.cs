@@ -35,6 +35,7 @@ internal sealed class UndoTestStorage : Storage.Storage
     internal Action<bool>? ScopeChanged { get; set; }
     internal Action<TransactionContext>? ScopeEnded { get; set; }
     internal int AdapterReads { get; set; }
+    internal Action? LocationPacked { get; set; }
     internal StorageJournal Log => WriteAheadLog;
     internal TransactionRecordSpace Records { get; }
     internal (byte[] Data, byte[] Journal) Capture() => (_data.CaptureDurable(), _journal.CaptureDurable());
@@ -71,7 +72,8 @@ internal sealed class UndoTestStorage : Storage.Storage
             => _storage.Update(transaction, Pack(pageId, slotIndex), record);
         protected override void DeleteCore(StorageTransaction transaction, PageId pageId, int slotIndex)
             => _storage.Delete(transaction, Pack(pageId, slotIndex));
-        protected override ulong PackLocationCore(PageId pageId, int slotIndex) => Pack(pageId, slotIndex);
+        protected override ulong PackLocationCore(PageId pageId, int slotIndex)
+        { _storage.LocationPacked?.Invoke(); return Pack(pageId, slotIndex); }
         protected override (PageId PageId, int SlotIndex) UnpackLocationCore(ulong location) => Unpack(location);
     }
 
