@@ -52,7 +52,8 @@ public sealed partial class SqlSchemaMigrationTests
             _ => SqlSchema.Create("app", s =>
             {
                 if (scenario == "drop table") { return; }
-                s.AllowDestructiveChanges();
+                // A key change is allowed with the opt-in, so the key cases leave it out.
+                if (scenario is not ("drop key" or "replace key")) { s.AllowDestructiveChanges(); }
                 if (scenario == "conversion")
                 {
                     s.Table<DateRow>("items", t => t.Key(x => x.Id));
@@ -94,6 +95,7 @@ public sealed partial class SqlSchemaMigrationTests
         refusal.Message.ShouldContain("migrations");
         refusal.Message.ShouldContain("app");
         refusal.Message.ShouldContain(subject);
+        if (scenario is "drop key" or "replace key") { refusal.Message.ShouldContain("primary key 'PK_items'"); }
         if (initial is not null) { refusal.Message.ShouldContain(initial.Compile().Hash); }
         await using var reopened = await Builder().BuildAsync();
         var after = await ValuesAsync(reopened, tables);

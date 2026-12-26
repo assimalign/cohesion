@@ -62,7 +62,7 @@ public sealed class MigrationAlterColumnGoldenTests
         {
             // Act / Assert
             var plan = new SqlSchemaMigrationPlan(null, "target", [operation]);
-            var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlSchemaScriptRenderer.Render(plan, null));
+            var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlSchemaScriptRenderer.Render(null, plan, null));
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
         }
     }
@@ -130,7 +130,7 @@ public sealed class MigrationAlterColumnGoldenTests
         static string Statement(SqlSchemaMigrationOperation operation)
         {
             var statements = new List<string>();
-            SqlSchemaScriptRenderer.Render(new(null, "target", [operation]), (_, text) => statements.Add(text));
+            SqlSchemaScriptRenderer.Render(null, new(null, "target", [operation]), (_, text) => statements.Add(text));
             return statements.ShouldHaveSingleItem();
         }
 
