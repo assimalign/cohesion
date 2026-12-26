@@ -513,11 +513,14 @@ public partial class TransactionCoordinatorRecoveryTests
         else
         {
             await coordinator.DisposeAsync();
-            await waiting.WaitAsync(guard.Token); gate.Release();
+            // The storage closes next, so nobody may enter behind the last transaction.
+            await Should.ThrowAsync<ObjectDisposedException>(() => waiting.WaitAsync(guard.Token));
+            await Should.ThrowAsync<ObjectDisposedException>(async () => await gate.WaitAsync(guard.Token, "Undo", drain: true));
+            return;
         }
         // Assert: draining operations never wait behind the pause.
         coordinator.BeforeCheckpoint = null;
-        if (exit != 2 && !storage.IsOffline) { coordinator.Checkpoint(guard.Token); }
+        if (!storage.IsOffline) { coordinator.Checkpoint(guard.Token); }
         await gate.WaitAsync(guard.Token, "Undo", drain: true); gate.Release();
     }
 

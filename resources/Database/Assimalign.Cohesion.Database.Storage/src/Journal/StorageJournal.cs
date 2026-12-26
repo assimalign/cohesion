@@ -885,8 +885,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <param name="lsn">The LSN that must be durable.</param>
     /// <remarks>
     /// The append buffer drains first, then the medium is flushed durably. An LSN that was
-    /// already durable is confirmed even after the journal went offline: its durability was
-    /// established before the failure. Any other request on an offline journal throws
+    /// already durable is confirmed even after the journal went offline or was disposed: its
+    /// durability was established before. Any other request on an offline journal throws
     /// <see cref="StorageOfflineException"/>, and a drain or a durable flush that fails takes
     /// the journal offline.
     /// </remarks>
@@ -901,17 +901,17 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <returns>True when this call made the journal durable; false when it already was.</returns>
     internal bool EnsureDurableReportingFlush(long lsn)
     {
-        ThrowIfDisposed();
         EnsureInitialized();
         try
         {
             lock (_syncRoot)
             {
-                ThrowIfDisposed();
+                // First, because the close itself can have flushed what this caller waits for.
                 if (_durableLsn >= lsn)
                 {
                     return false;
                 }
+                ThrowIfDisposed();
                 ThrowIfOfflineLocked();
             }
 
@@ -920,11 +920,11 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                 // Coalesce waiters on the durable prefix published by the previous force.
                 lock (_syncRoot)
                 {
-                    ThrowIfDisposed();
                     if (_durableLsn >= lsn)
                     {
                         return false;
                     }
+                    ThrowIfDisposed();
                     ThrowIfOfflineLocked();
                 }
                 DrainMedium(durable: true);

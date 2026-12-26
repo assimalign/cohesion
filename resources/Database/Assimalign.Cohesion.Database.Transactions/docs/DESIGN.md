@@ -962,6 +962,26 @@ checkpoint wrote it. Every engine closes its storage whether or not the
 coordinator's close threw: Graph, Documents and Blob already did; SQL and KeyValuePair
 now do too, where they used to leave their storages open.
 
+**Closing under a background writer.** A database can be closed while its engine runs, and the
+engine's workers then still write to it: the index cleanup, the version purge, the table
+reclamation. The manager knows nothing of them, because they open storage brackets and no
+transactions. When the storage closed under such a bracket, its close failed with "Checkpoint
+requires no active transactions" or "Dirty pages remain pinned". No committed row was lost and
+the files were released, but the caller of the close got the error. So the last step of the
+disposal, after every abort and undo, closes the interlock. Every writer enters it, so one place
+covers all of them. Writers that wait and writers that come later get `ObjectDisposedException`,
+which the workers settle as a closed database, and the disposal waits for the writer inside. That
+is short: a pass holds the interlock for a few pages at a time. Mandatory cleanup that waits when
+the disposal starts still runs. After the disposal it is refused too, so an undo that the purge
+retries at that moment stays for the recovery of the next open. Stopping each worker's queue
+instead would need one stop per queue and per engine, and the next worker would forget it. A new
+coordinator on the same storage opens the interlock again, unless the storage is offline.
+A disposal that its caller starts inside a write of its own does not wait for that write.
+
+A pass confirms its commits after it has left the interlock, so the storage can close in between.
+The close has then flushed them, and a disposed journal confirms what is already durable. Before,
+the worker found a disposed journal and took the storage offline as if the flush had failed.
+
 **The sequence allocator (why an external hook and not a seed).** An engine that
 pairs manager transactions with storage brackets passes the storage's own
 allocator (`Storage.ReserveTransactionSequence`) so both layers share **one
@@ -1846,6 +1866,7 @@ deferred failure's identity. Unconfigure clears failure, busy/request/suppressio
 standalone limit. CloseAdmission is private; the interlock composes the completed model's
 offline hook when the positive limit is armed. Shutdown disables pausing before server/worker
 joins and mandatory database cleanup; accepted cleanup can finish before storage disposal.
+The coordinator's disposal then closes the admission ("Closing under a background writer").
 
 Healthy admission adds volatile reads without allocation. Running and completed episodes both
 contribute to journal-admission-pause-milliseconds. Events are listener-gated and emitted outside
