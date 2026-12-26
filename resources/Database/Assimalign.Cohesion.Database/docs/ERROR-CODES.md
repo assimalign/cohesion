@@ -411,7 +411,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05095 | A streaming COPY consumer was given another statement kind |
 | CS05096 | COPY TO requires the CopyTo consumer API |
 | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
-| CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
+| CS05098 | The history of SET CONSTRAINTS in one transaction exceeds the statement memory budget |
 | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
 | CS05100 | Expression-only TSVECTOR or TSQUERY in a declaration, array or JSON constructor, or collection aggregate (0A000) |
 | CS05101 | Unknown text search configuration (42704) |

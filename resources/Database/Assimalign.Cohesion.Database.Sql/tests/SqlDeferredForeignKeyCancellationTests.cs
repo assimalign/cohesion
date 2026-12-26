@@ -13,8 +13,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlLockWaitCollection.Name)]
 public sealed class SqlDeferredForeignKeyCancellationTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sql] - Commit validation is armed only while a foreign-key entry is pending")]
-    public async Task CommitAsync_RollbackToEmptyQueue_ShouldReleaseValidationAndKeepTiming()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Commit validation is armed by the first deferred check, and a savepoint rollback takes the check back")]
+    public async Task CommitAsync_RollbackOfTheOnlyCheck_ShouldKeepTiming()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -36,11 +36,12 @@ public sealed class SqlDeferredForeignKeyCancellationTests
         await session.ExecuteAsync("ROLLBACK TO marker", cancellationToken: token);
 
         // Assert
-        transaction.Context.BeforeCommit.ShouldBeNull();
+        transaction.PendingForeignKeyCount.ShouldBe(0);
         await session.ExecuteAsync("INSERT INTO c VALUES(8)", cancellationToken: token);
         await session.ExecuteAsync("INSERT INTO p VALUES(8)", cancellationToken: token);
+        transaction.PendingForeignKeyCount.ShouldBe(1);
         await session.ExecuteAsync("SET CONSTRAINTS ALL IMMEDIATE", cancellationToken: token);
-        transaction.Context.BeforeCommit.ShouldBeNull();
+        transaction.PendingForeignKeyCount.ShouldBe(0);
         await transaction.CommitAsync(token);
         transaction.State.ShouldBe(TransactionState.Committed);
     }

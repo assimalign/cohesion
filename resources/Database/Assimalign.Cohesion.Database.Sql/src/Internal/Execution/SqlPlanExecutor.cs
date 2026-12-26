@@ -1527,7 +1527,7 @@ internal sealed partial class SqlPlanExecutor
     {
         if (table.HasDeferrableForeignKeys)
         {
-            ChangeDeferredChildWitnesses(statement, table, values, entryReference, add: true, cancellationToken);
+            RecordDeferredReferences(statement, table, values, entryReference, cancellationToken);
         }
         foreach (var liveIndex in indexes)
         {
@@ -1577,13 +1577,9 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken,
         object?[]? replacement = null)
     {
-        if (table.HasDeferrableForeignKeys)
-        {
-            ChangeDeferredChildWitnesses(statement, table, values, entryReference, add: false, cancellationToken);
-        }
         if (_catalog.HasIncomingDeferrableReferences(table))
         {
-            RecordDeferredParentRemoval(statement, table, values, replacement, cancellationToken);
+            RecordDeferredParentRemoval(statement, table, values, replacement, entryReference, cancellationToken);
         }
         foreach (var liveIndex in indexes)
         {

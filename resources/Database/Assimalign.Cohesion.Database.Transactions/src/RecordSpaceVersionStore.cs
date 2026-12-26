@@ -371,6 +371,42 @@ public sealed class RecordSpaceVersionStore : VersionStore
         => Record(writer, new LedgerEntry(LedgerEntryKind.IndexEntryTombstoned, entryReference, index, key));
 
     /// <summary>
+    /// Gets the position the next effect of <paramref name="writer"/> gets in its undo ledger.
+    /// </summary>
+    /// <param name="writer">An active transaction.</param>
+    /// <returns>The end of the ledger, or 0 when the writer has recorded no effect. A rollback to a
+    /// savepoint and a failed statement move the end back.</returns>
+    public long GetLedgerPosition(TransactionSequence writer)
+    {
+        lock (_sync) { return LedgerEnd(writer).Position; }
+    }
+
+    /// <summary>
+    /// Reads the index entries that <paramref name="writer"/> created with adapters of one type, oldest
+    /// first. An adapter that owns no index makes its entries a list which grows, spills and rolls back
+    /// with the transaction.
+    /// </summary>
+    /// <typeparam name="TIndex">The type of the adapters.</typeparam>
+    /// <param name="writer">An active transaction. Call the method within
+    /// <see cref="TransactionCoordinator.ReadOwnWrites"/>, so that no rollback takes the ledger away.</param>
+    /// <param name="position">Where to begin: 0, or a position from this method or from
+    /// <see cref="GetLedgerPosition"/>. The method moves it past the effects it read.</param>
+    /// <param name="entries">Receives the adapter, the entry reference and the position of each entry.</param>
+    /// <returns>The number of entries read. It can be 0 before the end, because one call passes a limited
+    /// number of other effects. The end is where <paramref name="position"/> has reached
+    /// <see cref="GetLedgerPosition"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="position"/> is negative.</exception>
+    /// <exception cref="StorageTempException">A temporary file of the ledger cannot be read.</exception>
+    public int ReadIndexEntriesCreated<TIndex>(TransactionSequence writer, ref long position,
+        Span<(TIndex Index, ulong EntryReference, long Position)> entries) where TIndex : RecordVersionIndex
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(position);
+        UndoLedger? ledger;
+        lock (_sync) { _ledger.TryGetValue(writer.Value, out ledger); }
+        return ledger?.ReadCreated(ref position, entries) ?? 0;
+    }
+
+    /// <summary>
     /// Completes a committed writer's ledger: created versions are permanent
     /// (nothing to track), tombstoned versions move to the prunable set — they
     /// are reclaimable once the oldest snapshot bound passes the writer.

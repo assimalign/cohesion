@@ -1920,9 +1920,9 @@ only to COPY. Ordinary SELECT delivery is unchanged.
 The SQL session dispatches SAVEPOINT name, RELEASE [SAVEPOINT] name and ROLLBACK TO
 [SAVEPOINT] name through protected root controls before opening autocommit work. Names and
 duplicate/descendant lifetime belong to the root transaction; row/index/lock undo remains in
-the existing model adapters. Deferred foreign-key entries and timing changes have memory
-before-images in the same ledger. ROLLBACK TO restores the mode and pending keys at the
-target, including keys consumed by a successful SET CONSTRAINTS IMMEDIATE. RELEASE keeps
+the existing model adapters. Deferred foreign key checks are entries of the same ledger, and a
+timing change has a memory before-image there. ROLLBACK TO restores the modes and the pending
+checks at the target, including checks that a SET CONSTRAINTS IMMEDIATE has passed. RELEASE keeps
 both the changes and their history for an enclosing marker. The enclosing transaction stays
 open and can commit after undo.
 SQL statement failures remain statement-atomic. SET TRANSACTION inside an active savepoint
@@ -1975,9 +1975,9 @@ advises committing in smaller transactions. The quota of one statement, `Stateme
 does not count undo, because undo outlives its statement. The coordinator
 rolls back the physical statement and discards its undo suffix. Earlier writes
 remain available for commit or rollback. The ledger includes row locations,
-encoded keys, full-text receipts, row links after a savepoint (4 or 20 bytes each) and a fixed
-charge for each retained deferred-state before-image. A successful statement retains that charge,
-independently of its statement memory grant.
+encoded keys, full-text receipts, row links after a savepoint (4 or 20 bytes each), deferred
+foreign key checks (18 bytes each) and a fixed charge for each change of a constraint mode. A
+successful statement retains that charge, independently of its statement memory grant.
 
 ## Savepoint conformance (#1726, XT-5)
 
@@ -8988,37 +8988,59 @@ omitted, including the encoded index exception that could disclose them.
 
 ### Deferred foreign-key validation
 
-A non-null child key queues its existence check in deferred mode for any parent action.
-The physical write path also records replacement child versions whose key is unchanged. This
-preserves a witness when several actions replace the same child in one statement. PostgreSQL's
-RI update trigger can omit an unchanged key on a row inserted by an earlier transaction.
-Parent deletes and parent key updates queue incoming checks for NO ACTION. RESTRICT checks at
-the statement. CASCADE, SET NULL and SET DEFAULT apply their row changes in the statement's
-physical bracket. After SET DEFAULT, a child that still references the departing key must have
-a replacement parent in the statement's final state. That check is immediate. A different
+A non-null child key gets an existence check in deferred mode for any parent action. So does a
+replacement child version whose key is unchanged: the check belongs to the version, and the old
+version's check ends with it. PostgreSQL's RI update trigger can omit an unchanged key on a row
+inserted by an earlier transaction.
+Parent deletes and parent key updates get a check of their children for NO ACTION. RESTRICT
+checks at the statement. CASCADE, SET NULL and SET DEFAULT apply their row changes in the
+statement's physical bracket. After SET DEFAULT, a child that still references the departing key
+must have a replacement parent in the statement's final state. That check is immediate. A different
 key assigned by the action follows the child's foreign-key mode, as in PostgreSQL's
-`ri_set` in `src/backend/utils/adt/ri_triggers.c`. ADD CONSTRAINT checks existing data at once. TRUNCATE retains its structural reference check and
-explicit-transaction refusal. COPY TO exports rows.
+`ri_set` in `src/backend/utils/adt/ri_triggers.c`. ADD CONSTRAINT checks existing data at once.
+TRUNCATE retains its structural reference check and explicit-transaction refusal. COPY TO exports
+rows.
 
 The SQL catalog stores the two timing bits with each foreign key. A transaction starts with
 each declaration's initial mode. SET CONSTRAINTS ALL overrides the defaults, and a named SET
 overrides the current ALL setting for its constraints. A new ALL supersedes earlier named
 settings. Unqualified names resolve in the default schema. A schema-qualified name selects
 every constraint of that name in the schema. IMMEDIATE validates its selection before changing
-any mode or consuming any pending key. A failure preserves the entries and modes for repair.
+any mode. A failure preserves the checks and the modes for repair.
 
-SqlDeferredForeignKeys groups live child version locations by constraint identity and encoded
-unique parent key. A child insert adds its new row location. A child update removes its old
-location and records the replacement. A delete removes its old location. A parent NO ACTION
-delete or key change records committed children that reference the departing key, including
-the writer's own children. Duplicate locations add no entry. These updates run with heap and
-index mutations in the same physical bracket for each INSERT SELECT batch, conflict update,
-UPDATE FROM, MERGE or cascaded write. Memory undo restores the previous locations if result
-preparation or a later effect fails. Rolling back the insert's savepoint also undoes pending
-keys from completed batches.
+**A check is a record of the undo ledger.** It holds one location and the adapter of its
+constraint: the row version a child write created, or the parent row version whose key a NO ACTION
+delete or key change removed. It takes 18 bytes and holds no key, because the row has it. The
+[ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger)
+moves old checks to the temporary space with the undo, so memory does not limit how many a
+transaction can leave. A failed statement and ROLLBACK TO take their checks off with their other
+records, with no work of their own. The writes of an INSERT SELECT batch, a conflict update,
+UPDATE FROM, MERGE and a cascade all leave their checks where they write the index entries of the
+row. `SqlDeferredForeignKeys` keeps the modes of the transaction and one adapter for each
+constraint and side. The adapter knows both tables as they were at the write, and the locks of the
+transaction keep them so while the check exists. After a ROLLBACK TO another session can change one
+of them, so the next check gets an adapter of the new version.
 
-At COMMIT or SET CONSTRAINTS IMMEDIATE, each distinct pending key needs one exact probe of
-the unique parent index unless a concurrent update or delete retires the matched version.
+**Validation reads the checks back in order**, 64 at a time. A rollback from another thread waits
+while a batch and the keys of its rows are read, and stops the validation before the next one. The
+search for the parents follows outside of that wait, because it can wait for a row lock.
+
+| Check | Passes when |
+|---|---|
+| Child version | A later statement of the transaction replaced or removed it, or its parent exists |
+| Removed parent version | No committed child, or child of this transaction, has its key, or a parent with the key exists again |
+
+The second row looks at the children at validation, not at the removal. A child that another
+transaction adds in between is not missed: its statement, or its own deferred check, waits for the
+row lock of the removed parent. One pass keeps the last 1,024 keys it found for each constraint, so
+many children of one parent need one probe.
+
+SET CONSTRAINTS IMMEDIATE notes the end of the ledger for its constraints once their checks have
+passed. The next validation begins there, so a transaction that sets the mode back and forth for
+each batch reads a check once. A write under a constraint in immediate mode leaves no check.
+
+A parent key needs one exact probe of the unique parent index, unless a concurrent update or
+delete retires the matched version.
 The probe sees the transaction's own writes and committed parents. An absent key, including
 one inserted only by another open transaction, fails immediately without a gap lock.
 For a match, validation takes Shared on `LockResource.Entry(parent.ObjectId, rowLocation)`.
@@ -9032,21 +9054,18 @@ REPEATABLE READ already holds its snapshot horizon. The matched parent writer mu
 visible to that fixed snapshot.
 
 The Shared grant lasts through kernel publication, including when SET CONSTRAINTS IMMEDIATE
-has already consumed the pending key. A later parent deleter or key updater must obtain its
+has already passed the check. A later parent deleter or key updater must obtain its
 Exclusive row lock before inspecting children, so it sees the committed child after the wait.
 Transactions validating different parent rows can proceed concurrently. A cycle between
 row locks uses ordinary deadlock detection. Concurrent deferred child inserts each validate
 their own parent. A child that releases a reference also finds and locks its parent under
 current committed visibility. Incoming checks and actions exclude undecided inserts.
 
-The transaction's deferred queue and its undo history share a byte limit equal to the engine's
-StatementMemoryBudget. Each witness change reserves 256 bytes plus encoded key length and an
-additional 512 bytes for a new distinct key. A mode change reserves 320 bytes plus 96 per
-previous named mode, selected constraint and consumed key. Checks charge before retaining the
-change, accounting for other statement buffers still live when recording it. Rollback restores
-earlier charges together with the entries. Successful validation
-retains its before-images through transaction end for savepoint rollback. CS05098 refuses an
-over-budget statement and leaves the transaction active.
+A mode change keeps the previous modes until the transaction ends, for a savepoint rollback. The
+history of these changes has a byte limit equal to the engine's StatementMemoryBudget: 320 bytes for
+a change, plus 96 for each constraint named in it or before it. CS05098 refuses the statement that
+exceeds it and leaves the transaction active. Rollback gives the bytes back. A temporary file that
+cannot be read fails the validation with the code of the temporary space.
 
 COMMIT and automatic commit report a missing parent with CS03039 and the constraint name.
 Rollback undoes all row and index writes before the session becomes available again. Disposal
