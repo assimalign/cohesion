@@ -29,11 +29,13 @@ internal sealed class GraphClosedEndpoints
     internal void Add(GraphEdgeTypeDeclaration edge, Guid id)
     {
         _types.Add(edge.RelationshipType, (id, edge));
-        AddEndpoint(edge.SourceNodeType, GraphIncidentDirection.Outgoing);
-        AddEndpoint(edge.TargetNodeType, GraphIncidentDirection.Incoming);
+        // An any-node endpoint has no label, so no label removal can break it.
+        AddEndpoint(edge.SourceLabel, GraphIncidentDirection.Outgoing);
+        AddEndpoint(edge.TargetLabel, GraphIncidentDirection.Incoming);
 
         void AddEndpoint(string label, GraphIncidentDirection direction)
         {
+            if (label.Length == 0) { return; }
             if (!_byLabel.TryGetValue(label, out var types)) { _byLabel.Add(label, types = []); }
             types.Add((edge, direction));
         }

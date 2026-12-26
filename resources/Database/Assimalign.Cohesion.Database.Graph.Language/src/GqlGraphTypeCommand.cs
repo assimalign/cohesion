@@ -36,13 +36,15 @@ public sealed record GqlGraphTypeCommand
                 (Operation == GqlGraphTypeOperation.Drop ? "" :
                     (node.ImpliedLabels.Count == 0 ? "" : " :" + string.Join(" & ", node.ImpliedLabels.Order(StringComparer.Ordinal).Select(Quote))) + Properties(node.Properties)) + ")")
             .Concat(Edges.OrderBy(edge => edge.Type, StringComparer.Ordinal).Select(edge =>
-                Endpoint(edge.Source) + "-[:" + Quote(edge.Type) + " =>" +
-                (Operation == GqlGraphTypeOperation.Drop ? "" : Properties(edge.Properties)) + "]->" + Endpoint(edge.Target)))) + "}";
+                Endpoint(edge.Source, edge.SourceKind) + "-[:" + Quote(edge.Type) + " =>" +
+                (Operation == GqlGraphTypeOperation.Drop ? "" : Properties(edge.Properties)) + "]->" + Endpoint(edge.Target, edge.TargetKind)))) + "}";
 
         return IsClosed switch { true => body + " CLOSED", false => body + " OPEN", null => body };
     }
 
-    private static string Endpoint(string label) => label.Length == 0 ? "()" : "(:" + Quote(label) + ")";
+    // A node type endpoint keeps its marker. The variable form renders as the marker form.
+    private static string Endpoint(string label, GqlGraphEndpointKind kind) => kind == GqlGraphEndpointKind.Any || label.Length == 0 ? "()"
+        : "(:" + Quote(label) + (kind == GqlGraphEndpointKind.NodeType ? " =>)" : ")");
 
     private static string Properties(IReadOnlyList<GqlGraphPropertyType> properties) => properties.Count == 0 ? "" : " {" +
         string.Join(", ", properties.OrderBy(property => property.Name, StringComparer.Ordinal).Select(property => Quote(property.Name) + " :: " +

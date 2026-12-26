@@ -616,16 +616,21 @@ The schema executor builds immutable catalog declarations from the parsed comman
 The catalog keeps read-only collections in ordinal order. Identifying labels, relationship
 types, implied labels and property names compare ordinally and case-sensitively. Properties
 are optional unless marked NOT NULL. Empty element and graph types are permitted. Names in
-each collection must be distinct. An identifying label cannot imply itself. Edge references use node identifying-label
-strings and resolve against the complete resulting type, allowing ADD/ALTER fragments. An implied
-label cannot be any node type's identifying label (CG03011), matching Neo4j's
-labelIdentifyingAndImplied check in GraphType.scala:114-127 in the local clone cited below.
+each collection must be distinct. An identifying label cannot imply itself. An edge endpoint is
+a label string, and an empty string means any node. A label endpoint need not name a node type.
+A node type endpoint, written with a marker or a variable, must name a node type of the complete
+resulting type, allowing ADD/ALTER fragments (CG03011). The record keeps only the label: writes
+compare labels, and SHOW renders both forms as `(:Label)`. Whichever form declared it, an endpoint
+whose label names a node type is a reference to that node type. An implied label cannot be any node
+type's identifying label (CG03011), matching Neo4j's labelIdentifyingAndImplied check in
+GraphType.scala:114-127 in the local clone cited below.
 
 SHOW CURRENT GRAPH TYPE returns no row for an absent type. A declared empty type has a row
 and a mode. SET replaces the whole type. ADD introduces new element names
 and refuses existing names. ALTER replaces complete declarations of existing elements and cannot
-introduce names. Unmentioned elements survive ADD/ALTER. Selective DROP requires existing names
-and refuses dangling edge references; node and referencing edge types can be dropped together.
+introduce names. Unmentioned elements survive ADD/ALTER. Selective DROP requires existing names.
+It refuses to drop a node type while a remaining edge type names its label at an endpoint
+(CG03011); node and referencing edge types can be dropped together.
 Empty ADD, ALTER and DROP fragments preserve
 the current state, including absence, without validating or rewriting unaffected members. All
 mutations preserve independent named constraints and property metadata, follow schema admission
@@ -646,7 +651,9 @@ Dropping an element preserves those independent rules. DROP LABEL and
 DROP RELATIONSHIP TYPE refuse a token still declared by the current type with the existing
 CG03003 in-use condition, including identifying and implied labels without any member nodes.
 Token DROP uses keyed kind-8 relationship and kind-7 identifying-label lookups; only implied-label
-dependencies scan kind 7, and neither label lookup scans edge declarations.
+dependencies scan kind 7, and neither label lookup scans edge declarations. A label that only edge
+endpoints name is not declared by the type, so its token can be dropped while no node carries it.
+The endpoint still requires the label, and the next node that carries it brings the token back.
 
 A node carrying an identifying label must carry every implied label and satisfy its property
 types and NOT NULL rules. Missing implied labels are refused, never synthesized. Multiple matching
@@ -657,13 +664,16 @@ that membership. A closed node must retain at least one membership; deleting a n
 type and NOT NULL violations retain CG03003. Snapshot writes
 compare the selected node-type record against latest visibility, including an absent old rule;
 a stale writer reports CG04007. The existing database writer lock serializes DDL and data through
-commit or rollback. Edge properties and endpoints are enforced on writes. Selected edge declarations compare their
+commit or rollback. Edge properties and endpoints are enforced on writes. An any-node endpoint
+matches every node, and a label endpoint requires the node to carry the label. Selected edge
+declarations compare their
 physical references at snapshot and latest visibility, as node types do. Staged relationship
 creation passes the already loaded endpoint nodes into validation. Typed creation checks endpoints before properties and rechecks them in the internal store callback
 against latest endpoint reads. Relationship property writes check properties without rereading
 endpoints. A matching MERGE validates only its writes. Label additions do no edge work. For removals under an open type,
-one statement-local map selects declarations by identifying label and source/outgoing or target/incoming
-direction. Each selected type receives one stale check per statement; each seek consumes one work unit, even
+one statement-local map selects declarations by endpoint label and source/outgoing or
+target/incoming direction. An any-node endpoint has no label and never enters the map.
+Each selected type receives one stale check per statement; each seek consumes one work unit, even
 when empty. Validation reads only that node/direction/type range and its corresponding created-edge
 incident list, then checks final endpoint labels. Each REMOVE stage first checks the current-type marker
 without a memory or work charge. Without a current type it allocates no map or
@@ -732,7 +742,10 @@ loses a declaration, implied label or property must pass the same complete proof
 This includes selective DROP. Two matching declarations can still cover the same label or key.
 Other changes retain the existing owner-posting selection. Changing a scalar type requires
 validation after [numeric store assignment](#numeric-store-assignment).
-New or strengthened edge declarations stream relationship-type postings and validate endpoints and properties; unchanged or relaxed declarations scan no edges. Skipping these scans preserves deployment availability
+New or strengthened edge declarations stream relationship-type postings and validate endpoints
+and properties; unchanged or relaxed declarations scan no edges.
+An endpoint strengthens when it changes from any node to a label or to another label. A change
+to any node relaxes it. Skipping these scans preserves deployment availability
 when previously validated typed owners have grown beyond the work budget, and avoids holding
 the writer lock over unaffected postings. Every node write continues to enforce the published
 rule. A violation stops at the first invalid node or edge
@@ -4340,7 +4353,7 @@ The payload begins at byte 16:
 | Following owner, kind 5 | string, byte | Constrained property key and type (255 means existence) |
 | Following name, kind 6 | empty or byte 1 | CURRENT with no payload means OPEN. Exactly one byte 1 means CLOSED. An absent marker means no type |
 | Following owner, kind 7 | int32, strings, properties | Implied-label count and labels, then property declarations |
-| Following owner, kind 8 | string, string, properties | Source and target node identifying labels, then property declarations |
+| Following owner, kind 8 | string, string, properties | Source and target endpoint labels, empty for any node, then property declarations |
 | Following name, kind 9 | 32 bytes | Raw SHA-256 of the normalized UTF-8 statement. There is no owner byte |
 | Properties in kinds 7/8 | int32, repeated (string, byte, byte) | Property count, then name, DatabaseType and NOT NULL flag (0 or 1) |
 

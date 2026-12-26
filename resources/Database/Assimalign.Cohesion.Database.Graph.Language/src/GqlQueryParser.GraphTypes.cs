@@ -37,7 +37,7 @@ public sealed partial class GqlQueryParser
         var variables = new HashSet<string>(StringComparer.Ordinal);
         var nodeNames = new HashSet<string>(StringComparer.Ordinal);
         var edgeNames = new HashSet<string>(StringComparer.Ordinal);
-        var references = new List<(int Edge, string? Source, Lexeme SourceToken, string? Target, Lexeme TargetToken)>();
+        var references = new List<(int Edge, string? Source, bool SourceMarker, Lexeme SourceToken, string? Target, bool TargetMarker, Lexeme TargetToken)>();
         Expect(TokenType.LeftBrace, "'{'");
         while (!Failed && Current.Type != TokenType.RightBrace)
         {
@@ -65,12 +65,15 @@ public sealed partial class GqlQueryParser
                 var properties = Properties();
                 Expect(TokenType.RightBracket, "']'"); Expect(TokenType.RightArrow, "'->'");
                 var last = Node();
-                if (!Failed && (first.Implies || last.Implies || first.Implied.Count != 0 || first.Properties.Count != 0 || last.Implied.Count != 0 || last.Properties.Count != 0))
+                // An endpoint is (), a variable, a label, or a label with the implication marker.
+                if (!Failed && ((first.Implies && first.Label is null) || (last.Implies && last.Label is null) || first.Implied.Count != 0
+                    || first.Properties.Count != 0 || last.Implied.Count != 0 || last.Properties.Count != 0))
                 { Error("CG00002", ErrorMessages.GraphTypeEndpointExpected, Current); }
                 if (!Failed && bodyOperation == GqlGraphTypeOperation.Drop &&
                     (first.Label is not null || first.Alias is not null || last.Label is not null || last.Alias is not null))
                 { Unsupported("GRAPH TYPE DROP BODY", first.Label is not null || first.Alias is not null ? first.NameToken : last.NameToken); }
-                references.Add((edges.Count, first.Label is null ? first.Alias : null, first.NameToken, last.Label is null ? last.Alias : null, last.NameToken));
+                references.Add((edges.Count, first.Label is null ? first.Alias : null, first.Implies, first.NameToken,
+                    last.Label is null ? last.Alias : null, last.Implies, last.NameToken));
                 edges.Add(new(type, first.Label ?? "", last.Label ?? "", properties));
             }
             else
@@ -97,18 +100,21 @@ public sealed partial class GqlQueryParser
         {
             if (Failed) { break; }
             var edge = edges[reference.Edge];
-            string Resolve(string? alias, string label, Lexeme name)
+            // A variable names a node declaration of this body, and the marker asks for a node
+            // type. Both need the node type in the resulting graph type; a plain label does not.
+            (string Label, GqlGraphEndpointKind Kind) Resolve(string? alias, string label, bool marker, Lexeme name)
             {
                 if (alias is null)
                 {
-                    if (label.Length == 0 && bodyOperation != GqlGraphTypeOperation.Drop && !Failed) { Unsupported("GRAPH TYPE ENDPOINT", name); }
-                    return label;
+                    return (label, label.Length == 0 ? GqlGraphEndpointKind.Any : marker ? GqlGraphEndpointKind.NodeType : GqlGraphEndpointKind.Label);
                 }
-                if (aliases.TryGetValue(alias, out var found)) { return found; }
+                if (aliases.TryGetValue(alias, out var found)) { return (found, GqlGraphEndpointKind.NodeType); }
                 if (!Failed) { Error("CG03011", ErrorMessages.GraphTypeReferenceMissing, name); }
-                return "";
+                return ("", GqlGraphEndpointKind.Any);
             }
-            edge = edge with { Source = Resolve(reference.Source, edge.Source, reference.SourceToken), Target = Resolve(reference.Target, edge.Target, reference.TargetToken) };
+            var source = Resolve(reference.Source, edge.Source, reference.SourceMarker, reference.SourceToken);
+            var target = Resolve(reference.Target, edge.Target, reference.TargetMarker, reference.TargetToken);
+            edge = edge with { Source = source.Label, SourceKind = source.Kind, Target = target.Label, TargetKind = target.Kind };
             edges[reference.Edge] = edge;
         }
         return new GqlQueryExpression([], Span(start, Previous))

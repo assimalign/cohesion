@@ -762,10 +762,12 @@ internal sealed class GraphUpdates : IDisposable
         foreach (var type in _database.Catalog.GetEdgeTypesForLabelWrite(latest, Charge))
         {
             token.ThrowIfCancellationRequested();
-            Add(type.SourceNodeType, GraphIncidentDirection.Outgoing);
-            Add(type.TargetNodeType, GraphIncidentDirection.Incoming);
+            Add(type.SourceLabel, GraphIncidentDirection.Outgoing);
+            Add(type.TargetLabel, GraphIncidentDirection.Incoming);
             void Add(string label, GraphIncidentDirection direction)
             {
+                // Any node matches an empty endpoint, so a removed label cannot break it.
+                if (label.Length == 0) { return; }
                 Charge(256L + label.Length * 2L);
                 if (!byLabel.TryGetValue(label, out var selected)) { byLabel.Add(label, selected = []); }
                 selected.Add((type, direction));

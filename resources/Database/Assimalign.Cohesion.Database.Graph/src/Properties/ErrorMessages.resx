@@ -21,7 +21,8 @@
   <data name="GraphTypeDuplicate" xml:space="preserve"><value>Graph type declarations cannot contain null or repeated elements, properties or implied labels, or imply their own identifying label.</value></data>
   <data name="GraphTypeRecordInvalid" xml:space="preserve"><value>The graph type catalog record is malformed.</value></data>
   <data name="GraphTypeChangeInvalid" xml:space="preserve"><value>The graph type {0} operation cannot apply to element type '{1}'.</value></data>
-  <data name="GraphTypeReferenceMissing" xml:space="preserve"><value>Edge type '{0}' references an absent node type.</value></data>
+  <data name="GraphTypeReferenceMissing" xml:space="preserve"><value>Edge type '{0}' names node type '{1}', which the resulting graph type does not declare.</value></data>
+  <data name="GraphTypeDropReferenced" xml:space="preserve"><value>Node type '{0}' cannot be dropped while edge type '{1}' names its label at an endpoint.</value></data>
   <data name="ClosedNodeMembership" xml:space="preserve"><value>No node type identifies the node with labels [{0}].</value></data>
   <data name="ClosedNodeLabel" xml:space="preserve"><value>No matching node type declares or implies label '{0}'.</value></data>
   <data name="ClosedNodeProperty" xml:space="preserve"><value>No matching node type declares property '{0}'.</value></data>
@@ -30,7 +31,9 @@
   <data name="ClosedLabelToken" xml:space="preserve"><value>A closed graph type forbids discovery of label token '{0}'.</value></data>
   <data name="ClosedRelationshipToken" xml:space="preserve"><value>A closed graph type forbids discovery of relationship type token '{0}'.</value></data>
   <data name="ClosedPropertyToken" xml:space="preserve"><value>A closed graph type forbids discovery of property key token '{0}'.</value></data>
-  <data name="GraphEdgeEndpointViolation" xml:space="preserve"><value>Edge type '{0}' requires source node type '{1}' and target node type '{2}'.</value></data>
+  <data name="GraphEdgeEndpointViolation" xml:space="preserve"><value>Edge type '{0}' requires a source node with label '{1}' and a target node with label '{2}'.</value></data>
+  <data name="GraphEdgeSourceViolation" xml:space="preserve"><value>Edge type '{0}' requires a source node with label '{1}'.</value></data>
+  <data name="GraphEdgeTargetViolation" xml:space="preserve"><value>Edge type '{0}' requires a target node with label '{1}'.</value></data>
   <data name="TextIndexKindInvalid" xml:space="preserve"><value>Invalid graph index kind.</value></data>
   <data name="CatalogFormatUnsupported" xml:space="preserve"><value>This engine supports only format 12 of the Graph catalog. Found format {0}. Recreate the database.</value></data>
   <data name="CatalogIndexPropertyMismatch" xml:space="preserve"><value>Index '{0}' already identifies property '{1}' with a fixed index kind.</value></data>

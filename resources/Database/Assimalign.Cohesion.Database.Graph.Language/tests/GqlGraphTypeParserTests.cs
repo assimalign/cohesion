@@ -90,7 +90,6 @@ public sealed class GqlGraphTypeParserTests
     [InlineData("ALTER CURRENT GRAPH TYPE ADD {(:A => {p :: INT IS NODE KEY})}")]
     [InlineData("ALTER CURRENT GRAPH TYPE ALTER {CONSTRAINT c FOR (n:A) REQUIRE n.p IS NOT NULL}")]
     [InlineData("ALTER CURRENT GRAPH TYPE DROP {CONSTRAINT c}")]
-    [InlineData("ALTER CURRENT GRAPH TYPE SET {()-[:R =>]->()}")]
     [InlineData("ALTER GRAPH g")]
     [InlineData("CREATE GRAPH g TYPED shape")]
     [InlineData("RETURN 1 ALTER CURRENT GRAPH TYPE SET {}")]

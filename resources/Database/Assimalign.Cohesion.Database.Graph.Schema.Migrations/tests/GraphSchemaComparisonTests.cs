@@ -1,4 +1,6 @@
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
@@ -83,6 +85,40 @@ public sealed class GraphSchemaComparisonTests
 
         // Assert
         changes.ShouldHaveSingleItem().ShouldBe("""ALTER CURRENT GRAPH TYPE ALTER {(:"A")-[:"R" =>]->(:"B")}""");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - An edge declared with a marker or any node compares by its stored labels (#1878)")]
+    public async Task Compare_EndpointForms_ShouldCompareStoredLabels()
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("endpoint-forms", new());
+        var database = await engine.CreateDatabaseAsync("items", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {(t:T =>), (t)-[:U =>]->(:T IMPLIES), ()-[:ANY =>]->()}",
+            cancellationToken: CancellationToken.None);
+        var state = await GraphSchemaState.ReadAsync(session, CancellationToken.None);
+        state.Owned.Add(("NODE TYPE", "T"));
+        state.Owned.Add(("EDGE TYPE", "U"));
+        var same = GraphSchema.Create("items", graph =>
+        {
+            graph.Node<Item>("T", _ => { });
+            graph.Edge("U", "T", "T");
+        });
+        var narrowed = GraphSchema.Create("items", graph =>
+        {
+            graph.Node<Item>("T", _ => { });
+            graph.Edge("U", "T", "T");
+            graph.Edge("ANY", "T", "T");
+        });
+
+        // Act
+        var unchanged = GraphSchemaComparison.Compare(same, state);
+        var changed = GraphSchemaComparison.Compare(narrowed, state);
+
+        // Assert
+        state.Type.Edges.Select(edge => (edge.Type, edge.Source, edge.Target)).ShouldBe([("ANY", "", ""), ("U", "T", "T")]);
+        unchanged.ShouldBeEmpty();
+        changed.ShouldHaveSingleItem().ShouldBe("""ALTER CURRENT GRAPH TYPE ALTER {(:"T")-[:"ANY" =>]->(:"T")}""");
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Drop only obsolete, conflicting and same-name indexes before creating in order")]

@@ -11,8 +11,8 @@ internal static class GraphTypeChanges
             && SameProperties(left.Properties, right.Properties);
 
     internal static bool Same(GraphEdgeTypeDeclaration left, GraphEdgeTypeDeclaration right)
-        => left.RelationshipType == right.RelationshipType && left.SourceNodeType == right.SourceNodeType
-            && left.TargetNodeType == right.TargetNodeType && SameProperties(left.Properties, right.Properties);
+        => left.RelationshipType == right.RelationshipType && left.SourceLabel == right.SourceLabel
+            && left.TargetLabel == right.TargetLabel && SameProperties(left.Properties, right.Properties);
 
     private static bool SameProperties(System.Collections.Generic.IReadOnlyList<GraphPropertyTypeDeclaration> left,
         System.Collections.Generic.IReadOnlyList<GraphPropertyTypeDeclaration> right)
@@ -31,7 +31,11 @@ internal static class GraphTypeChanges
                 && (!property.Required || old.Required)));
     }
 
+    // An endpoint that becomes any node relaxes the type; one that gets another label, or a label
+    // where it had none, needs the stored edges checked.
     internal static bool RequiresValidation(GraphEdgeTypeDeclaration? previous, GraphEdgeTypeDeclaration next)
-        => previous is null || previous.SourceNodeType != next.SourceNodeType || previous.TargetNodeType != next.TargetNodeType ||
+        => previous is null || Narrows(previous.SourceLabel, next.SourceLabel) || Narrows(previous.TargetLabel, next.TargetLabel) ||
             next.Properties.Any(property => !previous.Properties.Any(old => old.Name == property.Name && old.Type == property.Type && (!property.Required || old.Required)));
+
+    private static bool Narrows(string previous, string next) => next.Length != 0 && next != previous;
 }

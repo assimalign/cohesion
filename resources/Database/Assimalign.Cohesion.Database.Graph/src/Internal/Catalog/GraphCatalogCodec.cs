@@ -77,8 +77,8 @@ internal static class GraphCatalogCodec
         }
         else if (record.EdgeType is { } edge)
         {
-            WriteString(binary, edge.SourceNodeType);
-            WriteString(binary, edge.TargetNodeType);
+            WriteString(binary, edge.SourceLabel);
+            WriteString(binary, edge.TargetLabel);
             WriteProperties(binary, edge.Properties);
         }
         else if (record.Script is { } script)
@@ -336,7 +336,7 @@ internal static class GraphCatalogCodec
             return size + PropertySize(node.Properties);
         }
         if (record.EdgeType is { } edge)
-        { return size + StringSize(edge.SourceNodeType) + StringSize(edge.TargetNodeType) + PropertySize(edge.Properties); }
+        { return size + StringSize(edge.SourceLabel) + StringSize(edge.TargetLabel) + PropertySize(edge.Properties); }
         return record.GraphType?.IsClosed == true ? size + 1 : size;
 
         static long PropertySize(System.Collections.Generic.IReadOnlyList<GraphPropertyTypeDeclaration> properties)
