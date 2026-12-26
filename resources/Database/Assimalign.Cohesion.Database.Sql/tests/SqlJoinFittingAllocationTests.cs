@@ -62,10 +62,11 @@ public sealed class SqlJoinFittingAllocationTests
             // #1660 walks COUNT(b.k) directly, saving 192 bytes per statement.
             // #1880 saves 40 bytes per execution of the grouped join.
             // #1543 saves the 24-byte closure at transaction end on each of 1,000 executions.
+            // A READ COMMITTED statement begins and ends its pin with 736 bytes less.
             // #1524 saves 24 bytes per table scan: two or three tables here.
             // #2319 drops the interlock field from the statement context, 8 bytes per boxed copy.
             // #2272 takes LINQ and its closures off the path of a statement.
-            long[] originalBytes=[15688000,15704000,17800000,17800000,24136000,27640000,19464000,20472000,20432000,16960000,15960000,15960000,21200000,18472000,19680000];
+            long[] originalBytes=[14952000,14968000,17064000,17064000,23400000,26904000,18728000,19736000,19696000,16224000,15224000,15224000,20464000,17736000,18944000];
             long[] originalPeaks=[1464,1536,2160,2360,3232,4056,2856,2088,2216,1888,1192,1568,1808,4352,2048];
             for(int index=0;index<sql.Length;index++)
             {
@@ -140,7 +141,7 @@ public sealed class SqlJoinFittingAllocationTests
             }
             // Assert: pinned after measurement in the b5602544d temporary copy.
             _output.WriteLine($"JOIN_WAIT_ALLOC|temp={temp}|bytes={minimum}|peak={session.LastStatementMetrics!.PeakHashMemoryBytes}");
-            minimum.ShouldBe(temp ? 1093600 : 1089600); // .NET 11.0.0, measured again after #2272.
+            minimum.ShouldBe(temp ? 1060800 : 1056800); // .NET 11.0.0 x64.
             session.LastStatementMetrics.PeakHashMemoryBytes.ShouldBe(824);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         }

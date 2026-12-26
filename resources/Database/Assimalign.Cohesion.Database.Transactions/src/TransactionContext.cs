@@ -53,8 +53,6 @@ namespace Assimalign.Cohesion.Database.Transactions;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Transactions.TransactionContext.DebugView))]
 public sealed class TransactionContext
 {
-    private const byte snapshotPinFlag = 1;
-    private const byte statementViewFlag = 2;
     private const byte endingFlag = 1;
     private const byte partialUndoFlag = 2;
     private const byte undoControlFlag = 4;
@@ -69,7 +67,7 @@ public sealed class TransactionContext
     private readonly TransactionContext? _transaction;
     // Share the existing pin-kind byte: another boolean grows this hot context by eight
     // bytes after alignment, including every auto-commit context and statement pin.
-    private readonly byte _kind;
+    private readonly TransactionContextKind _kind;
     // A one-reference object occupies the same minimum object size as the original
     // monitor on x64. Lifecycle views already share this monitor.
     private readonly TransactionEndLatch _endSync;
@@ -79,6 +77,7 @@ public sealed class TransactionContext
     private const int applyMask = streamUnit - 1;
     private const byte markedFlag = 8;
     private const byte liveScopesFlag = 16;
+    private const byte appliedFlag = 32;
     // Reuse the former end boolean's byte. A second boolean grows every statement pin
     // by eight aligned bytes; lifecycle and pending-undo bits share this existing storage.
     private byte _admission;
@@ -87,21 +86,28 @@ public sealed class TransactionContext
     // Ordinary contexts retain exactly the same field and allocation shape.
     private object? _drained;
 
+    // The boxed external identity, made when somebody first asks for it: a random GUID costs a
+    // system call, and an auto-commit read or a statement pin never shows its identity.
+    private object? _id;
+
+    // Whether the coordinator lists this transaction as open. Written under the manager's lock.
+    private bool _listed;
+
     internal TransactionContext(
         TransactionManager manager,
-        TransactionId id,
         TransactionSequence sequence,
         IsolationLevel isolationLevel,
         TransactionSnapshot beginSnapshot,
-        bool isSnapshotPin)
+        TransactionContextKind kind,
+        bool isListed)
     {
         _manager = manager;
+        _listed = isListed;
         _endSync = new TransactionEndLatch();
-        Id = id;
         Sequence = sequence;
         IsolationLevel = isolationLevel;
         _beginSnapshot = beginSnapshot;
-        _kind = isSnapshotPin ? snapshotPinFlag : (byte)0;
+        _kind = kind;
         _state = TransactionState.Active;
     }
 
@@ -111,9 +117,9 @@ public sealed class TransactionContext
     {
         _manager = transaction._manager;
         _transaction = transaction._transaction ?? transaction;
-        _kind = (byte)((transaction.IsSnapshotPin ? snapshotPinFlag : 0) | (isStatementView ? statementViewFlag : 0));
+        _kind = (transaction._kind & ~TransactionContextKind.StatementView) |
+            (isStatementView ? TransactionContextKind.StatementView : TransactionContextKind.Transaction);
         _endSync = transaction._endSync;
-        Id = transaction.Id;
         Sequence = transaction.Sequence;
         IsolationLevel = isolationLevel;
         _beginSnapshot = snapshot;
@@ -129,10 +135,30 @@ public sealed class TransactionContext
     /// Gets whether this context is a statement view (<see cref="PinStatementSnapshot"/>) rather
     /// than the context the manager began. A manager ends only its own contexts, never a view.
     /// </summary>
-    internal bool IsStatementView => (_kind & statementViewFlag) != 0;
+    internal bool IsStatementView => (_kind & TransactionContextKind.StatementView) != 0;
 
-    /// <summary>Gets whether this context only holds a statement snapshot horizon.</summary>
-    internal bool IsSnapshotPin => (_kind & snapshotPinFlag) != 0;
+    /// <summary>
+    /// Gets whether this context only holds a snapshot horizon. A visibility marker is a pin too.
+    /// </summary>
+    internal bool IsSnapshotPin => (_kind & TransactionContextKind.SnapshotPin) != 0;
+
+    /// <summary>
+    /// Gets whether a snapshot captured while the context is active must not see its sequence. True
+    /// for all but the plain pins, whose sequences nobody tests.
+    /// </summary>
+    internal bool IsHiddenWhileActive =>
+        (_kind & TransactionContextKind.VisibilityMarker) != TransactionContextKind.SnapshotPin;
+
+    /// <summary>
+    /// Gets or sets whether the coordinator lists the transaction as open: from its begin until the
+    /// coordinator finished its end. Set under the manager's lock; every handle of the transaction
+    /// shares it.
+    /// </summary>
+    internal bool IsListed
+    {
+        get => Volatile.Read(ref (_transaction ?? this)._listed);
+        set => Volatile.Write(ref (_transaction ?? this)._listed, value);
+    }
 
     internal TransactionSnapshot BeginSnapshot => _beginSnapshot;
 
@@ -272,7 +298,24 @@ public sealed class TransactionContext
     /// <summary>
     /// Gets the external identity of the transaction.
     /// </summary>
-    public TransactionId Id { get; }
+    /// <remarks>
+    /// The identity is made on the first read, and every handle of the transaction returns the same one.
+    /// </remarks>
+    public TransactionId Id
+    {
+        get
+        {
+            var owner = _transaction ?? this;
+
+            if (Volatile.Read(ref owner._id) is not TransactionId id)
+            {
+                object created = TransactionId.NewId();
+                id = (TransactionId)(Interlocked.CompareExchange(ref owner._id, created, null) ?? created);
+            }
+
+            return id;
+        }
+    }
 
     /// <summary>
     /// Gets the MVCC ordering sequence assigned to the transaction.
@@ -413,6 +456,42 @@ public sealed class TransactionContext
     }
 
     /// <summary>
+    /// Gets whether a statement applied under the transaction or a savepoint was made in it. Only then
+    /// can it have undo entries, lifecycle records or savepoint state that its end must complete.
+    /// </summary>
+    internal bool HadEffects => (Volatile.Read(ref (_transaction ?? this)._admission) & (appliedFlag | markedFlag)) != 0;
+
+    /// <summary>
+    /// Claims the end of a transaction that has only read, and ends it at once. Called under the
+    /// manager's lock, which precedes this latch as in <see cref="TryClaimEnd"/>.
+    /// </summary>
+    /// <param name="outcome">The state the transaction ends in.</param>
+    /// <returns>
+    /// False, with nothing changed, when the transaction is not active, another end has begun, a
+    /// statement applied or is applying, or a savepoint was made.
+    /// </returns>
+    internal bool TryEndReader(TransactionState outcome)
+    {
+        if (_transaction is not null)
+        {
+            return _transaction.TryEndReader(outcome);
+        }
+
+        lock (_endSync)
+        {
+            // An apply sets its bit before it runs, so no apply is running when no bit is set.
+            if (_admission != 0 || State != TransactionState.Active)
+            {
+                return false;
+            }
+
+            _admission = endingFlag;
+            State = outcome;
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Admits one statement apply, unless the context's end is claimed or it is no longer active.
     /// Every admitted apply is paired with <see cref="ExitApply"/>.
     /// </summary>
@@ -467,6 +546,7 @@ public sealed class TransactionContext
             }
 
             IncrementApplyCount();
+            _admission |= appliedFlag;
             return true;
         }
     }
