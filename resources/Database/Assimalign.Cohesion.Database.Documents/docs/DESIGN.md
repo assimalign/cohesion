@@ -2392,9 +2392,10 @@ the executor releases the candidate workspace and evaluates the entire query exa
 at the same snapshot. This also supplies any required NULLS LAST tail.
 
 Default ascending order scans the filtered companion entries first and retains the
-whole NULL tie for secondary sort keys. The executor also retains boundary ties
-from the graph, restores ordinal document identity order, then uses the ordinary
-projection, sort and paging stages. Distances are recomputed on the stored vectors.
+whole NULL tie for secondary sort keys. The executor also reads the boundary ties
+of the graph. Each matching document goes to the ordinary projection, sort and paging
+stages before the next one is read, and these put rows with equal keys in the order of
+their ids. Distances are recomputed on the stored vectors.
 Only membership among finite-distance candidates can be approximate.
 
 ### Full-text indexes
@@ -4064,6 +4065,7 @@ own is invalid. A literal backslash followed by the text `uD800` is ordinary tex
 
 Numbers must be exactly representable by `System.Decimal`. Validation first parses a decimal,
 then compares normalized signed significands and base-10 exponents against the original token.
+A number of up to 28 characters without an exponent is a decimal digit for digit and skips this.
 Rounding and underflow are rejected: for example, `1e-100` and excess nonzero fractional precision
 are unsupported. Numerically equal spellings such as `1`, `1.0`, and `1e0` remain byte-distinct
 content but compare equally in OQL and indexes. Signed zero compares equal to zero. NaN and
@@ -4075,11 +4077,14 @@ chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON by
 reading property names for duplicate detection. Every backslash in parsed JSON belongs to
 a string or name, so this check needs no decoded string allocation. `OpenWrite` takes the
 validated bytes and streams them to the chunk chain.
-`ReadContent` verifies the length, chain topology, complete checksum, JSON syntax, duplicate
-names and decimal domain. It relies on write-time Unicode validation and
-returns an independent byte array; changing it cannot mutate storage. The implementation uses
-`JsonDocument` and explicit scalar handling; it does not use reflection, runtime activation,
-`JsonSerializer` type discovery, or dynamic code generation.
+`ReadContent` verifies the length, chain topology and complete checksum. It relies on the
+validation at write time for everything else and does not parse the content
+([One parse for each document](#one-parse-for-each-document-1528)). The bytes it returns belong to
+the caller; changing them cannot mutate storage. Content of up to 8,064 bytes lies in one chunk,
+and then the copy that the storage makes of a record is what the caller gets. Longer content is
+collected from its chunks. The implementation uses `JsonDocument` and explicit scalar handling; it
+does not use reflection, runtime activation, `JsonSerializer` type discovery, or dynamic code
+generation.
 
 #### Storage: Physical record envelope
 
@@ -4334,7 +4339,8 @@ separation (C:/Source/repos/postgres/postgres/src/backend/executor/nodeIndexscan
 112-120, 142-156). OQL additionally repairs equal-key identity ties; PostgreSQL's physical tie
 order is not adopted. The internal LastQueryIndexEntriesRead counter counts visible cursor
 advances, including stale references and boundary lookahead, and excludes bounded read-ahead;
-LastQueryDocumentsRead counts JSON fetches. Neither is a public diagnostic or EventSource.
+LastQueryDocumentsRead counts JSON fetches and LastQueryDocumentsParsed their parses. None is a
+public diagnostic or EventSource.
 
 ## Probe costing and identity intersection (D3, #1527)
 
@@ -4506,6 +4512,43 @@ These parts are not there:
 - a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
   function or a subquery
 - a sort or a grouping that moves rows to temporary files
+
+### One parse for each document (#1528)
+
+A document is checked completely before its first chunk is written: its syntax, its names, its
+numbers and its text. A read compares the checksum and does not check this again. `GetAsync` of a
+collection returns the bytes and parses nothing.
+
+A statement parses each document that it reads once (`DocumentOperation.ReadDocument`). The
+condition, the projections and the sort keys of a row read the same `JsonDocument`. It goes back to
+its pool before the next document is read, so whoever keeps a value longer owns it: a part of a
+document is copied out of its buffer (`DocumentJsonValue.Own`), and only when its row can still be
+returned. `SELECT *` returns the bytes as they were read. These still copy whole documents:
+
+| Statement | What is copied |
+| --- | --- |
+| A window, GROUP AS, or a page whose projections compute something | The documents of the rows it keeps. With an UNNEST every document, before the condition sees its items |
+| JOIN, NEST and MERGE | A joined document or a target, for the rows that look it up again |
+
+DELETE and MERGE give RETURNING the document that they have read. UPDATE, INSERT, UPSERT and MERGE
+parse a new image for it.
+
+Three access paths can read a document a second time. A nearest search in a spatial index reads the
+documents of its page again. A vector page that finds too few vectors, and an ordered index range
+that finds too many equal keys, give up, and the statement starts again without them.
+
+**Index maintenance is not part of this.** A write reads and parses the old and the new image of a
+document again for each index of its collection (`DocumentCatalog.PrepareIndexChanges`).
+
+**Damage.** The checksum finds content that has changed since it was written. Content with the right
+checksum is wrong only when the engine wrote it wrong. A statement that needs the JSON reports
+CK06003 when it is not JSON, and where it reads a number outside `System.Decimal`. No read looks for
+the other rules of a write. A repeated name or a number with too many digits is read as it stands,
+and an UPDATE of such a document is refused as if the statement had written it. A read of the
+document returns the bytes as they are.
+
+**Cost.** A read of a document of 1 KB allocates 1.7 KB. A query allocates the bytes of each
+document that it reads, about 0.3 KB for its record, and what its expressions create.
 
 ### Groups are computed while the rows arrive (#2323)
 
@@ -4799,7 +4842,10 @@ the former form without a compatibility reader; see Database.Protocol DESIGN.
 Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. The durable apply helper handles root creation, B-tree build chunks and publication. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
 A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
-Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,272/7,320 bytes without an index and 22,776/13,784 bytes with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.
+Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and
+extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,208/7,368
+bytes without an index and 22,192/13,312 bytes with one. Guards allow 128 bytes of runtime headroom
+and reject an injected 129-byte allocation.
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.871 s at d33f62363 and 2.732 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 
@@ -4813,7 +4859,10 @@ retries.
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 
-Index builds read immutable stored content with chain checksum verification and skip its write-time JSON validation pass. Extraction reserves its own DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE validation additionally reserves its bounded cursor batch using the 64 largest built key lengths, with bounded charged bookkeeping and separate continuation/previous-key space.
+Index builds read stored content as statements do and parse it once. Extraction reserves its own
+DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE
+validation additionally reserves its bounded cursor batch using the 64 largest built key lengths,
+with bounded charged bookkeeping and separate continuation/previous-key space.
 The build skips non-scalar (CD02021) and oversized (CD02026) UNIQUE keys while remembering
 the first such error in scan order. A duplicate among valid keys takes precedence (CD03020).
 Otherwise the build raises the saved error before publishing the definition. Cancellation,

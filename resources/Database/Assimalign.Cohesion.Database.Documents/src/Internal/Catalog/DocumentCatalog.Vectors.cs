@@ -1,6 +1,4 @@
-using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -8,7 +6,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Internal;
-using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -45,7 +42,7 @@ internal sealed partial class DocumentCatalog
         var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
         try
         {
-            var content = _storage.ReadContentForTraversal(reference);
+            var content = _storage.ReadContent(reference);
             DocumentIndexKeys.ReserveDom(content, index.Path.Length, token, extraction.Charge);
             using var json = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
             var value = DocumentIndexKeys.NavigateStored(json.RootElement, DocumentIndexKeys.ParsePath(index.Path));
@@ -53,8 +50,7 @@ internal sealed partial class DocumentCatalog
         }
         catch (JsonException error)
         {
-            throw new StorageCorruptionException(string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.DocumentStorageReadContentFailure2, error.Message));
+            throw DocumentStorage.InvalidContent(error.Message);
         }
     }
 

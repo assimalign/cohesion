@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -19,21 +17,21 @@ internal static partial class DocumentPlanExecutor
         var index = path.Index;
         var query = plan.Logical.Query;
         var snapshot = operation.Context.Snapshot;
-        using var sources = evaluator.Memory.Reserve();
-        sources.Charge(4096L + 96L * index.Dimension);
+        using var workspace = evaluator.Memory.Reserve();
+        workspace.Charge(4096L + 96L * index.Dimension);
         var target = DocumentVectorValue.Read(evaluator.VectorOperand(path.Query, default, null), index.Similarity, token, index.Dimension);
         if (target is null) { return false; }
 
-        var matches = new List<DocumentEvaluationContext>();
+        int matched = 0;
         if (query.OrderBy[0].NullPlacement != OqlNullPlacement.Last)
         {
             // Retain the entire NULL tie so secondary keys and the ordinal
             // document identity tie break work across OFFSET boundaries.
             await using var cursor = database.Catalog.ResolveNulls(index).OpenCursor(snapshot, IndexKeyRange.All, cancellationToken: token);
-            while (await cursor.MoveNextAsync(token).ConfigureAwait(false)) { Consider(cursor.CurrentEntryReference); }
+            while (await cursor.MoveNextAsync(token).ConfigureAwait(false)) { await ConsiderAsync(cursor.CurrentEntryReference).ConfigureAwait(false); }
         }
 
-        if (matches.Count < path.Count)
+        if (matched < path.Count)
         {
             // Reserve the core's array cap (64 bytes per visit, batches
             // included) before the upper descent or any candidate read.
@@ -47,24 +45,23 @@ internal static partial class DocumentPlanExecutor
             {
                 var batch = await scan.ReadBatchAsync(64, token).ConfigureAwait(false);
                 if (batch.IsEmpty) { break; }
-                foreach (var match in batch.Span)
+                for (int position = 0; position < batch.Length; position++)
                 {
+                    var match = batch.Span[position];
                     if (boundary is double last && match.Distance > last) { break; }
-                    Consider(match.EntryReference);
-                    if (matches.Count >= path.Count) { boundary = match.Distance; }
+                    await ConsiderAsync(match.EntryReference).ConfigureAwait(false);
+                    if (matched >= path.Count) { boundary = match.Distance; }
                 }
                 if (boundary is double end && batch.Span[^1].Distance > end) { break; }
             }
             // This covers both visit exhaustion and omissions required for
             // strict incremental order. NULLS LAST may also need the tail.
-            if (matches.Count < path.Count) { return false; }
+            if (matched < path.Count) { rows.Clear(); return false; }
         }
-
-        matches.Sort(static (left, right) => string.CompareOrdinal(left.Id, right.Id));
-        foreach (var match in matches) { await rows.AddAsync(match).ConfigureAwait(false); }
         return true;
 
-        void Consider(ulong reference)
+        // The rows arrive in the order of their distances. The page puts those with equal keys in the order of their ids.
+        async ValueTask ConsiderAsync(ulong reference)
         {
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
@@ -73,16 +70,11 @@ internal static partial class DocumentPlanExecutor
                 path.IdentityRange?.Contains(entry.Id) == false) { return; }
             using var scratch = evaluator.Memory.Reserve();
             scratch.Charge(128L + entry.Length);
-            operation.Session.LastQueryDocumentsRead++;
-            var document = database.ReadDocument(entry);
-            DocumentIndexKeys.ReserveDom(document.Content, 0, token, scratch.Charge);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-            var row = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version,
-                ReturnsWholeDocument(query) ? document.Content : default);
+            using var json = operation.ReadDocument(entry, out var content, scratch.Charge, token);
+            var row = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, ReturnsWholeDocument(query) ? content : default);
             if (!evaluator.Matches(query.Predicate, row)) { return; }
-            RetainSource(row, sources, evaluator.Memory);
-            sources.Charge(128L);
-            matches.Add(row with { Content = json.RootElement.Clone() });
+            matched++;
+            await rows.AddAsync(row).ConfigureAwait(false);
         }
     }
 }
