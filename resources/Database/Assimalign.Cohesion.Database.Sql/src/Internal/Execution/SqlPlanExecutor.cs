@@ -2199,8 +2199,8 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>
     /// Drives an index seek: incrementally reads visible entries in the seek's key
     /// range through the STATEMENT snapshot (the same snapshot the equivalent
-    /// scan filters through, the equivalence anchor), or the one visible entry of a
-    /// complete unique key without a cursor, fetches each entry's row
+    /// scan filters through, the equivalence anchor), or the entry of a complete unique
+    /// key without a cursor when it is the only visible one, fetches each entry's row
     /// version, and re-checks the row's stamps against the same snapshot
     /// (defense in depth: entries mirror row stamps by the maintenance
     /// discipline, so a divergence is a bug this filter contains rather than
@@ -2220,13 +2220,14 @@ internal sealed partial class SqlPlanExecutor
         if (seek.IsUniqueEquality)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!index.TryFindVisible(snapshot, EncodeUniqueKey(table, seek, indexOrdinals), out ulong entry)) { yield break; }
-            if (TryReadSeekRow(table, entry, snapshot, statement, defaults, out var found))
+            if (!index.TryFindVisible(snapshot, EncodeUniqueKey(table, seek, indexOrdinals), out ulong entry, out bool hasOthers)) { yield break; }
+            if (!hasOthers && TryReadSeekRow(table, entry, snapshot, statement, defaults, out var found))
             {
                 yield return found;
                 yield break;
             }
-            // The row does not agree with its entry. The cursor reads the other entries of the key.
+            // An old snapshot sees several rows of the key, or the row does not agree with its entry.
+            // The cursor reads every entry of the key.
         }
         var range = BuildSeekRange(table, seek, indexOrdinals);
 

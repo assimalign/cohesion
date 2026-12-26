@@ -83,9 +83,12 @@ D3's transient probes use this surface; estimates and SQL-specific cost heuristi
 ## Lookup of one key and estimate of a range (#1535)
 
 BTreeIndex.TryFindVisible(TransactionSnapshot, key, out entryReference) finds the entry of one key
-that a snapshot sees in one descent, without a cursor. BTreeIndex.EstimateRange(IndexKeyRange)
-estimates the entries of a range from at most ten pages on each level of the tree, for ranges that
-CountRange cannot count within its page limit. The caller keeps its snapshot pinned for a lookup.
+that a snapshot sees in one descent, without a cursor. An overload also tells whether the snapshot
+sees another entry of the key. That is possible in a unique index too: for a snapshot older than
+the index, and for a transaction that inserted a key it still sees as another row.
+BTreeIndex.EstimateRange(IndexKeyRange) estimates the entries of a range from at most ten pages on
+each level of the tree, for ranges that CountRange cannot count within its page limit. The caller
+keeps its snapshot pinned for a lookup.
 
 ## Error and construction conventions (#1470)
 
