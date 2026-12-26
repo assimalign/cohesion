@@ -40,7 +40,6 @@
   <data name="BlobWriteConflict" xml:space="preserve"><value>Write-write conflict on blob '{0}' of container '{1}': another transaction wrote or deleted it after this transaction's snapshot (first-updater-wins). Retry the transaction.</value></data>
   <data name="ContainerChanged" xml:space="preserve"><value>Container '{0}' changed after this transaction's snapshot: another transaction created, dropped or changed it. Retry the transaction.</value></data>
   <data name="ContainerBlobsChanged" xml:space="preserve"><value>The blobs of container '{0}' changed after this transaction's snapshot: another transaction wrote or deleted at least one. Retry the transaction.</value></data>
-  <data name="ContainersChanged" xml:space="preserve"><value>The containers of database '{0}' changed after this transaction's snapshot: another transaction created, dropped or changed at least one. Retry the transaction.</value></data>
   <data name="EngineDropDatabaseCoreAsyncFailure" xml:space="preserve"><value>Database '{0}' does not exist.</value></data>
   <data name="EngineDisposeAsyncCoreAggregate" xml:space="preserve"><value>One or more blob databases failed to close.</value></data>
   <data name="BlobDatabaseEngineGetDatabaseDatabase" xml:space="preserve"><value>Database '{0}' already exists.</value></data>

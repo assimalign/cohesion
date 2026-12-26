@@ -150,10 +150,12 @@ command. Other command errors retain their existing statement-atomic behavior (#
 - **Etag** = the sequence of the transaction that wrote the entry's visible
   version; every applied write produces a new one. A conditional miss is a
   first-class outcome (`applied=false` / affected 0), never an error.
-- **Concurrency conflicts are not conditional misses:** a concurrently
-  *committed* change to a key of the command aborts its transaction with the
-  retryable first-updater-wins conflict (`ExecutionFailure` on the wire; the
-  session stays usable).
+- **A write waits for another writer of its key** and then works on what that one left: it decides
+  its conditions and counts what it changed by the present entry. Only a write in an explicit
+  transaction at `SNAPSHOT` that would replace or delete a version somebody changed since, or
+  insert a key somebody inserted since, is refused with the retryable first-updater-wins
+  conflict (`ExecutionFailure` on the wire; the command writes nothing, and the session stays
+  usable).
 - Commands execute under the session's current explicit transaction when one is
   active, and auto-commit otherwise — identical to the typed request seam (the
   parser produces the same request objects).

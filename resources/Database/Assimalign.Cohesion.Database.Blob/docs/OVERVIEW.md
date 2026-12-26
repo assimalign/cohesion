@@ -250,11 +250,12 @@ standard .NET argument guards retain their own contracts.
 
 ## Write conflicts (#1470)
 
-A write that finds a change another transaction committed after the write's own snapshot is refused
-with `DatabaseTransactionAbortedException` and `CB04002`. The message names what changed: the blob,
-the container or its blobs. Run the transaction again, after a rollback when it is explicit: the new
-attempt reads the new state. [DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses
-which write.
+A write in an explicit transaction at `Snapshot` that finds a change another transaction committed
+after its snapshot is refused with `DatabaseTransactionAbortedException` and `CB04002`. The message
+names what changed: the blob, the container or its blobs. Roll back and run the transaction again:
+the new attempt reads the new state. A write outside an explicit transaction, or in one at
+`ReadCommitted`, waits for the other writer and then works on what it left.
+[DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses which write.
 
 
 ## Shared validation message completion (#1470)

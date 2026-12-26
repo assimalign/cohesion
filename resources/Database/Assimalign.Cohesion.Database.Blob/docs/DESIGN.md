@@ -721,9 +721,11 @@ for as long as it takes, and the commits of several clients can share one flush 
 Before, every writer took one exclusive lock on the database for the lifetime of its upload. The
 SQL engine locks a table and its rows in the same two steps.
 
-Under its locks, the engine compares snapshot-visible metadata with
-the latest state and rejects stale writes. Latest snapshots exclude committed contexts
-still tracked between lock release and coordinator untracking (#1664), mirroring
+Under its locks, a write in a transaction at `Snapshot` compares snapshot-visible metadata with
+the latest state and is rejected when it is stale. Every other write takes its snapshot after the
+locks and has nothing to compare ([Write conflicts](#write-conflicts-1470)). Latest snapshots
+exclude committed contexts still tracked between lock release and coordinator untracking (#1664),
+mirroring
 Documents' filter (db1a2e3bf) while preserving caller-owned writes and excluding every
 other tracked context; this applies to container creation/deletion, container metadata,
 blob replacement metadata and blob deletion. PostgreSQL likewise ends transaction
@@ -1775,9 +1777,9 @@ the visible metadata record as deleted and inserts the new version in one statem
 coordinator, and the shared ledger records both. The directory changes when that bracket has
 committed and before the transaction can end, so an undo finds the change in both places.
 
-**Dropping a container.** `DropContainerAsync` refuses a container whose blobs changed after the
-snapshot of the caller. `SeesSameBlobs` compares the version that the two snapshots see for each
-name.
+**Dropping a container.** In a transaction at `Snapshot`, `DropContainerAsync` refuses a container
+whose blobs changed after that snapshot. `SeesSameBlobs` compares the version that the two
+snapshots see for each name.
 
 **Damage.** Opening decodes every metadata record, a change reads the record it replaces, and an
 undo and the purge decode the record they change. A page that fails its checksum fails all of them,
@@ -2046,9 +2048,9 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 Catalog open and cached metadata reads use confirmed copies and retain
 BlobCatalogException while attaching page/slot corruption context. Chunk downloads and
 tombstoning pass the chunk location into decoding. ReadCommitted streams retain their statement
-snapshot pin. Blob/container writes compare statement metadata with LatestSnapshot under their
-locks; this audit does not relax their conflict checks (BlobContainer.cs, BlobDatabase.cs
-and BlobReadCommittedTests).
+snapshot pin. Blob/container writes of a `Snapshot` transaction compare statement metadata with
+LatestSnapshot under their locks; this audit does not relax their conflict checks
+(BlobContainer.cs, BlobDatabase.cs and BlobReadCommittedTests).
 
 Reference consulted, without copying code: Neo4j
 community/record-storage-engine/src/main/java/org/neo4j/kernel/impl/store/CommonAbstractStore.java:785–792
@@ -2118,18 +2120,28 @@ standard .NET argument guards retain their own contracts.
 
 ## Write conflicts (#1470)
 
-A write that finds a change another transaction committed after the write's own snapshot is refused
-with `DatabaseTransactionAbortedException` and `CB04002`. The message names what changed, so a
-caller that retries knows what it competes for:
+A write in an explicit transaction at `Snapshot` that finds a change another transaction committed
+after its snapshot is refused with `DatabaseTransactionAbortedException` and `CB04002`: what the
+transaction read before may be the state that somebody replaced. The message names what changed, so
+a caller that retries knows what it competes for:
 
 | Changed after the snapshot | Refused with `CB04002` |
 | --- | --- |
 | A blob | Writing or deleting that blob |
 | The container: created, dropped or given another owner | Writing or deleting a blob in it, creating it, dropping it |
 | Any blob of the container | Dropping the container |
-| Any container of the database | The declaration of the builder's containers |
 
-The four throws are internal static extension members of the exception, whose defining assembly is
+Outside an explicit transaction and at `ReadCommitted` a write is never refused for that. It takes
+its snapshot once it holds its locks (`BlobOperation.LockBlobAsync`, `LockContainerAsync` and
+`LockDatabaseAsync`, a `TransactionContext.PinCommittedSnapshot` view). A writer leaves the active
+transactions before it releases its locks, and nobody can change what is locked, so the write
+decides by the present state: an upload replaces the blob that the other writer left, or fails with
+`CB03002` when it may not overwrite, a deletion deletes it, a drop takes the new blobs along, and an
+upload whose container was dropped or replaced fails with `CB09001`. Before that, the snapshot was
+the one of the operation's start: of 8 clients that wrote one blob, 6 of 7 uploads waited for the
+lock and were then refused.
+
+The three throws are internal static extension members of the exception, whose defining assembly is
 Database. Blob owns the messages and the failure conditions.
 
 
@@ -2179,7 +2191,7 @@ retains the original abort cause.
 | `CB01002` | Blob does not exist, including the wire download metadata check |
 | `CB03001` | Container already exists |
 | `CB03002` | Blob already exists and overwrite is disabled |
-| `CB04002` | Write conflict: the message names the blob, the container, its blobs or the database's containers ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
+| `CB04002` | Write conflict, in an explicit transaction at `Snapshot`: the message names the blob, the container or its blobs ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
 | `CB09001` | Container handle no longer identifies the snapshot-visible container |
 | `CB09002` | The engine refuses server start because it is disposed or failed as a whole |
 | `CK04001` | Unsupported transaction isolation |

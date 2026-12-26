@@ -781,7 +781,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CB01002 | Blob is absent | — |
 | CB03001 | Container already exists | — |
 | CB03002 | Blob exists while overwrite is disabled | — |
-| CB04002 | Write conflict with a change committed after the snapshot; the message names the blob, the container, its blobs or the database's containers | — |
+| CB04002 | Write conflict, in a transaction at SNAPSHOT, with a change committed after the snapshot; the message names the blob, the container or its blobs | — |
 | CB09001 | Container handle is stale | — |
 | CB09002 | Engine cannot start the requested server | — |
 | CV05001 | Put execution produced no outcome row | — |
