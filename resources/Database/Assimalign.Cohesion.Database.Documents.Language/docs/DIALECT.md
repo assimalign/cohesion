@@ -88,6 +88,10 @@ Wire command validation and response serialization failures also abort explicit 
 size failure retains CD05016 before later statements receive CD04101.
 OQL CREATE/DROP COLLECTION/INDEX in an explicit transaction gives CD04105 and aborts it,
 including conditional no-ops. C# collection operations retain their existing transaction contract.
+
+A write that another transaction overtook gives CD04102 in a transaction at SNAPSHOT and aborts it.
+Outside a transaction and at READ COMMITTED the statement begins again by itself on the new state, so
+a function of the application that it calls can run twice.
 SAVEPOINT, RELEASE and ROLLBACK TO follow the named-scope contract above; SET TRANSACTION
 remains CK00001. EXPLAIN accepts no
 transaction control. Unsupported isolation spellings are CD00002.
@@ -329,8 +333,10 @@ without an alias take the name of the last member. After an element or a slice, 
 MERGE need an alias. A value takes at most 128 steps beside the fixed steps of a path (CD00005).
 [*] and an empty pair of brackets are refused with CD00002.
 
-A grouped select reads a part of a key through the alias of the key: GROUP BY o.lines AS l, then
-l[0]. Fixed steps on the key itself, as in o.lines[0], are another path and need a key of their own.
+A grouped select can read a part of a key: after GROUP BY o.lines it may use o.lines[0], o.lines[-1]
+and FROM o.lines[0], and after GROUP BY o every field of o. The steps read the value of the key, so
+they give MISSING where the key has no such part. With GROUP BY o.lines AS l, l[0] is the same
+value. META(o).id is no field of o and needs a key of its own.
 
 An assignment target, UNSET and an index key name a place in the document. Their paths take
 member names and nonnegative integer positions only. (a.b).c is the path a.b.c, so an index on
@@ -638,7 +644,14 @@ ORDER BY; the existing prohibition in WHERE, GROUP BY, RETURNING and nested aggr
 ARRAY_AGG promises no input ordering. Its DISTINCT variant includes at most one explicit NULL;
 all-MISSING input gives NULL. Boolean aggregates are Cohesion extensions and do not coerce SQL++
 Truth values: BOOL_AND(1) is NULL. EVERY(expr) is an aggregate call; the existing quantified
-predicate EVERY v IN arr SATISFIES cond END retains its own AST and empty-array TRUE rule. Quantified collections and predicates may contain aggregate calls wherever the enclosing clause allows aggregates; those calls use the enclosing group. An aggregate inside another aggregate remains CD05001.
+predicate EVERY v IN arr SATISFIES cond END retains its own AST and empty-array TRUE rule.
+Quantified collections and predicates may contain aggregate calls wherever the enclosing clause
+allows aggregates; those calls use the enclosing group. The same holds for ARRAY and FIRST.
+The aggregates of a group are computed before the elements are visited, so the argument of an
+aggregate cannot use the variable of a quantifier or comprehension around it (CD05001):
+ANY v IN [1, 2] SATISFIES SUM(d.n) * v > 5 END is valid, and SUM(d.n * v) in its place is not. A
+variable that the argument itself introduces is visible in it. An aggregate inside another aggregate
+remains CD05001.
 STDDEV and VARIANCE divide by n - 1 for n > 1 and return zero for one numeric input. They use
 exact integer moments at decimal scale 28; retained state is bounded by the decimal domain and
 Int64 input count. VARIANCE rounds the final rational value to decimal using nearest-even rounding.
@@ -699,8 +712,9 @@ ANY/SOME/EVERY predicates. A path such as `g[0].d.name` addresses a wrapper; a c
 such as `ARRAY r.d.name FOR r IN g END` maps the members. Local variables shadow group bindings
 only within their lexical scope. Existing standalone projection aliases still take precedence
 in ORDER BY. WHERE and GROUP BY retain input-field lookup and do not see these new bindings.
-Original input fields outside aggregate calls still require grouping; GROUP AS does not relax
-that rule. Names are ordinal and case-sensitive; quoted whitespace names retain their exact identifier value. Empty/duplicate declarations and collisions
+Original input fields outside aggregate calls still have to be a key or a part of one; GROUP AS
+does not relax that rule. Names are ordinal and case-sensitive; quoted whitespace names retain
+their exact identifier value. Empty/duplicate declarations and collisions
 with FROM or UNNEST names are CD01030; malformed direct-AST alias lists use that code too.
 GROUP AS cannot appear in an aggregate's row input (CD01031), where the array does not yet
 exist; a local variable introduced inside that row-input expression may reuse the name.
@@ -729,7 +743,10 @@ ANY/SOME/EVERY expressions without extra parentheses. Mapping and WHEN may nest 
 The expressions compose with all current scalar contexts,
 including registered arguments, grouped projections, aggregate arguments, UNNEST and RETURNING.
 Closed mappings using only local paths also execute in INSERT/UPSERT VALUES. Calls in VALUES
-retain their existing refusal. Aggregates inside a comprehension remain forbidden (CD05001); collection, mapping and WHEN are all validated even on empty inputs.
+retain their existing refusal. Collection, mapping and WHEN are all validated even on empty inputs.
+They may contain aggregate calls wherever the enclosing clause allows aggregates, under the
+[rule for quantifiers](#aggregate-quantifiers-and-native-aggregates-1729-oq-g1):
+ARRAY v FOR v IN ARRAY_AGG(d.n) WHEN v < MAX(d.n) END.
 
 Closed comprehensions and quantified predicates preserve ordinary short-circuit evaluation in
 WHERE, VALUES and constructors. A failed speculative index-bound evaluation is discarded; its
@@ -1361,7 +1378,7 @@ DROP INDEX [IF EXISTS] name ON collection execute. Indexes have 1..32 distinct o
 root bracket-string names such as ['x.y'], nested members and integer array subscripts work.
 UNIQUE is a Cohesion extension in SQL spelling and remains reserved elsewhere (SELECT UNIQUE(a)
 is CK00001). Conditional creation skips an existing name regardless of its definition.
-An absent conditional DROP is a no-op; existing schema ownership and snapshot conflicts still refuse.
+An absent conditional DROP is a no-op; existing schema ownership still refuses.
 Unconditional duplicate creation fails with CD03024; an absent unconditional DROP fails with
 CD01025. An encoded composite key beyond 1024 bytes fails with CD02026. An encoded index
 definition beyond the 8,092-byte catalog record limit fails with CD03026 before any posting
@@ -1445,7 +1462,11 @@ document ID. NULL distances sort first by default. Use NULLS LAST or a distance
 IS NOT NULL predicate to keep them off a full page. When NULLs can contribute,
 the executor checks the same catalog snapshot for unindexed values. EXPLAIN gives
 the reason for `ExactGeo`, including non-point origins, descending or additional
-sort keys, a missing index or LIMIT, and a larger window.
+sort keys, a missing index or LIMIT, a larger window, and a WHERE for which another
+index or the ids name a few documents (`few_documents`). Both accesses serve a select
+anywhere in a statement, such as a subquery, where the path belongs to the collection of that
+select. They only save time: a statement without the memory for the search reads the documents
+without the index.
 
 #### Differences from MongoDB 2dsphere
 
@@ -1537,7 +1558,11 @@ Equal distances use ascending ordinal document ID. NULL distances come first by
 default and last with NULLS LAST, including when a page cuts through a tie.
 The same exact functions apply with or without an index. EXPLAIN reports
 `ExactPlanar` with the reason when a spatial access cannot be used, including
-a larger window, descending order or an origin outside the closed grid.
+a larger window, descending order, an origin outside the closed grid or a WHERE for
+which another index or the ids name a few documents (`few_documents`). Both accesses
+serve a select anywhere in a statement, such as a subquery, where the path belongs to the
+collection of that select. They only save time: a statement without the memory for the
+search reads the documents without the index.
 
 #### Differences from MongoDB 2d
 
@@ -1605,14 +1630,17 @@ alias and indexed path, with a literal array or JSON array parameter and a liter
 metric matching the index. Dimensions must agree. `EXPLAIN` reports `HnswScan` with
 the index, page demand and breadth, or `ExactVectorDistance` with the reason for
 ordinary evaluation, including DESC, an earlier sort key, no LIMIT, a different
-metric or dimension, or no matching index. Exact functions always compare exactly.
+metric or dimension, no matching index, or a WHERE for which another index names a few
+documents (`few_documents`). The select may stand anywhere in a statement, such as a
+derived table or a subquery. Exact functions always compare exactly.
 The scan requests LIMIT plus OFFSET, at most 4,096 total. A larger page uses exact
 evaluation. Search breadth (`ef_search`) is the greater of that demand and 200
 without WHERE or 4,096 with WHERE. The scan checks the predicate on each visible
 candidate and continues until enough qualify. It can make 20,000 visits, including
-upper levels, invisible versions and repair revisits. If exploration ends short,
-the statement recomputes the page exactly at the same snapshot. Insufficient
-statement memory gives CD05018.
+upper levels, invisible versions and repair revisits. If exploration ends short, or has
+read as many documents as the statement reads without the index, the page is computed
+exactly at the same snapshot. The same follows where the statement has no memory for the
+exploration.
 
 A companion tree records documents without a usable vector for this index.
 These rows participate in filtering, ordinary NULL ordering (first for ascending
@@ -1676,8 +1704,10 @@ indexed paths. Unqualified clauses can match different paths, while every phrase
 one path. Among snapshot-visible full-text indexes covering all the effective restrictions,
 the first in ordinal index-name order wins. The `index` option restricts this choice to
 that name. A failed lookup is an error even under OR or NOT. EXPLAIN shows `FullTextSearch`
-and the selected index. AND evaluates the remaining filter on candidates. OR and NOT test
-membership against the visible source, including documents with no postings.
+and the selected index. Under AND the statement reads the documents that the search finds, less
+those that an index or the ids of another condition leave out, and evaluates the remaining filter on
+them. Below OR and NOT the search is a test on the documents that the other conditions name, or on
+the collection, including documents with no postings.
 
 #### Query string
 
@@ -1873,8 +1903,10 @@ as the last id of the page before, the second statement reads the next page and 
 where OFFSET reads all documents up to the page.
 
 EXPLAIN shows `KeyRangeScan` with the limits. An index that finds fewer documents than the range
-holds is read instead, and `id_range=` on it shows that it keeps only ids of the range. LIKE, a
-condition below OR or NOT, and a limit with a function call or a subquery stay filters. The [engine
+holds is read instead, and `id_range=` on it shows that it keeps only ids of the range. A condition
+below OR or NOT, and a limit with a function call or a subquery stay filters. `LIKE 'ab%'` is a
+range as well, from `ab` up to `ac`, on the document id and on an indexed path. The pattern must
+begin with a text, and no document may change it. The [engine
 design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#reading-in-portions-and-ranges-of-ids-2323)
 says what a statement keeps in memory while it reads.
 

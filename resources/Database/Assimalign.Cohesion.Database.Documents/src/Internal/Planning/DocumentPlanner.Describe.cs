@@ -316,7 +316,8 @@ internal sealed partial class DocumentPlanner
                 DocumentExactSpatialPath exact => GeoReason(exact.Input),
                 DocumentExactDistancePath exact => GeoReason(exact.Input),
                 DocumentDeferredPath deferred => GeoReason(deferred.Input),
-                DocumentSearchPath => "full_text_access",
+                DocumentSearchPath search => search.Inputs.Any(input => input.Mandatory) || GeoReason(search.Input) is not null
+                    ? "full_text_access" : null,
                 DocumentSpatialRangePath or DocumentSpatialNearestPath => "planar_access",
                 DocumentVectorPath => "vector_access",
                 _ => "mandatory_conjunct_or_distance_order_required"
@@ -365,15 +366,21 @@ internal sealed partial class DocumentPlanner
                     AddAccess(exact.Input, parent);
                     break;
                 case DocumentSearchPath search:
+                    bool reads = search.Inputs.All(input => !input.Mandatory);
+                    string? narrowing = search.Input switch
+                    {
+                        DocumentIdentityPath => "ids",
+                        DocumentIndexPath or DocumentIntersectionPath when Expected(search.Input) is not null => "index_with_fewer_entries",
+                        _ => null,
+                    };
                     foreach (var input in search.Inputs)
                     {
                         Add("FullTextSearch", parent, input.Index.Name,
                             $"alias={input.Alias}; analyzer={DocumentTextAnalysis.Analyzer(input.Index.AnalyzerId).Descriptor.Name}; " +
-                            $"candidates={input.Mandatory}; top_k={search.TopK?.ToString() ?? "all"}" + (input.Mandatory ? LimitDetail(search) : ""));
+                            $"candidates={input.Mandatory}; top_k={search.TopK?.ToString() ?? "all"}" + (input.Mandatory ? LimitDetail(search) : "") +
+                            (reads || narrowing is null ? "" : "; narrowed_by=" + narrowing));
                     }
-                    if (search.Inputs.Any(input => input.Mandatory)) { break; }
-                    if (search.IdentityRange is { } ids) { Add("KeyRangeScan", parent, detail: Limits(ids)); }
-                    else { Add("CollectionScan", parent); }
+                    if (reads || narrowing is not null) { AddAccess(search.Input, parent); }
                     break;
                 case DocumentIdentityPath identity:
                     Add("KeyLookup", parent, detail: "ids=" + identity.Ids.Count.ToString(CultureInfo.InvariantCulture) +

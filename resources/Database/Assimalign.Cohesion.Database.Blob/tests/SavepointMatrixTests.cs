@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Blob.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Storage;
@@ -160,7 +161,7 @@ public sealed class SavepointMatrixTests
             for (; registered < 65_535; registered++) { SavepointStreamCount.Begin(context); }
 
             // Act
-            var failure = Record.Exception(() => database.DataStorage.OpenWrite(database.Coordinator, context,
+            var failure = Record.Exception(() => database.DataStorage.OpenUpload(database.Coordinator, context,
                 static _ => ValueTask.CompletedTask, static _ => ValueTask.CompletedTask, CancellationToken.None));
 
             // Assert
@@ -170,7 +171,7 @@ public sealed class SavepointMatrixTests
             TransactionCoordinator.GetUndoFailureCode(refused!).ShouldBe("CK04010");
         }
         finally { for (int i = 0; i < registered; i++) { SavepointStreamCount.End(context); } }
-        await using (var stream = database.DataStorage.OpenWrite(database.Coordinator, context,
+        await using (var stream = database.DataStorage.OpenUpload(database.Coordinator, context,
             static _ => ValueTask.CompletedTask, static _ => ValueTask.CompletedTask, CancellationToken.None))
         { await stream.WriteAsync(new byte[] { 1 }, CancellationToken.None); }
         await database.Coordinator.RollbackToSavepointAsync(context, marker, CancellationToken.None);

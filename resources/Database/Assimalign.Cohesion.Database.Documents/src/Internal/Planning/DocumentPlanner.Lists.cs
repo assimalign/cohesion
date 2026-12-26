@@ -83,6 +83,10 @@ internal sealed partial class DocumentPlanner
                 Tighten(ref lower, between.Lower, isInclusive: true, isLower: true);
                 Tighten(ref upper, between.Upper, isInclusive: true, isLower: false);
                 break;
+            case OqlLikeExpression like when IsIdentity(like.Operand, alias) && LikeRange(like, alias) is { } range:
+                lower = Tighter(lower, range.Lower, isLower: true);
+                if (range.Upper is { } end) { upper = Tighter(upper, end, isLower: false); }
+                break;
         }
 
         // No id matches a value of another kind. The predicate itself decides that.

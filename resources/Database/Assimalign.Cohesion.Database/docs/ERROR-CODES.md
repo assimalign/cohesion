@@ -298,7 +298,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03050 | Duplicate definition, including a repeated enum label |
 | CS03053 | Schema/constraints |
 | CS03054 | Invalid foreign-key definition, including actions that would assign a generated referencing column. |
-| CS03056 | A dependency prevents a column change, including a generated expression input or a unique index required by a foreign key. |
+| CS03056 | A dependency prevents a column, index or key change, including a generated expression input, a primary key's index, or a primary key or unique index whose columns a foreign key references. |
 | CS03059 | Schema/constraints, including a non-immutable call in an array CHECK |
 | CS03061 | Schema/constraints |
 | CS03065 | Schema/constraints |
@@ -428,7 +428,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 51, checked before any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 52, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -763,7 +763,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
 | CS07001 | A full COPY window waited 30 seconds without delivery progress | — |
 | CS07002 | A COPY acknowledgment is malformed, decreases, exceeds the frames sent or arrives out of order | — |
-| CD04102 | Write conflict with a change committed after the snapshot; the message names the document, the collection, its indexes or its documents | — |
+| CD04102 | Write conflict, in a transaction at SNAPSHOT, with a change committed after the snapshot; the message names the document, the collection, its indexes or its documents | — |
 | CD04103 | Expected document version differs | — |
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |

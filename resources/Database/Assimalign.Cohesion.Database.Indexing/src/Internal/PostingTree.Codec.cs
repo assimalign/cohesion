@@ -45,8 +45,9 @@ internal sealed partial class PostingTree
     internal const int InlineLimit = 192;
     private const uint StateMagic = 0x54534c50; // PLST
     private const uint PageMagic = 0x54534750; // PGST
-    private const byte Version = 1;
+    private const byte Version = 2;
     private const int StateHeader = 16;
+    private const int UndoFloorBytes = 2 * sizeof(ulong);
     private const int PageHeader = 32;
     private const int EdgeSize = 24;
     private const int PageBytes = Storage.Units.Page.Size - Storage.Units.Page.HeaderSize;
@@ -55,12 +56,16 @@ internal sealed partial class PostingTree
     private const byte Branch = 1;
     private const byte Free = 2;
     private const int DepthLimit = 64;
+    // Pages one maintenance visit returns to storage for an emptied term.
+    internal const int ReleaseLimit = 16;
 
     // Byte 5 in term state distinguishes the compressed inline stream from its tree.
     internal long GetCount(PostingValue value) => OpenState(value).Count;
     internal ulong UndoFloor(PostingValue value) => OpenState(value).UndoFloor;
 
-    private readonly record struct State(long Count, long Root, long FreeHead, ulong UndoFloor);
+    // A new version takes no ordinal below UndoFloor. UndoWriter is the newest writer whose
+    // undo raised it. Both are zero for a term without an undo.
+    private readonly record struct State(long Count, long Root, long FreeHead, ulong UndoFloor, ulong UndoWriter);
     private readonly record struct Edge(PostingPosition Maximum, long Page);
     private readonly record struct Step(long Page, int Slot);
 
@@ -75,27 +80,28 @@ internal sealed partial class PostingTree
         }
         long count = ReadLong(bytes, 8);
         if (count < 0) { throw Corrupt(value.PageId); }
-        int end = bytes.Length - (bytes[6] == 0 ? 0 : sizeof(ulong));
+        int end = bytes.Length - (bytes[6] == 0 ? 0 : UndoFloorBytes);
         if (end < StateHeader) { throw Corrupt(value.PageId); }
         ulong floor = bytes[6] == 0 ? 0 : BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(end));
+        ulong writer = bytes[6] == 0 ? 0 : BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(end + sizeof(ulong)));
         if (bytes[5] == 0)
         {
             if (bytes.Length > InlineLimit || count > (end - StateHeader) / 2) { throw Corrupt(value.PageId); }
-            return new(count, 0, 0, floor);
+            return new(count, 0, 0, floor, writer);
         }
         if (end != 32) { throw Corrupt(value.PageId); }
         long root = ReadLong(bytes, 16);
         long free = ReadLong(bytes, 24);
         if (root <= 0 || free < 0) { throw Corrupt(value.PageId); }
-        return new(count, root, free, floor);
+        return new(count, root, free, floor, writer);
     }
 
     private static ReadOnlyMemory<byte> InlineData(byte[] bytes) => bytes.Length == 0 ? ReadOnlyMemory<byte>.Empty :
-        bytes.AsMemory(StateHeader, bytes.Length - StateHeader - (bytes[6] == 0 ? 0 : sizeof(ulong)));
+        bytes.AsMemory(StateHeader, bytes.Length - StateHeader - (bytes[6] == 0 ? 0 : UndoFloorBytes));
 
     private static byte[] NewState(State state, int size)
     {
-        var bytes = new byte[size + (state.UndoFloor == 0 ? 0 : sizeof(ulong))];
+        var bytes = new byte[size + (state.UndoFloor == 0 ? 0 : UndoFloorBytes)];
         BinaryPrimitives.WriteUInt32LittleEndian(bytes, StateMagic);
         bytes[4] = Version;
         bytes[5] = state.Root == 0 ? (byte)0 : (byte)1;
@@ -103,6 +109,7 @@ internal sealed partial class PostingTree
         {
             bytes[6] = 1;
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(size), state.UndoFloor);
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(size + sizeof(ulong)), state.UndoWriter);
         }
         WriteLong(bytes, 8, state.Count);
         if (state.Root != 0)

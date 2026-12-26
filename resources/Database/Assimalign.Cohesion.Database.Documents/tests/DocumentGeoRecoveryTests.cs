@@ -233,7 +233,8 @@ public sealed class DocumentGeoRecoveryTests
         finally { database.Catalog.AfterIndexPostingApplied = null; }
         changes.ShouldBe(0);
         (await IdsAsync(session, "SELECT META().id FROM items WHERE GEO_WITHIN_DISTANCE(p,{type:'Point',coordinates:[12,23]},0)")).ShouldBe(["a"]);
-        await DocumentSearchTests.RefuseAsync(session, near.Replace("LIMIT 2", "LIMIT 4096"), "CD05018");
+        // The search for the nearest has no room, and the documents are read and sorted.
+        (await IdsAsync(session, near.Replace("LIMIT 2", "LIMIT 4096"))).ShouldBe(["a"]);
         database.IsOffline.ShouldBeFalse();
     }
 }

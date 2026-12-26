@@ -56,9 +56,9 @@ comparison contract across joins, grouping, set operations and spills.
 The existing CLR value objects retain their structural equality. SQL callers
 can choose explicit output bytes when they need representation identity.
 
-## Spatial indexes in format 51
+## Spatial indexes in format 52
 
-The kind-8 marker now requires SQL record-space format 51. The read-only probe
+The kind-8 marker now requires SQL record-space format 52. The read-only probe
 refuses earlier formats, including 49, with CS06041. The extension tag of
 each kind-5 description encodes the method. Extension 4 describes a B-tree,
 5 describes full text and 6 describes one spatial key. Extension 6 carries
@@ -81,9 +81,10 @@ SQL uses shared cell key format 1 at a fixed budget of **10** cells.
 CreatePlanar receives the closed extent and declared SRID. CreateGeography
 uses 4326 and the WGS84 metre scale. Each cell id becomes an unsigned
 big-endian IndexKey. Each physical page and slot reference gets one posting
-per cell, with no payload. NULL and empty values have no postings. Changing
-the constant or the shared covering changes stored keys and requires a
-SQL format bump and an index rebuild.
+per cell, with no payload. A NULL value gets one posting under key 2^64-1
+and an empty shape gets one under key 2^64-2. Both keys lie above every cell
+id, so no filter reads them. Changing the constant or the shared covering
+changes stored keys and requires a SQL format bump and an index rebuild.
 
 The covering limit of 10 was measured on planar data only. The measurement
 used 1,024 rectangular polygons and 1,024 sloped line segments
@@ -151,7 +152,79 @@ and scans the table before returning any rows. The fetch tests writer and delete
 visibility before it decodes a row, and the normal WHERE evaluator rechecks the whole
 predicate. EXPLAIN reports the method or fallback reason. ANALYZE counts
 visible overflow candidates even when the regular cells found them too.
-Distance ordering remains an exact sort.
+
+### Nearest rows
+
+An ascending distance to one point with a LIMIT can read the index instead of
+the whole table. `SqlNearestSelectPlan` keeps the ordinary SELECT plan and its
+access path. It adds the reason for the sort, or the search of one execution.
+Costing chooses again for each binding, because the origin, LIMIT and OFFSET
+can be parameters.
+
+```mermaid
+flowchart TD
+    Plan["one ascending distance key with a LIMIT"] --> Choice{"origin, counts and table size"}
+    Choice -->|"search is possible"| Search["read cells around the origin"]
+    Choice -->|"a reason against it"| Sort["access path of WHERE, then the exact sort"]
+    Search -->|"no unread cell can hold a nearer row"| Rows["rows in the order of the sort"]
+    Search -->|"work, memory, a tie or an error"| Sort
+    Sort --> Rows
+```
+
+`SpatialCellIndex.NearestAsync` reads cells in growing squares around the
+origin. The evaluator of the statement measures each visible row and checks
+the whole WHERE, so both ways use the same distance. The search holds at most
+LIMIT plus OFFSET rows, up to 4,096, as Documents and Graph do.
+
+The rows and their order are those of the sort:
+
+- **Equal distances.** A scan and a spatial filter read rows in the order of
+  their references. The search orders equal distances in the same way. A B-tree
+  range reads rows in the order of its keys. The search then looks for one more
+  row and gives up when two distances are equal.
+- **NULL and empty shapes** have no distance. The search reads them by their two
+  keys and puts them where the sort places NULL.
+- **Shapes outside the extent** are in no cell or only partly in cells. The first
+  read measures every row with key zero.
+- **Errors.** A row that fails ends the search, and the sort decides. It may read
+  other rows, such as those of an index range in WHERE. An error in a row far
+  from the origin does not show, as with an ordered index and a LIMIT.
+- **Invalid geography** fails the sort. Its cover has the root cell of every
+  face. The search reads a root cell in any case, also when NULL rows fill the
+  page, so the statement fails with the index too.
+
+The search costs more for each row than the sort. The plan and the search count
+work in rows of a scan, about 0.5 µs each:
+
+| Work | Cost |
+|---|---:|
+| Row that a scan or a covering index reads | 1 |
+| Row that another B-tree or a spatial filter fetches | 8 |
+| Row that the sort measures and compares | 2 |
+| Range of cells that the search reads | 2 |
+| Term in a range, also one whose rows are gone | 4 |
+| Posting that the search reads | 1 |
+| Row that the search fetches | 8 |
+
+The search may use a quarter of the cost of the sort. It is chosen when this
+limit is at least 512 plus 36 for each row of LIMIT plus OFFSET. A globe query
+reads about 240 empty ranges before it finds a row. While it runs, the
+search corrects the cost of the sort by the share of rows that WHERE has
+admitted, since the sort does not measure the others. Past the limit no row has
+left the statement, and the sort starts. A filter that matches nothing near the
+origin thus adds at most a quarter to the time of the sort. The counts come from
+index counters, so a table with many row versions looks larger than it is.
+
+For a spatial filter the plan reads up to 1,024 terms of its ranges and takes one
+row for each. A point has one term. A shape with several cells counts more than
+once, which allows the search more work. The sort uses the terms again when there
+were fewer. For a covering index the plan counts up to 4,096 entries of its
+range. A unique seek always sorts.
+
+The statement is charged 64 KiB, 160 bytes for each row of LIMIT plus OFFSET and
+64 bytes for each row that the search measures. Without this memory it sorts.
+A search that gives up takes back its SQL/JSON path visits, so the sort has the
+whole allowance of the statement.
 
 ### Errors that could be hidden by a scan
 
@@ -159,7 +232,7 @@ Distance ordering remains an exact sort.
 |---|---|
 | Shape casts to DatabaseGeometry or unwraps DatabaseGeography. Pair rejects a non-shape or different families (CS02055). | Strict NULL handling precedes the call. Only an indexed column and a bound query in the same family qualify. Stored values are typed, so the cast cannot fail. |
 | Pair and the shared comparisons reject unequal SRIDs even for empty operands (CS02055). | Require equality with the declared SRID at every binding. Columns enforce it at assignment. Geography normalizes to 4326. |
-| Empty geometry or geography | Predicates served here are false. No posting is needed. Empty query shapes use the exact plan. |
+| Empty geometry or geography | Predicates served here are false. No filter reads the key of its posting. Empty query shapes use the exact plan. |
 | Planar envelope, intersects, within, contains and within distance | No additional kind or coordinate error for stored SQL values. Serve these and &&. Negative or nonfinite thresholds raise InvalidDistance (CS02055) on evaluation and stay exact. |
 | Planar covers constructs a collection for a non-point second operand. Depth, point or part limits raise a DatabaseTypeException (CS02022). | A depth-32 stored collection uses the root cell and reaches every nonempty probe. A query without room for wrapping runs exactly. Each SQL row fits well below half of 65,536 positions and 4,096 parts. A point second operand uses intersection. |
 | Geographic topology and both distance implementations can raise AntipodalEdge or AmbiguousHemisphere (CS02055), including in child parts. | Invalid stored geography uses a conservative whole-sphere cover. Every probe visits a face root, so the same rows reach the ordinary evaluation and raise the same errors. Invalid queries stay exact. |
@@ -186,7 +259,8 @@ Each PostingUndo joins the version ledger, so statement, savepoint and
 transaction rollback restore the document and all its cells. An update
 tombstones the old physical reference even when the shape is unchanged.
 The uncharged undo bound remains open in #1841. Each row can add up to ten
-cell changes per version plus planar overflow and the document marker.
+cell changes per version plus planar overflow and the document marker. A
+NULL or empty value adds one key.
 
 RENAME COLUMN changes the key name. A compatible type rewrite rebuilds
 cells using the replacement declaration and retained bounds. Removing a
@@ -215,9 +289,13 @@ distinguishes SQL NULL from an empty vector.
 
 CREATE INDEX reserves an owner with durable abandonment intent, creates
 the fixed root under the table lock and scans visible records. It charges
-64 KiB plus 48 bytes per document and 192 bytes per lexeme plus UTF-8 key
-and position bytes to StatementMemoryBudget before retention (CS05067).
-It sorts the streams by document and by term then document. BulkBuild
+64 KiB plus 48 bytes per document and 192 bytes per posting plus the bytes
+of its term and payload to StatementMemoryBudget before retention. The
+first refusal hands every entry to one external sort in the temp space.
+The sort takes the grant that the entries leave, at least 64 KiB, and
+shares the statement's temp quota. Without temp space or that grant the
+build refuses CS05067. Rewriting a table builds its posting indexes the same way.
+The streams are sorted by document and by term then document. BulkBuild
 installs them in bounded storage transactions, with journal checks,
 checkpoint opportunities and cancellation between transactions. The
 builder commits to settle snapshot visibility. It registers no writes of its
@@ -1043,6 +1121,8 @@ sample before its release accounting can be credited twice until the next accept
 Ordinary refresh does not wait on a contended probe gate; while stalled, the estimate still
 subtracts the engine's own reservations but has no page-count or age bound on staleness.
 It does not reserve blocks against unrelated writers.
+
+[Full-text and spatial index builds](#build-and-maintenance) sort their entries in this space.
 
 One directory belongs to one spilling engine. Two engines over one root start and can open
 different databases; the second spill refuses with CK05005 and names TempDirectory as the way out.
@@ -2003,7 +2083,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 51 retains index
+format 36 introduced the default key order (#1787); current format 52 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v13 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -2109,7 +2189,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 51 and compiled schema v13 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 52 and compiled schema v13 agree on the default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -2134,7 +2214,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 51 requires a count of included columns, including zero.
+extension 4. SQL format 52 requires a count of included columns, including zero.
 Compiled schema v13 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -3801,6 +3881,8 @@ for an index. #1629's exact DP search may replace eligible three-to-eight relati
 graphs with a certified plan after costing left-deep and bushy candidates (see the costing section below). Fallback
 later steps seek into the added input, and LEFT always preserves its left side. Each LEFT
 step tests its own residual before deciding whether to extend an unmatched row with NULL.
+The first pair also swaps where restrictions stay at their written level: in an assigned or
+inserted value, in a MERGE action and beside a recursive query.
 Proven non-throwing single-binding WHERE conjuncts also filter inputs before pair allocation and
 choose equality/range access through the SELECT selector (#1521). WHERE restrictions on a
 LEFT step's nullable binding remain above the join; right-only ON restrictions may filter
@@ -7545,7 +7627,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 51 and catalog registration kind 3 require a separate owner for every
+SQL record-space format 52 and catalog registration kind 3 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map. A tree owner cannot alias the catalog, a table, a sequence, a retired owner or
@@ -7636,7 +7718,7 @@ The events contain no indexed values.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 51 stores the ordered names of included columns in catalog index
+SQL data-storage format 52 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
 The catalog marker gates open before writable data recovery. B-tree page format 3 stores
@@ -7732,7 +7814,7 @@ The physical reference distinguishes versions even when successive keys and payl
 | Case | Why the visible entries match the visible rows |
 | --- | --- |
 | Other writers, rollback and deferred undo | A snapshot suppresses a writer that was active at capture or began afterwards, and ignores that writer's deleter. TransactionManager keeps an aborting writer in the active set until physical undo succeeds, including across a deferred-undo retry. Undo removes its inserts and clears its deleters on both sides before the sequence can become visible to new snapshots. |
-| Reader's own statements | The snapshot sees its owner's sequence. An own insert or replacement is visible, and an own tombstone hides the prior version. SQL serializes operations on a session and consumes the B-tree cursor while executing the statement. An open result retains the values produced then, so a later statement on the session cannot rewrite its contents. If a host ends the explicit transaction independently during execution, the covered read checks the owner's usability before returning its result. |
+| Reader's own statements | The snapshot sees its owner's sequence. An own insert or replacement is visible, and an own tombstone hides the prior version. SQL serializes operations on a session and consumes the B-tree cursor while executing the statement. An open result retains the values produced then, so a later statement on the session cannot rewrite its contents. If another thread ends the explicit transaction during execution, the end check of every statement refuses the result ("A statement whose transaction ends while it runs"). |
 | Savepoints | Rolling back to a marker unwinds the paired row and index receipts in reverse order. Earlier writes retain the owner's sequence. Successful rollback restores the pre-marker set of references and values. An incomplete partial undo blocks further statements in that transaction. |
 | CREATE INDEX and physical replacement | An exclusive table lock drains earlier writers. The build walks every physically stored version, including deleted versions, applies the predicate to that version and copies its original stamps and payload. Publication follows completion. A kept heap retains the corresponding index. A replacement heap and its new indexes are populated from the same converted versions and published together. Older snapshots retain their original owners. |
 | Recovery | WAL replays the row and index page changes in their physical brackets, including payload bytes. Recovery cleans losing writers and deleters before queries can use the reopened database. A catalog registration can expose only a completed build. A crash before publication leaves an unattached owner for reclamation. |
@@ -7765,7 +7847,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
-physical scan field. SQL format 51, B-tree index extension 4, B-tree page format 3,
+physical scan field. SQL format 52, B-tree index extension 4, B-tree page format 3,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -8797,6 +8879,45 @@ names. Before phase 4 the session dropped a transaction whose kernel state left 
 statement after it ran in auto-commit, and a commit of an ended transaction said "Cannot commit
 transaction in state '…'".
 
+### A statement whose transaction ends while it runs
+
+A session takes one statement at a time, but another thread can roll its transaction back, close
+the session, or close or drop the database while a statement runs. A rollback takes back the rows
+before the kernel transaction leaves `Active`, and the close of the database does the same. A
+statement that goes on then finds fewer rows and would return them, their count or the number of
+changed rows as a normal result.
+
+The session therefore checks at the end of every statement in an explicit transaction, not only of
+a covered read, that the transaction is usable and the database is open
+(`SqlDatabaseTransaction.CanPublishResult`). Both flags are set before the first row is taken back,
+so a check that passes proves that the statement read all of its rows. If the check fails, the
+session discards the result and throws what a statement gets that meets the end when it starts:
+`CK04006` while the rollback runs, `CK04005` after it, and `CS04005` when the session or the
+database closes. A failure of the statement itself is replaced in the same way, because it may only
+describe the rows that were taken back. That failure becomes the inner exception, except a storage
+or damage failure, which the layers above would find there and report instead
+(`DatabaseFailure.ReportEnd`). Damage that is real is reported by the next statement that reads it.
+A cancellation, a timeout, an abort by the kernel and an offline storage keep their own errors
+(`DatabaseFailure.StaysTrueAfterEnd`), also when the close of the database has already ended the
+transaction of an auto-commit statement. The kernel refuses the next change of a statement that
+writes, which stays `CS04005`.
+
+`SET CONSTRAINTS` has the same check. A rollback can take a parent row back before the row that
+refers to it, and the deferred check would then report a violation that never existed.
+
+A locking read and an `INSERT … SELECT` of several batches undo their own part with a savepoint
+when they fail. The savepoint is gone once the end has begun, so its refusal (`CK04008`, `CK04009`)
+gives way to the end as well. Only a rollback to a savepoint that stopped halfway keeps `CK04009`,
+because the transaction is still there.
+
+An auto-commit statement needs no check: its commit fails once the close has begun. A result is
+complete in memory or in temporary storage before it leaves the session, so no batch of it needs a
+check of its own. `COPY … TO STDOUT` is the exception. It sends rows while it reads them, always in
+its own transaction, and checks before each chunk that the database is open.
+
+`SqlResultAfterEndTests` stops a statement between two rows, with a user function that holds the
+rollback after it has taken the rows back.
+
 ## Statement bindings across catalog changes (#2264, #2278)
 
 A statement resolves names in one catalog image, including calls inside views, functions,
@@ -8987,6 +9108,40 @@ Uniqueness follows the existing index convention: null components participate
 in the key, including its duplicate check. A single numeric or Boolean offending
 value is carried when available; strings, binary values and composite keys are
 omitted, including the encoded index exception that could disclose them.
+
+### Dropping a primary key (#2266)
+
+`ALTER TABLE t DROP CONSTRAINT name` reaches the key through its index, because the key is not
+in the table's constraint list: `ExecuteDropConstraintAsync` takes the table's exclusive lock,
+finds the index by name and, for a primary key, calls `ExecuteDropPrimaryKeyAsync`.
+`SqlCatalog.DropPrimaryKeyAsync` writes the table record without the key, deletes the key's
+index record and removes its registration in one catalog write (`ReplaceTable` with the index
+slot as a dropped index). A crash therefore leaves the old key or none, and the open check that
+a keyed table has a primary-key index holds for both. After the commit the session removes the
+tree from the index manager, and reclamation frees its pages, as for DROP INDEX.
+In a declared script the statement receipt names the key's index, as DROP CONSTRAINT on a UNIQUE
+constraint does, so the receipt check matches the index the statement drops.
+
+- **NOT NULL stays.** CREATE TABLE and ADD CONSTRAINT store NOT NULL on each key column, so
+  the table without the key keeps it, also after reopen. `ALTER COLUMN c DROP NOT NULL`
+  removes it once the column is in no key.
+- **A foreign key refuses the drop.** A foreign key whose referenced columns are the key's
+  columns, on another table or on the table itself, refuses it with CS03056 (2BP01). The text
+  names the foreign key and its table. The check runs under the table's exclusive lock. Adding a
+  foreign key takes an exclusive lock on its parent too, so none can appear before the key is
+  gone. A foreign key records columns, not an index, so the refusal stands even when another
+  unique index covers the same columns. DROP INDEX and DROP CONSTRAINT on a unique index that a
+  foreign key uses give the same text.
+- **DROP INDEX stays refused** on the key's index (CS03056). Its text names the DROP
+  CONSTRAINT statement that drops the key.
+- **Plans follow the catalog.** The commit advances the catalog generation, so a cached plan,
+  an ON CONFLICT plan without a target and a plan planned before the drop bind again and no
+  longer use the key. A statement planned through the key before the drop finds the table
+  version changed when it runs, binds again and reads the rows of its snapshot by a scan.
+- **A new key** can be added afterwards with ADD CONSTRAINT, on other columns or under the old
+  name. It builds a new tree; the name is free once the drop has committed.
+- CASCADE and RESTRICT after the constraint name are a syntax error (CS00003); the parser
+  accepts neither.
 
 ### Deferred foreign-key validation
 
@@ -10491,7 +10646,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 51 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 52 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -10698,7 +10853,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 51 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 52 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -11683,7 +11838,7 @@ Cancellation after publication cannot undo it.
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 51); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 52); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -11854,7 +12009,7 @@ deleter to prune. The payload limit is 8,076 bytes
 `SqlStorage.CatalogPayload` checks and strips the prefix. A short or nonzero
 prefix reports `CS06059` with the page and slot.
 
-The current record-space format is 51. Kinds 3, 6 and 9 store index registrations,
+The current record-space format is 52. Kinds 3, 6 and 9 store index registrations,
 views and sequences. [Open](#sql-creation) checks the kind-8 format marker. An unknown
 kind or a malformed receipt chain in an established database with the admitted format
 reports `CS06059` with the page and slot of the offending record.
@@ -11893,7 +12048,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 51 requires the complete table extension 10 record,
+after the existing constraints. Current format 52 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -11971,7 +12126,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 51 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 52 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -12046,7 +12201,7 @@ operations continue to accept namespace strings without requiring a namespace re
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 51. The engine stamps it during creation and checks it
+  identifies SQL format 52. The engine stamps it during creation and checks it
   before the first write, as described under [SQL creation](#sql-creation).
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -12185,7 +12340,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. SQL checks the format 51 marker before the first write.
+names. SQL checks the format 52 marker before the first write.
 
 #### Catalog: Persisted SQL expressions are canonical text
 

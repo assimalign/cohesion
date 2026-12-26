@@ -100,6 +100,9 @@ Cohesion matches PostGIS in assigning SRID 4326 to geography with SRID 0.
 - PostGIS limits several accessors and predicates to geometry. Cohesion also supports geography point access, kind, validity, contains, within and disjoint.
 - PostGIS can implicitly convert between some argument types. Cohesion requires one family per pair and an explicit cast to change families.
 - PostGIS geography `<->` uses the sphere. Cohesion uses the same WGS84 spheroid as two-argument geography distance.
+- PostGIS reads the nearest rows from an index only for `<->`, for an origin of any shape and
+  without a LIMIT too. Cohesion also reads them for `ST_Distance`, but needs one point, a LIMIT
+  and an ascending order. See [nearest rows](#nearest-rows).
 - PostGIS computes geocentric boxes for geography. Cohesion refuses nonempty non-point geography pairs for `&&` because the shared library has no such envelope.
 - PostGIS supports spatial comparisons and grouping. Cohesion refuses them and spatial B-tree keys.
 - PostGIS can store large shapes out of line. Cohesion limits each complete SQL row to 8092 bytes.
@@ -118,6 +121,12 @@ NULLS, INCLUDE, WHERE and unknown, duplicate or nonliteral options are syntax
 errors (CS00003). Specify all four finite numeric bounds in any order, with
 xmin < xmax and ymin < ymax. A partial, nonfinite or inverted box also fails
 with CS00003.
+
+Rows of any number can be indexed. When the index entries exceed
+StatementMemoryBudget, CREATE INDEX sorts them in temporary files. It refuses
+with CS05067 only where the engine has no temporary space, which an in-memory
+engine gets from an explicit TempDirectory. FULLTEXT indexes and ALTER TABLE
+statements that rewrite the table build these indexes the same way.
 
 GEOMETRY requires a declared SRID (CS05112). Zero counts. The closed extent
 is required except at SRID 4326, where omission means (-180 -90, 180 90).
@@ -152,9 +161,46 @@ invalid inputs, a negative or nonfinite distance, an invalid spheroid option,
 a whole-domain covering, a query that could exceed the ST_Covers collection
 budget, an unavailable snapshot or a conjunct that might otherwise hide a
 row error. Existing binding errors still apply. Geography `&&` always uses
-exact evaluation, including the unsupported non-point case. Neither
-`ORDER BY col <-> shape LIMIT k` nor `ORDER BY ST_Distance(col, shape) LIMIT k`
-uses a nearest-neighbour lookup. Both sort exact distances.
+exact evaluation, including the unsupported non-point case.
+
+### Nearest rows
+
+```sql
+SELECT name FROM places WHERE open ORDER BY position <-> @here LIMIT 10
+```
+
+This reads the rows nearest to an origin from the spatial index. `origin <-> col`,
+`ST_Distance(col, origin)` with two arguments, and an output alias or position for
+one of them are the same order. The rows and their order are those of the sort. Equal
+distances keep the order that they have without the index. NULL and empty shapes
+have no distance and take the place of NULL, first unless `NULLS LAST` says otherwise.
+
+The index serves a SELECT from one table when all of these hold:
+
+- The distance is the only ORDER BY key and it ascends.
+- The origin has only literals and parameters. It is one point with the SRID of the
+  column. For GEOMETRY it lies inside the extent of the index.
+- LIMIT is at least 1. LIMIT and OFFSET are literals or parameters, and their sum is
+  at most 4,096.
+- The SELECT has no DISTINCT, grouping, row lock, subquery, outer reference or
+  volatile expression.
+- WHERE does not bind a unique key and does not use a full-text index.
+- The index is visible to the statement. A SNAPSHOT transaction does not see an index
+  that was created after it began.
+- The table is large for the page. A scan of about 730 rows is enough for LIMIT 1,
+  1,200 for LIMIT 10, 5,500 for LIMIT 100 and 49,000 for LIMIT 1000. A WHERE that
+  uses another index counts the rows of that index, and needs fewer unless the
+  index covers the statement.
+
+WHERE is checked for each row that the search reads. An error that WHERE or an output
+would raise for another row does not show. If WHERE refuses most rows near the origin,
+the search stops early and the statement sorts. The search uses at most a quarter of
+the estimated work of the sort. It also stops when the statement has no memory for it.
+
+EXPLAIN shows SpatialNearestScan with `nearest`, the number of rows, and `work_limit`.
+Otherwise the row of the access path gives the reason after `NEAREST unused:`. EXPLAIN
+ANALYZE adds `candidates`, the postings read, or says that the search gave up. The
+rows that it read then count for the access path too.
 
 `COHESION_SCHEMA.INDEXES` shows `SPATIAL` for geography or
 `SPATIAL (xmin ymin, xmax ymax)` with the effective geometry bounds in
@@ -570,7 +616,8 @@ are syntax errors (CS00003). Both index and function configurations accept
 `simple` and `english` without accent folding. The default is fixed at
 `english`, matching pg_catalog.english on the PostgreSQL 16.15 reference
 server. There is no session setting. An unknown name reports CS05101 and a
-nonconstant function configuration reports CS05102.
+nonconstant function configuration reports CS05102. A build whose entries exceed
+the memory budget uses temporary files, as a [spatial index](#spatial-indexes) does.
 
 `COHESION_SCHEMA.INDEXES` reports one row per key with DIRECTION
 `FULLTEXT (english)` or `FULLTEXT (simple)` and NULL in NULL_PLACEMENT.
@@ -703,7 +750,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 51 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 52 stores each key’s effective order in B-tree index extension 4.
 Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -889,7 +936,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 51 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 52 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -967,7 +1014,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 51 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 52 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -2932,7 +2979,7 @@ A single ALTER COLUMN TYPE publishes its replacement atomically. A script with s
 such statements can stop between them. The schema add-on uses the same statement
 boundaries. It can drop and re-add a foreign key around a change to both sides.
 
-Current format 51 stores multi-record script receipts in kind 12 and one
+Current format 52 stores multi-record script receipts in kind 12 and one
 registration per index in kind 3. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
@@ -3673,7 +3720,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog payload can hold **8,076 encoded bytes**. The following limits
-apply in SQL storage format 51. Name lengths, quoting, expressions and other
+apply in SQL storage format 52. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3806,7 +3853,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 51 with an error that names
+open a database on any format except 52 with an error that names
 the database, the format it found and the format it supports. When the journal
 needs replay, the engine checks the catalog marker and index roots in Storage's
 read-only recovered view before writing to the database. A format refusal leaves
@@ -3815,7 +3862,7 @@ unsupported tree format is refused with CK06101. An established database
 requires its format marker. Only a declaration can finish an interrupted creation.
 Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE
 default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use
-format 51, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
+format 52, storing canonical JSONB values, structural index keys, foreign-key timing and per-index
 owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling;
 earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse
 its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C#
@@ -4083,6 +4130,19 @@ SqlInvalidStatementConformanceTests corpus exercises these refusals in process a
 CREATE TABLE IF NOT EXISTS succeeds without validating key declarations when the table already
 exists and leaves it unchanged, matching PostgreSQL parse_utilcmd.c:202 (without its NOTICE).
 Refusing repeated FOREIGN KEY child columns is stricter than PostgreSQL.
+
+`ALTER TABLE t DROP CONSTRAINT name` drops a primary key (#2266). The key and its index go in
+one catalog commit, so after a crash the table has its old key or none. The key's columns stay
+NOT NULL, as in PostgreSQL; `ALTER COLUMN c DROP NOT NULL` removes that afterwards. A foreign
+key whose referenced columns are the key's, on another table or on the table itself, refuses
+the drop with CS03056, and the message names the foreign key and its table. DROP INDEX and
+DROP CONSTRAINT on a unique index that a foreign key uses give the same message. The refusal
+stands even when another unique index covers the same columns. DROP INDEX on a primary key's
+index stays refused with CS03056, and the message names the DROP CONSTRAINT statement. A new
+primary key can be added afterwards, on other columns or under the old name. Statements bound
+after the drop do not use the key: ON CONFLICT without a target arbitrates on the remaining
+unique indexes, and a cached plan binds again. CASCADE or RESTRICT after the constraint name is
+a syntax error (CS00003).
 
 ## Grouping and aggregate functions (#1020)
 
@@ -5534,7 +5594,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 51 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 52 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5756,7 +5816,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 51
+in the search value. The structural key cannot reconstruct display scale. SQL format 52
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -7871,7 +7931,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 51, with no compatibility reader.
+The current record-space format is 52, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7945,8 +8005,8 @@ An earlier target passes through the destructive-change gate (CS03105).
 Verify compares the target to the record (CS03103). The engine tracks only scripts.
 SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
 
-The add-on can add a named primary key to a table without one. SQL cannot drop or
-replace a primary key, redefine a domain in place, or declare principals and grants.
+The add-on can add, drop or replace a named primary key, as a destructive change.
+SQL cannot redefine a domain in place or declare principals and grants.
 The add-on refuses those plans before any script runs in that database. SQL has no
 column-reorder operation. The add-on ignores declaration order for surviving columns
 and appends new columns. A pure reorder records a revision with no table change.
@@ -8066,7 +8126,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 51 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 52 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

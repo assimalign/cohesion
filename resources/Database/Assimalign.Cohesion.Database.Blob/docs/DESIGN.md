@@ -77,12 +77,8 @@ Writers' wait counts and total pause duration per episode are diagnostics; no du
 a test. Transactions DESIGN records the lock order, events and exact counters. No format change. Stream chunk admission retains upload lifetime
 cancellation through final Flush/Dispose; only two distinct cancellable tokens allocate a link.
 
-Blob holds a database-wide writer grant through admission, so only one writer can reach the
-kernel pause at a time. After recording each wait, the blocked probe cancels that statement,
-finishes its cleanup and holds that writer outside the engine until checkpoint recovery. All
-four real writers therefore reach admission in each episode; this probe does not claim four
-simultaneous kernel waiters. The disabled comparison uses the same load and never cancels
-because it records no admission waits. Production cancellation and writer locking are unchanged.
+The four writers of the blocked probe write different blobs, so all four wait for admission at the
+same time, each with the locks of its own blob.
 
 ## Refused opens preserve every file (#1744)
 
@@ -413,7 +409,7 @@ checkpoints, the floor that fails every worker-wide backoff or stall of one back
 the median second's share of the no-fault checkpoints as a secondary signal. A smaller worker-wide
 slowdown can pass; the deterministic signal that would catch it is required follow-up work (the
 SQL engine's DESIGN.md, "Engine-owned background workers"). It also checks that a writer queued
-for the database writer lock when the database goes offline (a
+behind another writer of the same blob when the database goes offline (a
 header slot write, a journal fsync or a journal drain failing) gets the coded refusal at once
 instead of waiting for the reopen: an offline database undoes nothing, so the writer holding the
 lock keeps it, and the coordinator ends every lock wait instead
@@ -585,9 +581,10 @@ format specifies its own format byte and link/payload offsets in the storage doc
 
 ## Atomic publication and recovery
 
-An upload holds one logical `TransactionContext`. Each full chunk applies in a small physical
-statement bracket through `TransactionCoordinator.ApplyStatementAsync`; each created record
-is tracked by the shared version store. The stream holds one chunk buffer, not the object.
+An upload holds one logical `TransactionContext`. Its chunks apply in physical
+statement brackets through `TransactionCoordinator.ApplyStatementAsync`; each created record
+is tracked by the shared version store. The stream holds one chunk buffer, not the object, and
+during a write up to 16 encoded chunks beside it.
 Flush can persist chunks while leaving them unpublished. Successful disposal finishes the last
 chunk, tombstones replaced content, saves metadata, and commits the automatic transaction.
 Inside an explicit transaction it only finishes the statement; transaction commit publishes
@@ -612,6 +609,42 @@ the kernel reads recovery journal frames sequentially rather than retaining thei
 The version ledger and page directory retain small per-record/page identifiers; the payload
 itself stays on disk. File-backed storage is required when content exceeds available memory.
 
+### Chunks per bracket
+
+All writers of a database share one apply gate, and a turn at a contended gate costs about 25
+microseconds more, because the next writer has to be woken. The engine therefore takes as few turns
+as it can:
+
+- A write call stores the chunks that it completes in brackets of up to 16
+  (`BlobStorage.ChunksPerBracket`, about 128 KiB). None of them waits for the next call, so a slow
+  source holds no complete chunk in memory. A bracket of more chunks would save little and make
+  the other writers wait longer.
+- The bytes behind the last complete chunk are stored in the bracket that changes the catalog.
+  An upload below one chunk is one bracket.
+- A replacement and a delete tombstone the old chunks in brackets of 16. The last ones go into the
+  bracket that changes the catalog, so the delete of a blob of up to 16 chunks is one bracket.
+
+A bracket that fails leaves none of its chunks and none of their entries in the undo ledger.
+
+With this and the locks on names, measured on 4 cores in memory against the engine that let one
+writer at a time into a database (uploads per second):
+
+| Load | Clients | Before | Now |
+| --- | --- | --- | --- |
+| Small uploads | 1 | 6,630 | 7,260 |
+| | 4 | 4,760 | 9,410 |
+| | 16 | 4,870 | 10,680 |
+| Uploads of 1 MiB | 1 | 125 | 150 |
+| | 4 | 125 | 147 |
+| Transactions of 50 small uploads | 1 | 41,600 | 44,700 |
+| | 4 | 42,600 | 27,100 |
+| | 8 | 38,600 | 30,100 |
+
+The last two rows are the price. Several clients whose transactions hold many small uploads used to take
+turns with whole transactions, and nothing waited in between. Now they take turns with every
+upload, and the hand-over costs more than the upload. A client that waits behind another client's
+slow upload gains more: a small upload beside it waited for its end and now takes 2 milliseconds.
+
 ## Sessions, concurrency and ownership
 
 Container operations exist only on the session (owner decision 32 of 2026-10-06):
@@ -620,7 +653,7 @@ Container operations exist only on the session (owner decision 32 of 2026-10-06)
 automatic transaction; containers it returns are bound to it and use the same coordinator and
 explicit transaction, without a session parameter on their operations. Until decision 32 the
 database carried session-less copies whose containers used automatic transactions outside any
-session. The engine has one writer at a time, so a write through one of them (a create, a drop,
+session. The engine had one writer at a time then, so a write through one of them (a create, a drop,
 an upload or a delete) while the caller's own session held an explicit transaction's writer lock
 waited for that transaction, and a caller that awaited it before ending the transaction waited
 until the call's token was canceled. With the session as the one entry point that self-wait
@@ -639,11 +672,58 @@ in the current-transactions gauge but move none of the begin, commit or rollback
 emit no Verbose kernel lifecycle events. A real explicit rollback still counts. Read-only pins
 append no lifecycle records (#1280); registered statement snapshots are outside this change.
 
-Mutations take the shared lock manager's database exclusive lock before physical application.
-This conservative first version serializes writers for the upload lifetime; snapshot readers
-continue concurrently. Under that lock, the engine compares snapshot-visible metadata with
+**A download whose transaction ends during a read reports the end.** The content stays only as long
+as the transaction runs. When another thread ends it, the version purge can take the content while
+the read takes its chunks, and a rollback takes back the content that the transaction wrote itself.
+The chunks are then gone, or their places hold another blob. `BlobGuardedStream` therefore checks
+after every read, before it hands out the bytes or the error, whether the operation has ended
+(`BlobOperation.HasEnded`). If so, it clears the caller's buffer, and the caller gets what a read
+after the end gets: `CK04002`, `CK07004` for a closed session, or an `ObjectDisposedException` for a
+closed database or stream. A rollback and the disposal of the database count from their start,
+because the kernel keeps the transaction active while it takes back the changes.
+
+**A writer locks what it changes.** It keeps the lock until its transaction ends, and another
+writer waits for it only when it changes the same thing. An upload therefore stops no other upload
+for as long as it takes, and the commits of several clients can share one flush of the journal.
+
+| Change | Database | Name of the container | Name of the blob |
+| --- | --- | --- | --- |
+| Upload, delete a blob | Intent exclusive | Intent exclusive | Exclusive |
+| Create, drop a container | Intent exclusive | Exclusive | |
+| Declared containers | Exclusive | | |
+
+- The drop of a container waits for the writers of its blobs, and a writer of a blob waits for the
+  drop. The declared containers of a database wait for all of its writers.
+- A lock is on the name and not on the identity, because a container that is being created has no
+  identity that another transaction can see. The lock table holds a 64-bit FNV-1a hash of the name.
+  Two names with one hash wait for each other, which is safe.
+- Snapshot readers take no lock.
+- A wait has no time limit of its own. It ends with the token of the caller, with the end of the
+  waiter's transaction, or when the database goes offline.
+- An explicit transaction keeps one lock for each blob that it writes, as one of the Key-Value model
+  does for each key.
+- **An operation that waits holds none of its own locks meanwhile.** `BlobDatabase.LockAsync` tries
+  all of them. When one is not free, it gives the others back, waits for that one, and tries again.
+  A writer that waited for a blob with a mark on the container would keep the transaction that has
+  changed this blob from dropping the container, and each would wait for the other.
+- So only the locks that an explicit transaction keeps from its earlier operations can close a
+  circle. Two of them can wait for each other when they change the same names in different orders. A
+  drop counts as a change of every blob of the container that another transaction has written. The lock
+  manager refuses the request that would close the circle, and that transaction aborts with
+  `DatabaseTransactionDeadlockException` (`CK04015`). The caller can run it again. An operation
+  outside an explicit transaction is never refused this way.
+- The lock queue is first come, first served. While a drop waits for a slow upload, later writers of
+  that container wait behind the drop. While the declared containers wait, all later writers do.
+- An upload keeps its transaction open until its stream is disposed. The version purge keeps what a
+  snapshot of that age can see, so the replaced and deleted content of all blobs stays in the file
+  until the upload ends.
+
+Before, every writer took one exclusive lock on the database for the lifetime of its upload. The
+SQL engine locks a table and its rows in the same two steps.
+
+Under its locks, the engine compares snapshot-visible metadata with
 the latest state and rejects stale writes. Latest snapshots exclude committed contexts
-still tracked between writer-lock release and coordinator untracking (#1664), mirroring
+still tracked between lock release and coordinator untracking (#1664), mirroring
 Documents' filter (db1a2e3bf) while preserving caller-owned writes and excluding every
 other tracked context; this applies to container creation/deletion, container metadata,
 blob replacement metadata and blob deletion. PostgreSQL likewise ends transaction
@@ -652,15 +732,15 @@ A session admits only one active operation/stream.
 This avoids overlapping uploads in the same transaction replacing the same original version.
 When a transaction ends, the lock manager releases its grants and fails the requests it still has
 queued, so an operation whose session closes or whose transaction rolls back while it waits for
-the writer lock fails at once. A request queued just after that release is granted later, so
+a lock fails at once. A request queued just after that release is granted later, so
 the operation also checks its context once the grant arrives and releases the grant if the
-transaction has ended (`BlobLifecycleTests`); without that check the database writer lock stayed
-granted to an ended transaction and every later writer waited forever. The kernel sets an ended
-transaction's state before it releases its locks, which is what makes the check sufficient. The
-Documents and Graph engines have the same check, and KeyValuePair has it for key locks. The
+transaction has ended (`BlobLifecycleTests`); without that check the lock stayed
+granted to an ended transaction and every later writer of the name waited forever. The kernel sets
+an ended transaction's state before it releases its locks, which is what makes the check
+sufficient. The Documents and Graph engines have the same check, and KeyValuePair has it for key locks. The
 release goes through the coordinator's lock manager, which leaves it to the transaction manager
 while the manager still tracks the transaction: a rolled-back transaction whose undo the kernel
-had to defer keeps the writer lock until the version-purge pass completes the undo, so a late
+had to defer keeps its locks until the version-purge pass completes the undo, so a late
 operation's clean-up cannot hand the next writer the lock over blob versions the undo has not
 removed yet (#1226, `Database.Transactions` DESIGN.md, "Ending a transaction").
 
@@ -675,8 +755,8 @@ and advises committing in smaller transactions. This refusal follows the same
 abort rule as any other failed operation.
 
 An operation that fails inside an explicit transaction still aborts the whole transaction
-(owner, 2026-10-25, #1726). An upload writes a physical bracket per chunk, and a delete
-tombstones the chain chunk by chunk and its metadata separately. The partial-undo substrate
+(owner, 2026-10-25, #1726). An upload writes its chunks in physical brackets of up to 16, and a
+delete tombstones a chain in the same way. The partial-undo substrate
 preserves this failure rule; marker controls also refuse while a write stream is open (CK04010). Until #1225 the session then
 dropped the rolled-back transaction from view, so the next operation silently ran in autocommit
 and the caller's `RollbackAsync` threw. The session now follows the contract the Graph engine set
@@ -687,7 +767,7 @@ records the reference-engine evidence (PostgreSQL, Neo4j, RavenDB) both engines 
 
 1. The failure rolls the transaction's work back at once and releases its locks, so the aborted
    transaction blocks no other writer while it waits for the caller. (When the undo itself fails,
-   the kernel keeps the writer lock until its version-purge pass completes the undo; see
+   the kernel keeps the locks until its version-purge pass completes the undo; see
    `Database.Transactions` DESIGN.md, "Ending a transaction".)
 2. The transaction stays the session's `CurrentTransaction` and reports `TransactionState.Faulted`.
    Every later operation on the session fails with `CB04001`: `OpenWriteAsync`,
@@ -702,14 +782,14 @@ records the reference-engine evidence (PostgreSQL, Neo4j, RavenDB) both engines 
    transaction that did not commit may be repeated and raises nothing; a rollback of a committed
    transaction is refused. This holds when the rollback, or the session's disposal, runs while an
    operation of the transaction is still running on another thread (a large delete tombstoning
-   its chain chunk by chunk, an upload between chunks): the kernel admits no physical bracket of a
+   its chain, an upload between two writes): the kernel admits no physical bracket of a
    transaction whose end has begun and waits for the one already applying before it undoes the
    transaction (Transactions [DESIGN.md](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#ending-a-transaction-under-a-running-statement)),
    so the running operation fails with `DatabaseTransactionAbortedException` and writes nothing
    that outlives the rollback. Before that rule, the operation went on stamping chunks with the
    rolled-back sequence after the undo; once a checkpoint truncated the abort record, recovery
    read those tombstones as committed and the purge reclaimed the content of a blob that was never
-   deleted. An operation still waiting for the writer lock fails at once.
+   deleted. An operation still waiting for a lock fails at once.
 4. `CommitAsync` fails with `CB04001`, commits nothing, and ends the transaction (`RolledBack`).
    It keeps that answer after the transaction has ended some other way, so a host's commit gets
    `CB04001` whether it runs before or after the server session's teardown disposed the
@@ -719,22 +799,22 @@ records the reference-engine evidence (PostgreSQL, Neo4j, RavenDB) both engines 
    an open stream included). A
    commit the kernel aborts throws `DatabaseTransactionAbortedException` and leaves the
    transaction `Faulted` and ended. A commit while an operation of the transaction still runs (a
-   stream still open, or an operation waiting for the writer lock) is refused before it starts
+   stream still open, or an operation waiting for a lock) is refused before it starts
    ("An operation of the transaction is still running; commit after it completes.") and leaves
    the transaction active.
 5. Every failure of an operation that started counts: an unknown container, an upload refused
    because the blob exists and `Overwrite` is false, a snapshot conflict, an upload stream whose
    chunk write, publication or cancellation fails after it persisted chunks, a canceled wait for
-   the writer lock, a read stream whose read fails (a canceled `ReadAsync`, a checksum mismatch, a
-   storage error), and a stream whose disposal fails. Failures that come before an operation
-   starts leave the transaction unchanged: argument validation (a null, empty or whitespace name,
-   an invalid read buffer), a read on an operation that already ended, `ExecuteAsync` (Blob has no
+   a lock, a read stream whose read fails (a canceled `ReadAsync`, a checksum mismatch, a
+   storage error), and a stream whose disposal fails. These failures leave the transaction
+   unchanged: argument validation (a null, empty or whitespace name, an invalid read buffer), a read
+   on an operation that already ended or that ends during the read, `ExecuteAsync` (Blob has no
    statement language), and the refusal of a second concurrent operation on the session.
 6. Autocommit operations are unaffected: a failure ends only its own operation transaction.
 7. A rollback or commit observes its cancellation token only before it starts, and one that has
    started runs to completion and always ends the transaction (#1226): the transaction kernel
    completes a started rollback whatever fails (a lost abort record is ignored, and a failed undo
-   is retried by the kernel with the writer lock held), and it aborts a commit it cannot complete.
+   is retried by the kernel with the locks held), and it aborts a commit it cannot complete.
    Until #1226 a journal or storage failure could leave the context active behind a failed
    rollback, and the session kept the transaction `Faulted`, refusing work with `CB04001`, until a
    later rollback completed; that end-failure state is gone, as it is in Graph. The kernel still
@@ -1207,8 +1287,7 @@ off, `src/backend/storage/file/fd.c:3966-3987`), scoped to the database.
 
 `BlobStorageOperationsTests` covers it in process and over the wire with a fault-injecting
 strategy over durable in-memory handles, reopening with and without the unconfirmed record's
-bytes; the open transaction and the download are readers, because the engine's single database
-writer lock would otherwise block the failing upload.
+bytes; the open transaction and the download are readers.
 
 **Buffer pool and checkpoint options (#1254).** `BlobDatabaseEngineOptions` (and
 `BlobDatabaseEngineBuilder`) carry `BufferPoolCapacity` (32 MiB; whole 8 KiB pages, at least
@@ -1253,7 +1332,7 @@ committed-unconfirmed. The journal-buffer fault helper uses only the public jour
 
 **Deferred undo is retried on its own backoff (#1226).** The version-purge worker retries a
 rollback's failed undo about 100 ms after the deferral, then at doubling delays up to
-`MaintenanceInterval`, so a transient failure releases the database writer lock within about a
+`MaintenanceInterval`, so a transient failure releases the locks of the transaction within about a
 second (`Database.Transactions` DESIGN.md). A retry that fails makes the engine report
 `Faulted`; the first pass with no failure and no undo still deferred clears it. A full pass that
 fails keeps the database's failure, and the server's `CB06003` refusal of it, until a later
@@ -1289,9 +1368,9 @@ engine-level shape:
 - During the build, each supplied database callback runs once. Its `BlobDatabaseBuilder` accepts
   container names by the same nonblank-name check as runtime creation. Names compare ordinally,
   and a duplicate is refused at `AddContainer`.
-- Provisioning takes the database writer lock and reconciles its container declarations in one
-  transaction. It creates missing containers and adopts existing containers by writing a `Schema`
-  ownership version with the database name as `OWNING_SCHEMA`. A container previously owned by
+- Provisioning waits for every writer of the database and reconciles its container declarations in
+  one transaction. It creates missing containers and adopts existing containers by writing a
+  `Schema` ownership version with the database name as `OWNING_SCHEMA`. A container previously owned by
   this database that is absent from the declarations becomes `Adhoc`. Both ownership changes
   retain the container identity and its blobs. A failed transaction rolls back the entire set.
   Opening with identical declarations appends no provisioning records to the catalog or journal.
@@ -1675,9 +1754,9 @@ listings and statistics answer from there and read no page. The type is shared s
 the order of the versions of a name, the point at which each change enters, and what is locked. This
 section says what the Blob catalog adds.
 
-**One writer.** A mutation holds the writer lock of the database from its first change to its end
-(`BlobDatabase.LockWriterAsync`). The directory relies on it: the versions of one writer lie side by
-side.
+**One writer of a name.** A mutation holds the lock of the name that it changes to the end of its
+transaction ([Sessions, concurrency and ownership](DESIGN.md#sessions-concurrency-and-ownership)).
+The directory relies on it: the versions of one writer lie side by side in the history of a name.
 
 **What a version holds.** A `BlobContentVersion` is the metadata of a blob without its container and
 its name, which the directory holds once for all versions. A media type repeats from blob to blob,
@@ -1871,14 +1950,16 @@ flowchart TD
 #### Storage: Upload and publication
 
 An upload retains one 8064-byte content buffer, the head and tail locations, a
-length counter, and an incremental CRC register. Filling or flushing the buffer
-creates a chunk through `TransactionCoordinator.ApplyStatementAsync`. In that
-same bounded physical bracket it patches the preceding unpublished chunk's next
-pointer. The version ledger records the new chunk under the caller's logical
-transaction. No whole-object byte array or list of chunk payloads is retained.
+length counter, and an incremental CRC register. A write or a flush creates its
+chunks through `TransactionCoordinator.ApplyStatementAsync`, up to 16 in one
+physical bracket ("Chunks per bracket"). In the same bracket it patches the next
+pointer of the unpublished chunk before them. The version ledger records each new
+chunk under the caller's logical transaction. No whole-object byte array is
+retained, and no chunk payload outlives the call that wrote it.
 
-Disposal flushes the final buffer and invokes the engine's completion callback.
-That callback publishes the metadata head and commits an automatic transaction;
+Disposal invokes the engine's completion callback and hands it the write of the
+bytes that are still in the buffer. The callback runs that write in the bracket
+that publishes the metadata head, and commits an automatic transaction;
 an explicit session transaction retains publication until its own commit. The
 old chain remains untouched for readers. `Flush` alone never publishes metadata.
 The kernel's logical commit record makes all preceding physical brackets durable.
@@ -1894,9 +1975,12 @@ snapshot until stream disposal, including across a concurrent overwrite/delete.
 
 #### Storage: Deletion and bounded recovery
 
-`TombstoneContentAsync` marks each old chunk in a separate physical bracket under
-the deleting logical context. The catalog tombstone shares that logical context,
-so rollback restores both. Committed tombstones are reclaimed only after every
+`TombstoneContentAsync` marks up to 16 old chunks in one physical bracket under
+the deleting logical context, and returns the last ones for the bracket that changes
+the catalog. The catalog tombstone shares that logical context, so rollback restores
+both. It reads the chain outside the apply gate. When the transaction has ended on
+another thread and the purge has taken a chunk since, the failed read is reported as
+the abort and not as damage. Committed tombstones are reclaimed only after every
 snapshot that could see their content has closed. The shared `DeleteRecord`
 returns an empty page to the free-space map at physical commit; rollback restores
 the page and its owner membership. A page holds chunks of several uploads, so it
@@ -1964,8 +2048,8 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 Catalog open and cached metadata reads use confirmed copies and retain
 BlobCatalogException while attaching page/slot corruption context. Chunk downloads and
 tombstoning pass the chunk location into decoding. ReadCommitted streams retain their statement
-snapshot pin. Blob/container writes compare statement metadata with LatestSnapshot after the
-writer lock; this audit does not relax their conflict checks (BlobContainer.cs, BlobDatabase.cs
+snapshot pin. Blob/container writes compare statement metadata with LatestSnapshot under their
+locks; this audit does not relax their conflict checks (BlobContainer.cs, BlobDatabase.cs
 and BlobReadCommittedTests).
 
 Reference consulted, without copying code: Neo4j

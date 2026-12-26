@@ -811,8 +811,11 @@ A NEXT inside a parenthesized operand remains in that operand. WITH stays operan
 `GqlCompositeQuery(Left, Operator, Right)` tree retains that grouping; `GqlQueryExpression.Composite`
 is null for linear statements. A composite inside a NEXT pipeline is represented by the sealed
 `GqlCompositeStage`, with ordinary stages and GqlNextStage preserving source order. Rendering uses the existing explicit-stack path/scalar renderer,
-including read stages and per-operand projections. Unaliased parsed projections retain their
-normalized expression text so canonical quoting cannot rename a result column.
+including every stage, whether it reads or changes the graph, and per-operand projections.
+Unaliased parsed projections retain their normalized expression text so canonical quoting cannot
+rename a result column. The rendered text parses to a query that renders to the same text. For
+that, a sign before a bare number keeps the number in parentheses, `(- (1))`, because `- 1` is one
+number.
 The stage/body reference is shared with the composite body so ordinary AST object size is unchanged.
 Capability scanning recursively visits query groups with fresh query context and relative nesting
 depth. Pattern groups, scalar parentheses and EXISTS bodies keep their separate contexts.
@@ -1037,7 +1040,8 @@ in either expression context.
 
 An alias names its column exactly. Otherwise the column name is normalized source text: comments
 are removed, token spacing is canonical, and identifier/keyword spelling, quoted text and grouping
-are preserved. Thus `a . age /* comment */ + 1` names `a.age + 1`. A source-free hand-built
+are preserved. Thus `a . age /* comment */ + 1` names `a.age + 1`. The edge `<->` keeps its signs
+together, because the pattern grammar refuses a space in it. A source-free hand-built
 expression receives equivalent rendered syntax, with parentheses around binary expressions.
 This implements the owner's naming default as a Cohesion choice. The [published ISO preview](https://webstore.ansi.org/preview-pages/ISO/preview_ISO%2BIEC%2B39075-2024.pdf)
 locates 14.11 on page 185 but does not expose its naming rules; the [editors' grammar, 14.11](https://github.com/opengql/grammar/blob/main/GQL.g4#L635-L654)

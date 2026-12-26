@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -144,31 +145,42 @@ public sealed class DocumentIdentityRangeTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Id range: a search and the nearest documents leave other ids out before they read them")]
-    [InlineData("CREATE INDEX by_x ON items (w) USING FTS", "WHERE SEARCH(d.w, 'red') AND META(d).id < '0003'", "FullTextSearch", new[] { "0000", "0001", "0002" }, 3)]
-    [InlineData("CREATE INDEX by_x ON items (w) USING FTS", "WHERE SEARCH(d.w, 'red') AND META(d).id < '0003' ORDER BY META(d).id DESC", "FullTextSearch", new[] { "0002", "0001", "0000" }, 3)]
-    [InlineData("CREATE INDEX by_x ON items (w) USING FTS", "WHERE (SEARCH(d.w, 'red') OR d.x = 9) AND META(d).id < '0003'", "KeyRangeScan", new[] { "0000", "0001", "0002" }, 3)]
-    [InlineData("CREATE INDEX by_x ON items (g) USING GEO", "WHERE GEO_WITHIN_DISTANCE(d.g, {type:'Point',coordinates:[3,0]}, 1000) AND META(d).id < '0003'", "GeoRangeScan", new string[0], 0)]
-    [InlineData("CREATE INDEX by_x ON items (p) USING PLANAR", "WHERE PLANAR_WITHIN_CIRCLE(d.p, [2,0], 1) AND META(d).id < '0003'", "PlanarRangeScan", new[] { "0001", "0002" }, 2)]
-    [InlineData("CREATE INDEX by_x ON items (g) USING GEO", "WHERE META(d).id < '0003' ORDER BY GEO_DISTANCE(d.g, {type:'Point',coordinates:[9,0]}) LIMIT 3", "GeoNearest", new[] { "0002", "0001", "0000" }, 6)]
-    [InlineData("CREATE INDEX by_x ON items (p) USING PLANAR", "WHERE META(d).id < '0003' ORDER BY PLANAR_DISTANCE(d.p, [9,0]) LIMIT 3", "PlanarNearest", new[] { "0002", "0001", "0000" }, 6)]
-    [InlineData("CREATE VECTOR INDEX by_x ON items (p VECTOR) WITH {\"dimension\":2,\"similarity\":\"euclidean\"}", "WHERE META(d).id < '0003' ORDER BY APPROX_VECTOR_DISTANCE(d.p, [9,0], 'EUCLIDEAN') LIMIT 3", "HnswScan", new[] { "0002", "0001", "0000" }, 3)]
-    public async Task Execute_RangeWithOtherIndexes_ShouldSkipOtherIdsAsync(string index, string clauses, string access, string[] expected, long documentsRead)
+    [InlineData("CREATE INDEX by_x ON items (w) USING FTS", "WHERE SEARCH(d.w, 'red') AND META(d).id < '0003'", "FullTextSearch", new[] { "0000", "0001", "0002" }, 3L)]
+    [InlineData("CREATE INDEX by_x ON items (w) USING FTS", "WHERE SEARCH(d.w, 'red') AND META(d).id < '0003' ORDER BY META(d).id DESC", "FullTextSearch", new[] { "0002", "0001", "0000" }, 3L)]
+    [InlineData("CREATE INDEX by_x ON items (w) USING FTS", "WHERE (SEARCH(d.w, 'red') OR d.x = 9) AND META(d).id < '0003'", "KeyRangeScan", new[] { "0000", "0001", "0002" }, 3L)]
+    [InlineData("CREATE INDEX by_x ON items (g) USING GEO", "WHERE GEO_WITHIN_DISTANCE(d.g, {type:'Point',coordinates:[3,1]}, 1000) AND META(d).id < '0003'", "GeoRangeScan", new string[0])]
+    [InlineData("CREATE INDEX by_x ON items (p) USING PLANAR", "WHERE PLANAR_WITHIN_CIRCLE(d.p, [2,0], 1) AND META(d).id < '0003'", "PlanarRangeScan", new[] { "0001", "0002" })]
+    [InlineData("CREATE INDEX by_x ON items (g) USING GEO", "WHERE META(d).id < '0020' ORDER BY GEO_DISTANCE(d.g, {type:'Point',coordinates:[19,1]}) LIMIT 3", "GeoNearest", new[] { "0019", "0018", "0017" })]
+    [InlineData("CREATE INDEX by_x ON items (p) USING PLANAR", "WHERE META(d).id < '0020' ORDER BY PLANAR_DISTANCE(d.p, [25,0]) LIMIT 3", "PlanarNearest", new[] { "0019", "0018", "0017" })]
+    [InlineData("CREATE VECTOR INDEX by_x ON items (p VECTOR) WITH {\"dimension\":2,\"similarity\":\"euclidean\"}", "WHERE META(d).id < '0020' ORDER BY APPROX_VECTOR_DISTANCE(d.p, [25,0], 'EUCLIDEAN') LIMIT 3", "HnswScan", new[] { "0019", "0018", "0017" })]
+    public async Task Execute_RangeWithOtherIndexes_ShouldSkipOtherIdsAsync(string index, string clauses, string access, string[] expected, long? documentsRead = null)
     {
         // Arrange
         await using var fixture = await DocumentAccessFixture.CreateAsync();
-        await fixture.FillAsync(10, i => $"{{\"x\":{i},\"w\":\"red\",\"p\":[{i},0],\"g\":{{\"type\":\"Point\",\"coordinates\":[{i},0]}}}}");
+        await fixture.FillAsync(40, i => $"{{\"x\":{i},\"w\":\"red\",\"p\":[{i},0],\"g\":{{\"type\":\"Point\",\"coordinates\":[{i},1]}}}}");
         await fixture.ExecuteAsync(index);
         string statement = "SELECT RAW META(d).id FROM items d " + clauses;
+        int limit = clauses.Contains("'0003'", StringComparison.Ordinal) ? 3 : 20;
+        string range = $"META(d).id < '{limit:D4}'";
+
+        // Below an OR the range is a filter, and the condition before it fails on the first id outside the range.
+        string filtered = statement.Replace(range, $"({range} OR FALSE)");
+        string failing = $"1 / (d.x - {limit}) != 5 AND ";
 
         // Act
         var rows = await fixture.RowsAsync(statement);
         long read = fixture.Session.LastQueryDocumentsRead;
         var plan = await fixture.ExplainAsync(statement);
 
-        // Assert
+        // Assert: how many candidates a spatial or a vector search offers is its own matter.
         rows.ShouldBe(expected);
-        read.ShouldBe(documentsRead);
-        plan.Single(node => node.Operator == access).Detail.ShouldNotBeNull().ShouldEndWith("META().id < '0003'", Case.Sensitive);
+        (await fixture.RowsAsync(filtered)).ShouldBe(expected);
+        read.ShouldBeLessThan(fixture.Session.LastQueryDocumentsRead);
+        if (documentsRead is { } exact) { read.ShouldBe(exact); }
+        (await fixture.RowsAsync(statement.Replace(range, failing + range))).ShouldBe(expected);
+        (await Should.ThrowAsync<DatabaseException>(() => fixture.RowsAsync(filtered.Replace($"({range}", $"{failing}({range}"))))
+            .Diagnostics[0].Code.ShouldBe("CD02006");
+        plan.Single(node => node.Operator == access).Detail.ShouldNotBeNull().ShouldContain(range["META(d)".Length..], Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Id range: a range on the ids of one collection does not limit the search in a joined one")]

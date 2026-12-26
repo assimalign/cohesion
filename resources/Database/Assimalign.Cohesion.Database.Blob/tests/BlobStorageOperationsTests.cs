@@ -75,8 +75,7 @@ public sealed class BlobStorageOperationsTests
         var otherFiles = await other.GetContainerAsync("files", token);
         await WriteAsync(files, "kept", "kept", token);
 
-        // A reader, and a download stream: the database has one writer at a time, so an open
-        // writer would block the commit below.
+        // A reader, and a download stream.
         var open = await other.BeginTransactionAsync(token);
         (await NamesAsync(otherFiles)).ShouldBe(["kept"]);
         await using var reader = await database.CreateSessionAsync(token);
@@ -313,8 +312,8 @@ public sealed class BlobStorageOperationsTests
         await WriteAsync(files, "keep", "overwritten");
 
         // Act: another storage bracket holds every page while the rollback runs, so the undo's
-        // bracket cannot touch the first page it undoes and the undo is deferred with the database
-        // writer lock held; the pages are released at once. (Until #1252 a failed journal write was
+        // bracket cannot touch the first page it undoes and the undo is deferred with its
+        // locks held; the pages are released at once. (Until #1252 a failed journal write was
         // the transient fault; a journal write failure now takes the database offline.)
         using var undo = CheckpointPace.ObserveDeferredUndo(
             engine.Workers.OfType<DatabaseVersionPurgeWorker<BlobDatabase>>().Single(), database.Name, database.Coordinator.DeferredUndoRetryDelay);
@@ -326,15 +325,16 @@ public sealed class BlobStorageOperationsTests
             database.Coordinator.NextDeferredUndoRetry.ShouldNotBeNull("the refused undo must be scheduled while its pages stay held");
         }
 
-        await WriteAsync(otherFiles, "other", "other").WaitAsync(TimeSpan.FromSeconds(30));
+        await WriteAsync(otherFiles, "rolled", "after").WaitAsync(TimeSpan.FromSeconds(30));
         watch.Stop();
         await undo.VerifyAsync();
 
         // Assert
         transaction.State.ShouldBe(TransactionState.RolledBack);
         database.Coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
-        (await NamesAsync(container)).ShouldBe(["keep", "other"]);
+        (await NamesAsync(container)).ShouldBe(["keep", "rolled"]);
         (await ReadAsync(container, "keep")).ShouldBe("original");
+        (await ReadAsync(container, "rolled")).ShouldBe("after");
         options.DeferredUndoRetryDelay.ShouldBe(TimeSpan.FromMilliseconds(100));
         database.Coordinator.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
         engine.State.ShouldBe(EngineState.Running, $"writer released after {watch.Elapsed}");
