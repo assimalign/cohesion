@@ -471,9 +471,9 @@ internal sealed partial class DocumentExpressionEvaluator
     private static object? NormalizeCore(object? value) => value switch
     {
         null => null,
-        DocumentMissing => value,
+        DocumentMissing or decimal => value,
         JsonElement json => NormalizeJson(json),
-        byte or sbyte or short or ushort or int or uint or long or ulong or decimal => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+        byte or sbyte or short or ushort or int or uint or long or ulong => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
         float number when float.IsFinite(number) => ApproximateNumber.ToDecimal(number),
         double number when double.IsFinite(number) => ApproximateNumber.ToDecimal(number),
         bool or string => value,
@@ -506,19 +506,23 @@ internal sealed partial class DocumentExpressionEvaluator
         JsonValueKind.True => true,
         JsonValueKind.False => false,
         JsonValueKind.String => json.GetString(),
-        JsonValueKind.Number => json.GetDecimal(),
+        JsonValueKind.Number => json.TryGetDecimal(out var number) ? number
+            : throw DocumentStorage.InvalidContent(ErrorMessages.DocumentStorageValidateJson2),
         _ => json,
     };
 
     private static void ValidateNumbers(JsonElement json)
     {
+        // Conditions evaluate their literals for each document, and most of these are plain values.
+        if (json.ValueKind is not (JsonValueKind.Number or JsonValueKind.Object or JsonValueKind.Array) ||
+            json.ValueKind == JsonValueKind.Number && DocumentStorage.IsShortNumber(json)) { return; }
         var pending = new Stack<JsonElement>();
         pending.Push(json);
         while (pending.TryPop(out var current))
         {
             switch (current.ValueKind)
             {
-                case JsonValueKind.Number:
+                case JsonValueKind.Number when !DocumentStorage.IsShortNumber(current):
                     try
                     {
                         DocumentStorage.ValidateContent(Encoding.UTF8.GetBytes(current.GetRawText()));

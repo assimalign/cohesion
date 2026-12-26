@@ -8,6 +8,7 @@ using System.Threading;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Transactions.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;

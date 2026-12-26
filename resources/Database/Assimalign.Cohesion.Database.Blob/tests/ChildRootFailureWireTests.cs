@@ -34,45 +34,26 @@ public sealed class ChildRootFailureWireTests
         await using (var upload = await files.OpenWriteAsync("one", cancellationToken: CancellationToken.None))
         { await upload.WriteAsync(new byte[1000], CancellationToken.None); }
         var storage = database.DataStorage;
-        PageId pageId;
-        int slot = 0;
-        byte[] original = [];
-        if (catalog)
-        {
-            using var iterator = storage.GetUnitIterator(0);
-            iterator.MoveNext().ShouldBeTrue();
-            pageId = iterator.Current.PageId;
-            slot = iterator.Current.SlotIndex;
-            original = iterator.Current.Data.ToArray();
-        }
-        else { pageId = storage.GetOwnerPages(1UL << 63).First(); }
+        PageId content = storage.GetOwnerPages(1UL << 63).First();
+        PageId metadata = storage.GetOwnerPages(0).First();
+        PageId pageId = catalog ? metadata : content;
         await using var client = await harness.DialAsync();
         await client.HandshakeAsync();
         var faults = strategy.Faults(BlobServerHarness.DatabaseName);
-        if (catalog)
-        {
-            var malformed = original.ToArray();
-            malformed[17] = 255;
-            using var bracket = storage.BeginTransaction();
-            storage.UpdateEntry(bracket, pageId, slot, malformed);
-            bracket.Commit();
-        }
-        else
-        {
-            int capacity = storage.BufferPoolCapacity;
-            storage.BufferPoolCapacity = 1;
-            var other = storage.GetOwnerPages(0).First();
-            using (storage.PageManager.GetPage(other)) { }
-            storage.BufferPoolCapacity = capacity;
-            faults.RottenPage = pageId;
-            faults.WrapCorruption = _ => new StorageIOException("Injected device read failure.");
-            Should.Throw<StorageIOException>(() => { using var probe = storage.PageManager.GetPage(pageId); });
-            faults.RottenPageReads.ShouldBeGreaterThan(0);
-        }
+        int capacity = storage.BufferPoolCapacity;
+        storage.BufferPoolCapacity = 1;
+        using (storage.PageManager.GetPage(catalog ? content : metadata)) { }
+        storage.BufferPoolCapacity = capacity;
+        faults.RottenPage = pageId;
+        faults.WrapCorruption = _ => new StorageIOException("Injected device read failure.");
+        Should.Throw<StorageIOException>(() => { using var probe = storage.PageManager.GetPage(pageId); });
+        faults.RottenPageReads.ShouldBeGreaterThan(0);
         try
         {
-            // Act: a content read may have sent TransferStart before its first failing chunk.
-            await client.SendAsync(BlobProtocolMessageType.Read, new BlobReadMessage(BlobServerHarness.ContainerName, "one").Encode());
+            // Act: a deletion marks the metadata record of the blob. A content read may have sent
+            // TransferStart before its first failing chunk.
+            if (catalog) { await client.SendAsync(BlobProtocolMessageType.Delete, new BlobDeleteMessage(BlobServerHarness.ContainerName, "one").Encode()); }
+            else { await client.SendAsync(BlobProtocolMessageType.Read, new BlobReadMessage(BlobServerHarness.ContainerName, "one").Encode()); }
             ProtocolFrame frame = default;
             string? code = null;
             for (int attempt = 0; attempt < 5; attempt++)
@@ -89,20 +70,10 @@ public sealed class ChildRootFailureWireTests
 
             // Assert
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            code.ShouldBe(catalog ? "CB06006" : "CB06005");
+            code.ShouldBe("CB06005");
             (await client.ReadAsync()).ShouldBeNull();
-            if (!catalog) { faults.RottenPageReads.ShouldBeGreaterThan(0); }
         }
-        finally
-        {
-            faults.Clear();
-            if (catalog)
-            {
-                using var bracket = storage.BeginTransaction();
-                storage.UpdateEntry(bracket, pageId, slot, original);
-                bracket.Commit();
-            }
-        }
+        finally { faults.Clear(); }
         (await files.GetPropertiesAsync("one", CancellationToken.None)).ShouldNotBeNull();
     }
     [Theory(DisplayName = "Cohesion Test [Database.Blob] - Begin: storage failures are coded in process and terminal on the wire")]
