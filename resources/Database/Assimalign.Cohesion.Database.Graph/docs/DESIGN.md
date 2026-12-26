@@ -1110,8 +1110,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -4740,10 +4741,10 @@ recovered preflight when replay is needed and leaving clean and crashed file set
 Open attaches the persisted trees and reads the index definitions. A posting holds the catalog
 identity of a label or type but not its name, so open reads one live record for each identity in
 use, and that record names every label it carries. Open reads no other element. An element with
-damaged bytes therefore fails where a query reads it, with `CK06003` and its page and slot. It does
-not stop the database from opening, with three exceptions: a page whose checksum fails, because
-recovery reads every page, a record that open reads for a name, and an unknown format in the first
-element.
+damaged bytes, or on a page whose checksum fails, therefore fails where a query reads it, with
+`CK06003` and its page. It does not stop the database from opening, with three exceptions: a damaged
+page when recovery has a writer to undo, because it then reads every page, a record that open reads
+for a name, and an unknown format in the first element.
 
 Owner-one physical registration records are exactly 34 bytes: a zero stamp prefix,
 kind `4` (B-tree), `5` (posting) or `6` (vector), version `8`, UInt64 object ID and Int64 root page ID. Every tree is named
@@ -4917,7 +4918,7 @@ Opening follows this order:
 
 1. `GraphStorage.Open(..., checkpointOnOpen: false)` runs shared physical recovery.
 2. The engine constructs the coordinator and calls `GraphStore.EnsureIndexFormat` before logical recovery writes.
-3. `AnalyzeAndScrub()` undoes unproven record writers.
+3. `AnalyzeAndScrub()` undoes unproven record writers. It reads the records only when there are any.
 4. `GraphStore.Open` loads the index definitions, attaches the trees of the owner-one registrations
    and names the labels and types in use.
 5. `RecoverIndexesAsync(plan.Aborted)` scrubs aborted index writers and deleters, the entries of the
@@ -4935,8 +4936,9 @@ No query runs before step 6, so none can read the directory before its entries a
 after open does not grow with the number of elements: the store keeps the trees' roots, one
 location for each index definition and the names in use. The page cache holds the pages of the
 trees and elements that queries touch, up to its configured size. The time to open still grows with
-the pages of the file, because Storage reads the header of every page and recovery reads the stamps
-of every record (`RecordSpaceVersionStore.ScrubRecovered`).
+the pages of the file, because Storage reads the header of every page. Recovery reads the stamps of
+every record only when it has a writer to undo. After any other open the version purge searches for
+the records deleted earlier while the database is in use.
 
 Label scans visit the selected ranges in key order and decode visible references. Unfiltered
 scans read the node directory. The Graph root owns and documents traversal path enumeration

@@ -189,8 +189,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -4049,7 +4050,10 @@ snapshots. Recreating the name allocates a new physical generation. Dropped and 
 
 Recovery order is physical storage redo, coordinator `AnalyzeAndScrub` over stamped records,
 catalog open (including physical registrations), `RecoverIndexesAsync` using the same abandoned
-writer set, and finally coordinator `CompleteRecovery`. Root registrations survive logical scrub
+writer set, and finally coordinator `CompleteRecovery`. The first two passes read every record only
+when a writer has to be undone. A data page that is damaged while the database is closed then stops
+the open. Without such a writer the open succeeds and the reads of that page fail with `CK06003`.
+Root registrations survive logical scrub
 so every tree can be scrubbed before the journal's proof is checkpointed away. No query-time
 repair or lazy index rebuild is used. Tests exercise split roots, committed and abandoned updates,
 logical rollback, snapshot-pinned versions, mixed shapes, and a serialized restart image.

@@ -1375,8 +1375,9 @@ uses elapsed time, so there is no fixed count of passes before slots become avai
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves on the pump. They allocate nothing and dispatch no lane.
-The purge worker revisits a database with an open row round after 25 ms. A failed continuation
-owes a full pass after the worker backoff.
+The purge worker revisits a database after 25 ms while a row round is open or, after its first full
+pass, while pages are left to search for old deletions. A failed continuation owes a full pass after
+the worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication

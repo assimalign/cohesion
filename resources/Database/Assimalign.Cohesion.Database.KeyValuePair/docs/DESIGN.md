@@ -181,8 +181,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 owed purge work and waiting index leaves. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -1235,9 +1236,10 @@ is the contract for subsequent models. The instance's thin
 for a missing statement bracket; Indexing's `BTreeRecordVersionIndex` binds the
 primary index to the shared undo ledger without a reverse dependency.
 
-Open attaches the primary tree, analyzes the journal and scrubs records. If the aborted
-set is nonempty, the attached tree purges the same writers. An earlier checkpoint could
-discard evidence needed to classify those writers.
+Open attaches the primary tree and analyzes the journal. If the aborted set is nonempty, it
+scrubs all records and the attached tree purges the same writers. An earlier checkpoint could
+discard evidence needed to classify those writers. If the set is empty, open reads no entry
+record. A damaged data page then fails the reads of its entries with `CK06003`, not the open.
 
 On an established database, the registration, root and statistics have already passed
 validation. `CompleteRecovery` can checkpoint once both purges succeed. Open then enables

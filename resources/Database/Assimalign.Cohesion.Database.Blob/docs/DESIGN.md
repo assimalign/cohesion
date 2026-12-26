@@ -205,8 +205,9 @@ runner to return, with an explicit health signal rather than silent loss of main
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo
 and owed purge work. They allocate nothing and dispatch no lane. The purge
-worker revisits a database with an open row round after 25 ms. A failed continuation owes a full
-pass after the worker backoff.
+worker revisits a database after 25 ms while a row round is open or, after its first full pass,
+while pages are left to search for old deletions. A failed continuation owes a full pass after the
+worker backoff.
 A detached write-back completion wakes collection without advancing other databases' interval;
 the next regular write-back deadline remains absolute, including a stuck-detection timeout.
 Work deferred by capacity remains owed and can use reclaimed slots on these early wakes. Runner parking and result publication
@@ -1706,6 +1707,8 @@ name.
 undo and the purge decode the record they change. A page that fails its checksum fails all of them,
 and a malformed record fails those that decode it, with a catalog error that names its place.
 Neither makes a blob absent. A lookup does not read the record, and its answer stays right.
+A damaged content page does not stop an open that has no writer to undo. It fails the reads of its
+blobs with `CK06003`.
 
 **Memory.** The directory grows with the number of blobs and not with their size. A blob
 with one version takes about 300 bytes, measured with 100,000 blobs whose names have 20 characters.
