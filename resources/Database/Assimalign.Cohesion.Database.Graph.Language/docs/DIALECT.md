@@ -491,7 +491,8 @@ statement snapshot, own writes, cancellation and work/memory budgets. EXISTS is 
 WHERE, CASE, projections, ORDER BY, comprehensions and list predicates.
 
 Full query bodies (RETURN, WITH, NEXT, UNION, CALL, ordering, paging and writes), parenthesized
-EXISTS, COUNT/COLLECT blocks and bare pattern predicates are CK00001. Empty/unbraced EXISTS
+EXISTS, COUNT/COLLECT blocks and bare pattern predicates are CK00001. `(n.total) - [5, 6][0]` is
+no pattern: it subtracts an element of a list. Empty/unbraced EXISTS
 uses CG00013; incompatible static/runtime pattern arguments use CG01019/CG02016. A malformed
 hand-built body or absent bound subplan uses CG05027. EXPLAIN includes SemiApply/AntiSemiApply,
 the inner plan and correlated names. These scalar results use existing InMemory/TCP framing.
@@ -1738,7 +1739,10 @@ including Boolean and list aliases referenced beneath shadowing collection itera
 
 Reduce propagates a conservative union of seed and body result kinds through accumulator
 feedback. A union containing no Boolean is CG02013 in a predicate, and one containing no list
-is CG02015 as a source, including empty inputs and EXPLAIN. Unknown kinds retain runtime
-validation. Reduce shape/type planning observes cancellation and a fixed statement cap of
-65,536 visited nodes or closure steps, with structured CG05026 on exhaustion. This planning
-cap is independent of the execution memory/work limits.
+is CG02015 as a source, including empty inputs and EXPLAIN. CAST, function arguments and slice
+bounds follow the same rule: planning refuses a union only when none of its kinds fits, and the
+value decides otherwise. `CAST(reduce(a = [1], x IN [1] | 5) AS STRING)` is '5'. NULL has no kind,
+so a column that is NULL in every operand of a composite is accepted wherever the literal NULL is.
+Unknown kinds retain runtime validation. Reduce shape/type planning observes cancellation and a
+fixed statement cap of 65,536 visited nodes or closure steps, with structured CG05026 on
+exhaustion. This planning cap is independent of the execution memory/work limits.
