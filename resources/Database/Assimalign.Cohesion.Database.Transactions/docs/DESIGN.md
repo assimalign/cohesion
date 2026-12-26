@@ -1306,6 +1306,37 @@ remain retained throughout. This prevents repeated release/rebuild from admittin
 inserters indefinitely; it does not suppress genuine held-lock deadlocks or change victims.
 The shapes above remain the before/after measurement workloads.
 
+**The first requests of a queue look for their grant before they sleep.** Documents, Graph and
+Blob let one writer into a database at a time: every write takes `LockResource.Database()`
+exclusively. A request that slept needs a thread and 10 to 50 µs to run again, about as long as
+one write in memory, and the lock stays unused meanwhile. Two clients together wrote less than
+half of what one wrote. So the first two requests of a queue watch the end of their own wait on
+the caller's thread (`LookForGrant`). The first one does so for up to 150 µs. The second one
+waits for two writes and looks up to 300 µs: with 150 µs three clients kept the gain only in some
+runs. A look of more than 150 µs in the first place would outlast some durable commits, where it
+takes about 40 % more processor time for each write. With one request looking, three clients fell
+back to the old rate: the second request slept, became the first one with the next grant, and
+nobody was awake for the grant after that. A request's place in the queue, the search for cycles,
+the timer and the registrations of the cancellation, the timeout and the offline storage are all
+set before it looks. Nothing changes in the order of the grants or in what ends a wait.
+
+A look costs processor time, so it is bounded. At most two requests of a lock manager look at a
+time, and no more than half of the cores: below four cores one request looks, and with one core
+none does. The bound counts for one database, not for the machine. A look that finds its grant
+adds one to a credit of at most eight, and a look in vain takes one. Without credit one request
+of sixteen looks, then, after each further look in vain, one of 32 and one of 64. The first one
+that finds its grant gives the whole credit back, because one point would not do: a client that
+sleeps makes the wait of the next one longer than a look, so three clients that all slept stayed
+that way, and one run wrote twice as much as the next. Behind a durable commit or a long
+transaction a wait is longer than a look, so the requests of such a database soon sleep at once,
+as before, and look again when the waits get short. With four or more clients that write all the
+time nobody looks: a request arrives behind the first two, and a request that already sleeps does
+not start to look when it moves up. Such a queue works as before. HotSpot's monitors spin in the
+same way before they block, for a time that grows and shrinks with their success. A request that
+looks can be granted while its caller still waits for the task, so `AcquireAsync` may return a
+completed task for a request that waited. `LockWaitLookTests` lets a look last an hour, so a test
+knows which requests look.
+
 **A wait still queued at the threshold is reported (#1390).** `SlowLockWait` is written as a wait
 ends, so a wait that never ended was never reported. A request that queues while a listener takes
 the source's warnings arms a one-shot timer for the slow-lock-wait threshold. If the request is
