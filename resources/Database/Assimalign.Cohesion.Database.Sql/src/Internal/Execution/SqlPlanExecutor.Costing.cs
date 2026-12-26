@@ -80,7 +80,8 @@ internal sealed partial class SqlPlanExecutor
         // join direction and hash selection must retain binding's path after invalidation.
         return definitionChanged ? plan : costed;
 
-        SqlPlan Rewrite(SqlPlan child) => child is SqlSelectPlan { Access: SqlScanPath } scan && !MayUseSpatial(scan.Where) ||
+        SqlPlan Rewrite(SqlPlan child) => child is SqlSelectPlan { Access: SqlScanPath and not SqlOuterSeekPath { Fallback: SqlIndexSeekPath } } scan &&
+                !MayUseSpatial(scan.Where) ||
             child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
                 seek.EqualityValues.Count == seek.Index.ColumnNames.Count
                 ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
@@ -247,6 +248,13 @@ internal sealed partial class SqlPlanExecutor
 
         SqlAccessPath Choose(SqlCatalogTable table, SqlAccessPath path)
         {
+            if (path is SqlOuterSeekPath { IsUniqueKey: false, Fallback: SqlIndexSeekPath constant } outer)
+            {
+                // Each run counts the entries of its own key and compares. A few rows need no comparison.
+                var other = Choose(table, constant);
+                return other is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: <= SqlOuterSeekPath.AssumedRows } } ? other
+                    : outer with { Fallback = other };
+            }
             if (path is not SqlIndexSeekPath original) { return path; }
             var alternatives = original.Cost?.Alternatives;
             // A complete unique equality has at most one candidate, without I/O or new metadata.
@@ -268,7 +276,6 @@ internal sealed partial class SqlPlanExecutor
             // justify abandoning a seek; an incomplete probe is explicitly just a lower bound.
             if (bestCount.Value.Count > SqlOuterSeekPath.AssumedRows)
             {
-                if (original.Cost is SqlOuterSeekCost { Outer: { } outer }) { return outer; }
                 var total = Probe(table, null);
                 if (total is { IsComplete: true } exact && bestCount.Value.Count * 4 >= exact.Count)
                 { return new SqlScanPath { Cost = new([]) { Estimate = total } }; }
@@ -383,7 +390,9 @@ internal sealed partial class SqlPlanExecutor
                     : outerRows * (1 + Math.Log2(innerRows + 1));
                 if (step.Access is not null && innerCount is { IsComplete: true, Count: <= 16 } ||
                     nestedWork <= 4 * (outerRows + innerRows)) { continue; }
-                if (!pinFirst && i == 0 && step.Kind == SqlJoinType.Inner && outerRows < innerRows)
+                // A key of an enclosing row can have more rows than assumed. An input of known, small size is kept instead.
+                if (!pinFirst && i == 0 && step.Kind == SqlJoinType.Inner && outerRows < innerRows &&
+                    !(innerCount is { IsComplete: true } && inputs[first].Access is SqlOuterSeekPath { IsUniqueKey: false }))
                 {
                     first = inner;
                     inner = inner == 0 ? 1 : 0;

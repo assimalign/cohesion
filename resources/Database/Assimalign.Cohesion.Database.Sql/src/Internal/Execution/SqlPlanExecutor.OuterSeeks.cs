@@ -19,7 +19,7 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>
     /// Computes the key from the enclosing rows. Null means that no row equals it. A key that fails, or
     /// text that no comparison accepts, gives the path without the key: the residual predicate reports the
-    /// failure if a row reaches it.
+    /// failure if a row reaches it. A seek on the constants of the subquery also takes the place of a key that has more entries.
     /// </summary>
     private SqlAccessPath? ResolveOuterSeek(SqlCatalogTable table, SqlOuterSeekPath path, SqlSubqueryValues? frame, CancellationToken token)
     {
@@ -36,6 +36,14 @@ internal sealed partial class SqlPlanExecutor
             if (ProbeValue(value, table.Columns[ordinals[i]]) is not { } probe) { return null; }
             values[i] = probe;
         }
-        return new SqlIndexSeekPath(path.Index, values, null, null);
+        var seek = new SqlIndexSeekPath(path.Index, values, null, null);
+        return !path.IsUniqueKey && path.Fallback is SqlIndexSeekPath constant &&
+            EstimateEntries(table, seek, token) > (constant.Cost?.Estimate is { IsComplete: true } known ? known.Count : EstimateEntries(table, constant, token))
+            ? constant : seek;
     }
+
+    // A few pages of the tree tell the size of any range, so a run can afford this. An index that is gone has no size.
+    private long EstimateEntries(SqlCatalogTable table, SqlIndexSeekPath seek, CancellationToken token)
+        => TryResolveSeekTree(table, seek.Index, out var tree)
+            ? tree.EstimateRange(BuildSeekRange(table, seek, _definitions.Get(table, token).GetKey(seek.Index.ColumnNames).Ordinals)) : 0;
 }

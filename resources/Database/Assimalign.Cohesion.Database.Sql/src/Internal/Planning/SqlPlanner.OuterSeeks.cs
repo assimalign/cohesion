@@ -18,8 +18,8 @@ internal sealed partial class SqlPlanner
         => where is null ? path : SelectOuterAccess(table, path, SqlPredicateImplication.Conjuncts(where), 0);
 
     /// <summary>
-    /// Prefers an index whose leading key columns equal values of an enclosing row, where the path for the
-    /// constants in the same terms is a scan or uses a shorter key. The terms stay in the residual predicate.
+    /// Prefers an index whose leading key columns equal values of an enclosing row. The path for the constants
+    /// in the same terms stays beside it, for the runs where it reads less. The terms stay in the residual predicate.
     /// </summary>
     private SqlAccessPath SelectOuterAccess(SqlCatalogTable table, SqlAccessPath path, List<SqlBoundExpression> terms, int offset)
     {
@@ -54,11 +54,7 @@ internal sealed partial class SqlPlanner
             if (best is null || candidate.IsUniqueKey && !best.IsUniqueKey ||
                 candidate.IsUniqueKey == best.IsUniqueKey && prefix.Count > best.Keys.Count) { best = candidate; }
         }
-        if (best is null) { return path; }
-        if (constant is null || best.IsUniqueKey || best.Keys.Count > constant.EqualityValues.Count) { return best; }
-        // Costing counts the entries of the constant key and decides between the two.
-        constant.Cost = new SqlOuterSeekCost(constant.Cost?.Alternatives ?? [constant], best);
-        return constant;
+        return best ?? path;
     }
 
     /// <summary>
@@ -87,6 +83,32 @@ internal sealed partial class SqlPlanner
                 if (step?.Kind == SqlJoinType.LeftOuter ? binding == step.Binding : !nullable[binding]) { (terms[binding] ??= []).Add(term); }
             }
         }
+    }
+
+    /// <summary>
+    /// Reads the input with a key of an enclosing row first, if the other input then has an index for the
+    /// join. How many rows such a key has is not known, so it never takes the place of an index that the
+    /// join uses the other way round: the rows would have to be kept in memory. One row may be kept.
+    /// </summary>
+    private int SelectOuterDriver(SqlJoinPlan plan, SqlJoinInput[] inputs, SqlJoinStep[] steps, int first)
+    {
+        for (int unique = 1; unique >= 0; unique--)
+        {
+            for (int driver = 0; driver < 2; driver++)
+            {
+                if (inputs[driver].Access is not SqlOuterSeekPath outer || outer.IsUniqueKey != (unique == 1)) { continue; }
+                var access = SelectJoinAccessPath(plan.Bindings, plan.Columns, ColumnEqualities(steps[0].Condition), 1, false, driver);
+                if (access is null && steps[0].Access is not null)
+                {
+                    if (!outer.IsUniqueKey) { continue; }
+                    steps[0] = steps[0] with { Access = null };
+                    return 1 - driver;
+                }
+                steps[0] = steps[0] with { Access = access };
+                return driver;
+            }
+        }
+        return first;
     }
 
     private bool TryAddOuterKey(SqlCatalogTable table, SqlBoundExpression column, SqlBoundExpression comparand, SqlBoundCollation collation,
@@ -133,7 +155,7 @@ internal sealed partial class SqlPlanner
     }
 
     // What a subquery compares its key with may be computed while the statement is planned only if
-    // that runs no function: the subquery may never run, and a recursive WITH runs it later.
+    // that calls no code of the application: the subquery may never run, and a recursive WITH runs it later.
     private bool IsWrittenValue(SqlExpression expression)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -142,7 +164,8 @@ internal sealed partial class SqlPlanner
             SqlLiteralExpression or SqlParameterExpression => true,
             SqlUnaryExpression unary => IsWrittenValue(unary.Operand),
             SqlCollateExpression collate => IsWrittenValue(collate.Operand),
-            SqlCastExpression cast => IsWrittenValue(cast.Operand) && _functions.Types.Resolve(cast.TargetType, out _) is { IsDomain: false },
+            SqlCastExpression cast => IsWrittenValue(cast.Operand) && !_functions.Types.HasApplicationCasts &&
+                _functions.Types.Resolve(cast.TargetType, out _) is { IsDomain: false },
             SqlBinaryExpression binary => IsWrittenValue(binary.Left) && IsWrittenValue(binary.Right),
             _ => false,
         };

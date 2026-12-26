@@ -4021,7 +4021,8 @@ keep their existing state. Plain SELECT joins pass filtered rows to projection o
 collector without a matches list. Flat nested loops keep each unindexed, unhashed inner in memory
 until refusal, then eligible inners spool once. Normalized joins stream their root output; eligible
 non-hash child buffers also spool, and hash builds retain their existing charged state. Unordered, non-DISTINCT scan/join EXISTS and scalar bodies
-retain at most two result rows, with an explicit per-plan retention argument. Plain unordered
+retain at most two result rows, with an explicit per-plan retention argument, and EXISTS reads no further than its
+first row ([Output of EXISTS](#output-of-exists)). Plain unordered
 DISTINCT with fixed collations keeps the first projected occurrence in input order. It still
 consumes all input before pagination. CHAR cells cross the same output/input normalization as a
 materialized row, and retained binary cells are detached from reusable producers.
@@ -4531,7 +4532,7 @@ complete WHERE stays the residual predicate, as it does for a seek on constants.
 | Which terms | `column = value`, either way round, in the AND terms of WHERE. In a join also the ON terms of a LEFT step for its own input, and WHERE for every input that no LEFT step extends with NULL. |
 | Which values | Columns of enclosing rows, constants and parameters, with a sign, `+`, `-`, `*` and standard casts. A value with a function call or a subquery selects no index. |
 | Which indexes | Every ordered index without a predicate. A text key needs the collation of the comparison. A complete unique key comes first, then the longest prefix, then the name. |
-| Constants beside it | A complete unique key of constants stays. Otherwise the longer prefix is used. Where both have the same length, costing counts the entries of the constant and keeps it up to 16. |
+| Constants beside it | A complete unique key of constants stays, and so does a seek on constants that finds up to 16 entries. A complete unique key with the outer value comes next. Otherwise each run estimates the entries of its key and of the constants (`BTreeIndex.EstimateRange`, a few pages) and reads the smaller range. EXPLAIN prints `alternative=` and the index of the constants. |
 | A NULL key, or one the column cannot hold | No row is equal to it, so the run reads nothing. |
 | A key that fails, or text with half of a surrogate pair | The run uses the path of the constants alone. The residual predicate then reports the failure, if a row reaches it. |
 | An index that was dropped or replaced | The run scans. |
@@ -4542,7 +4543,26 @@ so ORDER BY in the subquery sorts them.
 
 Join costing cannot probe a value that it does not have. It assumes one row for a complete unique
 key and 16 rows for any other key. EXPLAIN prints the key without an estimate, except the one row
-of a unique key.
+of a unique key. A key can have many more rows than 16, so a join does not depend on the assumption
+where a wrong one would cost memory:
+
+- The input with the key is read first if the other input then has an index for the join.
+- If only the join in the other direction has an index, that index stays, and the input with the key
+  is looked up by it. A complete unique key is read once instead: its one row is kept, and the other
+  input streams past it.
+- A hash is built on the other input when its size is known and small, not on the rows of the key.
+
+### Output of EXISTS
+
+`EXISTS (SELECT o.x FROM item i WHERE i.n > 5)` asks only whether a row exists. The planner binds
+the output, the ORDER BY keys and DISTINCT as in any query, and then leaves them out
+(`SqlExistenceDependencies`). The query produces one constant per row, sorts nothing and stops at
+its first row (`SqlRowCount.FirstRow`). A column of an enclosing row in the output is no dependency,
+so this query runs once for the statement and not once per outer row. An expression in the output
+that would fail does not run, and neither does a condition on a later row. PostgreSQL does the same
+(`simplify_EXISTS_query`). The output stays where it decides about the row or has an effect of its
+own: with OFFSET, DISTINCT ON, a lock clause, grouping, windows and set operations, in the definition
+of a view, and where the output or the order holds a subquery.
 
 ### Subqueries that are planned before they can run
 

@@ -294,7 +294,11 @@ internal sealed partial class SqlPlanner
 
         ValidateWindowDefinitions(select, evaluator);
         if (HasWindows(select)) { return PlanWindowSelect(select, table, systemView, columns, bindings, evaluator, steps, outputOrdinals, tree); }
-        var projections = cached?.Projections ?? BindProjections(select.Columns, columns, evaluator, outputOrdinals);
+        bool ignoresOutput = OuterDependencies is SqlExistenceDependencies existence && ReferenceEquals(existence.Query, select);
+        var output = !ignoresOutput ? evaluator : new SqlExpressionEvaluator(columns, _parameters, bindings, defaultCollation: _catalog.DefaultCollation,
+            subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
+            outerScope: OuterScope, outerDependencies: [], relation: select.From[0].Table);
+        var projections = cached?.Projections ?? BindProjections(select.Columns, columns, output, outputOrdinals);
 
         var where = cached?.Comparisons is { } comparisons
             ? SqlPlanCache.BindComparisons(select.Where, comparisons, _parameters) : null;
@@ -304,32 +308,42 @@ internal sealed partial class SqlPlanner
             where = evaluator.BindPredicate(select.Where);
         }
 
-        var orderByProjections = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, evaluator);
+        var orderByProjections = BindOrderByProjections(select, projections, outputOrdinals?.Count ?? columns.Count, output);
         CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
         for (int i = 0; i < select.DistinctOn.Count; i++) { ValidateExpression(select.DistinctOn[i], evaluator, _subqueryTypes, orderByProjections); }
         foreach (var orderBy in select.OrderBy)
         {
-            ValidateExpression(orderBy.Expression, evaluator, _subqueryTypes, orderByProjections);
+            ValidateExpression(orderBy.Expression, output, _subqueryTypes, orderByProjections);
         }
 
         // Ordering keys that name an output by alias or position read it from the slots that
         // follow the source row during one-pass projection/key evaluation; every other
         // key reads the source row. Only outputs and fixed keys are retained.
-        var ordering = BindSelectOrdering(select, evaluator, projections, orderByProjections, columns.Count);
+        var ordering = BindSelectOrdering(select, output, projections, orderByProjections, columns.Count);
+        bool distinct = select.IsDistinct;
+        var limit = BindCount(select.Limit, LimitClause(select));
+        if (ignoresOutput)
+        {
+            limit ??= SqlRowCount.FirstRow;
+            projections = [new SqlProjection("exists", null, null, DatabaseType.Boolean) { Value = new SqlBoundConstant(true) }];
+            orderByProjections = new();
+            ordering = [];
+            distinct = false;
+        }
 
         if (bindings is not null)
         {
             return PushJoinPredicates(new SqlJoinPlan(bindings, columns, steps, projections,
-                where, ordering, BindCount(select.Limit, LimitClause(select)),
-                BindCount(select.Offset, "OFFSET"), select.IsDistinct,
+                where, ordering, limit,
+                BindCount(select.Offset, "OFFSET"), distinct,
                 orderByProjections) { Tree = tree });
         }
 
         if (systemView is not null)
         {
             return new SqlSystemViewPlan(systemView, projections, where, ordering,
-                BindCount(select.Limit, LimitClause(select)), BindCount(select.Offset, "OFFSET"),
-                select.IsDistinct, orderByProjections);
+                limit, BindCount(select.Offset, "OFFSET"),
+                distinct, orderByProjections);
         }
 
         return new SqlSelectPlan(
@@ -337,9 +351,9 @@ internal sealed partial class SqlPlanner
             projections,
             where,
             ordering,
-            BindCount(select.Limit, LimitClause(select)),
+            limit,
             BindCount(select.Offset, "OFFSET"),
-            select.IsDistinct,
+            distinct,
             SelectOrderedAccessPath(table!, select, projections, ordering, where, evaluator), orderByProjections);
     }
 

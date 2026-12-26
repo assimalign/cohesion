@@ -84,15 +84,15 @@ internal sealed partial class SqlPlanner
         if (steps.Length > 0 && steps[0].Kind == SqlJoinType.Inner)
         {
             bool Unique(int binding) => inputs[binding].Access is SqlIndexSeekPath seek && seek.Index.IsUnique &&
-                seek.EqualityValues.Count == seek.Index.ColumnNames.Count || inputs[binding].Access is SqlOuterSeekPath { IsUniqueKey: true };
-            int? preferred = pinFirst || Unique(0) ? 0 : Unique(1) ? 1 : inputs[0].Access is SqlOuterSeekPath ? 0
-                : inputs[1].Access is SqlOuterSeekPath ? 1 : null;
+                seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
+            int? preferred = pinFirst || Unique(0) ? 0 : Unique(1) ? 1 : null;
             if (preferred is int driver)
             {
                 first = driver;
                 var equalities = ColumnEqualities(steps[0].Condition);
                 steps[0] = steps[0] with { Access = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, 1, false, driver) };
             }
+            else if (HasOuterAccessScope) { first = SelectOuterDriver(plan, inputs, steps, first); }
         }
         return PlanPartialJoinAccess(plan with { Inputs = inputs, Steps = steps, FirstBinding = first });
 

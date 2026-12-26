@@ -29,8 +29,9 @@ internal sealed record SqlOuterSeekPath : SqlScanPath
     // One expression per leading key column. None of them reads a column of the subquery itself.
     internal IReadOnlyList<SqlBoundExpression> Keys { get; }
 
-    // The path that the constants of the subquery give. A run whose key fails uses it.
-    internal SqlAccessPath Fallback { get; }
+    // The path that the constants of the subquery give. A run uses it when its key fails, and when it
+    // is a seek that finds fewer entries than the key.
+    internal SqlAccessPath Fallback { get; init; }
 
     internal bool IsUniqueKey => Index.IsUnique && Keys.Count == Index.ColumnNames.Count;
 

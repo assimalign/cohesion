@@ -4504,7 +4504,10 @@ A SELECT without FROM reads one implicit row (#1373), so SELECT 1 and SELECT f(1
 return one row. WHERE FALSE or NULL and LIMIT 0/OFFSET 1 can remove it; aggregates,
 ordering, DISTINCT, set operands, derived tables and views use ordinary query semantics.
 A wildcard without FROM fails with CS05013. Scalar and IN queries must return
-exactly one column; EXISTS accepts any valid select list.
+exactly one column; EXISTS accepts any valid select list. Its columns and functions must exist, but
+its expressions do not run, and the query ends at its first row. So EXISTS (SELECT 1/0 FROM t) is
+TRUE for a table with rows, as in PostgreSQL. With OFFSET, grouping, windows or a set operation, the
+expressions run.
 
 | Form | Result semantics |
 |---|---|

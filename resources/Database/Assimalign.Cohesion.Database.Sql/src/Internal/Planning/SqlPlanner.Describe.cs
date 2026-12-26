@@ -504,7 +504,8 @@ internal sealed partial class SqlPlanner
             {
                 var keys = new List<string>();
                 for (int i = 0; i < outer.Keys.Count; i++) { keys.Add($"{outer.Index.ColumnNames[i]} = {OuterKey(outer.Keys[i])}"); }
-                Add("IndexSeek", parent, Target(table), outer.Index.Name, string.Join(" AND ", keys), estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
+                string alternative = !outer.IsUniqueKey && outer.Fallback is SqlIndexSeekPath constant ? "; alternative=" + constant.Index.Name : "";
+                Add("IndexSeek", parent, Target(table), outer.Index.Name, string.Join(" AND ", keys) + alternative, estimated: outer.IsUniqueKey ? 1 : null, actual: actual);
                 return;
             }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }

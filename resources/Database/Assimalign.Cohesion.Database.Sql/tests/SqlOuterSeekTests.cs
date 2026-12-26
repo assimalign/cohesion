@@ -40,6 +40,9 @@ public sealed class SqlOuterSeekTests
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.ord = o.id AND i.id = o.id) FROM ord o WHERE o.id < 3", "item_id|id = outer.id", "1,1;2,1")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.n = o.id AND i.kind = 1) FROM ord o WHERE o.id < 3", "item_kind_n|kind = 1 AND n = outer.id", "1,5;2,0")]
     [InlineData("SELECT o.id, (SELECT MAX(i.id) FROM item i WHERE i.n = o.id AND i.kind = o.kind) FROM ord o WHERE o.id < 3", "item_kind_n|kind = outer.kind AND n = outer.id", "1,271;2,272")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.n = o.id AND i.kind = o.kind AND i.id = o.id) FROM ord o WHERE o.id < 4", "item_id|id = outer.id", "1,0;2,1;3,1")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.id = o.id AND i.id = o.kind) FROM ord o WHERE o.id < 4", "item_id|id = outer.id", "1,1;2,0;3,0")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.ord = o.id AND i.n = o.id AND i.kind = o.kind) FROM ord o WHERE o.id < 3", "item_kind_n|kind = outer.kind AND n = outer.id", "1,5;2,10")]
     [InlineData("SELECT o.id, (SELECT i.id FROM item i WHERE i.ord = o.id ORDER BY i.id DESC LIMIT 1) FROM ord o WHERE o.id < 3", "item_ord|ord = outer.id", "1,271;2,272")]
     [InlineData("SELECT o.id, (SELECT SUM(i.id) FROM item i WHERE i.ord = o.id GROUP BY i.ord) FROM ord o WHERE o.id < 3", "item_ord|ord = outer.id", "1,1360;2,1370")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM (SELECT i.kind FROM item i WHERE i.ord = o.id GROUP BY ROLLUP (i.kind)) g) FROM ord o WHERE o.id < 3", "item_ord|ord = outer.id", "1,3;2,2")]
@@ -138,7 +141,7 @@ public sealed class SqlOuterSeekTests
 
         // Assert
         plan.ShouldNotContain("= outer.");
-        plan.ShouldNotContain("(outer");
+        plan.ShouldNotContain("(expression)");
         rows.ShouldBe(expected);
     }
 
@@ -249,6 +252,37 @@ public sealed class SqlOuterSeekTests
     }
 
     /// <summary>
+    /// Reads only the rows of the key wherever the table stands: in a join, beside recursion, under NULL.
+    /// </summary>
+    /// <param name="sql">The statement.</param>
+    /// <param name="reads">The rows that all tables give up at most. A scan of item adds 300.</param>
+    /// <param name="expected">The rows of the statement.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should read few rows wherever the table of the key stands")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.ord = o.k) FROM (SELECT id, NULLIF(id, 2) AS k FROM ord WHERE id < 4) o", 24, "1,10;2,0;3,10")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i WHERE i.id = 0 AND i.ord = CAST(o.name AS INT)) FROM ord o WHERE o.id < 4", 3, "1,0;2,0;3,0")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.id = o.id) FROM ord o WHERE o.id < 4", 9, "1,1;2,1;3,1")]
+    [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i WHERE i.ord = r.n) FROM r", 40, "1,10;2,10;3,10")]
+    [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = r.n) FROM r", 70, "1,10;2,10;3,10")]
+    [InlineData(recursion + "SELECT r.n, l.c FROM r, LATERAL (SELECT COUNT(*) AS c FROM item i WHERE i.ord = r.n) l", 40, "1,10;2,10;3,10")]
+    [InlineData("WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT (SELECT i.id + 1 FROM item i WHERE i.id = r.n) FROM r WHERE r.n < 3) SELECT n FROM r", 8, "1;2;3")]
+    public async Task Execute_SubqueryWithKey_ShouldReadFewRows(string sql, int reads, string expected)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("outer-seek", new());
+        await using var session = await SeedAsync(engine);
+
+        // Act
+        string rows = await RowsAsync(session, sql);
+
+        // Assert
+        rows.ShouldBe(expected);
+        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThanOrEqualTo(reads);
+    }
+
+    /// <summary>
     /// Chooses between a constant and an outer key of the same length by the entries of the constant.
     /// </summary>
     /// <param name="kind">The compared constant.</param>
@@ -275,6 +309,159 @@ public sealed class SqlOuterSeekTests
         // Assert
         plan.ShouldContain(seek);
         rows.Split(';').Length.ShouldBe(kind switch { 0 => 30, 1 => 15, _ => 2 });
+    }
+
+    /// <summary>
+    /// Compares the size of the key of each run with the size of the range that the constants give.
+    /// </summary>
+    /// <param name="filter">The condition of the subquery on <c>many</c>, over the outer rows (1, 0), (2, 1) and (3, 2).</param>
+    /// <param name="reads">The rows that all tables give up at most. A scan of <c>many</c> adds 2,000.</param>
+    /// <param name="expected">The rows of the statement.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should read the smaller range of the outer key and the constants in each run")]
+    [InlineData("m.id BETWEEN 5 AND 8 AND m.half = o.k", 15, "1,2;2,2;3,0")]
+    [InlineData("m.id BETWEEN 101 AND 200 AND m.half = o.k", 203, "1,50;2,50;3,0")]
+    [InlineData("m.id > 100 AND m.few = o.k", 63, "1,19;2,19;3,19")]
+    [InlineData("m.rare = 5 AND m.half = o.k", 33, "1,10;2,0;3,0")]
+    [InlineData("m.half = 0 AND m.few = o.k", 63, "1,20;2,0;3,20")]
+    [InlineData("m.half = 0 AND m.rare = o.k + 4", 23, "1,0;2,10;3,0")]
+    [InlineData("m.half = 1 AND m.id = o.k", 5, "1,0;2,1;3,0")]
+    public async Task Execute_ConstantsAndOuterKey_ShouldReadTheSmallerRange(string filter, int reads, string expected)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("outer-seek", new());
+        await using var session = await SeedManyAsync(engine);
+        string sql = $"SELECT o.id, (SELECT COUNT(*) FROM many m WHERE {filter}) FROM o ORDER BY o.id";
+
+        // Act
+        string rows = await RowsAsync(session, sql);
+
+        // Assert
+        rows.ShouldBe(expected);
+        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThanOrEqualTo(reads);
+    }
+
+    /// <summary>
+    /// Joins under a memory budget that the rows of the frequent key exceed.
+    /// </summary>
+    /// <param name="sql">The statement.</param>
+    /// <param name="expected">The rows of the statement.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should keep neither the rows of a frequent key nor a large input in memory")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM many m JOIN z ON z.b = m.id WHERE m.half = o.k) FROM o ORDER BY o.id", "1,750;2,750;3,0")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM z JOIN many m ON z.b = m.id WHERE m.half = o.k) FROM o ORDER BY o.id", "1,750;2,750;3,0")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM many m JOIN z ON z.b = m.id WHERE m.id = o.k AND z.c > 0) FROM o ORDER BY o.id", "1,0;2,1;3,1")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM many m JOIN o p ON p.id = m.id + 0 WHERE m.half = o.k) FROM o ORDER BY o.id", "1,1;2,2;3,0")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM many m JOIN few f ON f.x = m.rare WHERE m.half = o.k) FROM o ORDER BY o.id", "1,1000;2,1000;3,0")]
+    public async Task Execute_JoinWithFrequentKey_ShouldStayWithinTheBudget(string sql, string expected)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("outer-seek", new() { StatementMemoryBudget = 100_000 });
+        await using var session = await SeedManyAsync(engine);
+        await session.ExecuteAsync("CREATE TABLE z (a INT, b INT, c INT, PRIMARY KEY (a, b))");
+        await session.ExecuteAsync("INSERT INTO z SELECT g, g, g FROM generate_series(1, 1500) AS g");
+        await session.ExecuteAsync("CREATE TABLE few (id INT PRIMARY KEY, x INT)");
+        await session.ExecuteAsync("INSERT INTO few SELECT g, g FROM generate_series(1, 40) AS g");
+
+        // Act
+        string rows = await RowsAsync(session, sql);
+
+        // Assert
+        rows.ShouldBe(expected);
+    }
+
+    /// <summary>
+    /// Keeps the join index beside recursion, where no hash takes the place of a loop over both inputs.
+    /// </summary>
+    /// <returns>A task representing the test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sql] - Outer seek: Should not read an input again for each row of the key beside recursion")]
+    public async Task Execute_JoinBesideRecursion_ShouldKeepTheJoinIndex()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("outer-seek", new());
+        await using var session = await SeedManyAsync(engine);
+        await session.ExecuteAsync("CREATE TABLE z (a INT, b INT, PRIMARY KEY (a, b))");
+        await session.ExecuteAsync("INSERT INTO z SELECT g, g FROM generate_series(1, 200) AS g");
+
+        // Act
+        string rows = await RowsAsync(session, recursion + "SELECT r.n, (SELECT COUNT(*) FROM many m JOIN z ON z.b = m.id WHERE m.half = r.n) FROM r");
+
+        // Assert: 200 rows of z and one row of many for each, in each of the three runs.
+        rows.ShouldBe("1,100;2,0;3,0");
+        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThanOrEqualTo(1_210);
+    }
+
+    /// <summary>
+    /// Leaves out what EXISTS does not read, after the planner checked it, and stops at the first row.
+    /// </summary>
+    /// <param name="query">The query of EXISTS, over the outer rows (1, 0), (2, 1) and (3, 2).</param>
+    /// <param name="reads">The rows that all tables give up at most.</param>
+    /// <param name="expected">The outer rows with a row in the query, or an error code.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - EXISTS: Should not read its output")]
+    [InlineData("SELECT o.k FROM many m WHERE m.free > 1990", 1_994, "1;2;3")]
+    [InlineData("SELECT o.k, m.* FROM many m WHERE m.free > 5000 ORDER BY o.id", 2_003, "")]
+    [InlineData("SELECT m.id / 0 FROM many m WHERE m.few = o.k", 6, "1;2;3")]
+    [InlineData("SELECT m.id FROM many m WHERE m.few = o.k ORDER BY m.free / 0, 1", 6, "1;2;3")]
+    [InlineData("SELECT DISTINCT m.free / 0 FROM many m WHERE m.few = o.k LIMIT 3", 12, "1;2;3")]
+    [InlineData("SELECT 1 FROM many m WHERE 1 / (m.id - 101) < 5", 6, "1;2;3")]
+    [InlineData("SELECT 1 FROM o a CROSS JOIN o b WHERE 1 / (a.id - 3) < 5", 15, "1;2;3")]
+    [InlineData("SELECT m.id AS a, z.id AS b FROM many m JOIN o z ON z.id = m.id AND m.id = o.id ORDER BY b, a DESC", 9, "1;2;3")]
+    [InlineData("SELECT m.id FROM many m WHERE m.few = o.k LIMIT 0", 3, "")]
+    [InlineData("SELECT DISTINCT m.few FROM many m WHERE m.few = o.k OFFSET 1", 63, "")]
+    [InlineData("SELECT m.id FROM many m WHERE m.few = o.k OFFSET 19", 63, "1;2;3")]
+    [InlineData("SELECT m.id / 0 FROM many m WHERE m.few = o.k OFFSET 1", 63, "CS02001")]
+    [InlineData("SELECT COUNT(*) FROM many m WHERE m.few = o.k + 5000", 3, "1;2;3")]
+    [InlineData("SELECT MAX(m.id + o.k) FROM many m WHERE m.few = o.k + 5000", 3, "1;2;3")]
+    [InlineData("SELECT ROW_NUMBER() OVER (ORDER BY m.id) FROM many m WHERE m.few = o.k", 63, "1;2;3")]
+    [InlineData("SELECT (SELECT o.k) FROM many m WHERE m.few = o.k", 63, "1;2;3")]
+    [InlineData("SELECT m.few FROM many m WHERE m.few = o.k UNION SELECT 1 / 0 FROM few WHERE few.id = 0", 63, "1;2;3")]
+    [InlineData("SELECT o.missing FROM many m", 0, "CS01015")]
+    [InlineData("SELECT m.id FROM many m ORDER BY 2", 0, "CS02018")]
+    [InlineData("SELECT ABS(m.id, 2) FROM many m", 0, "CS01006")]
+    public async Task Exists_OutputOfTheQuery_ShouldNotRun(string query, int reads, string expected)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("outer-seek", new());
+        await using var session = await SeedManyAsync(engine);
+        await session.ExecuteAsync("CREATE TABLE few (id INT PRIMARY KEY, x INT)");
+
+        // Act
+        string rows;
+        try { rows = await RowsAsync(session, $"SELECT o.id FROM o WHERE EXISTS ({query}) ORDER BY o.id"); }
+        catch (DatabaseException exception) { rows = exception.Diagnostics[0].Code; }
+
+        // Assert
+        rows.ShouldBe(expected);
+        if (reads > 0) { session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThanOrEqualTo(reads); }
+    }
+
+    /// <summary>
+    /// Runs no cast of the application for a subquery that never runs, although the statement is planned with it.
+    /// </summary>
+    /// <param name="sql">The statement.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Outer seek: Should call no cast of the application while the statement is planned")]
+    [InlineData("UPDATE target SET v = CASE WHEN id < 0 THEN (SELECT COUNT(*) FROM day d WHERE d.a = CAST(2 AS DATE)) ELSE 5 END")]
+    [InlineData("EXPLAIN UPDATE target SET v = (SELECT COUNT(*) FROM day d WHERE d.a = CAST(2 AS DATE))")]
+    [InlineData("EXPLAIN " + recursion + "SELECT r.n, (SELECT COUNT(*) FROM day d WHERE d.a = CAST(2 AS DATE)) FROM r")]
+    public async Task Execute_CastInUnreadSubquery_ShouldNotRun(string sql)
+    {
+        // Arrange
+        int calls = 0;
+        var builder = SqlDatabaseEngine.CreateBuilder("outer-seek");
+        builder.Types.AddCast(SqlCast.Create<int, DateOnly>(SqlType.Integer, SqlType.Date, value => new DateOnly(2026, 1, 1).AddDays(value + 0 * ++calls),
+            SqlCastContext.Explicit));
+        await using var engine = await builder.BuildAsync();
+        await using var session = await SeedAsync(engine);
+        await session.ExecuteAsync("CREATE TABLE day (id INT PRIMARY KEY, a DATE)");
+        await session.ExecuteAsync("CREATE INDEX day_a ON day (a)");
+
+        // Act
+        await using var result = await session.ExecuteAsync(sql) as IAsyncDisposable;
+
+        // Assert
+        calls.ShouldBe(0);
     }
 
     /// <summary>
@@ -397,6 +584,19 @@ public sealed class SqlOuterSeekTests
             .Select(row => $"({row.Id}, {row.Order}, {row.Order}, {row.Id % 2 * (row.Id % 4 / 2)}, {(row.Id == 300 ? "9000000000" : row.Order)}, " +
                 $"'n{row.Id}', 'n{row.Id}', 'n{row.Id}', {(row.Id == 1 ? "'n1'" : "NULL")}, {row.Order}, {row.Order})")));
         await session.ExecuteAsync("INSERT INTO target VALUES (1, 0), (2, 0), (3, 0)");
+        return session;
+    }
+
+    // Of the 2,000 rows, 1,000 have each value of half, 20 have each value of few and 10 have rare = 5.
+    private static async Task<SqlDatabaseSession> SeedManyAsync(SqlDatabaseEngine engine)
+    {
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        var session = await database.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("CREATE TABLE o (id INT PRIMARY KEY, k INT)");
+        await session.ExecuteAsync("INSERT INTO o VALUES (1, 0), (2, 1), (3, 2)");
+        await session.ExecuteAsync("CREATE TABLE many (id INT PRIMARY KEY, half INT, few INT, rare INT, free INT)");
+        await session.ExecuteAsync("INSERT INTO many SELECT g, g % 2, g % 100, CASE WHEN g % 200 = 0 THEN 5 ELSE 1 END, g FROM generate_series(1, 2000) AS g");
+        foreach (string column in new[] { "half", "few", "rare" }) { await session.ExecuteAsync($"CREATE INDEX many_{column} ON many ({column})"); }
         return session;
     }
 
