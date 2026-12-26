@@ -91,9 +91,11 @@ Maintenance already holds its coordinator apply gate; it must not enter that gat
 
 ## Bounded builds (#1808)
 
-The Build shared-source module supplies IndexBuildLoop to Documents and Graph and IndexEntryRun to
-SQL without a new public implementation bridge or shipped friend grant. Graph uses the loop for its
-vector indexes, and its B-trees use the [sorted B-tree build](#sorted-b-tree-build). The loop
+The Build shared-source module supplies IndexBuildLoop, IndexEntryRun and PostingBuildInput without
+a new public implementation bridge or shipped friend grant. Documents and Graph use the loop for
+their vector indexes. The B-trees of SQL and Documents use IndexEntryRun, and those of Graph the
+[sorted B-tree build](#sorted-b-tree-build). The full-text indexes of SQL and Documents stage their
+[sorted posting build](#sorted-posting-build) in a PostingBuildInput. The loop
 retains at most 64 source entries per chunk. The model commits each physical bracket, and the loop
 invokes one publication callback after the last chunk. Source enumeration, memory charging and
 cancellation occur outside the apply gate; writer reservations and the logical creator remain held
@@ -101,8 +103,8 @@ across chunks. The shared IndexBuildBudget meters model-owned reservations witho
 engine. Model roots provide event callbacks; Catalog/Storage do not reference engine diagnostics.
 SQL charges the arrays of a run against its statement memory budget. Graph session builds retain
 their existing budgeted extraction/work preflight before root allocation. Documents charges name
-references and bounded metadata, adjacent-key validation, per-document extraction and chunk
-workspace against StatementMemoryBudget (256 MiB for a raw catalog unless the engine supplies its
+references and bounded metadata, adjacent-key validation, per-document extraction and the arrays of
+a run against StatementMemoryBudget (256 MiB for a raw catalog unless the engine supplies its
 configured value). Existing budget refusals apply; no diagnostic identity is added. KeyValuePair
 only bootstraps an empty primary tree, so it has no row backfill loop.
 
@@ -114,13 +116,18 @@ it in its own brackets and empties it. An empty run takes every entry that the b
 suits an input that may exceed the memory: the tree accepts the runs one after the other, and
 within a run consecutive entries meet in one leaf. `BulkBuild` needs the whole input in order.
 
+`PostingBuildInput` brings the input of a posting build into that order. It holds documents and
+postings in memory while the model's budget admits them. The first refusal hands all of them to one
+`StorageTempSorter`, whose keys sort as the two streams require: documents first, then postings by
+term and reference. The model's subclass supplies the budget, the temporary space and the error.
+
 SQL reserves the owner with its abandonment intent before allocating the root. Its catalog
-publication confirms the preceding root and chunk records. Documents and Graph wait for
-the root and its registration together. A Documents B-tree build also waits for each chunk.
-For all three models the [sorted posting build](#sorted-posting-build) uses the publication
-commit to confirm the tail. Crash images on either side of publication converge to the
-corresponding owners and registrations. Root pages stay fixed through splits. The storage size
-trigger can overshoot by the admitted chunk. Online builds and leaf merges are outside this work.
+publication confirms the preceding root and chunk records. Documents and Graph wait for the root and
+its registration together. The commit of the transaction confirms the chunks of a Documents build.
+For all three models the [sorted posting build](#sorted-posting-build) uses the publication commit
+to confirm the tail. Crash images on either side of publication converge to the corresponding owners
+and registrations. Root pages stay fixed through splits. The storage size trigger can overshoot by
+the admitted chunk. Online builds and leaf merges are outside this work.
 
 ## Sorted B-tree build
 
