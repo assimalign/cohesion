@@ -8761,8 +8761,10 @@ A staged replacement shares the retirement of its base until it commits.
 
 Planning uses the retired image when present. Function execution captures the current catalog
 before checking for retirement, so a concurrent publication leaves it a matching image either
-way. A transaction's fixed BEGIN image supplies system relations only. TRUNCATE visibility
-selects the physical owners within the statement's image. A retired plan bypasses plan reuse.
+way. A transaction's fixed BEGIN image supplies system relations only. TRUNCATE and rewrite
+visibility select the physical owners within the statement's image and show them under its
+names ([atomic TRUNCATE](#catalog-atomic-truncate-storage-replacement-1716-sq-t1)). A retired
+plan bypasses plan reuse.
 
 After a lock wait the executor checks the definitions behind its grants. A stale binding raises
 `SqlDefinitionChangedException`. The session recognizes the type because a diagnostic code
@@ -11355,21 +11357,58 @@ Failed preparation and crash recovery use the kind 14 reclamation intent.
 
 A short-lived coordinator snapshot pin brackets catalog publication: it is active before the
 swap and rolled back just afterwards. Its sequence is a visibility marker, with no persisted
-record. A statement whose fixed MVCC snapshot cannot see that marker retains the pre-truncation
-table descriptions, indexes and directly dependent views, even when binding starts after
-publication. This covers BEGIN, auto-commit and ReadCommitted statements without allocating a
-catalog capture or an extra planner field on ordinary stored reads. The fixed visibility snapshot
-is passed on the planning call stack. Multiple truncations choose the earliest owner the
-snapshot predates. A retained definition image supplies the base tables and indexes. A table
-already present by identity needs no substitution. A writer rebinds before apply and reports
-CS04006 if its fixed snapshot still names a retired owner. The volatile
+record. A statement whose fixed MVCC snapshot cannot see that marker reads the retired owner,
+even when binding starts after publication. This covers BEGIN, auto-commit and ReadCommitted
+statements without allocating a catalog capture or an extra planner field on ordinary stored
+reads. The fixed visibility snapshot is passed on the planning call stack.
+
+The statement binds names against its catalog image and reads the rows of its snapshot (#2315).
+`SqlCatalog.ShowRetiredOwners` walks each table of the image back through the replacements whose
+markers the snapshot cannot see. Markers are serialized, so the walk stops at the first marker
+the snapshot sees and reaches the earliest owner it predates. A retirement entry keeps, in
+memory only, the replacement as it was published. The walk maps each present column to a
+physical ordinal of the retired owner, one replacement at a time: the name at the published
+replacement's ordinal leads to the column of that name in the replaced owner, because TRUNCATE
+copies the layout and a rewrite keeps the names. The shown description has the present table
+and column names over the retired owner's object identity, physical layout, stored types,
+collations and missing values.
+
+- A column dropped since is a dropped ordinal of the shown description.
+- A column added since by ADD COLUMN takes an ordinal after the retired layout and reads its
+  missing value.
+- A column the rewrite made (an identity or stored generated ADD COLUMN) has no value in the
+  retired rows. It is left out, so `SELECT *` omits it and its name is unknown (CS01015).
+- A virtual column keeps its present expression.
+- After ALTER COLUMN TYPE the shown column keeps the stored type.
+
+The retired owner's indexes are shown under the present column names. An index on a column that
+is no longer shown is left out, and so is a partial index whose predicate names a renamed
+column, because its text names the stored columns; the plan then scans. A view of the image
+keeps its present text, and its table and column identities move to the retired owner, so the
+binder's ownership checks accept the shown description. Owned sequences move the same way. A
+table dropped after its replacement has no name in the image, so a statement naming it gets
+CS01014, and a name another table took means that table. When nothing was renamed, added or left
+out, the retired description serves unchanged. A table of the image that is itself a retired
+owner needs no substitution.
+
+The derived image is cached per source image and owner set in `_shownImages`, a weak table keyed
+by the source image, so the cache lives exactly as long as that image. A miss first drops the
+entries that name a reclaimed owner, which bounds the entries per image by the owner sets open
+snapshots can still have. `_shownOwners`, a second weak table keyed by the shown description,
+recognizes it as retired and maps each renamed index to the retired one whose tree it reads.
+The catalog releases its own image at the next publication, and the garbage collector releases
+both caches after the last statement that holds the image or the derived image ends.
+
+A writer rebinds before apply and reports CS04006 if its fixed snapshot still names a retired
+owner, under the old name or a new one. The volatile
 association lasts until reclamation retires its owner; no snapshot survives reopen. Retired tree
 handles leave the mutable manager after publication but remain in the catalog alongside their
-exact immutable index descriptions until reclamation. Retained reads bind those descriptions
-and resolve those handles, preserving index seeks. Join read validation accepts these
-protected retired definitions only for read-only statements. The outer statement's DML status
-propagates through WITH, INSERT SELECT sources, derived/view bodies and subquery materialization,
-so every DML join source checks its definition before reading retired rows.
+exact immutable index descriptions until reclamation. Retained reads bind those descriptions,
+or shown copies mapped back to them, and resolve those handles, preserving index seeks. Join
+read validation accepts these protected retired definitions only for read-only statements. The
+outer statement's DML status propagates through WITH, INSERT SELECT sources, derived/view bodies
+and subquery materialization, so every DML join source checks its definition before reading
+retired rows.
 Catalog-image equivalence includes each table's index descriptions, so a cached view image
 cannot hide an index created before retirement while table and view descriptions stay identical.
 Retirements are published as an ordered immutable array. Serialized monotonic markers let

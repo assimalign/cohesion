@@ -511,6 +511,7 @@
   <data name="FunctionReplacementTransaction" xml:space="preserve"><value>A transaction can replace one existing SQL function. Run data changes, SET CONSTRAINTS and other definition changes in separate transactions.</value></data>
   <data name="FunctionReplacementConflict" xml:space="preserve"><value>The catalog changed while the function replacement was pending. Retry the replacement in a new transaction.</value></data>
   <data name="StatementTableChanged" xml:space="preserve"><value>Table '{0}.{1}' was replaced after this transaction began. Run the statement in a new transaction.</value></data>
+  <data name="RetiredOwnerMissing" xml:space="preserve"><value>A retirement entry does not hold the description of its own retired owner.</value></data>
   <data name="ResultHeaderTooLarge" xml:space="preserve"><value>The encoded result header is {0} bytes, exceeding the wire payload limit of {1} bytes.</value></data>
   <data name="ColumnTextConversionFailed" xml:space="preserve"><value>Column '{0}': cannot store text as {1}. {2}</value></data>
   <data name="TemporalDateTextInvalid" xml:space="preserve"><value>DATE text must be a valid ISO 8601 date, yyyy-mm-dd.</value></data>
