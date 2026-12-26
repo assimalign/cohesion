@@ -742,7 +742,7 @@ tells a pointer from a text with the same characters. The codec of
 `Assimalign.Cohesion.Database.Types` needs no new tag, and every walker that skips components skips
 a pointer. The length in the row answers how much memory a read needs before any page is touched.
 
-A record space with this form has format 53. An earlier format is refused at open (CS06041).
+A record space with this form has format 54. An earlier format is refused at open (CS06041).
 
 ### Chunks
 
@@ -2319,7 +2319,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 53 retains index
+format 36 introduced the default key order (#1787); current format 54 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v13 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -2426,7 +2426,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 53 and compiled schema v13 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 54 and compiled schema v13 agree on the default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -2451,7 +2451,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 53 requires a count of included columns, including zero.
+extension 4. SQL format 54 requires a count of included columns, including zero.
 Compiled schema v13 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -2601,7 +2601,8 @@ key another table references. Matching uses the pre-action child state, so a key
 reassociate already-cascaded children with another parent's old key. Composed assignments retain
 all untouched columns. Each parent-row/constraint origin can revise its earlier proposal as a
 composite key moves in multiple hops; different origins proposing different stored values fail
-with CS05085, including conflicting diamonds and cycles. An unchanged cell introduces no proposal;
+with CS05085, including conflicting diamonds and cycles. The same number with other
+[digits](#digits-of-a-decimal) is no conflict. An unchanged cell introduces no proposal;
 conflicts compare each origin's completed value after expansion, allowing intermediate composite-key
 revisions to converge. First-pass DELETE SET writes retain their origins and match subsequent update
 actions against the direct inputs from before those SET writes. Different DELETE/UPDATE replacements
@@ -6156,8 +6157,9 @@ collation, as `e` plus an ignored combining accent can compare equal to `e`.
   leading/trailing decimal points are rejected in every text conversion path. An unquoted
   numeric DEFAULT keeps SQL literal syntax, including exponent notation; its original numeric
   text reaches the same exact rounding routine. This does not add arbitrary-precision storage.
-  A declared scale of 28 requires no rounding of a value Decimal can represent. Target-scale
-  padding is not promised. Declaration validation now gives CAST, domains and column metadata
+  A declared scale of 28 requires no rounding of a value Decimal can represent.
+  `SqlCastConverter.AtScale` gives the bounded value exactly the declared number of digits after
+  the decimal point ([Digits of a decimal](#digits-of-a-decimal)). Declaration validation now gives CAST, domains and column metadata
   the same precision range 1..28 and scale range 0..precision (#1438). Bare NUMERIC retains the
   full Decimal representation, including representable 29-digit coefficients. Converter tests
   still cover rounding at the coefficient and scale limits directly, without admitting invalid
@@ -6189,6 +6191,25 @@ It also corrects the earlier CAST, DEFAULT and domain behavior: all rejected ext
 scale instead of rounding, and CAST rejected overlong strings instead of truncating. Binary
 lengths keep their existing rejection rule; explicit character truncation does not apply to
 binary values. Stored row bytes and canonical DEFAULT text retain their existing formats.
+
+## Digits of a decimal
+
+`1.5` and `1.50` are the same number with different digits. `System.Decimal` keeps the number of
+digits after the decimal point in its scale, and a result shows that scale
+([dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#digits-after-the-decimal-point)).
+Each part of the engine has one rule for it:
+
+| Part | Rule |
+| --- | --- |
+| Assignment and CAST to a declared scale | `SqlCastConverter.AtScale` adds the missing zeros after rounding, for array elements too. A declared precision is at most 28, so the padded value always fits the 96-bit coefficient. |
+| Rows, arrays, INCLUDE payloads and messages | The [value form](../../Assimalign.Cohesion.Database.Types/docs/DESIGN.md#why-this-not-that-decisions) keeps the scale. |
+| Index keys, hash keys and comparisons | Equal numbers are equal, whatever their scale. The key form omits trailing zeros. |
+| A read that takes a decimal from its index key | `SqlIndexKeyEncoding.DecodeCoveredKey` restores the declared scale. A column without one is read from its row. |
+| ON UPDATE actions | `ReferencedKeyChanged` compares the stored form. A key that changes from `1.5` to `1.50` runs the action, and RESTRICT refuses it, as in PostgreSQL. |
+
+A changed scale in ALTER COLUMN rewrites the rows, so every stored value of a column has the scale
+that the catalog declares. The covered read depends on this. A wider precision with the same scale
+changes no digits and stays a change of metadata only.
 
 ## Provisioning with declared scripts
 
@@ -7955,7 +7976,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 53 and catalog registration kind 3 require a separate owner for every
+SQL record-space format 54 and catalog registration kind 3 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map. A tree owner cannot alias the catalog, a table, a sequence, a retired owner or
@@ -8061,7 +8082,7 @@ The events contain no indexed values.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 53 stores the ordered names of included columns in catalog index
+SQL data-storage format 54 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
 The catalog marker gates open before writable data recovery. B-tree page format 3 stores
@@ -8131,7 +8152,9 @@ storage-corruption channel.
 
 | Stored key type | Value available for residuals, ordering and projection |
 | --- | --- |
-| BOOLEAN, signed 8/16/32/64-bit integers, DECIMAL, BINARY, DATE, TIME, INTERVAL, UUID | Yes. Reversing the component direction and decoding the typed bytes recovers the heap codec's result. |
+| BOOLEAN, signed 8/16/32/64-bit integers, BINARY, DATE, TIME, INTERVAL, UUID | Yes. Reversing the component direction and decoding the typed bytes recovers the heap codec's result. |
+| DECIMAL/NUMERIC with a declared scale | Yes. The key omits trailing zeros, and the decoder restores the declared scale, which every stored value of the column has. |
+| DECIMAL/NUMERIC without a declared scale | No. The key omits trailing zeros, and the column does not say how many a value had. |
 | JSONB | No. Structural key bytes omit numeric display scale. An included JSONB column carries its complete heap value. |
 | TEXT/VARCHAR and JSON | Yes under binary collation. Case- or accent-insensitive keys lose spelling. |
 | REAL and DOUBLE PRECISION | No. SQL canonicalizes signed zeros and NaNs for comparison. |
@@ -8190,7 +8213,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
-physical scan field. SQL format 53, B-tree index extension 4, B-tree page format 3,
+physical scan field. SQL format 54, B-tree index extension 4, B-tree page format 3,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -10598,7 +10621,7 @@ scalars at this layer; span-based row codecs below.
 Sql.Protocol owns the Sql request and tabular result codecs; the shared protocol
 contains only mechanism. [Wire format](WIRE-PROTOCOL.md) specifies every message and
 scalar component for independent clients. The server binds SqlProtocol.Family
-once on accept and retains its existing model payloads. The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+once on accept and retains its existing model payloads. The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication. Result materialization belongs to
 Database.Sql.Client. Database.Tcp supplies the plain TCP and TLS listener extensions.
@@ -11063,7 +11086,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 53 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 54 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -11270,7 +11293,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 53 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 54 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -12255,7 +12278,7 @@ Cancellation after publication cannot undo it.
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 53); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 54); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -12426,7 +12449,7 @@ deleter to prune. The payload limit is 8,076 bytes
 `SqlStorage.CatalogPayload` checks and strips the prefix. A short or nonzero
 prefix reports `CS06059` with the page and slot.
 
-The current record-space format is 53. Kinds 3, 6 and 9 store index registrations,
+The current record-space format is 54. Kinds 3, 6 and 9 store index registrations,
 views and sequences. [Open](#sql-creation) checks the kind-8 format marker. An unknown
 kind or a malformed receipt chain in an established database with the admitted format
 reports `CS06059` with the page and slot of the offending record.
@@ -12465,7 +12488,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 53 requires the complete table extension 10 record,
+after the existing constraints. Current format 54 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -12543,7 +12566,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 53 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 54 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -12618,7 +12641,7 @@ operations continue to accept namespace strings without requiring a namespace re
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 53. The engine stamps it during creation and checks it
+  identifies SQL format 54. The engine stamps it during creation and checks it
   before the first write, as described under [SQL creation](#sql-creation).
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -12757,7 +12780,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, distinguishing it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. SQL checks the format 53 marker before the first write.
+names. SQL checks the format 54 marker before the first write.
 
 #### Catalog: Persisted SQL expressions are canonical text
 

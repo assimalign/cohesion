@@ -484,7 +484,7 @@ Documents.Client is inventoried and built in the Database workflow, but remains 
 Graph.Client. Model-specific Documents security remains deferred within the engine. Remote database administration,
 replication and model-specific security policies are outside this wire slice. OQL INSERT, UPSERT, UPDATE and DELETE
 return their affected counts through the existing completion field. Wire negotiation remains
-the shared protocol's responsibility, with no model-specific version exchange. Startup uses protocol 3.0.
+the shared protocol's responsibility, with no model-specific version exchange. Startup uses protocol 4.0.
 An incompatible version receives UnsupportedVersion before authentication.
 
 ## Graph precedent differences
@@ -518,7 +518,7 @@ JSON uses fixed, one-level objects and cannot carry arbitrary nested content.
 
 ## Handshake
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication. Documents reports statement failures in its structured Failure payload.
 

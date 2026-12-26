@@ -25,7 +25,7 @@ public sealed partial class SqlIndexKeyEncodingTests
         (string Sql, bool Exact)[] types =
         [
             ("BOOLEAN", true), ("TINYINT", true), ("SMALLINT", true), ("INT", true), ("BIGINT", true),
-            ("NUMERIC(12,2)", true), ("BYTEA", true), ("UUID", true), ("DATE", true), ("TIME", true),
+            ("NUMERIC(12,2)", true), ("NUMERIC(12)", true), ("NUMERIC", false), ("BYTEA", true), ("UUID", true), ("DATE", true), ("TIME", true),
             ("INTERVAL", true), ("JSONB", false), ("JSON", true), ("VARCHAR(10) COLLATE binary", true),
             ("TEXT COLLATE case_insensitive", false), ("TEXT COLLATE case_accent_insensitive", false),
             ("CHAR(4) COLLATE binary", false), ("REAL", false), ("DOUBLE PRECISION", false),
@@ -76,24 +76,30 @@ public sealed partial class SqlIndexKeyEncodingTests
     [InlineData(3)]
     public void DecodeCoveredKey_GeneratedComponents_ShouldMatchHeapRepresentation(int bits)
     {
-        foreach (var (type, samples) in Values())
+        // A decimal that is stored in a column with a scale has exactly that scale.
+        var declared = new DatabaseTypeInfo(DatabaseType.Decimal, precision: 28, scale: 3);
+        object?[] scaled = Values().Single(item => item.Type == DatabaseType.Decimal).Values.Where(value => value is null or > -1e24m and < 1e24m)
+            .Select(value => value is decimal number ? SqlCastConverter.ApplyModifiers(number, declared) : null).ToArray();
+        foreach (var (info, samples) in Values().Select(item => (Info: new DatabaseTypeInfo(item.Type), item.Values)).Append((declared, scaled)))
         {
+            var type = info.Type;
             foreach (var collation in new[] { Collation.Binary, Collation.CaseInsensitive, Collation.CaseAccentInsensitive })
             {
                 var table = new SqlCatalogTable(1, "dbo", "sample",
                 [
-                    new SqlCatalogColumn("candidate", new DatabaseTypeInfo(type)),
+                    new SqlCatalogColumn("candidate", info),
                     new SqlCatalogColumn("suffix", new DatabaseTypeInfo(DatabaseType.Int32)),
                     new SqlCatalogColumn("folded", new DatabaseTypeInfo(DatabaseType.String), collation: Collation.CaseAccentInsensitive),
                 ]);
                 bool exact = type switch
                 {
                     DatabaseType.String or DatabaseType.Json => collation == Collation.Binary,
+                    DatabaseType.Decimal => info == declared,
                     DatabaseType.Character or DatabaseType.Float32 or DatabaseType.Float64 or
                         DatabaseType.DateTime or DatabaseType.DateTimeOffset or DatabaseType.JsonBinary => false,
                     _ => true,
                 };
-                SqlIndexKeyEncoding.CanReconstruct(type, collation).ShouldBe(exact);
+                SqlIndexKeyEncoding.CanReconstruct(info, collation).ShouldBe(exact);
                 SqlCatalogIndexKeyOrder[] orders = [(SqlCatalogIndexKeyOrder)(bits ^ 2),
                     (SqlCatalogIndexKeyOrder)bits, (SqlCatalogIndexKeyOrder)(bits ^ 3)];
                 foreach (object? candidate in samples)
@@ -115,7 +121,7 @@ public sealed partial class SqlIndexKeyEncodingTests
                 }
             }
         }
-        SqlIndexKeyEncoding.CanReconstruct(DatabaseType.Vector, Collation.Binary).ShouldBeFalse();
+        SqlIndexKeyEncoding.CanReconstruct(new DatabaseTypeInfo(DatabaseType.Vector), Collation.Binary).ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Lossy key encodings collapse distinct stored representations")]
@@ -125,6 +131,7 @@ public sealed partial class SqlIndexKeyEncodingTests
         (DatabaseType Type, Collation Collation, object First, object Second)[] collisions =
         [
             (DatabaseType.String, Collation.CaseInsensitive, "A", "a"),
+            (DatabaseType.Decimal, Collation.Binary, 1.5m, 1.50m),
             (DatabaseType.JsonBinary, Collation.Binary, SqlJsonbValue.Normalize("1.0"), SqlJsonbValue.Normalize("1.00")),
             (DatabaseType.Json, Collation.CaseAccentInsensitive, "\"É\"", "\"e\""),
             (DatabaseType.Character, Collation.Binary, new SqlCharacter("x"), new SqlCharacter("x  ")),
@@ -143,7 +150,7 @@ public sealed partial class SqlIndexKeyEncodingTests
             {
                 Encode(type, first, collation, order).ShouldBe(Encode(type, second, collation, order));
             }
-            SqlIndexKeyEncoding.CanReconstruct(type, collation).ShouldBeFalse();
+            SqlIndexKeyEncoding.CanReconstruct(new DatabaseTypeInfo(type), collation).ShouldBeFalse();
         }
     }
 }

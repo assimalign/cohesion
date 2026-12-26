@@ -18,7 +18,7 @@ the container catalog, write options and server lifecycle.
 
 ## Message identifiers and protocol version
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication.
 Blob supports container listing (75–76) and statistics (77–78) on every connection.

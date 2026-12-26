@@ -29,7 +29,7 @@ public sealed class DocumentClientProtocolTests
     {
         // Arrange
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp, options => options.MaxSessions = 1);
-        ProtocolVersion.Current.ShouldBe(new ProtocolVersion(3, 0));
+        ProtocolVersion.Current.ShouldBe(new ProtocolVersion(4, 0));
         await using (var transport = await harness.Factory.ConnectAsync(harness.Listener.EndPoint, harness.Token))
         await using (var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, leaveOpen: true))
         {
@@ -81,7 +81,7 @@ public sealed class DocumentClientProtocolTests
 
         // Assert
         first.Code.ShouldBe(ProtocolErrorCode.UnsupportedVersion);
-        first.Message.ShouldBe("Protocol major version 3 is not supported by the server.");
+        first.Message.ShouldBe("Protocol major version 4 is not supported by the server.");
         second.Code.ShouldBe(first.Code);
         closedConnections.ShouldBe(2);
 
@@ -95,10 +95,10 @@ public sealed class DocumentClientProtocolTests
                 frame.Type.ShouldBe(ProtocolMessageType.Startup);
                 var startup = ProtocolStartupMessage.Decode(frame.Payload.Span);
                 startup.Version.ShouldBe(ProtocolVersion.Current);
-                startup.Version.Major.ShouldBe((ushort)3);
+                startup.Version.Major.ShouldBe((ushort)4);
                 await WriteAsync(channel, (byte)ProtocolMessageType.Error,
                     new ProtocolErrorMessage(ProtocolErrorCode.UnsupportedVersion,
-                        "Protocol major version 3 is not supported by the server.").Encode(), token);
+                        "Protocol major version 4 is not supported by the server.").Encode(), token);
                 try { (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull(); }
                 catch (Exception exception) when (exception is IOException or ConnectionAbortedException or ConnectionResetException)
                 {

@@ -288,11 +288,11 @@ cannot reach its remote server, `contrib/postgres_fdw/connection.c:661-666`).
 
 ## Version negotiation
 
-All five models use protocol 3.0. Startup and handshake Ready each carry a mandatory
+All five models use protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The built-in families agree an empty list. An incompatible
 version receives UnsupportedVersion before authentication. Incompatible encodings require a major version change. Additive
 extensions use minor versions. TryNegotiate checks the major and the minimum supported
-minor, then chooses the lower minor. The only supported version is 3.0.
+minor, then chooses the lower minor. The only supported version is 4.0.
 
 Handshake Ready is `u16 major + u16 minor + u16 count + count * string name`.
 Both lists contain at most 64 distinct names. Each name has 1 through 128 ASCII

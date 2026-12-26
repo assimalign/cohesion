@@ -4052,7 +4052,7 @@ all request/result payloads. The endpoint selects Graph before startup. No model
 added to startup, and a connection or client pool cannot change families. Other endpoints may use
 the same model-scoped bytes for other meanings. Shared codes are 1–4 and 10–14.
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication. The wire envelope is unsigned 32-bit big-endian payload
 length, one type byte, then the payload. The length excludes the five-byte header and cannot exceed

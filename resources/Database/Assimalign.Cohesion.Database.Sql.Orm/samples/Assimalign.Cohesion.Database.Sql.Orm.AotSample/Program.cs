@@ -95,8 +95,8 @@ internal static class Program
             "12",
             "Ada, ada@example.org, 1 Main_St, London, Gold, 3, 2, Wrote the first program., 12/10/1815",
             "Grace, NULL, NULL, NULL, Basic, 0, 0, NULL, NULL",
-            "10, 20.5, 01/10/2026 08:30:00 +00:00, 1.06:00:00, Ada",
-            "11, 5.0, 02/01/2026 12:00:00 +00:00, NULL, Ada",
+            "10, 20.50, 01/10/2026 08:30:00 +00:00, 1.06:00:00, Ada",
+            "11, 5.00, 02/01/2026 12:00:00 +00:00, NULL, Ada",
             "12, 99.99, 01/01/0001 00:00:00 +00:00, NULL, Grace",
             "10, 1, 1, BOOK",
             "10, 2, 3, PEN",
@@ -157,8 +157,8 @@ internal static class Program
                 o.Customer.Home == null ? null : new Contact(o.Customer.Home.City, o.Customer.Email ?? "none"),
                 new Size(o.Lines!.Count, o.Lines.Max(l => (double?)l.Product!.Weight) ?? 0))).ToListAsync()).Select(summary => summary.ToString()),
         [
-            "OrderSummary { Id = 10, Title = Ada #10, Double = 41, State = sent, Delivery = 1.06:00:00, Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 2, Weight = 1.5 } }",
-            "OrderSummary { Id = 11, Title = Ada #11, Double = 10, State = open, Delivery = , Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 0, Weight = 0 } }",
+            "OrderSummary { Id = 10, Title = Ada #10, Double = 41.00, State = sent, Delivery = 1.06:00:00, Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 2, Weight = 1.5 } }",
+            "OrderSummary { Id = 11, Title = Ada #11, Double = 10.00, State = open, Delivery = , Level = Gold, Birth = 12/10/1815, Contact = Contact { City = London, Email = ada@example.org }, Size = Size { Lines = 0, Weight = 0 } }",
             "OrderSummary { Id = 12, Title = Grace #12, Double = 199.98, State = open, Delivery = , Level = Basic, Birth = 01/01/0001, Contact = , Size = Size { Lines = 0, Weight = 0 } }",
         ]);
         Check("select: single values",
@@ -204,7 +204,7 @@ internal static class Program
         ],
         [
             "Ada Address { Street = 1 Main_St, City = London } Gold Mail, Phone first/vip 1815-12-10",
-            "11 5.0 , 10 20.5 1.06:00:00",
+            "11 5.00 , 10 20.50 1.06:00:00",
             "1 1 BOOK, 2 3 PEN",
             "1.5 S/L 5/ Gold Reading/Writing",
             "True True True",

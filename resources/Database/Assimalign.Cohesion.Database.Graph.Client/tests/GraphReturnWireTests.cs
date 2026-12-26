@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -65,6 +66,26 @@ public sealed class GraphReturnWireTests
         computed.Columns.Select(column => column.Name).ShouldBe(["a.age + 1", "a IS NULL"]);
         computed.ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { 43L, false });
         projected.ShouldHaveSingleItem()[0].ShouldBeOfType<int>().ShouldBe(5);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - RETURN: a decimal keeps its scale as a parameter, in a list and as a stored property")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_Decimal_ShouldKeepScaleAsync(bool tcp)
+    {
+        // Arrange
+        await using var harness = await GraphClientTestHarness.StartAsync(tcp);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        var parameters = new Dictionary<string, object?> { ["p"] = 1.50m, ["z"] = 0.00m };
+        await connection.ExecuteAsync("INSERT (:Item {price: $p, zero: $z})", parameters, harness.Token);
+
+        // Act
+        var result = await connection.QueryAsync("MATCH (a:Item) RETURN a.price, a.zero, $p, a.price + 1, [a.price]", parameters, harness.Token);
+
+        // Assert
+        var row = result.ShouldHaveSingleItem().ToArray();
+        string.Join('|', row.Take(4).Append(row[4].ShouldBeAssignableTo<IEnumerable<object?>>()!.Single())
+            .Select(value => value.ShouldBeOfType<decimal>().ToString(CultureInfo.InvariantCulture))).ShouldBe("1.50|0.00|1.50|2.50|1.50");
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Paths: DISTINCT and single-binding star retain GraphPathResult completion")]

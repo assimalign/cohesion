@@ -1714,7 +1714,7 @@ Blob metadata already uses its own strict, length-bounded reader; content remain
 
 ## Shared startup negotiation (#1105)
 
-The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+The endpoint uses protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The agreed list is empty. An incompatible
 version receives UnsupportedVersion before authentication.
 ListContainers and GetContainerStatistics are available on every connection.

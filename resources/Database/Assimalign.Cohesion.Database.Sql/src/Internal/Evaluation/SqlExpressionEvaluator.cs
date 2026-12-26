@@ -1636,9 +1636,9 @@ internal sealed partial class SqlExpressionEvaluator
             {
                 SqlBinaryOperator.Add => x + y,
                 SqlBinaryOperator.Subtract => x - y,
-                SqlBinaryOperator.Multiply => x * y,
+                SqlBinaryOperator.Multiply => SqlCastConverter.Product(x, y),
                 SqlBinaryOperator.Divide => x / y,
-                _ => x % y,
+                _ => SqlCastConverter.Remainder(x, y),
             };
         }
         catch (OverflowException exception)

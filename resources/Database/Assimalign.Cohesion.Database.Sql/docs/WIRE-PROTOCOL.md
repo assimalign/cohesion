@@ -6,7 +6,7 @@
 owns `SqlProtocolMessageType`, ProtocolExecuteMessage, ProtocolResultHeaderMessage,
 and ProtocolResultCompleteMessage. The frame, startup, error, and lifecycle formats
 come from [Database.Protocol](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md).
-All five models use protocol 3.0. Startup and handshake Ready each carry a mandatory
+All five models use protocol 4.0. Startup and handshake Ready each carry a mandatory
 counted capability list. The built-in families agree an empty list. An incompatible
 version receives UnsupportedVersion before authentication. The model’s Client package owns
 parameter encoding and result materialization; the shared Client only runs exchanges.
@@ -107,7 +107,7 @@ that sign-bit XOR to decode. `escaped` replaces each 00 byte with 00 FF and appe
 | 5 | Int64 | signed(64) |
 | 6 | Float32 | Folded IEEE-754 32-bit bits, big-endian |
 | 7 | Float64 | Folded IEEE-754 64-bit bits, big-endian |
-| 8 | Decimal | Sign byte; normalized exponent and decimal digits as described below |
+| 8 | Decimal | u8 sign and scale, u8 length, coefficient, as described below |
 | 9 | String | u8 collation=0, escaped UTF-8 |
 | 10 | Binary | escaped bytes |
 | 11 | Date | signed(32) day number since 0001-01-01 (day zero) |
@@ -125,12 +125,11 @@ then complement all bits for a negative IEEE bit pattern or set the high bit for
 nonnegative pattern. Decode by clearing a set high bit, otherwise complementing.
 This preserves negative zero and infinities.
 
-Decimal zero is the single sign byte 1. Nonzero values use sign 0 (negative) or 2
-(positive), followed by u8 (base-10 exponent + 64), normalized significant digits
-(each digit encoded as digit+1), and terminator 00. Remove leading/trailing zero
-digits; the value is d1.d2... times 10^exponent. For negatives, complement every
-byte after the sign, including the terminator (FF). This is System.Decimal's
-96-bit coefficient / scale 0–28 value domain, not an IEEE floating-point decimal.
+A decimal starts with one byte that holds 0x20 plus the scale (0 through 28), and 0x40 more for a
+negative number. A u8 length (0 through 12) and the 96-bit unsigned coefficient follow, lowest
+byte first and without high zero bytes. The scale is that of the value: `1.50` is
+`08 22 01 96`, `1.5` is `08 21 01 0F`, `-1.50` is `08 62 01 96` and `0.00` is `08 22 00`. A
+longer form of the same value and a negative zero reject.
 
 Golden payload examples (hex): Execute("X", no parameters) =
 `00 00 00 01 58 00 00 00 00`; one header column ("id", Int64) =
