@@ -30,12 +30,8 @@ internal sealed partial class SqlPlanExecutor
         {
             _catalog.BeginIndexBuild(eventOwner);
             IndexBuildBoundary?.Invoke("owner-reserved", 0, _storage.JournalLength);
-            // Only progress consumers need a second, counting scan.
-            long total = 0;
-            if (statement.ProvisioningProgress is not null)
-            {
-                foreach (var row in ScanVersions(table, cancellationToken)) { total++; }
-            }
+            // Only progress consumers need a second scan. It counts the versions and decodes none.
+            long total = statement.ProvisioningProgress is null ? 0 : CountVersions(table, cancellationToken);
             statement.ProvisioningProgress?.Invoke(0, total);
             // Publication confirms the root and every build bracket in journal order.
             // The reservation covers an abandoned tree until that commit.
@@ -65,40 +61,7 @@ internal sealed partial class SqlPlanExecutor
                 await BuildPostingsAsync(table, metadata!, posting, ordinals, statement, cancellationToken).ConfigureAwait(false);
                 return;
             }
-            long processed = 0;
-
-            // Each bracket is bounded; no table-sized storage gate prevents another table
-            // from committing. The table lock and snapshot pin outlive every bracket.
-            SqlDmlMemory? memory = null;
-            await IndexBuildLoop.RunAsync(ScanVersions(table, cancellationToken), async (batch, token) =>
-            {
-                var included = metadata?.Predicate is null ? batch : Array.FindAll(batch,
-                    version => MatchesBuiltIndex(table, metadata, version.Values, version.Deleter, statement.Coordinator, cancellationToken));
-                IndexBuildBoundary?.Invoke("chunk-start", batch.Length, _storage.JournalLength);
-                await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
-                {
-                    IndexBuildBracketOpened?.Invoke(bracket);
-                    foreach (var version in included)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (!TryBuildIndexEntry(table, ordinals, metadata, version.Values, version.Deleter, statement.Coordinator, out var key, out var payload)) { continue; }
-                        await index!.InsertVersionAsync(bracket, key, SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex),
-                            version.Writer, version.Deleter, payload, cancellationToken).ConfigureAwait(false);
-                    }
-                    IndexBuildBoundary?.Invoke("chunk-before-commit", included.Length, _storage.JournalLength);
-                    return true;
-                }, durable: false, cancellationToken).ConfigureAwait(false);
-                _storage.ConfirmPendingCommits();
-                IndexBuildBoundary?.Invoke("chunk-committed", batch.Length, _storage.JournalLength);
-                processed += batch.Length;
-                statement.ProvisioningProgress?.Invoke(processed, Math.Max(processed, total));
-            }, _ => default, cancellationToken,
-                beginChunk: () =>
-                {
-                    memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
-                    try { memory.Reserve(80L + IndexBuildLoop.ChunkSize * 96L); return memory; }
-                    catch { memory.Dispose(); throw; }
-                }, retain: version => memory!.Retain(version.Values)).ConfigureAwait(false);
+            long processed = await InsertIndexEntriesAsync(table, ordinals, index!, statement, total, metadata, cancellationToken).ConfigureAwait(false);
             await ValidateBuiltUniqueIndexAsync(table, index!, statement, cancellationToken,
                 metadata is not null && (metadata.Predicate is not null || statement.ProvisioningProgress is null) ? ordinals : null,
                 metadata?.Predicate is not null).ConfigureAwait(false);
@@ -110,6 +73,82 @@ internal sealed partial class SqlPlanExecutor
             // Before it, even a canceled apply leaves a durable intent to reclaim.
             if (!registered) { _catalog.AbandonTableAs(eventOwner); }
         }
+    }
+
+    // Reads the table's versions and inserts their entries in sorted runs, so consecutive entries
+    // meet in one leaf whatever order the rows have. A run takes up to half of the statement's
+    // memory budget; a table with more entries takes several runs, and no temporary file.
+    private async Task<long> InsertIndexEntriesAsync(SqlCatalogTable table, int[] ordinals, BTreeIndex index,
+        SqlStatementContext statement, long total, SqlCatalogIndex? metadata, CancellationToken cancellationToken)
+    {
+        long budget = _definitions.StatementMemoryBudget;
+        using var run = new IndexEntryRun(budget,
+            bytes => statement.Metrics.RemainingHashMemory(budget, bytes) >= bytes,
+            bytes => statement.Metrics.ReserveHashMemory(bytes, budget),
+            statement.Metrics.ReleaseHashMemory);
+        long inserted = 0;
+        long read = 0;
+        foreach (var version in ScanVersions(table, cancellationToken))
+        {
+            if ((metadata?.Predicate is null || MatchesBuiltIndex(table, metadata, version.Values, version.Deleter, statement.Coordinator, cancellationToken))
+                && TryBuildIndexEntry(table, ordinals, metadata, version.Values, version.Deleter, statement.Coordinator, out var key, out var payload))
+            {
+                ulong reference = SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex);
+                if (!run.TryAdd(key, reference, version.Writer, version.Deleter, payload))
+                {
+                    await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken).ConfigureAwait(false);
+                    inserted = read;
+                    run.TryAdd(key, reference, version.Writer, version.Deleter, payload);
+                }
+            }
+            read++;
+        }
+        await InsertRunAsync(index, run, statement, inserted, read, total, cancellationToken).ConfigureAwait(false);
+        return read;
+    }
+
+    // Each bracket is bounded; no table-sized storage gate prevents another table
+    // from committing. The table lock and snapshot pin outlive every bracket.
+    private async Task InsertRunAsync(BTreeIndex index, IndexEntryRun run, SqlStatementContext statement,
+        long inserted, long read, long total, CancellationToken cancellationToken)
+    {
+        run.Sort();
+        for (int start = 0; start < run.Count; start += IndexBuildLoop.ChunkSize)
+        {
+            int first = start;
+            int count = Math.Min(IndexBuildLoop.ChunkSize, run.Count - first);
+            IndexBuildBoundary?.Invoke("chunk-start", count, _storage.JournalLength);
+            await statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+            {
+                IndexBuildBracketOpened?.Invoke(bracket);
+                for (int position = first; position < first + count; position++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await run.InsertAsync(index, bracket, position, cancellationToken).ConfigureAwait(false);
+                }
+                IndexBuildBoundary?.Invoke("chunk-before-commit", count, _storage.JournalLength);
+                return true;
+            }, durable: false, cancellationToken).ConfigureAwait(false);
+            _storage.ConfirmPendingCommits();
+            IndexBuildBoundary?.Invoke("chunk-committed", count, _storage.JournalLength);
+
+            // Progress counts rows. A partial index takes fewer entries than the run read rows.
+            long processed = inserted + (read - inserted) * (first + count) / run.Count;
+            statement.ProvisioningProgress?.Invoke(processed, Math.Max(processed, total));
+        }
+        run.Clear();
+    }
+
+    private long CountVersions(SqlCatalogTable table, CancellationToken cancellationToken)
+    {
+        long count = 0;
+        using var iterator = _storage.GetUnitIterator(table.ObjectId);
+        while (iterator.MoveNext())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            count++;
+        }
+        return count;
     }
 
     // The build reads every version, also those the purge may remove at any moment. The purge can

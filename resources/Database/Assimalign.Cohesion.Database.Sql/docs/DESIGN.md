@@ -7902,19 +7902,34 @@ SQL shares the global 64-leaf prune grant across small per-tree managers, using 
 owner-page counts as conservative leaf-work bounds; a large tree retains the next full turn.
 No directory snapshot or page I/O occurs under the manager directory monitor.
 
-CREATE INDEX and constraint builds share IndexBuildLoop with 64 retained rows per
-bracket, bounded statement-memory charging, preserved source MVCC stamps, cursor-based unique
-validation, and one catalog publication. IX-S1 deliberately adds build-budget refusals relative to
-1eefed274, which charged no build workspace: each chunk reserves 320 + 80 + 64 × 96 =
-6,544 B before its first row, plus the charge for each retained row. CREATE [UNIQUE] INDEX,
-and UNIQUE/PRIMARY KEY constraints share this loop.
-With no temp space, the loop refuses CS05067 for two INT rows at G=4,096 B; even one INT row refuses at
-G=4,096–6,927 B. A chunk of 64 (INT, 4,000-character TEXT) rows at G=262,144 B refuses
-because it needs 555,408 B. Each of these builds completed at those grants with no temp quota
-at 1eefed274. This deliberate build-budget exception (#1808) retains the bounded bracket.
+CREATE [UNIQUE] INDEX and the UNIQUE and PRIMARY KEY constraints build their tree in sorted runs.
+The build reads the table once in storage order and copies the key, the included values, the row
+reference and the source MVCC stamps of each version into an `IndexEntryRun`. It sorts a full run by
+key, inserts it in brackets of 64 entries and empties it for the next rows. Consecutive entries then
+go to the same leaf whatever order the rows have. A run whose entries arrive in key order is not
+sorted. Unique validation with a cursor and the single catalog publication follow the last run.
+
+A run takes up to half of the statement memory budget and at most 128 MiB. The statement is charged
+for each of its two arrays before the allocation, and for the old and the new array while one grows.
+The first entry reserves 3,120 bytes: 64 places of 32 bytes, 1,024 bytes for keys and payloads, and
+two array headers. A build with less memory than that refuses CS05067. A table with more entries
+than one run holds takes several runs. The build needs no temporary file, so neither the temp quota
+nor an in-memory engine limits the size of the table.
+
+Measured on four cores with 1,500,000 rows of 90 bytes on disk and the default options:
+
+| Key | Build |
+| --- | ---: |
+| `INT`, rows in key order | 3.6 s |
+| `INT`, random order | 4.6 s |
+| `TEXT` of 26 characters, random order | 5.5 s |
+| `UNIQUE` over that `TEXT` and an `INT` | 6.7 s |
+
+With progress reporting on, a first scan counts the versions and decodes none of them. Progress
+counts rows, also for a partial index that takes only some of them.
 
 The 80,000-row regression uses a 1 MiB pool, an 11,429-page heap and a 16,666-page index;
-1,250 brackets retain at most 64 rows, with a measured checkpoint journal peak of 1,135,631 bytes.
+1,251 brackets take at most 64 entries, with a measured checkpoint journal peak of 1,135,829 bytes.
 Dropping that owner preserves the heap and a second index, whose 80,000 keys remain readable.
 
 Crash boundaries include the owner-intent commit, root commit, each chunk before/after commit,
@@ -7939,13 +7954,13 @@ copy of the key, reference or transaction stamps. The 1,024-byte limit applies t
 encoded tuple. A matching row over that limit fails its statement with CS05042, including a
 row encountered while building an index on a populated table.
 
-Writes insert the payload on the same leaf version as the base row's reference and writer.
-Updates tombstone the old entry and insert a new reference with the replacement payload, even
-when only an included value changed. Deletes stamp the old entry's deleter. The same partial
-predicate decides membership on both paths. Unique-key locks, equality and comparisons use the
-key alone. Inserting 32 integer keys with 960-character ASCII values used one page in the
-plain index and six in the index that included the text. Each build chunk encodes the included
-values from the version it scans, including historical versions and their original stamps. The table's exclusive lock covers build and
+Writes insert the payload on the same leaf version as the base row's reference and writer. Updates
+tombstone the old entry and insert a new reference with the replacement payload, even when only an
+included value changed. Deletes stamp the old entry's deleter. The same partial predicate decides
+membership on both paths. Unique-key locks, equality and comparisons use the key alone. Inserting 32
+integer keys with 960-character ASCII values used one page in the plain index and six in the index
+that included the text. A build encodes the included values from each version it scans, including
+historical versions and their original stamps. The table's exclusive lock covers build and
 publication. Writers that acquire their lock afterwards maintain the published tree. TYPE
 replacement builds extract the included values from the converted replacement row.
 
@@ -8080,8 +8095,9 @@ description + exported registrations), the engine binds them.
   names again. IF NOT EXISTS skips an index that appeared during the wait. The engine replans
   before reserving a tree if the table identity or a key, included or predicate column changed.
   Physical ordinals identify columns, so an unrelated ADD COLUMN lets the build proceed.
-  The build uses bounded gated brackets, walks **every stored version** and
-  inserts entries carrying the version's original writer/deleter stamps — so
+  The build walks **every stored version** and inserts entries in
+  [sorted runs](#owner-lifetime-and-build-bounds) and bounded gated brackets. They
+  carry the version's original writer/deleter stamps, so
   snapshots older than the index read exactly what the row scan shows them —
   then confirms the build, metadata and registrations together in **one
   catalog self-commit** (the two catalog changes

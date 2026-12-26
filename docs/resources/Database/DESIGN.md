@@ -477,7 +477,8 @@ lifetime details.
 Spilling only adds capability: a statement that completes at the prior statement grant and temp
 quota still completes there, with the same rows, CLR types and metadata (#1789). Charging DML
 sources to the shared grant can refuse statements that completed before #1828. EXPLAIN output differs only in the hash_budget value and the added hash_status field. Index builds also charge
-their build workspace (#1808), so a build whose chunk does not fit the grant refuses CS05067.
+their build workspace (#1808). A SQL build sorts its entries in runs of up to half the grant and
+refuses CS05067 only when one entry does not fit.
 Full-text and spatial index builds sort their entries in temporary files when the grant is used up.
 Result corrections are recorded under their own issue, including ungrouped typed-NULL
 CASE/COALESCE refusing CS02011 instead of returning text under Int64 metadata (#1788).

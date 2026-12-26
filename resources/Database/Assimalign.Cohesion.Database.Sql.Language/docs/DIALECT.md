@@ -2198,10 +2198,11 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `GRANT` | Not in the dialect | `CS00002` |
 
 CREATE INDEX and constraint backing builds retain the table lock and statement snapshot while
-committing at most 64 source rows per physical bracket (#1808). Metadata publishes once after
-all chunks succeed; a failed build leaves the previous schema available. Buffered build rows
-charge the existing statement memory grant. DROP INDEX retains pages for old snapshots and
-statement handles, then reclaims only that index's physical owner.
+committing at most 64 index entries per physical bracket (#1808). A build sorts its entries in runs
+that take up to half of the statement memory grant, so it needs no temporary space and refuses
+CS05067 only when one entry does not fit. Metadata publishes once after all chunks succeed; a failed
+build leaves the previous schema available. DROP INDEX retains pages for old snapshots and statement
+handles, then reclaims only that index's physical owner.
 
 ## SELECT locking clauses
 
