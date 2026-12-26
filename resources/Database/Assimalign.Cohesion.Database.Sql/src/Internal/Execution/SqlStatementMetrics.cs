@@ -72,7 +72,6 @@ internal sealed class SqlStatementMetrics
     private long _indexEntriesOrConstraintVisits;
     private long _baseFetchesOrConstraintProbes;
     private bool _measureSelectReads;
-    internal bool UsedCoveredAccess { get; set; }
     internal void MeasureSelectReads() => _measureSelectReads = true;
     internal long IndexEntriesRead => _measureSelectReads ? _indexEntriesOrConstraintVisits : 0;
     internal long BaseRowsFetched => _measureSelectReads ? _baseFetchesOrConstraintProbes : 0;

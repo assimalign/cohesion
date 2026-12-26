@@ -562,6 +562,19 @@ with its own code, `CD04101`:
    before it undoes the transaction (Transactions [DESIGN.md](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#ending-a-transaction-under-a-running-statement)),
    so the running statement fails with `DatabaseTransactionAbortedException` and writes nothing
    that outlives the rollback. A statement still waiting for the writer lock fails at once.
+   A statement that only reads needs a check of its own. The rollback, and the close of the
+   database, take the documents back before the kernel transaction leaves `Active`, so the
+   statement finds fewer documents, or a part of one. The operation checks when it completes that
+   its transaction has not begun to end, and otherwise fails with `CK04002`, as it does when it
+   notices the end earlier. A closed session gives `CK07004` and a closed database
+   `ObjectDisposedException`. The same error replaces a failure of the statement itself, such as
+   `CD06104`, which may only describe what was taken back. That failure becomes the inner
+   exception of a coded error, except a storage or damage failure, which the layers above would
+   find there and report instead. Damage that is real is reported by the next statement that reads
+   it. A cancellation, a timeout, an abort by the kernel and an offline storage keep their own
+   errors, also when the close of the database has already ended the statement's transaction. `EnsureActive`, which runs for every document, still only looks at the state
+   of the kernel transaction and takes no lock.
+   `DocumentResultAfterEndTests` ends the transaction between two documents.
 4. `CommitAsync` fails with `CD04101`, commits nothing, and ends the transaction (`RolledBack`).
    It keeps that answer after the transaction has ended some other way (disposed, or rolled back
    by the caller), so a commit never reports anything but `CD04101` for a transaction a
@@ -4701,7 +4714,7 @@ retains the original abort cause.
 | `CD07001` | Collection and session are not bound to the same database and session |
 | `CD09001` | Collection handle no longer identifies the snapshot-visible collection |
 | `CK04001` | Unsupported transaction isolation |
-| `CK04002` | Statement/operation transaction is no longer active |
+| `CK04002` | The transaction of the statement or operation has ended, or its rollback has begun |
 | `CK07003` | Another statement/operation already holds the session |
 | `CK02001` | Result field does not support the requested byte accessor |
 | `CK02002` | Required result field is NULL |

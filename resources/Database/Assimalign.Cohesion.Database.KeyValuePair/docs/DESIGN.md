@@ -533,6 +533,19 @@ a different contract from Graph, Documents and Blob, deliberately:
   release to the transaction manager, which makes it once the undo completes. A grant to a
   transaction that is still active is kept when the command then fails, because releasing all of
   the transaction's locks would expose the keys its earlier commands wrote.
+- **A command whose transaction ends returns no result.** A rollback, and the close of the
+  database, take back the entries of the transaction before the kernel transaction leaves
+  `Active`, so a command on another thread finds fewer entries: a scan ends early, and a `GET`
+  finds nothing. At the end of every command in an explicit transaction the session checks that the
+  transaction is usable and the database is open. Both flags are set before the first entry is
+  taken back. If the check fails, the session throws what a command gets that meets the end when it
+  starts, instead of the result or of a failure of the command itself: `CK04006` while the rollback
+  runs, `CK04005` after it, and `CV04101` when the session or the database closes. The replaced
+  failure becomes the inner exception, except a storage or damage failure, which the layers above
+  would find there and report instead. Damage that is real is reported by the next command that
+  reads it. A cancellation, a timeout, an abort by the kernel and an offline storage keep their own
+  errors, also when the close of the database has already ended the command's transaction. An autocommit command needs no check, because its commit fails once the close
+  has begun. `KeyValueResultAfterEndTests` ends the transaction between two entries.
 - **A commit waits for no command.** A commit that starts while a command of the transaction is
   still running is refused with a plain `DatabaseException` ("An operation of the transaction is
   still running; commit after it completes.") and leaves the transaction active,

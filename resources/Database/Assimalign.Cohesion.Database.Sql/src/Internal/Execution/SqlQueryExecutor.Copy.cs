@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlQueryExecutor
 {
     private Task<DatabaseResult> ExecuteCopyAsync(SqlCopyToExpression copy, SqlStatementContext statement,
-        Stream destination, CancellationToken cancellationToken)
+        Stream destination, SqlDatabaseSession session, CancellationToken cancellationToken)
     {
         var functions = _definitions.Functions.At(statement.TransactionStart);
         var collation = _catalog.DefaultCollation;
@@ -59,7 +59,7 @@ internal sealed partial class SqlQueryExecutor
         SqlProjection[] projections = columns.Length == 0 ? [] : BindCopyCasts(source.Table.Columns, columns, columns, collation, functions, cancellationToken);
         var plan = source with { Projections = projections };
         var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, _definitions);
-        return executor.CopyToAsync(plan, copy.Options, destination, statement, cancellationToken);
+        return executor.CopyToAsync(plan, copy.Options, destination, statement, session, cancellationToken);
     }
 
     private static string CopyIdentifier(string name) => "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";

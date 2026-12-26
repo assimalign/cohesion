@@ -7680,7 +7680,7 @@ The physical reference distinguishes versions even when successive keys and payl
 | Case | Why the visible entries match the visible rows |
 | --- | --- |
 | Other writers, rollback and deferred undo | A snapshot suppresses a writer that was active at capture or began afterwards, and ignores that writer's deleter. TransactionManager keeps an aborting writer in the active set until physical undo succeeds, including across a deferred-undo retry. Undo removes its inserts and clears its deleters on both sides before the sequence can become visible to new snapshots. |
-| Reader's own statements | The snapshot sees its owner's sequence. An own insert or replacement is visible, and an own tombstone hides the prior version. SQL serializes operations on a session and consumes the B-tree cursor while executing the statement. An open result retains the values produced then, so a later statement on the session cannot rewrite its contents. If a host ends the explicit transaction independently during execution, the covered read checks the owner's usability before returning its result. |
+| Reader's own statements | The snapshot sees its owner's sequence. An own insert or replacement is visible, and an own tombstone hides the prior version. SQL serializes operations on a session and consumes the B-tree cursor while executing the statement. An open result retains the values produced then, so a later statement on the session cannot rewrite its contents. If another thread ends the explicit transaction during execution, the end check of every statement refuses the result ("A statement whose transaction ends while it runs"). |
 | Savepoints | Rolling back to a marker unwinds the paired row and index receipts in reverse order. Earlier writes retain the owner's sequence. Successful rollback restores the pre-marker set of references and values. An incomplete partial undo blocks further statements in that transaction. |
 | CREATE INDEX and physical replacement | An exclusive table lock drains earlier writers. The build walks every physically stored version, including deleted versions, applies the predicate to that version and copies its original stamps and payload. Publication follows completion. A kept heap retains the corresponding index. A replacement heap and its new indexes are populated from the same converted versions and published together. Older snapshots retain their original owners. |
 | Recovery | WAL replays the row and index page changes in their physical brackets, including payload bytes. Recovery cleans losing writers and deleters before queries can use the reopened database. A catalog registration can expose only a completed build. A crash before publication leaves an unattached owner for reclamation. |
@@ -8744,6 +8744,45 @@ records the cause "The session closed before the transaction ended.", which a la
 names. Before phase 4 the session dropped a transaction whose kernel state left `Active`, so a
 statement after it ran in auto-commit, and a commit of an ended transaction said "Cannot commit
 transaction in state '…'".
+
+### A statement whose transaction ends while it runs
+
+A session takes one statement at a time, but another thread can roll its transaction back, close
+the session, or close or drop the database while a statement runs. A rollback takes back the rows
+before the kernel transaction leaves `Active`, and the close of the database does the same. A
+statement that goes on then finds fewer rows and would return them, their count or the number of
+changed rows as a normal result.
+
+The session therefore checks at the end of every statement in an explicit transaction, not only of
+a covered read, that the transaction is usable and the database is open
+(`SqlDatabaseTransaction.CanPublishResult`). Both flags are set before the first row is taken back,
+so a check that passes proves that the statement read all of its rows. If the check fails, the
+session discards the result and throws what a statement gets that meets the end when it starts:
+`CK04006` while the rollback runs, `CK04005` after it, and `CS04005` when the session or the
+database closes. A failure of the statement itself is replaced in the same way, because it may only
+describe the rows that were taken back. That failure becomes the inner exception, except a storage
+or damage failure, which the layers above would find there and report instead
+(`DatabaseFailure.ReportEnd`). Damage that is real is reported by the next statement that reads it.
+A cancellation, a timeout, an abort by the kernel and an offline storage keep their own errors
+(`DatabaseFailure.StaysTrueAfterEnd`), also when the close of the database has already ended the
+transaction of an auto-commit statement. The kernel refuses the next change of a statement that
+writes, which stays `CS04005`.
+
+`SET CONSTRAINTS` has the same check. A rollback can take a parent row back before the row that
+refers to it, and the deferred check would then report a violation that never existed.
+
+A locking read and an `INSERT … SELECT` of several batches undo their own part with a savepoint
+when they fail. The savepoint is gone once the end has begun, so its refusal (`CK04008`, `CK04009`)
+gives way to the end as well. Only a rollback to a savepoint that stopped halfway keeps `CK04009`,
+because the transaction is still there.
+
+An auto-commit statement needs no check: its commit fails once the close has begun. A result is
+complete in memory or in temporary storage before it leaves the session, so no batch of it needs a
+check of its own. `COPY … TO STDOUT` is the exception. It sends rows while it reads them, always in
+its own transaction, and checks before each chunk that the database is open.
+
+`SqlResultAfterEndTests` stops a statement between two rows, with a user function that holds the
+rollback after it has taken the rows back.
 
 ## Statement bindings across catalog changes (#2264, #2278)
 
