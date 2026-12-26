@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 using Shouldly;
@@ -25,23 +24,23 @@ internal static class SqlHeapPool
         private static readonly Dictionary<int, int> _widths = Widths();
         // The ledgers of the open windows. An event changes them, and a window reads its own, under
         // this lock, so no trim on another thread falls between a change and a reading.
-        private readonly List<TrimLedger> _ledgers = [];
+        private readonly List<PoolTrimLedger> _ledgers = [];
         internal long TrimEvents, UnsizedTrims;
         internal long Trimmed, Rented, Allocated, Dropped, Unknown;
 
-        internal TrimLedger OpenLedger()
+        internal PoolTrimLedger OpenLedger()
         {
-            var ledger = new TrimLedger();
+            var ledger = new PoolTrimLedger();
             lock (_ledgers) { _ledgers.Add(ledger); }
             return ledger;
         }
 
-        internal long ReadLedger(TrimLedger ledger)
+        internal long ReadLedger(PoolTrimLedger ledger)
         {
             lock (_ledgers) { return ledger.Read(); }
         }
 
-        internal void CloseLedger(TrimLedger ledger)
+        internal void CloseLedger(PoolTrimLedger ledger)
         {
             lock (_ledgers) { _ledgers.Remove(ledger); }
         }
@@ -73,7 +72,7 @@ internal static class SqlHeapPool
             {
                 lock (_ledgers)
                 {
-                    foreach (TrimLedger ledger in _ledgers)
+                    foreach (PoolTrimLedger ledger in _ledgers)
                     {
                         if (args.EventId == 4) { ledger.Trim(pool, length, size); }
                         else { ledger.Allocate(pool, length, size); }
@@ -121,52 +120,6 @@ internal static class SqlHeapPool
                 }
             }
             return widths;
-        }
-    }
-
-    /// <summary>
-    /// Counts, per pool and length, the arrays a pool trimmed and has not yet replaced, and keeps the
-    /// largest amount any heap reading of a window could miss (#2273).
-    /// </summary>
-    /// <remarks>
-    /// Without a trim the next rent of a length reuses the pool's array; after one the pool allocates
-    /// a replacement, which takes the trimmed array's place in every later reading. So only a trimmed
-    /// array without a replacement yet is missing from a reading, and a slot the pool empties at every
-    /// collection and refills at the next rent counts once, not once per collection. An allocation
-    /// with nothing trimmed replaces nothing. Not thread-safe: <see cref="HashPoolEvents"/> calls it
-    /// under its lock.
-    /// </remarks>
-    internal sealed class TrimLedger
-    {
-        // Allocated with room for every pool and length before the window's baseline reading, so a
-        // trim inside the window does not grow the ledger into a reading.
-        private readonly Dictionary<(int Pool, int Length), long> _missing = new(256);
-        private long _bytes;
-        private long _term;
-
-        internal void Trim(int pool, int length, long size)
-        {
-            ref long count = ref CollectionsMarshal.GetValueRefOrAddDefault(_missing, (pool, length), out _);
-            count++;
-            _bytes += size;
-        }
-
-        internal void Allocate(int pool, int length, long size)
-        {
-            ref long count = ref CollectionsMarshal.GetValueRefOrNullRef(_missing, (pool, length));
-            if (Unsafe.IsNullRef(ref count) || count == 0) { return; }
-            count--;
-            _bytes -= size;
-        }
-
-        /// <summary>
-        /// Records a heap reading.
-        /// </summary>
-        /// <returns>The largest number of bytes missing at this or any earlier reading of the window.</returns>
-        internal long Read()
-        {
-            if (_bytes > _term) { _term = _bytes; }
-            return _term;
         }
     }
 

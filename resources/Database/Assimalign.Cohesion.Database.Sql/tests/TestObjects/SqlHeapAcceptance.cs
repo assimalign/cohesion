@@ -41,7 +41,9 @@ internal static class SqlHeapAcceptance
 
     internal readonly record struct HeapCheck(string Name, double Raw, double Bound, Term Term, bool Ceiling, bool Strict)
     {
-        internal double Adjusted => Ceiling ? Raw + Term.Bytes : Raw - Term.Bytes;
+        // A trim only frees memory, so the operation holds between Raw and Raw + T (#2273): a
+        // ceiling adds T, and a floor reads Raw, which is already the lower bound.
+        internal double Adjusted => Ceiling ? Raw + Term.Bytes : Raw;
         internal double Margin => Ceiling ? Bound - Adjusted : Adjusted - Bound;
         internal bool Holds => Strict ? Margin > 0 : Margin >= 0;
         internal string Failure => FormattableString.Invariant($"{Name}: raw={Raw}, T={Term.Bytes}, adjusted={Adjusted}, bound={Bound}, margin={Margin}");
@@ -310,7 +312,7 @@ internal static class SqlHeapAcceptance
     {
         private readonly HashPoolEvents _events;
         private bool _started;
-        private TrimLedger? _ledger;
+        private PoolTrimLedger? _ledger;
         private long _trimsBefore, _unsizedBefore;
         private long _trimsAfter, _bytesAfter, _unsizedAfter;
         internal long Trims => _trimsAfter - _trimsBefore;

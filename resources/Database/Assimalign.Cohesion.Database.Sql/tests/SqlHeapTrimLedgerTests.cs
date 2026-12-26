@@ -1,8 +1,6 @@
 using Shouldly;
 using Xunit;
 
-using static Assimalign.Cohesion.Database.Sql.Tests.TestObjects.SqlHeapPool;
-
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 /// <summary>
@@ -19,7 +17,7 @@ public sealed class SqlHeapTrimLedgerTests
     public void Read_TrimReplaceTrimReplace_ShouldCountOneArray()
     {
         // Arrange
-        var ledger = new TrimLedger();
+        var ledger = new PoolTrimLedger();
         ledger.Read().ShouldBe(0);
 
         // Act
@@ -40,7 +38,7 @@ public sealed class SqlHeapTrimLedgerTests
     public void Read_TrimWithoutReplacement_ShouldCountTheArray()
     {
         // Arrange
-        var ledger = new TrimLedger();
+        var ledger = new PoolTrimLedger();
         ledger.Read();
 
         // Act
@@ -54,7 +52,7 @@ public sealed class SqlHeapTrimLedgerTests
     public void Read_TwoTrimsOneReplacement_ShouldCountOneArray()
     {
         // Arrange
-        var ledger = new TrimLedger();
+        var ledger = new PoolTrimLedger();
         ledger.Read();
 
         // Act
@@ -70,7 +68,7 @@ public sealed class SqlHeapTrimLedgerTests
     public void Read_AllocationOfAnotherLengthOrPool_ShouldNotReplace()
     {
         // Arrange
-        var ledger = new TrimLedger();
+        var ledger = new PoolTrimLedger();
         ledger.Read();
 
         // Act
@@ -86,7 +84,7 @@ public sealed class SqlHeapTrimLedgerTests
     public void Read_AllocationBeforeTheTrim_ShouldNotReplace()
     {
         // Arrange
-        var ledger = new TrimLedger();
+        var ledger = new PoolTrimLedger();
         ledger.Read();
 
         // Act
@@ -101,7 +99,7 @@ public sealed class SqlHeapTrimLedgerTests
     public void Read_TrimBeforeTheBaselineReading_ShouldStayInTheTerm()
     {
         // Arrange: the trim lands before the baseline reading, and its replacement after it.
-        var ledger = new TrimLedger();
+        var ledger = new PoolTrimLedger();
         ledger.Trim(pool, length, size);
         long baseline = ledger.Read();
 
