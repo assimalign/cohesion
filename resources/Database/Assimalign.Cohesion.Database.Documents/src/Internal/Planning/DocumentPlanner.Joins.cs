@@ -19,7 +19,7 @@ internal sealed partial class DocumentPlanner
         }
         DocumentStatementPlan input = query.Source is not null ? PlanFrom(query, nested, outerNames) :
             DocumentSystemCollections.Find(query.Collection) is string system ?
-                PlanSystemCollection(query, system, outerNames) : Plan(query, outerNames);
+                PlanSystemCollection(query, system, outerNames) : PlanFirstSource(query, collections, outerNames);
         return new DocumentJoinPlan(input, QueryLogical(input), collections);
     }
 

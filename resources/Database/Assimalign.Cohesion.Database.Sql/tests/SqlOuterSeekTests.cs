@@ -378,6 +378,30 @@ public sealed class SqlOuterSeekTests
     }
 
     /// <summary>
+    /// Starts a join at the key that the outer row supplies, and not at the rows that a filter of the joined table leads to.
+    /// </summary>
+    /// <returns>A task representing the test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sql] - Outer seek: Should start a join at the key of the outer row beside a filter with an index")]
+    public async Task Execute_JoinWithKeyAndFilter_ShouldStartAtTheKey()
+    {
+        // Arrange: 18 of the 100 tags have kind 1, and 20 rows of many refer to each tag.
+        await using var engine = SqlDatabaseEngine.Create("outer-seek", new());
+        await using var session = await SeedManyAsync(engine);
+        await session.ExecuteAsync("CREATE TABLE tag (id INT PRIMARY KEY, owner INT, kind INT)");
+        await session.ExecuteAsync("INSERT INTO tag SELECT g, g, CASE WHEN g < 18 THEN 1 ELSE 2 END FROM generate_series(0, 99) AS g");
+        await session.ExecuteAsync("CREATE INDEX tag_owner ON tag (owner)");
+        await session.ExecuteAsync("CREATE INDEX tag_kind ON tag (kind)");
+
+        // Act
+        string rows = await RowsAsync(session,
+            "SELECT o.id, (SELECT COUNT(*) FROM tag t JOIN many m ON m.few = t.id WHERE t.owner = o.k AND t.kind = 1) FROM o ORDER BY o.id");
+
+        // Assert: three outer rows, and one tag with its 20 rows for each.
+        rows.ShouldBe("1,20;2,20;3,20");
+        session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBeLessThanOrEqualTo(66);
+    }
+
+    /// <summary>
     /// Hashes the small input of a join, whose size is known, and not the rows of the key.
     /// </summary>
     /// <param name="from">The two inputs in either order.</param>

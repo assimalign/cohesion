@@ -15,4 +15,10 @@ internal sealed record DocumentLogicalPlan(OqlSelectExpression Query, IReadOnlyL
 
     // EXISTS asks only whether there is a row. The first one that is found answers that, whatever the order.
     internal bool AsksForAnyRow { get; init; }
+
+    // Set for the ids that a join limits its source with. Reading more documents than this for them costs more
+    // than they save, so they are given up then.
+    internal int MostRows { get; init; } = int.MaxValue;
+
+    internal bool IsLimitOfJoin => MostRows < int.MaxValue;
 }

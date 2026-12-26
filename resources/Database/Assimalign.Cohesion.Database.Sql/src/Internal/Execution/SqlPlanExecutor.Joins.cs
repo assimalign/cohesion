@@ -403,8 +403,10 @@ internal sealed partial class SqlPlanExecutor
                 ? RowValues(SeekRows(source.Table!, seek, tree, statement, cancellationToken))
                 : plan.Inputs[binding].Access is SqlSpatialPath spatial
                     ? RowValues(SpatialRows(source.Table!, spatial, statement, cancellationToken))
-                : plan.Inputs[binding].Access is SqlOuterSeekPath outer
+                    : plan.Inputs[binding].Access is SqlOuterSeekPath outer
                     ? RowValues(ReadOuterSeek(source.Table!, outer, _subqueryValues, statement, cancellationToken))
+                    : plan.Inputs[binding].Access is SqlJoinKeysPath keys
+                    ? RowValues(JoinKeyRows(source.Table!, keys, statement, cancellationToken))
                     : ReadRelation(source, statement, cancellationToken, derivedRows);
             return FilterInput(rows, binding);
         }

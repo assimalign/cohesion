@@ -354,9 +354,7 @@ internal sealed partial class SqlPlanner
                             estimated: estimated, actual: metrics?.ActualCandidates(step));
                         if (step.Access is { } seek)
                         {
-                            string bounds = string.Join(" AND ", seek.InnerColumns.Select((column, i) =>
-                                $"{column.Name} = {JoinProbeReference(join.Bindings, seek.OuterOrdinals[i])}"));
-                            Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, bounds + PartialProof(seek));
+                            Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, JoinBounds(seek) + PartialProof(seek));
                         }
                         else { JoinInput(inner, stepId); }
                     }
@@ -365,13 +363,30 @@ internal sealed partial class SqlPlanner
                     void JoinInput(int binding, int parentId)
                     {
                         var source = join.Bindings[binding].Source;
-                        if (source.Table is { } table && join.Inputs.Count > 0)
+                        if (join.Inputs.Count > 0 && join.Inputs[binding].Access is SqlJoinKeysPath path)
+                        {
+                            // The seek into the first table, and below it the seeks that led to its keys.
+                            for (int i = path.Route.Steps.Count - 1; i >= 0; i--)
+                            {
+                                var seek = path.Route.Steps[i].Seek;
+                                bool last = i == path.Route.Steps.Count - 1;
+                                Add("KeyListSeek", parentId, Target(join.Bindings[seek.InnerBinding].Source), seek.Index.Name, JoinBounds(seek) +
+                                    (last ? $"; keys={path.Keys.Count}; estimate_kind=exact_probe; probe_entries={path.Estimate.EntriesExamined}; probe_pages={path.Estimate.PagesVisited}" : ""),
+                                    estimated: last ? path.Estimate.Count : null, actual: last ? metrics?.ActualCandidates(join.Bindings[binding]) : null);
+                                parentId = nodes.Count - 1;
+                            }
+                            Access(join.Bindings[path.Route.Binding].Source.Table!, path.Route.Start, parentId);
+                        }
+                        else if (source.Table is { } table && join.Inputs.Count > 0)
                         {
                             Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding],
                                 metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset);
                         }
                         else { RelationScan(join.Bindings[binding], parentId); }
                     }
+
+                    string JoinBounds(SqlJoinIndexPath seek) => string.Join(" AND ", seek.InnerColumns.Select((column, i) =>
+                        $"{column.Name} = {JoinProbeReference(join.Bindings, seek.OuterOrdinals[i])}"));
                 case SqlGroupPlan group:
                     Visit(group.Input, id);
                     break;
