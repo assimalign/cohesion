@@ -247,7 +247,7 @@ Each implemented remote client references its model Protocol and shared Client/P
 |---|---|
 | `Assimalign.Cohesion.Database.Protocol` | Child root — framing, handshake, lifecycle, errors, version negotiation, and immutable model-family binding |
 | `Assimalign.Cohesion.Database.Client` | Shared client core: connection settings, pooling, handshake, framing, and model-exchange lifetime; model clients materialize results |
-| `Assimalign.Cohesion.Database.Security` | Child root — the authentication contract (`DatabaseAuthenticator`, an abstract base the application implements, and its `AllowAll`) |
+| `Assimalign.Cohesion.Database.Security` | Child root — the authentication contract (`DatabaseAuthenticator`, an abstract base the application implements, and its `AllowAll`), which returns the caller as a `ClaimsPrincipal`, and the three roles (`DatabaseRole`) |
 | `Assimalign.Cohesion.Database.Hosting` | Composes `Host<TContext>` through `DatabaseApplication.CreateBuilder(args)`. Engine Build opens and provisions declared databases before servers accept. Lifecycle services registered through `builder.Services` start before the optional health listener, reopen service and servers. Servers drain first. The internal admin service privately hosts Web health routes. |
 | `Assimalign.Cohesion.Database.Testing` | The area's sole hosting-isolation exemption holder; `DatabaseApplicationTestFactory.FromProgram<Program>()` runs the resource's real entry point |
 | `resources/Database/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost` | Non-packable `Sdk.Database` executable with build-time schema compilation; composes a SQL table/index schema and the TCP server in `Program.cs` and runs the schema add-on before accept |

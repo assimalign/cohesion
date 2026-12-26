@@ -1,12 +1,15 @@
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 
 namespace Assimalign.Cohesion.Database.Tests;
 
 /// <summary>
-/// A server session whose engine session a test sets, exposing the base's handshake setters.
+/// A server session whose engine session a test sets, exposing the base's handshake setters and
+/// its check of the role.
 /// </summary>
 internal sealed class TestServerSession : DatabaseServerSession
 {
@@ -20,7 +23,10 @@ internal sealed class TestServerSession : DatabaseServerSession
 
     public void Negotiate(ProtocolVersion version) => SetNegotiatedVersion(version);
 
-    public void Authenticate(string principal) => SetAuthenticatedPrincipal(principal);
+    public void Authenticate(string claimedName, ClaimsPrincipal principal, DatabaseRole role)
+        => SetAuthenticatedPrincipal(claimedName, principal, role);
+
+    public void Require(DatabaseRole role) => ThrowIfNotPermitted(role);
 
     protected override ValueTask DisposeAsyncCore()
     {

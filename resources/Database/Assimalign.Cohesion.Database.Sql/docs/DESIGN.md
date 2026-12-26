@@ -8443,6 +8443,9 @@ record moves with the machinery):
   trust method); the client's response bytes pass to `DatabaseAuthenticator`
   as opaque evidence. Method-specific payload schemas arrive with real
   authenticators.
+- **Every request needs the owner's role**, a statement and a `COPY` alike
+  ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
+  The server checks it before it parses the text.
 - **`MaxSessions` counts handshaking sessions too** — an unauthenticated
   connection holds a slot, otherwise the cap would not bound resource use at
   all. Over-limit connections get the `Unavailable` error frame immediately at

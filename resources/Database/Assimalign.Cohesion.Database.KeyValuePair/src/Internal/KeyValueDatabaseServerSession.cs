@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -355,9 +356,9 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            bool authenticated = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
+            ClaimsPrincipal? principal = await _authenticator.AuthenticateAsync(startup.Database, startup.Principal, frame.Value.Payload, handshakeSource.Token).ConfigureAwait(false);
 
-            if (!authenticated)
+            if (principal is null)
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.AuthenticationFailed, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AuthenticationFailed, startup.Principal), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -381,7 +382,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            SetAuthenticatedPrincipal(startup.Principal);
+            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
 
             await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiatedVersion, startup.Capabilities).Encode(), handshakeSource.Token).ConfigureAwait(false);
             return true;
@@ -466,6 +467,8 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
 
         try
         {
+            // Every request needs the owner: no command says yet which lower role may send it.
+            ThrowIfNotPermitted(DatabaseRole.Owner);
             if (frame.Type == (ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions)
             {
                 KeyValueListFunctionsMessage.Decode(frame.Payload.Span);

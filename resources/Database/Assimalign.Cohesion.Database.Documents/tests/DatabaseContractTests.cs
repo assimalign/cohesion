@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Database.Documents;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 
 // Deviates from RootNamespace to bind the shared engine tests to this model.
@@ -52,6 +53,35 @@ public sealed partial class DatabaseContractTests
         await foreach (var row in result.GetRowsAsync()) { values.Add(Convert.ToInt32(row.GetValue(0))); }
         return values.ShouldHaveSingleItem();
     }
+
+    // Whether the session ends after a failed request.
+    private static bool EndsAfterFailure => false;
+
+    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
+        => ((DocumentDatabaseServer)server).AcceptedRole = role;
+
+    private static bool EndsResponse(ProtocolMessageType type) => type == ProtocolMessageType.Ready;
+
+    // Only Documents has a frame of its own for a failed request.
+    private static (ProtocolErrorCode Code, string? Diagnostic, string Message)? DecodeFailure(ProtocolFrame frame)
+    {
+        if (frame.Type != (ProtocolMessageType)DocumentProtocolMessageType.Failure) { return null; }
+        var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
+        return (failure.Code, failure.Diagnostics[0].Code, failure.Message);
+    }
+
+    // Every kind of request that a client can send, in an order in which all of them succeed.
+    private static ProtocolFrame[][] Requests =>
+    [
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Command, new DocumentProtocolCommandMessage(DocumentProtocolOperation.Get, "items", "one").Encode())],
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Command, new DocumentProtocolCommandMessage(DocumentProtocolOperation.Put, "items", "two", Content: "{}"u8.ToArray()).Encode())],
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Command, new DocumentProtocolCommandMessage(DocumentProtocolOperation.Delete, "items", "two").Encode())],
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Command, new DocumentProtocolCommandMessage(DocumentProtocolOperation.CreateCollection, "more").Encode())],
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Command, new DocumentProtocolCommandMessage(DocumentProtocolOperation.GetCollection, "more").Encode())],
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Command, new DocumentProtocolCommandMessage(DocumentProtocolOperation.ListCollections).Encode())],
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Command, new DocumentProtocolCommandMessage(DocumentProtocolOperation.DropCollection, "more").Encode())],
+        [new((ProtocolMessageType)DocumentProtocolMessageType.Execute, DocumentProtocolExecuteMessage.Create("DELETE FROM items").Encode())],
+    ];
 
     private sealed partial class HeaderReadStrategy : DocumentStorageStrategy
     {

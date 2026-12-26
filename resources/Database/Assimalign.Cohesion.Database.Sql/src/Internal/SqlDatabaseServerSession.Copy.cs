@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
@@ -49,6 +50,7 @@ internal sealed partial class SqlDatabaseServerSession
         CopyFrameStream? sink = null;
         try
         {
+            ThrowIfNotPermitted(DatabaseRole.Owner);
             ProtocolCopyToMessage request;
             try { request = ProtocolCopyToMessage.Decode(frame.Payload.Span); }
             catch (ProtocolException exception)

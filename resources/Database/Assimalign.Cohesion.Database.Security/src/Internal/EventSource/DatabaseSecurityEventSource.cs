@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics.Tracing;
+using System.Security.Claims;
 
 namespace Assimalign.Cohesion.Database.Security.Internal;
 
@@ -19,21 +20,25 @@ namespace Assimalign.Cohesion.Database.Security.Internal;
 /// one source covers the built-in authenticator and every application's. A verdict is Verbose: the
 /// server's own <c>HandshakeRefused</c> warning is the operator-facing record of a rejection. An
 /// authenticator that throws is an infrastructure failure and an Error. Each event names the
-/// authenticator by its type name, the database and the claimed principal; the evidence is never
-/// written. The database and principal are what an unauthenticated peer sent in its startup frame,
-/// which bounds neither, so each is cut to <see cref="MaxNameLength"/> characters, marked with an
-/// ellipsis, as the model servers cut the same values in their <c>HandshakeRefused</c>. No counters.
+/// authenticator by its type name, the database and the claimed principal, and a success also the
+/// subject that the caller is at its issuer; the evidence is never written. The database and
+/// principal are what an unauthenticated peer sent in its startup frame, which bounds neither, so
+/// each is cut to <see cref="MaxNameLength"/> characters, marked with an ellipsis, as the model
+/// servers cut the same values in their <c>HandshakeRefused</c>. The issuer and the subject are cut
+/// in the same way. No counters.
 /// </para>
 /// </remarks>
 [EventSource(Name = "Assimalign.Cohesion.Database.Security")]
 internal sealed class DatabaseSecurityEventSource : EventSource
 {
     /// <summary>
-    /// The longest database or principal name an event writes: what an unauthenticated peer sends is
+    /// The longest name an event writes: what an unauthenticated peer sends is
     /// not bounded by the protocol below a frame's size, and the model servers bound the same names
     /// at the same length.
     /// </summary>
     internal const int MaxNameLength = 256;
+
+    private const string subjectClaimType = "sub";
 
     public static readonly DatabaseSecurityEventSource Log = new();
 
@@ -42,29 +47,26 @@ internal sealed class DatabaseSecurityEventSource : EventSource
     }
 
     /// <summary>
-    /// Gets a value indicating whether any of the source's events may be written, so
-    /// <see cref="DatabaseAuthenticator.AuthenticateAsync"/> observes the verdict.
-    /// </summary>
-    /// <returns>True when a listener takes the source at <see cref="EventLevel.Error"/> or more verbose.</returns>
-    [NonEvent]
-    public bool IsVerdictTraceEnabled()
-        => IsEnabled(EventLevel.Error, EventKeywords.None);
-
-    /// <summary>
     /// Writes the verdict of an authentication attempt.
     /// </summary>
     /// <param name="authenticator">The authenticator that decided.</param>
     /// <param name="database">The database the session wants to bind to.</param>
     /// <param name="principal">The principal the client claims.</param>
-    /// <param name="authenticated">The verdict.</param>
+    /// <param name="caller">Who the caller is, or null when the attempt is refused.</param>
     [NonEvent]
-    public void AuthenticationCompleted(DatabaseAuthenticator authenticator, string database, string principal, bool authenticated)
+    public void AuthenticationCompleted(DatabaseAuthenticator authenticator, string database, string principal, ClaimsPrincipal? caller)
     {
         if (IsEnabled(EventLevel.Verbose, EventKeywords.None))
         {
-            if (authenticated)
+            if (caller is not null)
             {
-                AuthenticationSucceeded(authenticator.GetType().Name, Bound(database, MaxNameLength), Bound(principal, MaxNameLength));
+                Claim? named = FindSubject(caller);
+                AuthenticationSucceeded(
+                    authenticator.GetType().Name,
+                    Bound(database, MaxNameLength),
+                    Bound(principal, MaxNameLength),
+                    Bound(named?.Issuer ?? string.Empty, MaxNameLength),
+                    Bound(named?.Value ?? string.Empty, MaxNameLength));
             }
             else
             {
@@ -110,6 +112,15 @@ internal sealed class DatabaseSecurityEventSource : EventSource
     }
 
     /// <summary>
+    /// Finds the claim that names a caller at its issuer: <c>sub</c>, as a token writes it, or the
+    /// runtime's own <see cref="ClaimTypes.NameIdentifier"/>.
+    /// </summary>
+    private static Claim? FindSubject(ClaimsPrincipal caller)
+        => caller.Identity is ClaimsIdentity identity
+            ? identity.FindFirst(subjectClaimType) ?? identity.FindFirst(ClaimTypes.NameIdentifier)
+            : null;
+
+    /// <summary>
     /// Cuts a name to <paramref name="maxLength"/> characters and marks the cut with an ellipsis,
     /// without splitting a surrogate pair.
     /// </summary>
@@ -124,9 +135,9 @@ internal sealed class DatabaseSecurityEventSource : EventSource
         return string.Concat(value.AsSpan(0, length), "...");
     }
 
-    [Event(1, Level = EventLevel.Verbose, Message = "Authenticator {0} authenticated principal '{2}' for database '{1}'.")]
-    private void AuthenticationSucceeded(string authenticator, string database, string principal)
-        => WriteEvent(1, authenticator, database, principal);
+    [Event(1, Level = EventLevel.Verbose, Message = "Authenticator {0} authenticated principal '{2}' for database '{1}' as subject '{4}' of issuer '{3}'.")]
+    private void AuthenticationSucceeded(string authenticator, string database, string principal, string issuer, string subject)
+        => WriteEvent(1, authenticator, database, principal, issuer, subject);
 
     [Event(2, Level = EventLevel.Verbose, Message = "Authenticator {0} rejected principal '{2}' for database '{1}'.")]
     private void AuthenticationRejected(string authenticator, string database, string principal)

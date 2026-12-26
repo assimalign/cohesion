@@ -3489,7 +3489,8 @@ persisted databases not yet open in memory. Root-builder `AddGraphEngine` captur
 engine factory without Hosting dependencies. Engine packages ship in the App.Database framework;
 Graph.Client ships separately as a NuGet-only package, with all solution, CI and release-inventory
 entries. Model security policies and replication are outside the engine. The graph server uses the shared authenticator rather than adding
-graph-specific authentication contracts.
+graph-specific authentication contracts, and the shared role check: every request needs the owner's
+role ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
 No reflection or runtime code generation is used.
 
 ### Storage operations (#1243, #1254, #1226)

@@ -63,7 +63,7 @@ public class KeyValueServerTests
 
         // Assert
         var session = harness.Server.Sessions.ShouldHaveSingleItem();
-        session.Principal.ShouldBe("ada");
+        session.Principal.ShouldNotBeNull().Identity.ShouldNotBeNull().Name.ShouldBe("ada");
         session.DatabaseSession.ShouldNotBeNull();
         harness.Server.Engine.ShouldBeSameAs(harness.Engine);
         harness.Server.Engine.Model.ShouldBe(EngineModel.KeyValuePair);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -277,8 +278,8 @@ public class KeyValueClientTests
 
     private sealed class RejectingAuthenticator : DatabaseAuthenticator
     {
-        protected override ValueTask<bool> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, System.Threading.CancellationToken cancellationToken)
-            => ValueTask.FromResult(false);
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, System.Threading.CancellationToken cancellationToken)
+            => ValueTask.FromResult<ClaimsPrincipal?>(null);
     }
 
     // Overrides one hook; the base's empty bodies cover the other two.

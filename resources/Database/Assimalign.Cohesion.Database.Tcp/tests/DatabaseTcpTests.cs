@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Connections;
@@ -157,8 +158,8 @@ public sealed class DatabaseTcpTests
 
     private sealed class RejectingAuthenticator : DatabaseAuthenticator
     {
-        protected override ValueTask<bool> AuthenticateCoreAsync(string database, string principal,
-            ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken) => ValueTask.FromResult(false);
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal,
+            ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken) => ValueTask.FromResult<ClaimsPrincipal?>(null);
     }
 
     private sealed class BindTrackingListener : DuplexConnectionListener

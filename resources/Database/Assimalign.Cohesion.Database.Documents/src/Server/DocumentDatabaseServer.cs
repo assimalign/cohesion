@@ -66,6 +66,10 @@ public sealed class DocumentDatabaseServer : DatabaseServer
     // Tests can pause after publication and before the pump takes its first step.
     internal Func<DocumentDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
 
+    // The role of every accepted identity: a database stores no principals that would give
+    // another one. Tests set a lower role.
+    internal DatabaseRole AcceptedRole { get; set; } = DatabaseRole.Owner;
+
     /// <inheritdoc />
     public override IReadOnlyCollection<DatabaseServerSession> Sessions => [.. _sessions.Values];
 

@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
 using System.Net;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -403,8 +404,8 @@ public sealed class DatabaseClientEventSourceTests
     /// </summary>
     private sealed class RejectingAuthenticator : DatabaseAuthenticator
     {
-        protected override ValueTask<bool> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
-            => ValueTask.FromResult(false);
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, CancellationToken cancellationToken)
+            => ValueTask.FromResult<ClaimsPrincipal?>(null);
     }
 
     /// <summary>

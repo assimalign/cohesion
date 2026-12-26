@@ -84,6 +84,7 @@ immediately. The 30-second test timeout names the file and last error.
 | CK07103 | A listener reports a non-loopback IP address or a DNS name without an explicit authenticator |
 | CK07104 | A TCP listener requires TLS but its options supply no server certificate |
 | CK07105 | The bound listener still reports a file handle. Hand over a listening TCP or Unix domain socket |
+| CK07106 | The request needs a higher role than the session's principal has |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |

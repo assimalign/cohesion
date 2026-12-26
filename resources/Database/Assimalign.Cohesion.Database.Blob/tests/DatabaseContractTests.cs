@@ -8,6 +8,7 @@ using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 
 // Deviates from RootNamespace to bind the shared engine tests to this model.
@@ -51,6 +52,33 @@ public sealed partial class DatabaseContractTests
         await using var stream = await container.OpenReadAsync("seven");
         return stream.ReadByte();
     }
+
+    // Whether the session ends after a failed request.
+    private static bool EndsAfterFailure => true;
+
+    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
+        => ((BlobDatabaseServer)server).AcceptedRole = role;
+
+    private static bool EndsResponse(ProtocolMessageType type) => type is ProtocolMessageType.Error
+        or (ProtocolMessageType)BlobProtocolMessageType.OperationComplete or (ProtocolMessageType)BlobProtocolMessageType.TransferComplete;
+
+    // Only Documents has a frame of its own for a failed request.
+    private static (ProtocolErrorCode Code, string? Diagnostic, string Message)? DecodeFailure(ProtocolFrame frame) => null;
+
+    // Every kind of request that a client can send, in an order in which all of them succeed.
+    private static ProtocolFrame[][] Requests =>
+    [
+        [new((ProtocolMessageType)BlobProtocolMessageType.Read, new BlobReadMessage("items", "seven").Encode()),
+            new((ProtocolMessageType)BlobProtocolMessageType.ChunkAcknowledgement, new BlobChunkAcknowledgementMessage(1).Encode())],
+        [new((ProtocolMessageType)BlobProtocolMessageType.Write, new BlobWriteMessage("items", "eight").Encode()),
+            new((ProtocolMessageType)BlobProtocolMessageType.TransferStart, new BlobTransferStartMessage(0).Encode()),
+            new((ProtocolMessageType)BlobProtocolMessageType.TransferComplete, new BlobTransferCompleteMessage(0).Encode())],
+        [new((ProtocolMessageType)BlobProtocolMessageType.GetProperties, new BlobGetPropertiesMessage("items", "seven").Encode())],
+        [new((ProtocolMessageType)BlobProtocolMessageType.List, new BlobListMessage("items").Encode())],
+        [new((ProtocolMessageType)BlobProtocolMessageType.ListContainers, new BlobListContainersMessage().Encode())],
+        [new((ProtocolMessageType)BlobProtocolMessageType.GetContainerStatistics, new BlobGetContainerStatisticsMessage("items").Encode())],
+        [new((ProtocolMessageType)BlobProtocolMessageType.Delete, new BlobDeleteMessage("items", "seven").Encode())],
+    ];
 
     private sealed partial class HeaderReadStrategy : BlobStorageStrategy
     {

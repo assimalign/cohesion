@@ -10,7 +10,9 @@ using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Types;
 
 // Deviates from RootNamespace to bind the shared engine tests to this model.
 namespace Assimalign.Cohesion.Database.Tests;
@@ -48,6 +50,26 @@ public sealed partial class DatabaseContractTests
         var entry = await database.GetAsync(session, new byte[] { 1 });
         return entry.ShouldNotBeNull().Value.ToArray().ShouldHaveSingleItem();
     }
+
+    // Whether the session ends after a failed request.
+    private static bool EndsAfterFailure => false;
+
+    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
+        => ((KeyValueDatabaseServer)server).AcceptedRole = role;
+
+    private static bool EndsResponse(ProtocolMessageType type) => type is ProtocolMessageType.Error or (ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete;
+
+    // Only Documents has a frame of its own for a failed request.
+    private static (ProtocolErrorCode Code, string? Diagnostic, string Message)? DecodeFailure(ProtocolFrame frame) => null;
+
+    // Every kind of request that a client can send, in an order in which all of them succeed.
+    private static ProtocolFrame[][] Requests =>
+    [
+        [new((ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions, new KeyValueListFunctionsMessage().Encode())],
+        [new((ProtocolMessageType)KeyValueProtocolMessageType.Statistics, new KeyValueStatisticsMessage().Encode())],
+        [new((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("DELETE @k",
+            new Dictionary<string, byte[]> { ["k"] = DatabaseValueCodec.EncodeComponent(new byte[] { 1 }) }).Encode())],
+    ];
 
     private sealed partial class HeaderReadStrategy : KeyValueStorageStrategy
     {
