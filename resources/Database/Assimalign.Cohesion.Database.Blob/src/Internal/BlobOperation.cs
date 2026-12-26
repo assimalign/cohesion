@@ -126,7 +126,7 @@ internal sealed class BlobOperation
                 if (_transaction is not null)
                 {
                     // Blob storage cannot undo one operation of a transaction (an upload writes a
-                    // physical bracket per chunk), so a failed operation aborts its whole explicit
+                    // physical bracket per 16 chunks), so a failed operation aborts its whole explicit
                     // transaction, which records the cause and refuses later operations until the
                     // caller rolls back (#1225).
                     await _transaction.AbortForFailedOperationAsync(cause).ConfigureAwait(false);

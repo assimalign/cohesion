@@ -20,7 +20,7 @@ namespace Assimalign.Cohesion.Database.Blob.Tests;
 /// contract #1188 set for Graph): the session keeps it as <see cref="TransactionState.Faulted"/> and
 /// refuses every later operation and BEGIN with CB04001 until the caller rolls back, and nothing
 /// the transaction wrote survives. A started rollback always ends the transaction (#1226): a lost
-/// abort record changes nothing, an undo the journal rejects is deferred with the writer lock held
+/// abort record changes nothing, an undo the journal rejects is deferred with its locks held
 /// until the version-purge pass completes it, and one that still fails when the engine closes is
 /// scrubbed at the next open. The wire cases are in <c>Blob.Client</c>'s
 /// <c>BlobTransactionFailureWireTests</c>.
@@ -53,7 +53,7 @@ public sealed class BlobTransactionFailureTests
         if (failure == "conflict")
         {
             // Another session replaces the blob after this snapshot began, before the transaction
-            // takes the database writer lock with its first write.
+            // locks it with its first write of it.
             await WriteAsync(container, "keep", "changed");
         }
         await WriteAsync(files, "pending", "pending");
@@ -231,8 +231,10 @@ public sealed class BlobTransactionFailureTests
         (await NamesAsync(container)).ShouldBe(["keep"]);
     }
 
-    /// <summary>A faulted transaction holds no writer lock: another session writes while it awaits rollback.</summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Transaction: a faulted transaction releases the writer lock at once")]
+    /// <summary>
+    /// A faulted transaction holds no lock: another session writes the same blob while it awaits rollback.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Transaction: a faulted transaction releases its locks at once")]
     public async Task Operation_FaultedTransaction_ShouldNotBlockOtherWriters()
     {
         // Arrange
@@ -247,11 +249,11 @@ public sealed class BlobTransactionFailureTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         // Act
-        await WriteAsync(container, "other", "other", timeout.Token);
+        await WriteAsync(container, "pending", "other", timeout.Token);
 
         // Assert
         transaction.State.ShouldBe(TransactionState.Faulted);
-        (await NamesAsync(container)).ShouldBe(["other"]);
+        (await ReadAsync(container, "pending")).ShouldBe("other");
     }
 
     /// <summary>An autocommit failure ends only its own operation: the session stays idle and usable.</summary>
@@ -276,7 +278,9 @@ public sealed class BlobTransactionFailureTests
         transaction.State.ShouldBe(TransactionState.Active);
     }
 
-    /// <summary>A canceled operation waiting for the writer lock aborts its transaction and releases the session.</summary>
+    /// <summary>
+    /// A canceled operation waiting for another writer aborts its transaction and releases the session.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Transaction: a canceled operation aborts the explicit transaction")]
     public async Task Operation_CanceledWhileWaitingInsideTransaction_ShouldAbortTransaction()
     {
@@ -606,15 +610,16 @@ public sealed class BlobTransactionFailureTests
     }
 
     /// <summary>
-    /// A commit while an operation of the transaction still runs (here a delete waiting for the
-    /// writer lock) is refused with the root base's message (concrete-types plan §6.4), for the
+    /// A commit while an operation of the transaction still runs (here a delete waiting for another
+    /// writer) is refused with the root base's message (concrete-types plan §6.4), for the
     /// model's former "Dispose every blob stream before committing its transaction.", and leaves
     /// the transaction active: it commits once the operation completed.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Transaction: COMMIT while an operation of the transaction runs is refused and leaves it active")]
     public async Task CommitAsync_WhileOperationRuns_ShouldBeRefusedAndLeaveTheTransactionActive()
     {
-        // Arrange: another transaction holds the writer lock, so the operation waits.
+        // Arrange: another transaction holds the lock of the blob and changes only another one, so the
+        // delete waits and then has no conflict.
         await using var engine = BlobDatabaseEngine.Create("blob-engine", new());
         var database = await engine.CreateDatabaseAsync("test");
         var container = await AutocommitContainer.CreateAsync(database, "files");
@@ -625,6 +630,7 @@ public sealed class BlobTransactionFailureTests
         var files = await session.GetContainerAsync("files");
         var blocking = await blocker.BeginTransactionAsync();
         await WriteAsync(blockerFiles, "blocker", "blocker");
+        await database.LockBlobAsync(blocking.Context, "files", "doomed", CancellationToken.None);
         var transaction = await session.BeginTransactionAsync();
         var pending = files.DeleteAsync("doomed").AsTask();
         pending.IsCompleted.ShouldBeFalse();
@@ -891,10 +897,10 @@ public sealed class BlobTransactionFailureTests
     }
 
     /// <summary>
-    /// A rollback whose abort record cannot be written still ends the transaction and releases the
-    /// database writer lock (#1226). Since #1252 the rollback appends the record to the journal's
+    /// A rollback whose abort record cannot be written still ends the transaction and releases its
+    /// locks (#1226). Since #1252 the rollback appends the record to the journal's
     /// append buffer, and it reaches the file with the next drain: here the commit of another
-    /// session's write, which proceeds because the writer lock is free. That drain fails, which
+    /// session's write of the same blob, which proceeds because its lock is free. That drain fails, which
     /// takes the database offline (#1243's rule): the write is reported unconfirmed, the next
     /// operation is refused as offline, and the reopen keeps what committed before and nothing of
     /// either transaction.
@@ -918,8 +924,8 @@ public sealed class BlobTransactionFailureTests
         await WriteAsync(files, "rolled", "rolled");
         database.DataStorage.WriteAheadJournal.Flush();
 
-        // Act: the rollback buffers the abort record; the other session's write needs the writer
-        // lock, and its commit drains the record, which fails.
+        // Act: the rollback buffers the abort record; the other session's write needs the lock of the
+        // same blob, and its commit drains the record, which fails.
         int unspentAfterTheRollback;
         int unspent;
         DatabaseTransactionCommitUnconfirmedException lost;
@@ -928,7 +934,7 @@ public sealed class BlobTransactionFailureTests
             await transaction.RollbackAsync();
             unspentAfterTheRollback = failures.Remaining;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            lost = await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () => await WriteAsync(otherFiles, "other", "other", timeout.Token));
+            lost = await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () => await WriteAsync(otherFiles, "rolled", "other", timeout.Token));
             unspent = failures.Remaining;
         }
 
@@ -1033,12 +1039,12 @@ public sealed class BlobTransactionFailureTests
 
     /// <summary>
     /// The two end rules meet (#1225 with #1226): a rollback whose undo the journal rejects still
-    /// ends the transaction, so it is no longer the session's transaction, but it keeps the
-    /// database writer lock; the next writer waits for the purge pass, after which nothing the
-    /// transaction wrote survives.
+    /// ends the transaction, so it is no longer the session's transaction, but it keeps the locks of
+    /// the blobs it wrote. The next writer of one of them waits for the purge pass, after which
+    /// nothing the transaction wrote survives. A writer of another blob does not wait.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Rollback: a deferred undo holds the writer lock until the purge pass and then leaves nothing")]
-    public async Task RollbackAsync_UndoDeferred_ShouldHoldWriterLockUntilThePurgePassAndLeaveNothing()
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Rollback: a deferred undo holds the locks of its blobs until the purge pass and then leaves nothing")]
+    public async Task RollbackAsync_UndoDeferred_ShouldHoldItsBlobLocksUntilThePurgePassAndLeaveNothing()
     {
         // Arrange
         await using var engine = BlobDatabaseEngine.Create("blob-engine", QuietOptions(new FaultInjectingJournalStorageStrategy()));
@@ -1062,7 +1068,8 @@ public sealed class BlobTransactionFailureTests
             locked = holder.Pages;
         }
         int deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
-        var waiting = WriteAsync(otherFiles, "other", "other");
+        await WriteAsync(otherFiles, "other", "other").WaitAsync(TimeSpan.FromSeconds(10));
+        var waiting = WriteAsync(otherFiles, "rolled", "after");
         await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromMilliseconds(250)));
         bool otherProceededBeforeTheUndo = waiting.IsCompleted;
         database.Coordinator.RunVersionPurgePass(CancellationToken.None);
@@ -1075,8 +1082,9 @@ public sealed class BlobTransactionFailureTests
         session.CurrentTransaction.ShouldBeNull();
         otherProceededBeforeTheUndo.ShouldBeFalse();
         database.Coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
-        (await NamesAsync(container)).ShouldBe(["keep", "other"]);
+        (await NamesAsync(container)).ShouldBe(["keep", "other", "rolled"]);
         (await ReadAsync(container, "keep")).ShouldBe("original");
+        (await ReadAsync(container, "rolled")).ShouldBe("after");
     }
 
     /// <summary>

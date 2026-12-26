@@ -552,7 +552,7 @@ internal static class CheckpointLoad
                     try { await write(index, next[index]++, cancellation?.Token ?? ceiling.Token); }
                     catch (OperationCanceledException) when (cancellation?.IsCancellationRequested == true && !ceiling.IsCancellationRequested)
                     {
-                        // Graph, Documents and Blob retain a database-wide writer grant.
+                        // Graph and Documents retain a database-wide writer grant.
                         // Cancel only after its recorded wait, finish statement cleanup,
                         // then wait outside the engine so the next writer can reach admission.
                         Interlocked.Exchange(ref retreated[index], 1);

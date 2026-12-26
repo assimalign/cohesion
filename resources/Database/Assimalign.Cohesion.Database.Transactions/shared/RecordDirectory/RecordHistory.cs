@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Transactions.Internal;
 /// <remarks>
 /// A lookup walks from <see cref="Newest"/> back through <see cref="RecordVersion{TRecord}.Previous"/>
 /// without a lock. All members that change something need the lock of the directory. A transaction that
-/// writes keeps all other writers out until it ends, so the versions of one writer lie side by side.
+/// writes a name keeps its other writers out until it ends, so the versions of one writer lie side by side.
 /// </remarks>
 /// <typeparam name="TRecord">The content of a version.</typeparam>
 internal sealed class RecordHistory<TRecord>
