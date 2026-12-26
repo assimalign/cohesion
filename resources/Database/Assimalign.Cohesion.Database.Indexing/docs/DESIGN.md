@@ -67,7 +67,8 @@ kind-specific maintenance loops. BTreeIndexManager supplies the B-tree adapter a
 its public lookup/registration surface. PostingIndexManager registers PostingStructure in the
 same directory as HnswIndexManager and HnswStructure. Format validation visits every adapter before
 attaching any tree. A sweep grants 64 leaf pages across the directory in round-robin order.
-A separate queue directs the index worker to B+Tree leaves with many dead entries. Retirement
+A separate queue directs the index worker to B+Tree leaves with many dead entries and to
+posting and HNSW structures in which a tenth of the entries is dead. Retirement
 removes an adapter with constant directory work and leaves detached handles valid under the
 model's reader horizon.
 
@@ -903,7 +904,8 @@ bounded prune pass repairs their incoming links and recycles their slots.
 
 ### Maintenance, work and caller memory
 
-The structure directory gives one graph grant at most 16 source elements in one phase.
+The structure directory gives one graph grant at most 16 source elements in one phase. A grant
+also ends after four elements whose links it searched for anew, since writers wait for it.
 Its database-wide limit of 64 grants therefore bounds a call to at most 1,024 source
 elements, even when the graph owns every grant. Cancellation is checked between elements
 and during repair search. Each changed phase and each partially processed grant commits
@@ -954,12 +956,18 @@ published edge names an allocated slot, and snapshot visibility checks still app
 is incomplete, search can expand an eligible dead slot. After entry replacement the
 retired stack is unreachable from the graph. A crash before a commit restores the
 previous continuation and page images. A durable commit replays the changes on both
-sides of each splice along with the continuation. An interleaved insert, delete or undo
-invalidates the unfinished walk in its own bracket and keeps the retirement stack.
-During detachment it first seeds the graph from the active chain, preventing new edges
-from reaching detached slots. Restarting the proof after a writer can revisit work. It
-avoids maintaining reverse edges on every insert. Reclaiming each deletion as soon as
+sides of each splice along with the continuation. Reclaiming each deletion as soon as
 its stamp qualifies would allow incoming edges to resolve to a different occupant.
+
+**A walk goes on while writers change the graph.** The elements that it removes are fixed when it
+begins, because every running writer stamps with a sequence at or above the frozen bound. What
+could break the proof of repair is a new edge to one of them, and an insert makes none. It still
+searches through dead elements, and drops them from the candidates before it chooses neighbors.
+It stores no previous version that the walk removes. During detachment it first seeds the graph
+from the active chain. The new element stands behind the walk, which then needs no visit to it,
+and it becomes the best survivor when it has the highest level. A delete marks work for the next
+walk. Only recovery and the undo of the best survivor send the walk back to its start. Detached
+elements stay on the retirement stack then.
 
 pgvector removes dead heap TIDs, repairs graph connectivity, then marks element and
 neighbor tuples reusable. Before its last pass it waits on the scan lock. Tuple versions
@@ -2113,6 +2121,8 @@ Each reader keeps only the following state between latch holds.
 | B+Tree range cursor | A copy of the separator fence and the last examined identity | Descends from the root each batch |
 | B+Tree sweep | A copy of the separator fence | Descends from the root for each leaf |
 | B+Tree queue | Owner, name and entry position | Finds the tree and descends from the root |
+| Queued walk of a posting index | Owner, name, a term and a logical (reference, ordinal) position | Finds the structure and reads the dictionary value under the latch each step |
+| Queued walk of an HNSW index | Owner and name | Finds the structure, whose metadata page says where the walk is |
 | HNSW scan | Element addresses of queued candidates | Checks the map, the owner and the page role before it expands a retained candidate. It reported corruption until #2143 |
 | HNSW undo receipt | The element address of a committed statement | A failed statement discards its ledger suffix, so no receipt names a returned page |
 | HNSW prune pass | Element addresses in the metadata page | Written in the bracket they describe and read again under the write latch |
@@ -2387,7 +2397,7 @@ The keywords are `Splits = 0x1` and `Pruning = 0x2`. Other events check `EventKe
 | 9 | `LeavesPruned` | Verbose | Pruning | `database`, `leavesVisited`, `entriesRemoved`, `pagesFreed`, `leavesWaiting`, `durationMilliseconds` | `BTreePruneQueue.Run` when it visits a leaf |
 
 The queue reads the clock only when a listener requests event 9. The page count includes
-internal pages freed with the leaves.
+internal pages freed with the leaves. The steps through posting and HNSW indexes write no event.
 
 A split is written as it happens, inside the statement's storage bracket: a split whose parent
 insertion then fails an invariant writes `PageSplit` and then `IndexInvariantViolated`, and the
@@ -2465,6 +2475,49 @@ A checkpoint pause preserves the queue. A busy page ends the run and puts the le
 back without another signal. Other failures discard that hint and reach the worker. They cost
 space and leave the database online. While leaves wait the worker checks again after 25 ms.
 If snapshots pin all the work the delay doubles up to 800 ms.
+
+### Queued walks of full-text and vector indexes
+
+The 64 steps of a full purge pass are shared by every index of the database, and a pass runs once
+a minute. A step takes one posting leaf or at most 16 vectors, and a vector index needs three walks.
+The pass alone would need more than a day for 100,000 terms and at least five hours for 100,000
+vectors. A search meets the dead entries until then.
+
+**A posting or HNSW index waits as a whole.** Its dead entries lie anywhere: a deleted text has a
+posting under each of its words, and the links to a deleted vector are in its neighbors. The
+queue counts what dies in each index, in memory. The index waits once the dead entries are a tenth
+of all, so a walk reads at most ten entries for each one that it removes. For a full-text index
+an entry is a document. For a vector index it is an element, and an undone insert counts, because
+it leaves one. The pages of a vector index do not say how many elements it has. The first walk
+after the open counts them, and until then the places on the pages stand for them.
+
+**Each walk removes what had died when it began.** It takes the bound of its first step. An index
+leaves the queue once a walk has ended whose bound is above the newest deleter that was counted
+when the index began to wait. The entries that died later and are below that bound are gone too.
+The others count for the next walk.
+
+**A posting index has two walks, a vector index has one.** The queue keeps its own place in a
+posting index. The purge pass keeps another, so neither moves the other, and the queue goes on
+where it was when a model attaches the index again after a failed statement. The place in a vector
+index is in its metadata page, with the bound. The queue and the purge pass move it together, and
+a crash continues there. A walk that the purge pass began with an older bound does not end the wait.
+
+**Writes do not hold a walk up.** A walk of a posting index looks each term up again, and one of a
+vector index goes on beside inserts and deletes, as described under Maintenance, work and caller
+memory.
+
+**Leaves and walks take turns.** Every second hold of the gate continues a walk with 16 steps of a
+full-text index or one step of a vector index. That step visits at most 16 vectors and ends after
+four searches for new links, because writers of the index wait for it. As for leaves, the commits
+do not wait for a flush. A busy page or a checkpoint keeps the index in the queue. Another failure
+and a dropped index remove it.
+
+**A restart forgets the counts.** What was dead before waits for the purge pass, or for the
+deletes after it to reach a tenth.
+
+PostgreSQL's autovacuum visits every index of a table once a fifth of its rows is dead
+(`autovacuum_vacuum_scale_factor`, 0.2 by default). Cohesion counts for each index and starts
+earlier, because its searches meet the dead entries until the walk is done.
 
 ### Releasing a leaf
 

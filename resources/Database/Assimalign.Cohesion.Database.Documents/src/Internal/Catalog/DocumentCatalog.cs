@@ -47,8 +47,7 @@ internal sealed partial class DocumentCatalog
         _storage = storage;
         _coordinator = coordinator;
         _forgetIndexes = ForgetIndexes;
-        IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
-            (owner, name) => Indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
+        IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound, _ => Indexes);
     }
 
     /// <summary>

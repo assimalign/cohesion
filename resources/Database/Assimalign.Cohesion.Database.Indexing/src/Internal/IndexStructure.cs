@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 
@@ -27,6 +28,14 @@ internal abstract class IndexStructure
         return PruneCore(bound, token);
     }
     internal void Retire() => RetireCore();
+
+    // How many steps the maintenance worker takes while it holds the apply gate.
+    internal virtual int StepsPerHold => 1;
+
+    // One step of a walk of the maintenance worker. The place belongs to that walk alone.
+    // Only a structure without leaves to queue has one.
+    internal virtual IndexSweepStep Sweep(IndexSweepPlace place, TransactionSequence bound, CancellationToken token)
+        => throw new NotSupportedException();
 
     protected abstract void EnsureFormatCore();
     protected abstract long PurgeWritersCore(StorageTransaction bracket, IReadOnlySet<TransactionSequence> writers);

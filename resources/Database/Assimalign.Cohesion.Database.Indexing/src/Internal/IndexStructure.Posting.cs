@@ -27,6 +27,15 @@ internal sealed class PostingStructure : IndexStructure
     internal PostingIndex Attach(BTreeIndexManagerOptions options)
         => _index = new PostingIndex(options, _registration, _dictionaryRoot);
 
+    // A step reads one page of one term.
+    internal override int StepsPerHold => 16;
+    internal override IndexSweepStep Sweep(IndexSweepPlace place, TransactionSequence bound, CancellationToken token)
+    {
+        if (place.IsStart) { place.Bound = bound.Value; }
+        var (removed, completed) = _index!.PruneLeaf(place, bound, token);
+        return new(removed, completed, place.Bound);
+    }
+
     protected override void EnsureFormatCore() => _dictionaryRoot = PostingIndex.ReadDictionaryRoot(_storage, _registration);
     protected override long PurgeWritersCore(StorageTransaction bracket, IReadOnlySet<TransactionSequence> writers)
         => _index!.Purge(bracket, writers);

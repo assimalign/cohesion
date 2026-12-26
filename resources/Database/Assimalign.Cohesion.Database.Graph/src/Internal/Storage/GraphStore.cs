@@ -37,8 +37,7 @@ internal sealed partial class GraphStore
         _forgetIndexes = ForgetIndexes;
         _directoryUndo = new DirectoryUndo(this);
         _mutationGateFactory = CreateMutationGate;
-        IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound,
-            (owner, name) => Indexes.TryGetIndex(owner, name, out var tree) ? tree : null);
+        IndexPruning = BTreePruneQueue.Create(storage, () => coordinator.PruneBound, _ => Indexes);
         LoadDefinitions();
         OpenIndexes();
         EnsureDirectory(storage, _hasDirectory);

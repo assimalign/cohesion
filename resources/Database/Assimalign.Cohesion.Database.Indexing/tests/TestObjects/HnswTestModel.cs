@@ -35,7 +35,7 @@ internal static class HnswTestModel
         {
             var step = index.Prune(bound, token);
             removed += step.Removed;
-            if (step.Completed) { return removed; }
+            if (step.IsCompleted) { return removed; }
         }
         throw new ShouldAssertException("Prune did not complete within the small fixture's grant limit.");
     }

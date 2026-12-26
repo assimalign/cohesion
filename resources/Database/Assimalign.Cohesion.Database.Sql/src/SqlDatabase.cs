@@ -116,7 +116,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         // Re-attach the persisted secondary indexes before recovery: the
         // open-time scrub must be able to purge unproven writers' entries out of
         // every tree. Storage recovery has already replayed the tree pages.
-        IndexPruning = BTreePruneQueue.Create(storage, () => _coordinator.PruneBound, (owner, _) => _indexManager!.FindTree(owner));
+        IndexPruning = BTreePruneQueue.Create(storage, () => _coordinator.PruneBound, owner => _indexManager!.FindManager(owner));
         IndexPruning.Filled = engine.IndexMaintenanceSignal.Set;
         try
         {

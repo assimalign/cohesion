@@ -5,9 +5,10 @@ using System.Threading;
 // each model. No instance crosses an assembly boundary.
 namespace Assimalign.Cohesion.Database.Indexing.Internal;
 
-// Prunes the leaves that deletes filled with dead entries. It runs when a leaf enters an empty
-// queue, and then again until nothing waits. A leaf whose entries a snapshot still reads has to
-// wait, so passes that prune nothing double the pause from 25 ms up to 800 ms.
+// Prunes the leaves that deletes filled with dead entries, and the full-text and vector indexes
+// with many of them. It runs when one enters an empty queue, and then again until nothing waits.
+// An entry that a snapshot still reads has to wait, so passes that prune nothing double the pause
+// from 25 ms up to 800 ms.
 internal abstract class DatabaseIndexMaintenanceWorker<TDatabase> : DatabaseWriteWorker<TDatabase>
     where TDatabase : class
 {

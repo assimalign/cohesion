@@ -26,8 +26,7 @@ public sealed class IndexTestHarness : IAsyncDisposable
         Storage = HarnessStorage.Create(data ?? new SimulatedDurableFileHandle(), journal ?? new SimulatedDurableFileHandle(), name);
         LockManager = new Transactions.LockManager();
         Manager = TransactionManager.Create(LockManager, VersionStore.CreateInMemory());
-        Queue = queue ? BTreePruneQueue.Create(Storage, pruneBound!,
-            (owner, index) => IndexManager!.TryGetIndex(owner, index, out var tree) ? tree : null) : null;
+        Queue = queue ? BTreePruneQueue.Create(Storage, pruneBound!, _ => IndexManager) : null;
         IndexManager = BTreeIndexManager.Create(new BTreeIndexManagerOptions
         {
             Storage = Storage,

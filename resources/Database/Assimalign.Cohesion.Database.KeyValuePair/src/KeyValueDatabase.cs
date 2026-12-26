@@ -103,8 +103,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         _coordinator.DeferredUndoRetryDelay = engine.EngineOptions.DeferredUndoRetryDelay;
         _coordinator.OnUndoDeferred = engine.UndoDeferredSignal.Set;
 
-        IndexPruning = BTreePruneQueue.Create(storage, () => _coordinator.PruneBound,
-            (owner, index) => _indexManager!.TryGetIndex(owner, index, out var tree) ? tree : null);
+        IndexPruning = BTreePruneQueue.Create(storage, () => _coordinator.PruneBound, _ => _indexManager);
         IndexPruning.Filled = engine.IndexMaintenanceSignal.Set;
 
         // Attach the replayed primary tree before the scrub purges unproven

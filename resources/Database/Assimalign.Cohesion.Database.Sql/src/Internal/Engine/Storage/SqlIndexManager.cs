@@ -242,17 +242,17 @@ internal sealed class SqlIndexManager
     }
 
     /// <summary>
-    /// Gets the leaves that wait for the index-maintenance worker.
+    /// Gets the leaves and indexes that wait for the index-maintenance worker.
     /// </summary>
     internal BTreePruneQueue? PruneQueue => _options.PruneQueue;
 
-    // The live B+Tree of a physical owner, for the leaves that wait in the prune queue. A drop
-    // retires the owner before it leaves this directory, and its pages are released later, so
-    // under the apply gate a tree found here still owns its pages.
-    internal BTreeIndex? FindTree(ulong owner)
+    // The manager of a physical owner's live index, for the work that waits in the prune queue. A
+    // drop retires the owner before it leaves this directory, and its pages are released later, so
+    // under the apply gate an index found here still owns its pages.
+    internal BTreeIndexManager? FindManager(ulong owner)
     {
         if (_retiringOwner(owner)) { return null; }
-        lock (_sync) { return _maintenancePositions.TryGetValue(owner, out int position) ? _maintenance[position].Tree : null; }
+        lock (_sync) { return _maintenancePositions.TryGetValue(owner, out int position) ? _maintenance[position].Manager : null; }
     }
 
     internal ValueTask<long> PruneAsync(TransactionSequence bound, CancellationToken token)
