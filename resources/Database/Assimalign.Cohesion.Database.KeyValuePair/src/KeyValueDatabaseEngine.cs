@@ -118,7 +118,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
         if (options.RootPath is { IsEmpty: false } root)
         {
             DatabaseRootDirectory.Prepare(root, KeyValueDatabaseEventSource.Log.RootPermissionsTightened);
-            TempSpace = DatabaseTempSpace.Create(root, "keyvalue", options.BufferPoolCapacity + JournalSizeLimit,
+            TempSpace = DatabaseTempSpace.Create(root, "keyvalue", options.BufferPoolCapacity, JournalSizeLimit,
                 () => GetInstanceSnapshot().Length);
         }
 

@@ -817,6 +817,32 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     }
 
     /// <summary>
+    /// Reads what the transaction itself wrote. A rollback of the transaction or to a savepoint, and the
+    /// close of the database, wait until the read returns, so the rows and the ledger entries are there.
+    /// </summary>
+    /// <typeparam name="T">The result of the read.</typeparam>
+    /// <param name="context">The transaction or its statement view.</param>
+    /// <param name="read">The read. It is short and must not wait for a lock.</param>
+    /// <param name="cancellationToken">Observed before admission.</param>
+    /// <returns>The result of <paramref name="read"/>.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="TransactionAbortedException">The transaction is ending or ended.</exception>
+    /// <exception cref="TransactionUndoException"><paramref name="context"/> belongs to another transaction manager (CK04008),
+    /// or incomplete undo fences the transaction.</exception>
+    /// <exception cref="OperationCanceledException">Canceled before admission.</exception>
+    public T ReadOwnWrites<T>(TransactionContext context, Func<T> read, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(read);
+        if (!ReferenceEquals(context.Manager, _manager))
+        { throw new TransactionUndoException("CK04008", ErrorMessages.UndoContextInvalid); }
+        cancellationToken.ThrowIfCancellationRequested();
+        var owner = _manager.EnterApply(context, cancellationToken, enrollWriter: false);
+        try { return read(); }
+        finally { owner.ExitApply(); }
+    }
+
+    /// <summary>
     /// Applies a statement's physical mutations: acquires the apply gate (one
     /// writer statement applies at a time — page conflicts cannot exist), opens
     /// the statement's storage bracket, registers it as the context's current
