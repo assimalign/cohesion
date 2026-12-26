@@ -312,6 +312,7 @@ internal sealed partial class DocumentPlanner
         var groupScope = query.GroupAliases.Count > 0 || query.GroupAs is not null ? GroupScope(query, unnestVariables) : null;
         var scopes = grouped || query.IsDistinct || query.IsValue && query.OrderBy.Count > 0 ? new DocumentBindingScopes() : null;
         if (groupScope is not null) { scopes!.RegisterGroup(query, groupScope); }
+        if (grouped) { scopes!.Grouping = new DocumentGrouping(query.GroupBy.Count); }
         if (grouped && (query.Windows.Count > 0 || HasWindows(query)))
         {
             var definitions = WindowDefinitions(query);
@@ -380,7 +381,7 @@ internal sealed partial class DocumentPlanner
             IsLocalMetadata(identity, DocumentSourceName.Of(query));
         var projectedOrdering = query.IsValue ? query.OrderBy.Select(order =>
             EquivalentGroupedExpression(query.Projections[0].Expression, order.Expression, query, unnestVariables, scopes!)).ToArray() : [];
-        return new DocumentLogicalPlan(query, projections, grouped, limit, offset, unnestVariables, ordersByIdentity, projectedOrdering);
+        return new DocumentLogicalPlan(query, projections, scopes?.Grouping, limit, offset, unnestVariables, ordersByIdentity, projectedOrdering);
     }
 
     private DocumentAccessPath ChooseAccess(Guid collectionId, OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
@@ -838,12 +839,13 @@ internal sealed partial class DocumentPlanner
         }
     }
 
+    // Refuses what a group has no value for, and records in the grouping where each value comes from.
     private static void ValidateGrouped(OqlExpression expression, OqlSelectExpression query, IReadOnlySet<string>? variables,
         DocumentBindingScopes scopes, DocumentFunctionCatalog functions, DocumentBindingScope? bound = null, IReadOnlySet<string>? outerNames = null)
     {
         if (expression is OqlSubqueryExpression subquery)
         {
-            if (query.GroupBy.Any(key => EquivalentExpression(key, expression, query, variables, scopes, rightScope: bound))) { return; }
+            if (IsGroupKey(expression, query, variables, scopes, bound)) { return; }
             ValidateGroupedCaptures(subquery.Query, query, variables, scopes, functions, bound, outerNames);
             return;
         }
@@ -857,7 +859,7 @@ internal sealed partial class DocumentPlanner
                 variables?.Contains(outerName) != true && outerNames?.Contains(outerName) == true)) { return; }
         // PostgreSQL parse_agg.c:1439-1452 adjusts grouping expressions to the current
         // scope before matching. An inner t must never stand in for an outer field t.
-        if (query.GroupBy.Any(key => EquivalentExpression(key, expression, query, variables, scopes, rightScope: bound))) { return; }
+        if (IsGroupKey(expression, query, variables, scopes, bound)) { return; }
         if (expression is OqlComprehensionExpression comprehension)
         {
             ValidateGrouped(comprehension.Collection, query, variables, scopes, functions, bound, outerNames);
@@ -895,7 +897,9 @@ internal sealed partial class DocumentPlanner
         }
         if (expression is OqlCallExpression call)
         {
-            if (functions.IsAggregate(call.Name)) { return; }
+            if (functions.IsAggregate(call.Name)) { AddAggregate(call, query, variables, scopes, functions); return; }
+            // The score of a search belongs to a document.
+            if (call.Name == "SEARCH_SCORE") { scopes.Grouping!.ReadsRow = true; }
             foreach (var argument in call.Arguments) { ValidateGrouped(argument, query, variables, scopes, functions, bound, outerNames); }
             return;
         }

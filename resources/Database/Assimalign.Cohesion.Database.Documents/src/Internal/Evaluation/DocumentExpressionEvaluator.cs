@@ -61,11 +61,12 @@ internal sealed partial class DocumentExpressionEvaluator
         _parameters = parameters;
     }
 
-    internal object? Evaluate(OqlExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group = null)
+    internal object? Evaluate(OqlExpression expression, DocumentEvaluationContext document, DocumentGroup? group = null)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         try
         {
+            if (group is not null && group.TryRead(expression, out var known)) { return known; }
             return expression switch
             {
                 OqlLiteralExpression literal => Normalize(literal.Value),
@@ -99,7 +100,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     internal object? EvaluateProjection(OqlExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group, bool bareValue)
+        DocumentGroup? group, bool bareValue)
     {
         // The caller uses the row writer's bare-value rule, including lone stars.
         _constructorMaxDepth = bareValue ? 256 : 255;
@@ -117,7 +118,7 @@ internal sealed partial class DocumentExpressionEvaluator
         finally { _constructorMaxDepth = 256; }
     }
 
-    internal bool Matches(OqlExpression? expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group = null)
+    internal bool Matches(OqlExpression? expression, DocumentEvaluationContext document, DocumentGroup? group = null)
         => expression is null || Truth(Evaluate(expression, document, group)) is true;
 
     internal DocumentAggregateMemory Memory => (_state ??= new EvaluationState(null)).GetMemory(_cancellationToken);
@@ -263,7 +264,7 @@ internal sealed partial class DocumentExpressionEvaluator
         return value;
     }
 
-    private object Construct(OqlExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
+    private object Construct(OqlExpression expression, DocumentEvaluationContext document, DocumentGroup? group)
     {
         var constructors = (_state ??= new EvaluationState(null)).Constructors ??= new();
         var key = (expression, _constructorMaxDepth);
@@ -303,7 +304,7 @@ internal sealed partial class DocumentExpressionEvaluator
     }
 
     private object? Comprehend(OqlComprehensionExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group)
+        DocumentGroup? group)
     {
         var value = Evaluate(expression.Collection, document, group);
         if (!TryCollection(value, out var array, out var unknown)) { return unknown; }
@@ -370,7 +371,7 @@ internal sealed partial class DocumentExpressionEvaluator
         => expression.IsFirst || value is not DocumentMissing;
 
     private object? Quantify(OqlQuantifiedExpression expression, DocumentEvaluationContext document,
-        IReadOnlyList<DocumentEvaluationContext>? group)
+        DocumentGroup? group)
     {
         var value = Evaluate(expression.Collection, document, group);
         if (!TryCollection(value, out var array, out var unknown)) { return unknown; }
@@ -535,7 +536,7 @@ internal sealed partial class DocumentExpressionEvaluator
         }
     }
 
-    private object? Binary(OqlBinaryExpression expression, DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
+    private object? Binary(OqlBinaryExpression expression, DocumentEvaluationContext document, DocumentGroup? group)
     {
         var left = Evaluate(expression.Left, document, group);
         if (ShortCircuitBinary(expression.Operator, ref left)) { return left is true; }
@@ -608,57 +609,32 @@ internal sealed partial class DocumentExpressionEvaluator
         _ => throw new DocumentPlanningException("CD05001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExpressionEvaluatorBinaryFailure3, operation)),
     };
 
-    private object? Aggregate(OqlCallExpression call, DocumentAggregateFunction function, IReadOnlyList<DocumentEvaluationContext> group)
-    {
-        string name = function.Name.ToString().ToUpperInvariant();
-        var memory = Memory;
-        bool star = call.Arguments.Count == 1 && call.Arguments[0] is OqlStarExpression;
-        var seen = DistinctValues(call);
-        long before = memory.Bytes;
-        object? result;
-        try
-        {
-            var accumulator = CreateAggregate(function, name, memory, seen is not null);
-            foreach (var document in group)
-            {
-                _cancellationToken.ThrowIfCancellationRequested();
-                var values = star ? Array.Empty<object?>() : call.Arguments.Select(argument => Evaluate(argument, document)).ToArray();
-                AddAggregate(function, name, accumulator, seen, values, memory);
-            }
-            result = RetainAggregateResult(name, accumulator.Finish().Value, memory);
-        }
-        finally { memory.Release(memory.Bytes - before); }
-        // The independent JSON result outlives the input list, until the enclosing
-        // expression transfers its output or discards its scratch values.
-        return RetainAggregateResult(name, result, memory);
-    }
-
-    private void AddAggregate(DocumentAggregateFunction function, string name, DocumentAggregateAccumulator accumulator,
+    private void AddAggregate(DocumentAggregateFunction function, DocumentAggregateAccumulator accumulator,
         SortedSet<object?>? seen, object?[] values, DocumentAggregateMemory? memory)
     {
-        if (seen is not null)
-        {
-            object? value = values[0];
-            // ARRAY_AGG admits NULL. All other native aggregates ignore both
-            // unknowns; custom aggregates retain their declared unknown policy.
-            if (function.NullBehavior == DocumentNullBehavior.PropagateMissingOrNull && value is null or DocumentMissing ||
-                function is DocumentBuiltinAggregateFunction && (name == "ARRAY_AGG" && value is DocumentMissing ||
-                name is "STDDEV" or "VARIANCE" && value is not (decimal or long) ||
-                name is "BOOL_AND" or "BOOL_OR" or "EVERY" && value is not bool))
-            { return; }
-            if (value is not (null or DocumentMissing) && !function.AcceptsArgument(0, FunctionKind(value))) { return; }
-            if (seen.Contains(value)) { return; }
-            memory?.Retain(value);
-            seen.Add(value);
-        }
+        if (seen is not null && !AddDistinct(function, seen, ref values[0], memory)) { return; }
         var context = new DocumentFunctionContext(_databaseName, _cancellationToken, _transactionStart);
         var arguments = new DocumentArguments(values, in context);
         accumulator.Add(in arguments);
     }
 
-    private SortedSet<object?>? DistinctValues(OqlCallExpression call)
-        => call.Quantifier == OqlAggregateQuantifier.Distinct
-            ? new(Comparer<object?>.Create((left, right) => Compare(left, right, _cancellationToken))) : null;
+    // Whether a DISTINCT aggregate takes the value now, because it has not seen it yet. A lent value is a part
+    // of a document that is gone with the next row, so the set gets a copy.
+    private bool AddDistinct(DocumentAggregateFunction function, SortedSet<object?> seen, ref object? value,
+        DocumentAggregateMemory? memory, bool isLent = false)
+    {
+        // Custom aggregates retain their declared unknown policy.
+        if (function.NullBehavior == DocumentNullBehavior.PropagateMissingOrNull && value is null or DocumentMissing ||
+            function is DocumentBuiltinAggregateFunction native && !native.Takes(value)) { return false; }
+        if (value is not (null or DocumentMissing) && !function.AcceptsArgument(0, FunctionKind(value))) { return false; }
+        if (seen.Contains(value)) { return false; }
+        memory?.Retain(value);
+        if (isLent && value is JsonElement json) { value = DocumentJsonValue.Own(json); }
+        return seen.Add(value);
+    }
+
+    private Comparer<object?> ValueOrder()
+        => Comparer<object?>.Create((left, right) => Compare(left, right, _cancellationToken));
 
     private DocumentAggregateAccumulator CreateAggregate(DocumentAggregateFunction function, string name,
         DocumentAggregateMemory memory, bool distinct, bool chargeState = true, bool chargeArray = true)
@@ -671,12 +647,6 @@ internal sealed partial class DocumentExpressionEvaluator
             : function.CreateAccumulator(in context);
         if (distinct) { memory.Charge(128); }
         return accumulator;
-    }
-
-    private static object? RetainAggregateResult(string name, object? result, DocumentAggregateMemory memory)
-    {
-        if (name == "ARRAY_AGG" && result is not null) { memory.Retain(result); }
-        return result;
     }
 
     internal static decimal Number(object value) => value switch { decimal number => number, long number => number,

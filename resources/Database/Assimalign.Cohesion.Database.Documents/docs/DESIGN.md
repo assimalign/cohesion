@@ -901,7 +901,8 @@ share one executor (#2323). Without a nested context it calls the synchronous ev
 ordinary query allocates no state machine per expression.
 Both evaluators call the same helpers for Boolean short circuits, binary operations, IN, BETWEEN,
 CASE matching, LIKE compilation/cache/results, collection admission, quantified truth, lazy
-conditional arguments, scalar invocation and aggregate creation/admission/result retention.
+conditional arguments and scalar invocation. One fold computes the aggregates of both ([Groups are
+computed while the rows arrive](#groups-are-computed-while-the-rows-arrive-2323)).
 DocumentJsonValue owns constructor serialization, MISSING handling, duplicate-key policy and
 result-depth errors. Async array constructors and ARRAY comprehensions request and serialize one
 value before evaluating the next; FIRST stops after its first admitted mapping. Async objects
@@ -1019,9 +1020,10 @@ headers describe the selected page; paging precedes projection. Source stars use
 synthetic wrapper helper with the FROM alias, even without UNNEST. META yields NULL for rows
 without stored identity. Stored collection stars and metadata keep their existing contracts.
 
-Grouping and windows keep rows of the input, and so does a sorted page whose projections compute
-something ([Reading in portions](#reading-in-portions-and-ranges-of-ids-2323)). They charge the
-source content and the bindings that they keep to the same CD05018 counter before the input
+GROUP AS and windows keep rows of the input, and so does a sorted page whose projections compute
+something ([Reading in portions](#reading-in-portions-and-ranges-of-ids-2323)). A group without
+GROUP AS keeps at most its first row. All of them charge the source content and the bindings that
+they keep to the same CD05018 counter before the input
 advances. Consecutive rows share the source content and the outer bindings that they have in common,
 and those are copied and charged once. DISTINCT and every other sort keep projected rows. Temporary
 projected rows, expression values and result rows have scoped owners.
@@ -1066,8 +1068,8 @@ release on success, failure and cancellation. RavenDB uses the analogous stateme
 src/Raven.Server/Documents/Queries/Results/QueryResultRetrieverBase.cs:921-931 (local reference).
 
 Joined frames retain a DocumentEvaluationContext for stored values, so content paths, metadata,
-GROUP AS wrappers and synthetic stars agree on source identity. Blocking stages preserve the initial
-row's id/version while owning cloned source content. A lazy MISSING source marker retains absent
+GROUP AS wrappers and synthetic stars agree on source identity. A stage that keeps a row preserves
+its id/version while owning cloned source content. A lazy MISSING source marker retains absent
 stored identity in binding frames; path evaluation canonicalizes it to ordinary MISSING, preserving
 existing non-join metadata behavior. LEFT JOIN's absent frame and its META are MISSING;
 NEST arrays have no scalar identity. EXPLAIN inserts KeyJoin/LeftKeyJoin/KeyNest/LeftKeyNest between
@@ -1123,8 +1125,9 @@ remains a residual after candidate deduplication and array expansion. See array 
 EXPLAIN inserts Unnest/LeftUnnest nodes, naming each variable in Detail, between projection
 and access while retaining the existing Select detail string.
 
-WHERE and UNNEST read the borrowed root of a stored document. Grouping, a window or a sorted page
-that keeps one of its rows copies the document once for all rows that come from it (#2323).
+WHERE, UNNEST and the inputs of aggregates read the borrowed root of a stored document. GROUP AS, a
+window or a sorted page that keeps one of its rows copies the document once for all rows that come
+from it. A group copies only the parts that are keys or that an aggregate keeps (#2323).
 Without UNNEST no expansion iterator or stack is created. Path navigation keeps the root as a
 JsonElement and consults variable frames only when bindings exist, avoiding a boxed root per path.
 The selective-scan allocation regression allows 10% above an in-test control that reads the
@@ -1267,8 +1270,8 @@ probes exercise the same contract; the engine-linked NativeAOT consumer checks b
 
 Documents ports the SQL window contract over JSON without referencing Database.Sql (#1805).
 Window-bearing queries use the existing statement-local async execution context even without
-subqueries. After grouping/HAVING, the window path owns complete representative rows and groups,
-shares equal-specification sorts through EquivalentPath-aware scoped expression equivalence,
+subqueries. After grouping/HAVING, the window path owns all rows, or all groups of a grouped select.
+It shares equal-specification sorts through EquivalentPath-aware scoped expression equivalence,
 computes ranks, navigation, value functions and framed aggregates, then projects, deduplicates, orders and pages.
 Ordinary row methods and their closure/state-machine layouts remain unchanged. Window-only
 children use separate iterators; shared NestedChildren and MERGE Children retain the base's
@@ -1424,9 +1427,11 @@ portions](#reading-in-portions-and-ranges-of-ids-2323).
 #### Aggregate quantifiers and native accumulators (#1729, OQ-G1)
 
 The [dialect](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#aggregate-quantifiers-and-native-aggregates-1729-oq-g1)
-defines ALL/DISTINCT and the eleven native aggregate names. Each call/group still creates a fresh
-DocumentAggregateAccumulator through #1711's NVI boundary. Native ARRAY_AGG opts into unknown
-inputs, skips MISSING and retains NULL; Boolean/statistic cores skip valued wrong kinds. Existing
+defines ALL/DISTINCT and the eleven native aggregate names. A registered aggregate gets a fresh
+DocumentAggregateAccumulator in each group, through #1711's NVI boundary. A native aggregate keeps a
+DocumentAggregateState there, and the accumulator of a window frame wraps the same state. Native
+ARRAY_AGG opts into unknown inputs, skips MISSING and retains NULL; Boolean/statistic cores skip
+valued wrong kinds. Existing
 SUM/AVG numeric refusal is preserved. Exact BigInteger moments at decimal scale 28 avoid
 cancellation from large offsets and premature decimal overflow/underflow. The largest intermediate
 is bounded by 604 bits even at Int64.MaxValue inputs, so state is independent of group size.
@@ -1438,10 +1443,13 @@ interface, visibility grant or dependency is needed; local native configuration 
 statement memory counter and constructor depth without exposing implementation state publicly.
 
 The evaluator applies DISTINCT before Add, using grouping comparison with cancellation through
-structural comparisons. It retains separate state per call/group, deduplicates 1 and 1.0 and
-structurally equal objects regardless of member order, and releases set charges after Finish.
+structural comparisons. It keeps one set per call and group, deduplicates 1 and 1.0 and
+structurally equal objects regardless of member order. MIN and MAX need no set.
 ARRAY_AGG returns independently owned JSON through the ordinary constructor writer; no input-order
-promise is made. Each appearance in projection/HAVING/ORDER BY remains independent, as #1711 states. Quantified predicates inherit aggregate permission and carry the enclosing group through collection and SATISFIES evaluation; aggregate arguments still disable nested aggregates.
+promise is made. Equal native aggregates of a select share one state. Each appearance of a
+registered aggregate in projection/HAVING/ORDER BY remains independent, as #1711 states. Quantified
+predicates inherit aggregate permission and carry the enclosing group through collection and
+SATISFIES evaluation; aggregate arguments still disable nested aggregates.
 EXPLAIN names aggregate kinds/quantifiers on Group without calling an accumulator or reading data.
 PostgreSQL src/backend/executor/nodeAgg.c:888-906 also removes DISTINCT duplicates before the
 transition function; src/backend/utils/adt/float.c:2937-2955 explains why stable online moments
@@ -1450,14 +1458,14 @@ integer squared-sum subtraction, where cancellation loses no digits; no referenc
 
 The operation-owned counter applies StatementMemoryBudget to compound equality/sort/output state, catalog identities and sort staging,
 retained SELECT source rows (including JSON, IDs, raw star bytes and expanded bindings), group
-keys and membership, native accumulator state, DISTINCT sets, array inputs, scratch expressions,
+keys, the rows of a GROUP AS, aggregate states, DISTINCT sets, array inputs, scratch expressions,
 and projected output. It reuses CD05018 for retained statement memory exhaustion (#1753, #1097).
 Source and group reservations release on every executor exit; a reservation can also own the
 GROUP AS wrappers and arrays (#1729, OQ-G2). Fixed transition-state estimates include the bounded exact
 statistic moments. Planning never creates this execution-only state.
 
 A set reserves 128 bytes plus 64 bytes per entry and scalar ownership. An array input list
-reserves 256 bytes plus entries/values; its independently owned JSON result is charged separately
+reserves 96 bytes plus entries/values; its independently owned JSON result is charged separately
 while both representations coexist. JSON costs raw UTF-8 length plus 12 bytes per token and
 128 bytes per owner, as RETURNING does. HAVING scratch releases after each predicate; projection
 scratch transfers to independently charged result rows; ORDER BY values release after sorting.
@@ -1476,8 +1484,10 @@ fill their buffers, so rows share them: a document that is joined to many rows s
 once. A lone star also keeps and pays for the original UTF-8 bytes.
 
 A blocking stage holds its documents until the result is cut to its page, so only the rows of that
-page copy their values. Group keys, order keys, window values and aggregate state can share the
-documents that their stage holds and charges. An UNNEST item of a temporary array gets its own
+page copy their values. Order keys and window values can share the documents that their stage holds
+and charges, and so can the keys and aggregates of a GROUP AS. Without GROUP AS a document is lent
+to its group, which copies what it keeps, and a result row can share the copy of a key.
+An UNNEST item of a temporary array gets its own
 buffer, once for all rows that it matches, so it can release its siblings. An item of a parameter,
 a constant array or a cached subquery shares that array, because the statement keeps it anyway.
 Compound queries can share projected values because those values already own their buffers.
@@ -1494,7 +1504,8 @@ representative, after input grouping, so aggregate row inputs cannot read it (CD
 
 Queries with group aliases track retained key/alias representations by reference identity (JSON
 views use owner/element identity). A shared payload is charged once across members, terms and
-groups; every key slot and alias frame keeps its overhead. Tracking reserves 128 bytes plus 64
+groups; every key slot and alias frame keeps its overhead. A shared payload stays charged until the
+statement ends, because no single group owns it. Tracking reserves 128 bytes plus 64
 bytes per representation. Equal independently owned strings/JSON remain separately charged,
 as do serialized wrappers and the final array. Queries without aliases create no tracking set.
 
@@ -1506,8 +1517,9 @@ charges 128 bytes of JSON ownership, raw wrapper payloads/commas/array delimiter
 token and 128 bytes of binding/slot storage. Temporary and final representations are both charged
 while they coexist. The materializer transfers its successful final reservation to the group owner
 without releasing the shared charge; the ordinary group reservation remains local, preserving its
-base stack allocation. Arrays survive through ordering; HAVING-rejected groups release their array
-reservations immediately. Projection clones independently charge output and no group context
+base stack allocation. An array lives as long as its group: until the turn of the group is over, or
+through ordering and windows when these read the group again. HAVING-rejected groups release their
+array reservations immediately. Projection clones independently charge output and no group context
 escapes in the returned result. Scoped reservations release on failure and cancellation before
 operation cleanup. Exhaustion retains CD05018. No GROUP AS path runs for ordinary queries, whose
 base allocation measurements are preserved.
@@ -2588,7 +2600,7 @@ arrays by token count while large strings pay for their bytes. A lone star retai
 and one original raw image; each representation is charged once. A 1,024-byte ASCII object
 with one string property costs 2,448 bytes per row (224 row storage + 1,200 clone + 1,024 raw),
 plus 208 bytes of statement metadata. Charges accumulate before rows enter the result list; CD05018 at the clause span rolls
-back the statement on exhaustion. SELECT source/group staging, native accumulators and aggregate results share this limit and release reservations according to their lifetimes, as described above. OQL mutation pending buffers share this owner (#1755). UPDATE reserves 160 bytes plus twice the key length and the patched UTF-8 length per row; DELETE reserves 96 bytes plus twice the key length per identity. INSERT/UPSERT reserve 192 bytes plus twice the key length for the pending list and duplicate-key set, then 32 bytes plus the encoded content length. Repeated keys are checked before reserving another slot: a duplicate retains no additional key and keeps CD03012 even near the grant limit. SELECT source results remain charged while INSERT/UPSERT SELECT builds pending writes. Every buffer is completely staged before mutation, so a pending-buffer CD05018 occurs before the first write. Scoped reservations release on success, validation failure and cancellation, independently of operation cleanup. The public option is a model configuration
+back the statement on exhaustion. SELECT source/group staging, aggregate states and aggregate results share this limit and release reservations according to their lifetimes, as described above. OQL mutation pending buffers share this owner (#1755). UPDATE reserves 160 bytes plus twice the key length and the patched UTF-8 length per row; DELETE reserves 96 bytes plus twice the key length per identity. INSERT/UPSERT reserve 192 bytes plus twice the key length for the pending list and duplicate-key set, then 32 bytes plus the encoded content length. Repeated keys are checked before reserving another slot: a duplicate retains no additional key and keeps CD03012 even near the grant limit. SELECT source results remain charged while INSERT/UPSERT SELECT builds pending writes. Every buffer is completely staged before mutation, so a pending-buffer CD05018 occurs before the first write. Scoped reservations release on success, validation failure and cancellation, independently of operation cleanup. The public option is a model configuration
 capability, not an assembly-visibility bridge. No new public interface or dependency is added.
 
 The server serializes both counts into Complete. Documents.Client accepts an
@@ -3031,8 +3043,8 @@ the database's own retry, a `FailureBackoff` after the failure, not the next
 
 ## Limits and verification
 
-The engine holds results, whole JSON values, and the rows that grouping, windows and sorting need in
-managed memory. It reads the other documents of a statement one after the other ([Reading in
+The engine holds results, whole JSON values, groups, and the rows that GROUP AS, windows and sorting
+need in managed memory. It reads the other documents of a statement one after the other ([Reading in
 portions](#reading-in-portions-and-ranges-of-ids-2323)). UNNEST multiplies input rows and has no row
 cap; scalar key JOIN/NEST can look up another stored collection in the same database. Chunk
 persistence handles documents larger than a page but does not promise a bounded heap independent of
@@ -4486,7 +4498,9 @@ needs is therefore decided by what it keeps besides its result:
 | ORDER BY with LIMIT | The first OFFSET + LIMIT rows so far. When a projection computes something, also their documents |
 | ORDER BY without LIMIT | The sort keys of all rows |
 | DISTINCT | Also the rows before OFFSET |
-| GROUP BY, an aggregate without GROUP BY, a window | All matching documents |
+| GROUP BY, an aggregate without GROUP BY | The keys and the aggregates of each group ([next section](#groups-are-computed-while-the-rows-arrive-2323)) |
+| GROUP AS | All matching documents |
+| A window | All matching documents, or all groups of a grouped select |
 | UPDATE, DELETE, INSERT, UPSERT, MERGE | The ids and contents of all changes, before the first write |
 
 **Projections.** A projection that computes something runs only for the rows that are returned. An
@@ -4528,8 +4542,56 @@ These parts are not there:
 
 - a range from a LIKE prefix, from a condition below OR or NOT, or with a limit that calls a
   function or a subquery
-- aggregates that are computed while the documents are read
-- a sort that moves rows to temporary files
+- a sort or a grouping that moves rows to temporary files
+
+### Groups are computed while the rows arrive (#2323)
+
+A grouped select puts each row into its group when the row arrives, and the aggregates of the group
+take their values from it at once. The document of the row is lent until the next one is read. The
+number of documents therefore costs no memory. The groups do, and the values that ARRAY_AGG and
+DISTINCT collect:
+
+| Part of a group | Bytes |
+| --- | --- |
+| The group | 192, and 16 for each key |
+| A key | 64 and its value. A part of a document is copied |
+| The name of a key | 64, and 64 for each new value |
+| An aggregate | 64. STDDEV, VARIANCE and a registered function take 256 more, DISTINCT 128 more |
+| What an aggregate keeps | MIN and MAX their value. ARRAY_AGG 96, and 64 and the value for each element. DISTINCT 64 and the value for each distinct value |
+| The first row | The same as any row that is kept, when an expression reads it |
+
+**Which expressions read a group.** Planning gives a slot to every expression that is a key or an
+aggregate (`DocumentGrouping`). HAVING, the projections and ORDER BY ask the group for these values
+and do not evaluate them again. A function or a subquery in a key therefore runs once for each row.
+Equal native aggregates share a state, which planning looks for among the first 64. An aggregate
+whose input calls a registered function or NOW_STR or NOW_MILLIS shares nothing. Three expressions
+need the first row of the group as well: a subquery that names a key, SEARCH_SCORE, and a key that
+is written with other digits, such as `d.n * 1.0` beside the key `d.n * 1`.
+
+**Memory.** A group is charged when it begins and when an aggregate takes a value, never while an
+expression is evaluated. An evaluator gives back what the expression has charged when it ends, so a
+charge for the group in between would be given back twice. The array of an ARRAY_AGG is built for
+the expression that reads it and belongs to that expression. The groups get their turn in the order
+of their keys. After it a group gives its memory back, before the next one is read. Windows, and a
+sorted page whose projections compute something, read the groups again and keep them.
+
+**ARRAY_AGG.** Each ARRAY_AGG has its own copies of its values. A select with several of them over
+groups of a few rows can therefore need more memory than the rows themselves.
+
+**GROUP AS.** GROUP AS shows every row, so it keeps all of them, as a window does. A group computes
+its aggregates from its rows when its turn comes.
+
+**Which rows an aggregate takes.** An aggregate takes every row of its group, also when HAVING
+rejects the group, a LIMIT leaves it out or a CASE does not reach the aggregate. A registered
+function therefore gets every row. Its accumulator is finished when an expression reads the value
+for the first time, and not at all when none does. JSON is copied for it, because it may keep what
+it is given.
+
+**Errors.** An aggregate that fails takes no more rows. Its error is raised where an expression
+reads the value, so HAVING, CASE and COALESCE can leave it out. The budgets of the statement are the
+exception (CD05018, CD05020 and CD05024): the statement ends when an aggregate uses one up, also
+when nothing would read the value. The error points to that aggregate. An error in a key ends the
+statement when the row arrives, before the next document is read.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 
@@ -4752,8 +4814,10 @@ Callbacks must not reenter an engine: another session can wait indefinitely for 
 by the invoking statement, without a lock-wait timeout or detected wait-for cycle. Same-session
 reentry is refused before a nested operation executes. Typed delegates do not receive the
 statement cancellation token; derived implementations can observe the borrowed context.
-An aggregate is evaluated once per appearance in projection, HAVING and ORDER BY, including
-its arguments; identical-looking appearances are independent. Unknown names keep CD00008 but
+An application aggregate is evaluated once per appearance in projection, HAVING and ORDER BY,
+including its arguments; identical-looking appearances are independent. It takes the rows of every
+group while the statement reads them, also of a group that HAVING rejects.
+Unknown names keep CD00008 but
 ordinary engine requests report ExecutionFailure at binding, without StatementParseFailed.
 
 Callback timeouts and I/O leave a completed execution failure on a reusable session.

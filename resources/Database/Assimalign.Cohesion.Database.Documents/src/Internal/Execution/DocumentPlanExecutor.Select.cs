@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Execution;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -38,8 +37,10 @@ internal static partial class DocumentPlanExecutor
         if (nested is null && plan is DocumentPlan { Access: DocumentVectorPath vector } graph &&
             await TryVectorPageAsync(database, operation, graph, vector, evaluator, rows, cancellationToken).ConfigureAwait(false))
         { return await rows.CompleteAsync().ConfigureAwait(false); }
-        if (keepsRows)
-        { return await CompleteKeptRowsAsync(database, operation, plan, evaluator, parameters, nested, rows, cancellationToken).ConfigureAwait(false); }
+        if (DocumentPlanner.HasWindows(query))
+        { return await CompleteWindowsAsync(database, operation, plan, evaluator, parameters, nested!, rows, cancellationToken).ConfigureAwait(false); }
+        if (logical.IsGrouped)
+        { return await CompleteGroupsAsync(database, operation, plan, evaluator, parameters, nested, rows, cancellationToken).ConfigureAwait(false); }
         await foreach (var row in SourceMatchesAsync(database, operation, plan, evaluator, parameters, nested, rows.KeepsSources, cancellationToken).ConfigureAwait(false))
         {
             await rows.AddAsync(row).ConfigureAwait(false);
@@ -53,32 +54,35 @@ internal static partial class DocumentPlanExecutor
         => logical.Query.OrderBy.Count == 0 || logical.OrdersByIdentity ||
             plan is DocumentPlan { Access: DocumentSearchPath { RankOrdered: true } };
 
-    // Grouping and windows read a row more than once, so the rows are kept until the last of them has
-    // arrived. A page can project them after that, so they are paid for until the result is complete.
-    private static async ValueTask<DatabaseResult> CompleteKeptRowsAsync(DocumentDatabase database, DocumentOperation operation,
+    // A group is complete when the last row has arrived. A page can project groups after that, so they are
+    // paid for until the result is complete.
+    private static async ValueTask<DatabaseResult> CompleteGroupsAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentStatementPlan plan, DocumentExpressionEvaluator evaluator, IReadOnlyDictionary<string, object?>? parameters,
         DocumentNestedExecutionContext? nested, SelectedRows rows, CancellationToken cancellationToken)
     {
-        var logical = SourceLogical(plan);
-        var query = logical.Query;
         using var retained = evaluator.Memory.Reserve();
-        var matches = await KeepRowsAsync(database, operation, plan, evaluator, parameters, nested, retained, cancellationToken).ConfigureAwait(false);
-        using var groups = evaluator.Memory.Reserve();
-        if (!DocumentPlanner.HasWindows(query))
+        var groups = await ReadGroupsAsync(database, operation, plan, evaluator, parameters, nested, retained, cancellationToken).ConfigureAwait(false);
+        await foreach (var row in GroupsAsync(SourceLogical(plan), groups, evaluator, nested, retained, rows.KeepsSources, cancellationToken).ConfigureAwait(false))
         {
-            await foreach (var row in GroupsAsync(logical, matches, evaluator, nested, groups, rows.KeepsSources, cancellationToken).ConfigureAwait(false))
-            {
-                await rows.AddAsync(row.Document, row.Group).ConfigureAwait(false);
-                if (rows.IsComplete) { break; }
-            }
-            return await rows.CompleteAsync().ConfigureAwait(false);
+            await rows.AddAsync(row.Document, row.Group).ConfigureAwait(false);
+            if (rows.IsComplete) { break; }
         }
+        return await rows.CompleteAsync().ConfigureAwait(false);
+    }
 
+    // Windows read a row more than once, so the rows, or the groups, are kept until the statement ends.
+    private static async ValueTask<DatabaseResult> CompleteWindowsAsync(DocumentDatabase database, DocumentOperation operation,
+        DocumentStatementPlan plan, DocumentExpressionEvaluator evaluator, IReadOnlyDictionary<string, object?>? parameters,
+        DocumentNestedExecutionContext nested, SelectedRows rows, CancellationToken cancellationToken)
+    {
+        var logical = SourceLogical(plan);
+        using var retained = evaluator.Memory.Reserve();
         using var staging = evaluator.Memory.Reserve();
         var staged = new List<StagedRow>();
         if (logical.IsGrouped)
         {
-            await foreach (var row in GroupsAsync(logical, matches, evaluator, nested, groups, keepsWrappers: true, cancellationToken).ConfigureAwait(false))
+            var groups = await ReadGroupsAsync(database, operation, plan, evaluator, parameters, nested, retained, cancellationToken).ConfigureAwait(false);
+            await foreach (var row in GroupsAsync(logical, groups, evaluator, nested, retained, keepsGroups: true, cancellationToken).ConfigureAwait(false))
             {
                 staging.Charge(192);
                 staged.Add(row);
@@ -86,14 +90,14 @@ internal static partial class DocumentPlanExecutor
         }
         else
         {
-            foreach (var match in matches)
+            foreach (var row in await KeepRowsAsync(database, operation, plan, evaluator, parameters, nested, retained, cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 staging.Charge(192);
-                staged.Add(new StagedRow(match, null));
+                staged.Add(new StagedRow(row, null));
             }
         }
-        await ApplyWindowsAsync(query, staged, evaluator, nested!, staging, cancellationToken).ConfigureAwait(false);
+        await ApplyWindowsAsync(logical.Query, staged, evaluator, nested, staging, cancellationToken).ConfigureAwait(false);
         foreach (var row in staged)
         {
             await rows.AddAsync(row.Document, row.Group).ConfigureAwait(false);

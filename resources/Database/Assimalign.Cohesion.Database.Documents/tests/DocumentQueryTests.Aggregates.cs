@@ -207,38 +207,53 @@ public sealed partial class DocumentQueryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Aggregates: exact retained-memory limit accepts equality and refuses one byte less")]
-    [InlineData(575L, true)]
-    [InlineData(576L, false)]
+    [InlineData(383L, true)]
+    [InlineData(384L, false)]
     public async Task Execute_DistinctBudgetBoundary_ShouldChargeExactlyAsync(long budget, bool fails)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("distinct-boundary", new() { StatementMemoryBudget = budget });
         var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await session.CreateCollectionAsync("items", CancellationToken.None);
-        await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('a',{v:1}),('b',{v:2})", cancellationToken: CancellationToken.None);
         using var json = JsonDocument.Parse("[{\"v\":1},{\"v\":2}]");
-        var group = json.RootElement.EnumerateArray().Select(value => new DocumentEvaluationContext(value)).ToArray();
+        var rows = json.RootElement.EnumerateArray().Select(value => new DocumentEvaluationContext(value)).ToArray();
         var call = new OqlCallExpression("COUNT", [new OqlPathExpression([new OqlPathSegment("v", null)])], quantifier: OqlAggregateQuantifier.Distinct);
-        // Act / Assert: 256 accumulator + 128 set + two 96-byte scalar entries.
-        await database.RunAsync(session, operation =>
+        var grouping = new DocumentGrouping(0);
+        grouping.AddAggregate(call);
+
+        // Act / Assert: 64 state + 128 set + two 96-byte scalar entries.
+        await database.RunAsync(session, async operation =>
         {
             var evaluator = new DocumentExpressionEvaluator(null, null, operation: operation);
-            if (fails)
+            using (var retained = evaluator.Memory.Reserve())
             {
-                Should.Throw<DatabaseException>(() => evaluator.Evaluate(call, default, group)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05018");
+                if (fails) { (await Should.ThrowAsync<DatabaseException>(async () => await CountAsync(evaluator, retained, rows))).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD05018"); }
+                else { (await CountAsync(evaluator, retained, rows)).ShouldBe(2L); }
             }
-            else { evaluator.Evaluate(call, default, group).ShouldBe(2L); }
             evaluator.Memory.Bytes.ShouldBe(0);
-            // Each one-value set is released before the next group.
-            foreach (var document in group) { evaluator.Evaluate(call, default, [document]).ShouldBe(1L); evaluator.Memory.Bytes.ShouldBe(0); }
-            return ValueTask.FromResult(true);
+
+            // A set that is given back leaves the whole budget to the next one.
+            foreach (var row in rows)
+            {
+                using (var retained = evaluator.Memory.Reserve()) { (await CountAsync(evaluator, retained, [row])).ShouldBe(1L); }
+                evaluator.Memory.Bytes.ShouldBe(0);
+            }
+            return true;
         }, CancellationToken.None);
+
+        async Task<object?> CountAsync(DocumentExpressionEvaluator evaluator, DocumentAggregateMemory.Reservation retained, DocumentEvaluationContext[] input)
+        {
+            var fold = new DocumentExpressionEvaluator.GroupFold(evaluator, grouping, null, retained);
+            var group = fold.CreateGroup([]);
+            foreach (var row in input) { await fold.AddAsync(group, row); }
+            group.Bytes.ShouldBe(retained.Bytes);
+            return evaluator.Evaluate(call, default, group);
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents] - Aggregates: array reservations accumulate across fresh groups")]
-    [InlineData(3855L, true)]
-    [InlineData(3856L, false)]
+    [InlineData(2269L, true)]
+    [InlineData(2270L, false)]
     public async Task Execute_GroupedArrayBudget_ShouldShareStatementCounterAsync(long budget, bool fails)
     {
         // Arrange
@@ -247,7 +262,8 @@ public sealed partial class DocumentQueryTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.CreateCollectionAsync("items", CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('a',{v:1}),('b',{v:2})", cancellationToken: CancellationToken.None);
-        // Act / Assert: source and groups reserve 2402; two output rows 1166; sort keys 288.
+        // Act / Assert: the table reserves 256 and each group 560. An output row takes 583 and its sort key 144.
+        // The first group has given its memory back when the second one makes its row.
         const string query = "SELECT v, ARRAY_AGG(v) AS a FROM items GROUP BY v ORDER BY v";
         if (fails)
         {

@@ -609,11 +609,18 @@ The [Couchbase aggregate reference](https://docs.couchbase.com/server/current/n1
 defines ALL/DISTINCT, ARRAY_AGG's unknown handling and the named sample statistics. The owner
 selected these defaults on 2026-10-25. Existing SUM/AVG nonnumber refusal is preserved.
 
-Retained SELECT source rows, catalog identities/sort staging, group keys/membership, native
-accumulators, DISTINCT sets, ARRAY_AGG inputs and results, and projection/order storage charge
+A grouped select computes its aggregates while it reads its rows (#2323). It needs memory for its
+groups and for the values that DISTINCT and ARRAY_AGG collect, not for its documents. An aggregate
+takes every row of its group, also when HAVING, CASE or a LIMIT leaves its value out. An error in it
+is raised only where its value is read, but a memory or work budget that it uses up ends the
+statement. What a group costs is described in
+[Groups are computed while the rows arrive](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#groups-are-computed-while-the-rows-arrive-2323).
+
+Retained SELECT source rows, catalog identities/sort staging, group keys, the rows of a GROUP AS,
+aggregate states, DISTINCT sets, ARRAY_AGG inputs and results, and projection/order storage charge
 StatementMemoryBudget (#1753). Exhaustion gives CD05018 before any result is published.
 Aggregate-call failures keep the call span; RETURNING keeps its clause span. Sources and groups
-release reservations on every exit. DISTINCT sets and array input lists release after evaluation;
+release reservations on every exit. DISTINCT sets and array input lists release with their group;
 HAVING scratch releases per predicate, projected results are charged separately, and ORDER BY
 storage releases after sorting. JSON charges UTF-8/token metadata and ownership; input and result
 representations are charged separately while both live. INSERT/UPSERT SELECT sources and RETURNING
@@ -657,7 +664,8 @@ with FROM or UNNEST names are CD01030; malformed direct-AST alias lists use that
 GROUP AS cannot appear in an aggregate's row input (CD01031), where the array does not yet
 exist; a local variable introduced inside that row-input expression may reuse the name.
 
-Wrappers, the final group array, source rows, group keys, aggregates, DML pending buffers and
+GROUP AS shows every row of a group, so the statement keeps all matching rows until the group is
+read. Wrappers, the final group array, these rows, group keys, aggregates, DML pending buffers and
 projected results share StatementMemoryBudget. Alias bindings charge a shared key representation
 once while retaining per-row binding overhead; independently owned values and serialized JSON
 copies are charged separately. Temporary wrappers release after constructing the array; arrays

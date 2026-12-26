@@ -37,7 +37,7 @@ internal static partial class DocumentPlanExecutor
 
     // Tests a condition and gives back the memory of the values that it needed.
     private static ValueTask<bool> MatchesAsync(OqlExpression? predicate, DocumentEvaluationContext row,
-        IReadOnlyList<DocumentEvaluationContext>? group, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested)
+        DocumentGroup? group, DocumentExpressionEvaluator evaluator, DocumentNestedExecutionContext? nested)
     {
         if (nested is not null) { return evaluator.MatchesAsync(predicate, row, group, nested); }
         long before = evaluator.Memory.Bytes;

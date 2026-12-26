@@ -422,9 +422,9 @@ public sealed class DocumentOwnedJsonTests
 
         // Act
         await using var fits = (DatabaseResultSet)await session.ExecuteAsync(
-            $"SELECT i.k FROM c d UNNEST [d] AS i{filter} GROUP BY i.k", cancellationToken: CancellationToken.None);
+            $"SELECT i.k FROM c d UNNEST [d] AS i{filter} GROUP BY i.k GROUP AS members", cancellationToken: CancellationToken.None);
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
-            $"SELECT i.k FROM c d UNNEST [d,d,d,d] AS i{filter} GROUP BY i.k", cancellationToken: CancellationToken.None));
+            $"SELECT i.k FROM c d UNNEST [d,d,d,d] AS i{filter} GROUP BY i.k GROUP AS members", cancellationToken: CancellationToken.None));
 
         // Assert
         (await fits.GetRowsAsync(CancellationToken.None).CountAsync()).ShouldBe(count);
@@ -462,6 +462,9 @@ public sealed class DocumentOwnedJsonTests
     [InlineData("d", "", 1)]
     [InlineData("d", " ORDER BY d.k LIMIT 1", 0)]
     [InlineData("d", " GROUP BY d, d.k", 0)]
+    [InlineData("d.pad", " GROUP BY d.pad, d.k", 0)]
+    [InlineData("part", " GROUP BY d.pad AS part, d.k", 0)]
+    [InlineData("d.pad", " GROUP BY d.pad, d.k GROUP AS members", 1)]
     [InlineData("[d.pad]", "", 0)]
     [InlineData("{'pad': d.pad}", "", 0)]
     [InlineData("ARRAY x FOR x IN d.pad END", "", 0)]
@@ -486,7 +489,8 @@ public sealed class DocumentOwnedJsonTests
         // Act
         long allocated = await AllocateAsync(database, session, request, () => before);
 
-        // Assert: a stored document is lent until the next row. A page or a group keeps its own copy.
+        // Assert: a stored document is lent until the next row. A page or a group keeps its own copy, and a key
+        // of a group that keeps its rows is a part of the first one.
         before.ShouldBeGreaterThan(0);
         allocated.ShouldBeInRange(copies * (long)documentBytes, copies * (long)documentBytes + documentBytes / 2);
     }
@@ -513,6 +517,28 @@ public sealed class DocumentOwnedJsonTests
         allocated.ShouldBeInRange(1L, documentBytes / 2);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Documents] - Grouping: the groups of one document share the copy of a key")]
+    public async Task ExecuteAsync_GroupsOfOneDocument_ShouldCopyTheKeyOnce()
+    {
+        // Arrange
+        const int groups = 100;
+        await using var engine = DocumentDatabaseEngine.Create("keys", new());
+        var database = await engine.CreateDatabaseAsync("test", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SeedAsync(session, 1);
+        var request = DocumentQueryRequest.FromOql("SELECT n, COUNT(*) FROM c d UNNEST @numbers AS n GROUP BY n, d.pad");
+        var parameters = new Dictionary<string, object?>
+        {
+            ["numbers"] = JsonElement.Parse($"[{string.Join(",", Enumerable.Range(0, groups))}]"),
+        };
+
+        // Act
+        long allocated = await AllocateAsync(database, session, request, parameters: parameters);
+
+        // Assert
+        allocated.ShouldBeInRange(documentBytes, 10L * documentBytes);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - UNNEST: an item that lies in the retained document is not copied")]
     public async Task ExecuteAsync_ItemOfRetainedDocument_ShouldNotCopyIt()
     {
@@ -522,9 +548,9 @@ public sealed class DocumentOwnedJsonTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SeedAsync(session, 1);
         var lent = DocumentQueryRequest.FromOql("SELECT d.k FROM c d");
-        var kept = DocumentQueryRequest.FromOql("SELECT d.k FROM c d GROUP BY d.k");
-        var path = DocumentQueryRequest.FromOql("SELECT d.k FROM c d UNNEST d.pad AS i GROUP BY d.k");
-        var computed = DocumentQueryRequest.FromOql("SELECT d.k FROM c d UNNEST CASE WHEN d.k = 0 THEN d.pad END AS i GROUP BY d.k");
+        var kept = DocumentQueryRequest.FromOql("SELECT COUNT(*) OVER () FROM c d");
+        var path = DocumentQueryRequest.FromOql("SELECT COUNT(*) OVER () FROM c d UNNEST d.pad AS i");
+        var computed = DocumentQueryRequest.FromOql("SELECT COUNT(*) OVER () FROM c d UNNEST CASE WHEN d.k = 0 THEN d.pad END AS i");
         foreach (var request in new[] { lent, kept, path, computed }) { await AllocateAsync(database, session, request); }
 
         // Act
@@ -533,7 +559,7 @@ public sealed class DocumentOwnedJsonTests
         long ofPath = await AllocateAsync(database, session, path);
         long ofComputed = await AllocateAsync(database, session, computed);
 
-        // Assert: a group keeps one copy of the document, and the item is a part of that copy.
+        // Assert: a window keeps one copy of the document, and the item is a part of that copy.
         (ofKept - ofLent).ShouldBeInRange(documentBytes / 2, documentBytes * 3L / 2);
         (ofPath - ofKept).ShouldBeLessThan(documentBytes / 2);
         (ofComputed - ofKept).ShouldBeLessThan(documentBytes / 2);
