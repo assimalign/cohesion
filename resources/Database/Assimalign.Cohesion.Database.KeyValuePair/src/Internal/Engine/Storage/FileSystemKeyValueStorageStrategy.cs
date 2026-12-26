@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 using Assimalign.Cohesion.Database;
 
@@ -69,7 +70,7 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
     }
 
     /// <inheritdoc />
-    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
+    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
         var directory = DatabaseFileNames.GetDirectory(_rootPath, databaseName);
         var files = DatabaseFileNames.GetFiles(directory, DataFileSet);
@@ -91,7 +92,7 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
         {
             // Defer the open-time checkpoint: the engine's transaction coordinator
             // analyzes the recovered journal before checkpoint truncates its records.
-            return OpenExisting(databaseName, data, journal, backup, _durability, resume);
+            return OpenExisting(databaseName, data, journal, backup, _durability, resume, cancellationToken);
         }
         catch
         {

@@ -416,7 +416,8 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     /// <summary>
     /// Enumerates the key-value databases the engine manages, opening each one found in storage. The
     /// engine state and the token are checked when the call is made, not when the enumeration
-    /// starts.
+    /// starts. A database whose creation did not finish is left out, and
+    /// <see cref="DatabaseEngine.FailedOpens"/> names it.
     /// </summary>
     /// <param name="cancellationToken">Cancels the enumeration.</param>
     /// <returns>An async sequence of the databases, in ordinal name order, ignoring case.</returns>
@@ -560,7 +561,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
 
     private ValueTask<DatabaseInstance> OpenFiles(DatabaseName name, bool resume, CancellationToken cancellationToken)
     {
-        var storage = _strategy.OpenStorage(name, resume: resume);
+        var storage = _strategy.OpenStorage(name, resume, cancellationToken);
         return PublishDatabase(name, storage, recover: true, resume, cancellationToken);
     }
 
@@ -864,7 +865,11 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
             catch (DatabaseNotFoundException)
             {
                 // Skip a dropped name or an unfinished declared database.
-                // An undeclared unfinished database ends enumeration with the model's refusal.
+                continue;
+            }
+            catch (DatabaseException failure) when (failure.Diagnostics is [{ Code: "CV06106" }, ..])
+            {
+                // An unfinished creation holds no data. The refused open has put it into FailedOpens.
                 continue;
             }
 

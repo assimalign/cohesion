@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Storage;
@@ -25,9 +26,9 @@ internal sealed class FailingIndexPurgeStorageStrategy : KeyValueStorageStrategy
     internal InvalidOperationException Failure { get; init; } = new();
     internal KeyValueStorage? Data { get; private set; }
 
-    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
+    public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
     {
-        var storage = _files.OpenStorage(databaseName, resume);
+        var storage = _files.OpenStorage(databaseName, resume, cancellationToken);
         if (Data is null)
         {
             Data = storage;

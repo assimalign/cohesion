@@ -43,7 +43,7 @@ internal sealed unsafe class StorageBufferPool : IDisposable
     internal int DirtyPageCount => Volatile.Read(ref _dirtyPageCount);
     internal Action<long>? WriteAheadGate;
     internal Action? WriteGuard;
-    internal bool IsReadOnly { get; init; }
+    internal bool IsReadOnly { get; set; }
     internal Action<long, long>? WriteBackAudit;
     internal Action? FlushCopyHalfway;
     internal Action? IoCleanupStarting;

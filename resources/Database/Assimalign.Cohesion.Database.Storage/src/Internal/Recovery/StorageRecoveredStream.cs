@@ -17,6 +17,7 @@ internal sealed class StorageRecoveredStream : Stream
     private readonly long _sourceLength;
     private Dictionary<long, PageRecords> _records = [];
     private long[] _offsets = [];
+    private byte[] _headers = [];
     private int _indexCapacity;
     private readonly byte[] _page = new byte[Page.Size];
     private StorageJournal? _journal;
@@ -34,27 +35,28 @@ internal sealed class StorageRecoveredStream : Stream
 
     internal long RetainedPageBytes => _page.LongLength;
     internal long IndexedRecordCount => _recordCount;
-    // Conservative object/array headers, 28 bytes per dictionary capacity slot, and
-    // precisely one long per applicable record. Inspection never grows the dictionary.
-    internal long RetainedIndexBytes => 160L + 28L * _indexCapacity + sizeof(long) * _offsets.LongLength;
+    // Conservative object/array headers, 36 bytes per dictionary capacity slot, precisely one long
+    // per applicable record, and one header per page. Inspection never grows the dictionary.
+    internal long RetainedIndexBytes => 160L + 36L * _indexCapacity + sizeof(long) * _offsets.LongLength + _headers.LongLength;
 
-    internal StorageRecoveryResult Initialize(StorageJournal journal, IReadOnlySet<long> protectedPages, CancellationToken cancellationToken)
+    internal StorageRecoveryPlan Initialize(StorageJournal journal, IReadOnlySet<long> protectedPages, CancellationToken cancellationToken)
     {
         _journal = journal;
         _cancellationToken = cancellationToken;
-        var analysis = journal.ReadRecoveryAnalysis(cancellationToken, out var token);
-        var plans = StorageRecovery.GetPlans(analysis, _sourceLength, protectedPages, cancellationToken);
+        var plan = StorageRecovery.GetPlan(journal, _sourceLength, protectedPages, cancellationToken);
+        var (analysis, plans, token) = plan;
         int total = 0;
         _records = new Dictionary<long, PageRecords>(plans.Count);
-        foreach (var (pageId, plan) in plans)
+        foreach (var (pageId, page) in plans)
         {
-            _records.Add(pageId, new PageRecords(total, 0));
-            total = checked(total + plan.RecordCount);
+            _records.Add(pageId, new PageRecords(total, 0, _records.Count));
+            total = checked(total + page.RecordCount);
         }
         _indexCapacity = _records.EnsureCapacity(0);
         _offsets = new long[total];
+        _headers = new byte[checked(plans.Count * Page.HeaderSize)];
         long offset = 0;
-        foreach (var record in journal.ReadRecoveryRecords(token))
+        foreach (var record in journal.ReadRecoveryRecords(token, keepToken: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (StorageRecovery.IsPageRecord(record.Type) && plans.ContainsKey((long)record.PageId)
@@ -71,6 +73,8 @@ internal sealed class StorageRecoveredStream : Stream
                 {
                     throw new StorageCorruptionException(record.PageId, ErrorMessages.RecoveryIndexFrameBounds);
                 }
+                // The open reads the header of every page. This spares it the replay of the bodies.
+                StorageRecovery.Apply(record, HeaderOf(range), range.Count != 0);
                 _offsets[range.Start + range.Count] = (long)(((ulong)frameLength << StorageRecoveryJournal.RecoveryLengthShift) | (ulong)offset);
                 _records[pageId] = range with { Count = range.Count + 1 };
                 _recordCount++;
@@ -86,8 +90,18 @@ internal sealed class StorageRecoveredStream : Stream
                 throw new StorageCorruptionException((PageId)pageId, ErrorMessages.RecoveryIndexCountMismatch);
             }
         }
-        return new StorageRecoveryResult(analysis.MaxSequence, analysis.CheckpointLsn, new HashSet<long>(plans.Keys));
+        return plan;
     }
+
+    // Copies the header that recovery gives the page. Its checksum field holds no checksum.
+    internal bool TryReadHeader(long pageId, Span<byte> destination)
+    {
+        if (!_records.TryGetValue(pageId, out var records)) { return false; }
+        HeaderOf(records).CopyTo(destination);
+        return true;
+    }
+
+    private Span<byte> HeaderOf(PageRecords records) => _headers.AsSpan(records.Ordinal * Page.HeaderSize, Page.HeaderSize);
 
     public override bool CanRead => !_disposed;
     public override bool CanSeek => !_disposed;
@@ -174,11 +188,11 @@ internal sealed class StorageRecoveredStream : Stream
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly);
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !_disposed) { _disposed = true; _records.Clear(); _records.TrimExcess(); _offsets = []; _indexCapacity = 0; _journal = null; _source.Dispose(); }
+        if (disposing && !_disposed) { _disposed = true; _records.Clear(); _records.TrimExcess(); _offsets = []; _headers = []; _indexCapacity = 0; _journal = null; _source.Dispose(); }
         base.Dispose(disposing);
     }
 
-    private readonly record struct PageRecords(int Start, int Count);
+    private readonly record struct PageRecords(int Start, int Count, int Ordinal);
     private sealed class DebugView
     {
         public DebugView(StorageRecoveredStream value) { _ = value; }
