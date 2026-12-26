@@ -61,11 +61,8 @@ public sealed class GraphQuantifiedPathWireTests
         empty.ShouldHaveSingleItem()[0].ShouldBeOfType<object?[]>().ShouldBeEmpty();
         foreach (string projection in new[] { "r", "COALESCE(r,r)" })
         {
-            var entityList = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(
-                "MATCH (a:V {name:'A'})-[r:T]->{2}(b) RETURN " + projection, cancellationToken: harness.Token));
-            entityList.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            entityList.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05001");
-            entityList.Message.ShouldContain("Lists of nodes or relationships cannot be returned over the wire yet", Case.Sensitive);
+            var groups = await connection.QueryAsync("MATCH (a:V {name:'A'})-[r:T]->{2}(b) RETURN " + projection, cancellationToken: harness.Token);
+            groups.ShouldHaveSingleItem()[0].ShouldBeOfType<object?[]>().Select(value => value.ShouldBeOfType<GraphRelationship>().Properties["w"]).ShouldBe(new object?[] { 1L, 2L });
             (await connection.QueryAsync("RETURN 42", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(42L);
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
         }

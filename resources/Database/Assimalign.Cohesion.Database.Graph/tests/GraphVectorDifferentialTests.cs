@@ -62,8 +62,8 @@ public sealed class GraphVectorDifferentialTests
             }
             await session.ExecuteAsync(group % 5 == 3 ? "ROLLBACK" : "COMMIT");
             var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-                await session.ExecuteAsync("INSERT (:N {p:vector([1,0])})-[:R {p:vector([1,0]),bad:$bad}]->(:Sink)",
-                    new Dictionary<string, object?> { ["bad"] = new string('x', 9000) }));
+                await session.ExecuteAsync("INSERT (:N {p:vector([1,0])})-[:R {p:vector([1,0]),bad:$half,worse:$half}]->(:Sink)",
+                    new Dictionary<string, object?> { ["half"] = GraphStatements.HalfElement }));
             failure.Diagnostics.ShouldContain(item => item.Code == "CG02009");
             await CompareAsync(database, session);
         }

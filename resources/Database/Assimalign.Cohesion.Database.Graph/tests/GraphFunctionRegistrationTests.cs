@@ -230,8 +230,8 @@ public sealed class GraphFunctionRegistrationTests
         { var context = new GraphFunctionContext(default, DateTimeOffset.UnixEpoch); function.CreateAccumulator(in context); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - Functions: Execute Declared Nested Shape Should Reject Scalar Route Before Writes")]
-    public async Task Execute_DeclaredNestedShape_ShouldRejectScalarRouteBeforeWritesAsync()
+    [Fact(DisplayName = "Cohesion Test [Graph] - Functions: Should return a declared list of nodes over the scalar exchange")]
+    public async Task Execute_DeclaredNestedShape_ShouldReturnListOnScalarExchangeAsync()
     {
         var builder = GraphDatabaseEngine.CreateBuilder("shape");
         builder.Functions.Add(new ShapeFunction(GraphFunctionType.List(GraphFunctionType.Node.NotNull()), value => new object?[] { value }));
@@ -239,10 +239,15 @@ public sealed class GraphFunctionRegistrationTests
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Original {n:1})", cancellationToken: CancellationToken.None);
-        var request = new GraphQueryRequest(GraphQueryRequest.FromGql("MATCH (n:Original) INSERT (:Unwritten) RETURN developer_shape(n)").Statement) { ScalarsOnly = true };
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(request, CancellationToken.None));
-        error.Diagnostics[0].Code.ShouldBe("CG05001");
-        (await Rows(session, "MATCH (n:Unwritten) RETURN count(*)")).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        var request = new GraphQueryRequest(GraphQueryRequest.FromGql("MATCH (n:Original) INSERT (:Written) RETURN developer_shape(n)").Statement) { ScalarsOnly = true };
+        int rows = 0;
+        await using (var result = (DatabaseResultSet)await session.ExecuteAsync(request, CancellationToken.None))
+        {
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None))
+            { rows++; row.GetValue(0).ShouldBeOfType<object?[]>().ShouldHaveSingleItem().ShouldBeOfType<GraphNode>().Properties["n"].ShouldBe(1L); }
+        }
+        rows.ShouldBe(1);
+        (await Rows(session, "MATCH (n:Written) RETURN count(*)")).ShouldHaveSingleItem()[0].ShouldBe(1L);
         (await Rows(session, "MATCH (n:Original) LET xs=developer_shape(n) FOR x IN xs RETURN x.n"))
             .ShouldHaveSingleItem()[0].ShouldBe(1L);
     }

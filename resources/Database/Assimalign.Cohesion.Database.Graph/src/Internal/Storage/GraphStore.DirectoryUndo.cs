@@ -13,29 +13,35 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal sealed partial class GraphStore
 {
-    private const int directoryHeaderSize = 2 * sizeof(byte) + sizeof(ulong);
     private const int tokenSize = 16;
     private readonly DirectoryUndo _directoryUndo;
 
-    // What publishing a version adds to the directories: the version, a new definition id, and the
-    // tokens of names that the directories do not know. Undo takes the same away again, so the
-    // record is small and holds no copy of a directory. The caller holds the lock.
-    private byte[] CaptureDirectoryChange(GraphRecord record)
+    // What publishing a version adds to the memory of the store: a definition, or the tokens of names
+    // that the store does not know. Null when it adds nothing, as most writes do: the trees undo their
+    // own entries. Undo takes the same away again, so the record is small and holds no copy of a
+    // directory. The caller holds the lock.
+    private byte[]? CaptureDirectoryChange(GraphRecord record)
     {
+        if (record.Kind == 3)
+        {
+            var definition = new byte[sizeof(byte) + sizeof(ulong)];
+            definition[0] = record.Kind;
+            BinaryPrimitives.WriteUInt64LittleEndian(definition.AsSpan(1), record.Id);
+            return definition;
+        }
+
         List<(Guid Token, byte[] Name)>? added = null;
-        int size = directoryHeaderSize;
+        int size = sizeof(byte);
         if (record.Node is { } node)
         {
             for (int i = 0; i < node.Labels.Count; i++) { AddName(_labelTokens, node.Labels[i], record.LabelIds![i]); }
         }
         if (record.Relationship is { } relationship) { AddName(_relationshipTypeTokens, relationship.Type, record.TypeId); }
+        if (added is null) { return null; }
 
         var change = new byte[size];
         change[0] = record.Kind;
-        change[1] = record.Kind == 3 && !_definitionIds.Contains(record.Id) ? (byte)1 : (byte)0;
-        BinaryPrimitives.WriteUInt64LittleEndian(change.AsSpan(2), record.Id);
-        if (added is null) { return change; }
-        var target = change.AsSpan(directoryHeaderSize);
+        var target = change.AsSpan(sizeof(byte));
         foreach (var (token, name) in added)
         {
             token.TryWriteBytes(target);
@@ -54,17 +60,18 @@ internal sealed partial class GraphStore
         }
     }
 
-    // Idempotent: a reader may have dropped the version already, and a retry repeats the call.
-    private void RestoreDirectory(ReadOnlySpan<byte> change, ulong location, TransactionSequence writer)
+    // Idempotent: a retry repeats the call.
+    private void RestoreDirectory(ReadOnlySpan<byte> change)
     {
-        byte kind = change[0];
-        ulong id = BinaryPrimitives.ReadUInt64LittleEndian(change[2..]);
         lock (_sync)
         {
-            RemoveVersion((kind, id), location, writer);
-            if (change[1] != 0) { _definitionIds.Remove(id); }
-            var directory = kind == 1 ? _labelTokens : _relationshipTypeTokens;
-            for (var names = change[directoryHeaderSize..]; !names.IsEmpty;)
+            if (change[0] == 3)
+            {
+                _definitions.Remove(BinaryPrimitives.ReadUInt64LittleEndian(change[1..]));
+                return;
+            }
+            var directory = change[0] == 1 ? _labelTokens : _relationshipTypeTokens;
+            for (var names = change[1..]; !names.IsEmpty;)
             {
                 int length = BinaryPrimitives.ReadInt32LittleEndian(names[tokenSize..]);
                 string name = Encoding.UTF8.GetString(names.Slice(tokenSize + sizeof(int), length));
@@ -78,38 +85,7 @@ internal sealed partial class GraphStore
         }
     }
 
-    private void RemoveVersion((byte Kind, ulong Id) key, ulong location, TransactionSequence writer)
-    {
-        if (!_records.TryGetValue(key, out var versions)) { return; }
-        if (IsVersion(versions.Head))
-        {
-            if (versions.Older is null)
-            {
-                _records.Remove(key);
-                return;
-            }
-            versions.Head = versions.Older.Reference;
-            versions.Older = versions.Older.Next;
-        }
-        else
-        {
-            History? previous = null, current = versions.Older;
-            while (current is not null && !IsVersion(current.Reference))
-            {
-                previous = current;
-                current = current.Next;
-            }
-            if (current is null) { return; }
-            if (previous is null) { versions.Older = current.Next; }
-            else { previous.Next = current.Next; }
-        }
-        versions.SweepPrevious = null;
-        _records[key] = versions;
-
-        bool IsVersion(Reference reference) => reference.Location == location && reference.Writer == writer;
-    }
-
-    // One adapter for every writer: an effect's key and reference say all that its undo needs.
+    // One adapter for every writer: an effect's key says all that its undo needs.
     [DebuggerDisplay("DirectoryUndo")]
     [DebuggerTypeProxy(typeof(DirectoryUndo.DebugView))]
     private sealed class DirectoryUndo : RecordVersionIndex
@@ -122,12 +98,12 @@ internal sealed partial class GraphStore
         }
 
         protected override void OnEntryRolledBackCore(ReadOnlyMemory<byte> key, ulong entryReference, TransactionSequence writer)
-            => _store.RestoreDirectory(key.Span, entryReference, writer);
+            => _store.RestoreDirectory(key.Span);
 
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key,
             ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken)
         {
-            _store.RestoreDirectory(key.Span, entryReference, writer);
+            _store.RestoreDirectory(key.Span);
             return default;
         }
 

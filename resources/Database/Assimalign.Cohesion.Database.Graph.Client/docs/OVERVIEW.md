@@ -20,12 +20,14 @@ flowchart LR
 
 `QueryAsync` returns scalar, list and map RETURN expressions (also standalone, DISTINCT/ALL and aliased) and the existing SHOW catalog rows as
 `GraphResultSet`, with column metadata and rows accessible by ordinal or name.
-CALL and OPTIONAL CALL deliver returned columns, optional NULLs and affected counts for per-row writes
-through the existing exchanges.
+A list or map can contain nodes, relationships and paths: `RETURN collect(a)`, `RETURN {person: a,
+knows: r}` and `MATCH (a)-[r:KNOWS]->{1,3}(b) RETURN r` arrive as `GraphNode`, `GraphRelationship`
+and `GraphPath` values. CALL and OPTIONAL CALL deliver returned columns, optional NULLs and affected
+counts for per-row writes through the existing exchanges.
 Core scalar functions, CAST and UTC transaction-start temporal readers preserve their result values and declared types.
-List/map accessors use composite negotiation; entity-valued function results retain the Execute gate.
-Aggregates support implicit or ISO GROUP BY and ordering by aggregate aliases. Count is Int64;
-COLLECT_LIST and its collect alias return lists through GraphValueCodec.
+A function result that is itself an entity is refused; return it in a list or map, or use
+`QueryPathsAsync`. Aggregates support implicit or ISO GROUP BY and ordering by aggregate aliases.
+Count is Int64; COLLECT_LIST and its collect alias return lists through GraphValueCodec.
 `ExecuteAsync` sends INSERT, DELETE, and DETACH DELETE to the engine and returns its
 affected count. The server retains engine ownership, cycle, and database-scoping enforcement.
 

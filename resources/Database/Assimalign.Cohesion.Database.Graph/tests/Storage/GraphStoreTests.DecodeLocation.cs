@@ -90,7 +90,7 @@ public sealed partial class GraphStoreTests
         }
         byte[] original = unit.Data.ToArray();
         byte[] malformed = original.AsSpan().ToArray();
-        // Graph format 6's node label count follows the fixed 34-byte header.
+        // Graph format 8's node label count follows the fixed 34-byte header.
         if (operation == "format") { malformed[17] = byte.MaxValue; }
         else if (operation == "utf8")
         {
