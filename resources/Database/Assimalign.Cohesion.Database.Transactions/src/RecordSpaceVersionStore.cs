@@ -837,12 +837,9 @@ public sealed class RecordSpaceVersionStore : VersionStore
         switch (entry.Kind)
         {
             case LedgerEntryKind.Created:
-                if (TryReadStamps(pageId, slotIndex, entry.OwnerId, out var createdWriter, out _, out var before) && createdWriter == writer)
+                if (TryReadStamps(pageId, slotIndex, entry.OwnerId, out var createdWriter, out _, out _) && createdWriter == writer)
                 {
                     _records.Delete(bracket, pageId, slotIndex);
-                    // The confirmed stamp read already owns these bytes. Reuse them for
-                    // catalog unlink on partial AND full undo, without a second record copy.
-                    _records.CreatedVersionUndone(pageId, slotIndex, before);
                     removed++;
                 }
 

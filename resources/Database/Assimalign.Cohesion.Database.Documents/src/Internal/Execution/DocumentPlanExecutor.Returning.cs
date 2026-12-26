@@ -60,17 +60,22 @@ internal static partial class DocumentPlanExecutor
             _writer = new DocumentRowWriter();
         }
 
+        // An image that the statement wrote. A deleted document arrives as the statement has read it.
         internal async ValueTask AddAsync(Document document, DocumentNestedExecutionContext? nested)
+        {
+            using var json = _operation.ParseContent(document.Content);
+            await AddAsync(new DocumentEvaluationContext(json.RootElement, document.Id.Value, document.Version.Value, document.Content), nested).ConfigureAwait(false);
+        }
+
+        internal async ValueTask AddAsync(DocumentEvaluationContext context, DocumentNestedExecutionContext? nested)
         {
             _operation.EnsureActive();
             _cancellationToken.ThrowIfCancellationRequested();
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-            var context = new DocumentEvaluationContext(json.RootElement, document.Id.Value, document.Version.Value);
             var values = new object?[_plan.Projections.Count];
             // Covers the row, value array, list capacity and final result/normalization arrays.
             Charge(192L + values.Length * 32L);
             // A star keeps the original bytes as well as its JSON cell.
-            if (_wholeDocument) { Charge(document.Content.Length); }
+            if (_wholeDocument) { Charge(context.RawContent.Length); }
             for (int index = 0; index < values.Length; index++)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -89,7 +94,7 @@ internal static partial class DocumentPlanExecutor
                 values[index] = value;
             }
             OwnValues(_plan, values, context);
-            var rawContent = _wholeDocument ? document.Content : default;
+            var rawContent = _wholeDocument ? context.RawContent : default;
             // Depth was checked while counting JSON tokens. Preflight serialization while
             // rollback is still possible, preserving every other failure's own identity.
             var row = new DocumentQueryResult.DocumentQueryRow(values, rawContent, _plan.Query.IsValue || _wholeDocument);
