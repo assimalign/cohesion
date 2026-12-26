@@ -81,8 +81,10 @@ internal static class SqlSchemaScriptOrder
             {
                 foreach (var prior in local)
                 {
+                    // A table has one primary key, so the old key goes before any new one.
                     if (prior.Kind is Kind.DropIndex or Kind.DropConstraint &&
-                        _names.Equals(prior.ObjectName, op.Kind == Kind.AlterTable ? op.Table!.PrimaryKey!.Name : op.ObjectName))
+                        (_names.Equals(prior.ObjectName, op.Kind == Kind.AlterTable ? op.Table!.PrimaryKey!.Name : op.ObjectName) ||
+                            op.Kind == Kind.AlterTable && DropsPrimaryKey(current, prior)))
                     {
                         Before(prior, op);
                         phases[prior] = 5;
@@ -125,10 +127,12 @@ internal static class SqlSchemaScriptOrder
             }
             if (op.Kind == Kind.DropIndex)
             {
-                var index = oldTables[op.ParentName!].Indexes.Single(value => _names.Equals(value.Name, op.ObjectName));
+                // A dropped primary key is not among the indexes. Its columns change after it is gone.
+                var index = oldTables[op.ParentName!].Indexes.SingleOrDefault(value => _names.Equals(value.Name, op.ObjectName));
+                var columns = index?.Columns ?? oldTables[op.ParentName!].PrimaryKey!.Columns;
                 foreach (var column in local)
                 {
-                    if (column.Kind == Kind.AlterColumn && (index.Predicate is not null || index.Columns.Contains(column.ObjectName, _names)))
+                    if (column.Kind == Kind.AlterColumn && (index?.Predicate is not null || columns.Contains(column.ObjectName, _names)))
                     { Before(op, column); phase = 5; }
                 }
             }
@@ -163,10 +167,21 @@ internal static class SqlSchemaScriptOrder
         }
         return result;
 
+        // The engine refuses to drop a primary key that a foreign key references by the same set of columns.
         bool DropsParentKey(Operation op, CompiledSchemaConstraint key)
-            => op.Kind == Kind.DropIndex && oldTables[op.ParentName!].Indexes.Any(index =>
-                index.IsUnique && _names.Equals(index.Name, op.ObjectName) && index.Columns.SequenceEqual(key.ReferencedColumns, _names));
+            => op.Kind == Kind.DropIndex && (oldTables[op.ParentName!].Indexes.Any(index =>
+                index.IsUnique && _names.Equals(index.Name, op.ObjectName) && index.Columns.SequenceEqual(key.ReferencedColumns, _names)) ||
+                DropsPrimaryKey(current, op) && oldTables[op.ParentName!].PrimaryKey!.Columns is var columns &&
+                columns.Count == key.ReferencedColumns.Count && columns.All(column => key.ReferencedColumns.Contains(column, _names)));
     }
+
+    /// <summary>
+    /// Returns whether <paramref name="op"/> drops the current primary key of its table. A script drops
+    /// a changed key as its index, named for the key.
+    /// </summary>
+    internal static bool DropsPrimaryKey(SqlCompiledSchema? current, Operation op)
+        => op.Kind == Kind.DropIndex && current?.Tables.FirstOrDefault(table => _names.Equals(table.Name, op.ParentName)) is
+            { PrimaryKey: { } key } && _names.Equals(key.Name, op.ObjectName);
 
     private static string Table(Operation op) => op.ParentName ?? op.ObjectName;
 
