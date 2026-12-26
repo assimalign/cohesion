@@ -182,7 +182,12 @@ internal static partial class GraphPlanExecutor
             { endpoints.Add(other); }
             candidates = StreamBoundNodesAsync(endpoints, budget, token);
         }
-        else { candidates = anchor.RelationshipTypes is null && anchor.Value is not GraphPointAnchor ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null; }
+        else
+        {
+            if (BindAnchor(operation, anchor, input, parameters) is not { } supplied) { yield break; }
+            anchor = supplied;
+            candidates = anchor.RelationshipTypes is null && anchor.Value is not GraphPointAnchor ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null;
+        }
 
         var seeds = candidates is null && anchor.Value is GraphPointAnchor point
             ? StreamPointSeedsAsync(operation, anchor, point, shape, input, parameters, budget, token)
@@ -430,6 +435,35 @@ internal static partial class GraphPlanExecutor
                 try { foreach (var incident in incidents.Values) { incident.ReleaseTarget(); } }
                 finally { await GraphUpdates.DisposeIncidentStreamsAsync(incidents.Keys).ConfigureAwait(false); }
             }
+        }
+    }
+
+    // Reads the value of a seek from the row. NULL equals nothing. A value that no index holds, or that cannot be
+    // read, leaves the anchor that the statement has without this seek, so it gives the same rows or the same error.
+    private static GraphAnchor? BindAnchor(GraphOperation operation, GraphAnchor anchor, IReadOnlyDictionary<string, object?> input,
+        IReadOnlyDictionary<string, object?>? parameters)
+    {
+        if (anchor.Value is not GqlExpression expression) { return anchor; }
+        bool read = TryReadOperand(expression, operation, input, parameters, out object? value);
+        return read && value is null ? null
+            : read && GraphRecordCodec.IsIndexed(value) ? anchor with { Value = value }
+            : (anchor as GraphRowAnchor)?.Otherwise ?? anchor with { Property = null, Value = null };
+    }
+
+    // Reads an operand of a seek. False when the expression fails: the statement then meets the error at the
+    // first element that is compared, or not at all.
+    private static bool TryReadOperand(GqlExpression operand, GraphOperation operation, IReadOnlyDictionary<string, object?> input,
+        IReadOnlyDictionary<string, object?>? parameters, out object? value)
+    {
+        try
+        {
+            value = GraphExpressionEvaluator.Evaluate(operand, input, operation.EvaluationContext, parameters);
+            return true;
+        }
+        catch (GraphPlanningException)
+        {
+            value = null;
+            return false;
         }
     }
 

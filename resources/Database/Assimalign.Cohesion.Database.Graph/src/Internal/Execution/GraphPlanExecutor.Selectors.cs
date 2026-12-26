@@ -82,7 +82,7 @@ internal static partial class GraphPlanExecutor
             ? LocalStep(shape, input, searchMemory, token) : null;
         var startAnchor = plan.Anchor.NodeIndex == 0 && plan.Anchor.RelationshipTypes is null
             ? plan.Anchor : searchPlan.Anchor;
-        IAsyncEnumerable<StoredGraphNode> starts = operation.Updates.StreamAnchorAsync(startAnchor, budget, token);
+        IAsyncEnumerable<StoredGraphNode> starts;
         var boundStart = shape.Nodes[0].FirstOrDefault(node => node.Variable is { } name && input.ContainsKey(name));
         if (boundStart?.Variable is { } startName)
         {
@@ -90,6 +90,11 @@ internal static partial class GraphPlanExecutor
             if (input[startName] is not GraphNode node)
             { throw new GraphPlanningException("CG02013", ErrorMessages.EntityBindingRequired); }
             starts = StreamBoundNodesAsync(operation.Updates.FindNode(node.Id.Value) is { } stored ? [stored] : [], budget, token);
+        }
+        else
+        {
+            if (BindAnchor(operation, startAnchor, input, parameters) is not { } supplied) { yield break; }
+            starts = operation.Updates.StreamAnchorAsync(supplied, budget, token);
         }
         var boundEnd = shape.Nodes[^1].FirstOrDefault(node => node.Variable is { } name && input.ContainsKey(name));
         ulong? endId = null;

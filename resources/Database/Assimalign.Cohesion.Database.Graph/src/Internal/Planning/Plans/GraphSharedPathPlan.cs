@@ -11,6 +11,6 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// <param name="Pattern">The path pattern.</param>
 /// <param name="Anchor">The anchor that the planning chose. A kept plan has a neutral one.</param>
 /// <param name="Bound">The variables that have a value before the path runs.</param>
-/// <param name="Inputs">The variables that a probe of a point index may read, or null when none is possible.</param>
+/// <param name="Inputs">The variables that the value of an index seek may read.</param>
 internal sealed record GraphSharedPathPlan(GqlPathPattern Pattern, GraphAnchor Anchor,
-    IReadOnlySet<string> Bound, IReadOnlySet<string>? Inputs) : GraphPathPlan(Pattern, Anchor);
+    IReadOnlySet<string> Bound, IReadOnlySet<string> Inputs) : GraphPathPlan(Pattern, Anchor);

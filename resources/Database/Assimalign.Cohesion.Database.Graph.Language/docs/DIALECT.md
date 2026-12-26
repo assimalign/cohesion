@@ -1582,7 +1582,9 @@ raise CG02013.
 A non-negated labeled predicate in a MATCH clause's top-level AND chain supplies required node
 labels when its label expression is a pure conjunction: `MATCH (n) WHERE n:Keep RETURN n` and
 `MATCH (n) WHERE n IS LABELED Keep RETURN n` anchor like `(n:Keep)`. Required labels also enable
-property index seeks with inline or conjunctive WHERE equalities. Bound entities take precedence,
+property index seeks with inline or conjunctive WHERE equalities. The value can be a constant, a
+parameter or an expression over the variables of earlier clauses and earlier paths, such as
+`UNWIND $edges AS e MATCH (a:N {k: e.from})`. Bound entities take precedence,
 then the smallest candidate estimate across property seeks, required labels,
 pure pattern unions and fixed relationship-type anchors chooses the access path. Ties prefer
 an exact equality seek, then node candidates in source order, then relationship candidates
