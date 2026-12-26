@@ -78,10 +78,10 @@ public sealed class FormatProbePreScanTests
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Open: each required pre-scan receives the open cancellation token (#1744)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Open: the storage strategy sees the cancellation of the last caller (#1744)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Open_PreScan_ShouldReceiveCancellationToken(bool clean)
+    public async Task OpenDatabaseAsync_CallerCancels_ShouldCancelTheStrategy(bool clean)
     {
         // Arrange.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-sql-prescan-" + Guid.NewGuid().ToString("N"));
@@ -90,14 +90,14 @@ public sealed class FormatProbePreScanTests
             await SqlFormatProbe.SeedAsync(root, clean ? "clean-current" : "current");
             var strategy = new TrackingStrategy(root);
             await using var engine = SqlDatabaseEngine.Create("probe", new() { RootPath = root, StorageStrategy = strategy });
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var cancellation = new CancellationTokenSource();
+            strategy.Opening = cancellation.Cancel;
 
             // Act.
-            await engine.OpenDatabaseAsync("probe", cancellation.Token);
+            await Should.ThrowAsync<OperationCanceledException>(async () => await engine.OpenDatabaseAsync("probe", cancellation.Token));
 
             // Assert.
-            strategy.Tokens.Count.ShouldBe(1);
-            strategy.Tokens.ShouldAllBe(token => token == cancellation.Token);
+            strategy.Canceled.ShouldBe([true]);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }
@@ -140,11 +140,13 @@ public sealed class FormatProbePreScanTests
 
         internal TrackingStrategy(string root) => _inner = new FileSystemSqlStorageStrategy(root);
 
-        internal List<CancellationToken> Tokens { get; } = [];
+        internal Action? Opening { get; set; }
+        internal List<bool> Canceled { get; } = [];
 
         public override SqlStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
         {
-            Tokens.Add(cancellationToken);
+            Opening?.Invoke();
+            Canceled.Add(cancellationToken.IsCancellationRequested);
             return _inner.OpenStorage(databaseName, resume, cancellationToken);
         }
 
