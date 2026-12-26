@@ -239,7 +239,9 @@ internal sealed partial class DocumentPlanner
             int projectionId = nodes.Count;
             projectionId = AddLogical(select.Logical, sourceParent);
             projectionId = AddBindings(select.Logical, projectionId);
+            int access = nodes.Count;
             AddQueryAccess(select.Access, select.Logical.Query, projectionId);
+            if (!select.Logical.ReadsContent) { AnswersFromCatalog(access); }
         }
         if (systemSelect is not null && systemSelect.Logical.Query.Unnest.Count > 0)
         {
@@ -288,6 +290,15 @@ internal sealed partial class DocumentPlanner
                 parent = bindingId;
             }
             return parent;
+        }
+
+        // Such a select looks its documents up by their ids or passes over all of them, so one node reads.
+        void AnswersFromCatalog(int first)
+        {
+            int read = nodes.FindIndex(first, node => node.Operator is "KeyLookup" or "KeyRangeScan" or "CollectionScan");
+            var node = nodes[read];
+            nodes[read] = new DatabasePlanNode { NodeId = node.NodeId, ParentId = node.ParentId, Operator = node.Operator, Target = node.Target,
+                Index = node.Index, Detail = node.Detail is null ? "content=not_read" : node.Detail + "; content=not_read", EstimatedRows = node.EstimatedRows };
         }
 
         // A different mandatory access path can replace spatial access after
