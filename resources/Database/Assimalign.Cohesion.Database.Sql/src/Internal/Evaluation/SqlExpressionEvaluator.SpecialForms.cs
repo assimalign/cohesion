@@ -31,6 +31,13 @@ internal sealed partial class SqlExpressionEvaluator
                 throw SqlEvaluationException.FunctionArgumentTypeMismatch(call.FunctionName,
                     SqlType.NameOf(left) + ", " + SqlType.NameOf(right), "NULLIF(comparable value, comparable value)");
             }
+            // Two arrays are comparable when their elements have the same type. NULLIF(NULL, array) knows it and has the static type Null.
+            if (left is DatabaseType.Array or DatabaseType.Null && right is DatabaseType.Array or DatabaseType.Null &&
+                ElementOf(call.Arguments[0]) is { } first && ElementOf(call.Arguments[1]) is { } second && first.Type != second.Type)
+            {
+                throw SqlEvaluationException.FunctionArgumentTypeMismatch(call.FunctionName,
+                    SqlType.NameOf(first.Type) + "[], " + SqlType.NameOf(second.Type) + "[]", "NULLIF(comparable value, comparable value)");
+            }
         }
     }
 

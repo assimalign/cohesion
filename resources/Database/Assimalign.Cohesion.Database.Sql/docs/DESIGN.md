@@ -11734,7 +11734,9 @@ Each node converts its selected value to the resolved type before an enclosing e
 or function sees it. Numeric widening follows integer widths, Decimal, Real and Double.
 Array alternatives resolve the element type with the same rule. A NULL or unknown
 literal can clear a modifier while leaving the array element type intact.
-NULLIF compares its two operands for equality and returns its first operand or NULL.
+NULLIF compares its two operands for equality and returns its first operand or NULL, so
+an array keeps the element type of the first operand. An untyped NULL there takes the
+element type of the second.
 
 The planner uses the same type for overload selection and projection metadata in a plain
 SELECT, GROUP BY, ROLLUP, CUBE, GROUPING SETS, HAVING, ORDER BY and windows. Grouping keys
