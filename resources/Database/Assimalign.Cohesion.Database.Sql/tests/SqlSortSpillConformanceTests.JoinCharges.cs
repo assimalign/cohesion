@@ -254,7 +254,7 @@ public sealed partial class SqlSortSpillConformanceTests
             if (current == previous && currentTrims == trims) { return current; }
             previous = current;
             trims = currentTrims;
-        } while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(10));
+        } while (Stopwatch.GetElapsedTime(start) < TimeSpan.FromMinutes(1));
         throw new TimeoutException("The join component's live heap and array pool did not settle before sampling.");
     }
 

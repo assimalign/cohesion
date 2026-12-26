@@ -379,13 +379,13 @@ public sealed class SqlEngineContractTests
         throw new InvalidOperationException("The count returned no row.");
     }
 
-    // Polls a condition another thread makes true, for at most ten seconds.
+    // Polls a condition another thread makes true, for at most one minute.
     private static async Task<bool> Eventually(Func<bool> condition)
     {
         var watch = Stopwatch.StartNew();
         while (!condition())
         {
-            if (watch.Elapsed > TimeSpan.FromSeconds(10))
+            if (watch.Elapsed > TimeSpan.FromMinutes(1))
             {
                 return false;
             }

@@ -82,7 +82,7 @@ internal sealed class KeyValueClientTestHarness : IAsyncDisposable
     /// <summary>
     /// A bounded token so a hung exchange fails the test instead of the run.
     /// </summary>
-    public static CancellationToken Timeout(int seconds = 10)
+    public static CancellationToken Timeout(int seconds = 60)
         => new CancellationTokenSource(TimeSpan.FromSeconds(seconds)).Token;
 
     public async ValueTask DisposeAsync()

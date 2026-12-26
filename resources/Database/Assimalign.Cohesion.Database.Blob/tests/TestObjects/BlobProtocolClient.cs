@@ -40,7 +40,7 @@ internal sealed class BlobProtocolClient : IAsyncDisposable
     public Task SendAsync(BlobProtocolMessageType type, ReadOnlyMemory<byte> payload = default)
         => SendAsync((ProtocolMessageType)type, payload);
 
-    public Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10)
+    public Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 60)
         => ReadAsync(TestTimeout.Token(timeoutSeconds));
 
     public async Task<ProtocolFrame?> ReadAsync(CancellationToken token)

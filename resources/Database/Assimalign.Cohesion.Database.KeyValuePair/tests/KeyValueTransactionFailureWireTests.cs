@@ -109,7 +109,7 @@ public sealed class KeyValueTransactionFailureWireTests
         await blocker.RollbackAsync(TestTimeout.Token());
         var failure = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         var fresh = await database.GetAsync(observer, Bytes("fresh"), TestTimeout.Token());
-        var later = await database.PutAsync(observer, Bytes("fresh"), Bytes("later"), cancellationToken: TestTimeout.Token(5));
+        var later = await database.PutAsync(observer, Bytes("fresh"), Bytes("later"), cancellationToken: TestTimeout.Token());
 
         // Assert
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);

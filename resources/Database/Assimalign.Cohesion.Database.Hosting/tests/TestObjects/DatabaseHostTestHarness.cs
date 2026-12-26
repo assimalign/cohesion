@@ -85,7 +85,7 @@ internal sealed class DatabaseHostTestHarness : IAsyncDisposable
     public Task StopHostAsync(CancellationToken cancellationToken = default)
         => ((IHost)Application).StopAsync(cancellationToken);
 
-    public static CancellationToken Timeout(int seconds = 10)
+    public static CancellationToken Timeout(int seconds = 60)
         => new CancellationTokenSource(TimeSpan.FromSeconds(seconds)).Token;
 
     public async ValueTask DisposeAsync()

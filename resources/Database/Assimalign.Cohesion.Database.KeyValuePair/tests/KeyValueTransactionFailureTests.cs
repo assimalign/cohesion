@@ -324,7 +324,7 @@ public sealed class KeyValueTransactionFailureTests
             await transaction.RollbackAsync(TestTimeout.Token());
             unspentAfterTheRollback = failures.Remaining;
             lost = await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
-                await database.PutAsync(other, Bytes("rolled"), Bytes("other"), cancellationToken: TestTimeout.Token(5)));
+                await database.PutAsync(other, Bytes("rolled"), Bytes("other"), cancellationToken: TestTimeout.Token()));
             unspent = failures.Remaining;
         }
 

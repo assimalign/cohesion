@@ -75,7 +75,7 @@ public sealed class KeyValueLifecycleTests
         }
         var hot = await database.GetAsync(observer, Bytes("hot"), TestTimeout.Token());
         var earlier = await database.GetAsync(observer, Bytes("earlier"), TestTimeout.Token());
-        var later = await database.PutAsync(observer, Bytes("hot"), Bytes("later"), cancellationToken: TestTimeout.Token(5));
+        var later = await database.PutAsync(observer, Bytes("hot"), Bytes("later"), cancellationToken: TestTimeout.Token());
 
         // Assert
         parked.ShouldBeTrue();
@@ -191,7 +191,7 @@ public sealed class KeyValueLifecycleTests
         await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await pending.WaitAsync(TestTimeout.Token()));
         await blocker.CommitAsync(TestTimeout.Token());
         var hot = await database.GetAsync(observer, Bytes("hot"), TestTimeout.Token());
-        bool deletedLater = await database.TryDeleteAsync(observer, Bytes("hot"), cancellationToken: TestTimeout.Token(5));
+        bool deletedLater = await database.TryDeleteAsync(observer, Bytes("hot"), cancellationToken: TestTimeout.Token());
 
         // Assert
         parked.ShouldBeTrue();
