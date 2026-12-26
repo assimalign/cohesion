@@ -14135,8 +14135,9 @@ memory:
   A subquery in SET counts only if it names that table. WHERE may read it, because the search is
   over before the first write.
 - The RETURNING list of an UPDATE draws from a sequence, because its calls follow all those of SET.
-- SET reads a WITH relation and a relation of the statement is recursive. Such a statement reads its
-  WITH relations when a row first needs them, which can be after the first batch.
+- SET reads a WITH relation and the statement [reads a recursive query](#inputs-beside-a-recursive-query).
+  Such a statement reads its WITH relations when a row first needs them, which can be after the
+  first batch.
 - An UPDATE changes the key of a table that refers to itself, or a key that a NO ACTION reference
   looks at. These checks judge the keys that are left at the end of the statement. A deferred NO
   ACTION check waits for COMMIT and does not count. RESTRICT is never deferred.

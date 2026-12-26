@@ -1150,8 +1150,8 @@ internal sealed partial class SqlPlanner
         {
             Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
             Returning = BindWriteReturning(update.Returning, table, source, update.Table, ref readsTarget),
-            // With a recursion in the statement no WITH relation is read before the first row needs it.
-            WriteReadsTarget = readsTarget || (usage & SqlWindowUsage.CommonTable) != 0 && _commonTableState!.HasRecursion,
+            // A statement that reads a recursive query reads no WITH relation before the first row needs it.
+            WriteReadsTarget = readsTarget || (usage & SqlWindowUsage.CommonTable) != 0 && RecursiveReads != 0,
         };
         return WrapSubqueries(input, queries);
     }

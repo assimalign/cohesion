@@ -54,6 +54,9 @@ public sealed partial class SqlDmlBatchTests
     // The search may read the table: it ends before the first write.
     [InlineData("UPDATE t SET b=b+1 WHERE EXISTS (SELECT 1 FROM t x WHERE x.k=t.k+1 AND x.b=0)", 2, 6)]
     [InlineData("WITH RECURSIVE x AS (SELECT 1 AS k UNION ALL SELECT t.k FROM t JOIN x ON t.k=x.k+1) UPDATE t SET b=b+1 WHERE k IN (SELECT k FROM x)", 3, 12)]
+    // A recursion that the statement does not read delays nothing: x is read before the first write.
+    [InlineData("WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i+1 FROM n WHERE i<3), x AS (SELECT b FROM t) " +
+        "UPDATE t SET b=CASE WHEN k>6 THEN (SELECT SUM(x.b) FROM x) ELSE b+1000 END", 3, 12)]
     [InlineData("UPDATE t SET b=9 WHERE k=100", 0, 0)]
     [InlineData("UPDATE t SET b=9 WHERE k<=4", 0, 4)]
     [InlineData("DELETE FROM t", 3, 12)]
