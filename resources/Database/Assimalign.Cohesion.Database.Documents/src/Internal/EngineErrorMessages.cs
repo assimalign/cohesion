@@ -9,6 +9,7 @@ internal static class EngineErrorMessages
 {
     internal static string DatabaseCreationFailed => ModelErrorMessages.DatabaseCreationFailed;
     internal static string DatabaseOpenFailed => ModelErrorMessages.DatabaseOpenFailed;
+    internal static string DatabaseStillOpening => ModelErrorMessages.DatabaseStillOpening;
     internal static string StorageFormatRefused => ModelErrorMessages.CatalogOpenFailed;
     internal static string DatabaseFilesBusy => ModelErrorMessages.DatabaseFilesBusy;
     internal static string DatabaseFilesNoExclusiveLocks => ModelErrorMessages.DatabaseFilesNoExclusiveLocks;

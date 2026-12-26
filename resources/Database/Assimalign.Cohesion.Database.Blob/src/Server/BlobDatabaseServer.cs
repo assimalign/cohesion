@@ -82,6 +82,7 @@ public sealed class BlobDatabaseServer : DatabaseServer
         _options = options;
         _listener = options.Listener!;
         _authenticator = options.Authenticator ?? DatabaseAuthenticator.AllowAll;
+        Opens = new DatabaseServerOpens<BlobDatabase>(engine);
     }
 
     /// <summary>
@@ -94,6 +95,11 @@ public sealed class BlobDatabaseServer : DatabaseServer
     /// <see cref="BlobDatabaseEngine.EngineOptions"/> exposes the engine's.
     /// </summary>
     internal BlobDatabaseServerOptions ServerOptions => _options;
+
+    /// <summary>
+    /// Gets the databases this server opens for its logins.
+    /// </summary>
+    internal DatabaseServerOpens<BlobDatabase> Opens { get; }
 
     // Tests can pause after publication and before the pump takes its first step.
     internal Func<BlobDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
@@ -221,6 +227,10 @@ public sealed class BlobDatabaseServer : DatabaseServer
                 }
 
                 await drain.ConfigureAwait(false);
+
+                // The stop signal has canceled every open that still runs. An open that is past the
+                // point where it can end early is waited for, as the engine's disposal waits for it.
+                await Opens.DrainAsync().ConfigureAwait(false);
                 acceptFailure?.Throw();
             }
         }

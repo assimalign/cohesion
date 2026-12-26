@@ -474,6 +474,7 @@
   <data name="TablePendingReclamation" xml:space="preserve"><value>Catalog table '{0}.{1}' has object id {2} pending reclamation.</value></data>
   <data name="TableNameDuplicate" xml:space="preserve"><value>Two catalog table records name '{0}.{1}'.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
+  <data name="DatabaseStillOpening" xml:space="preserve"><value>Database '{0}' is still being opened. Connect again later.</value></data>
 
   <data name="IdentityRangeExhausted" xml:space="preserve"><value>Identity column '{0}' has exhausted its {1} range ({2}).</value></data>
 

@@ -8562,9 +8562,9 @@ shared codec the client also speaks.
 `Connected → Startup received → Authenticating → Ready ⇄ Executing → Terminated`.
 Guardrails baked into the options because they are DoS-critical (the HTTP/1.1
 limits lesson, #791): unauthenticated connections are dropped after
-`AuthenticationTimeout`; `MaxSessions` bounds concurrency (rejections use the
-protocol `Unavailable` error); idle sessions are evicted; `StopAsync` drains
-within `ShutdownDrainTimeout` then aborts.
+`AuthenticationTimeout`, or after twice that when their database is still being opened;
+`MaxSessions` bounds concurrency (rejections use the protocol `Unavailable` error); idle sessions
+are evicted; `StopAsync` drains within `ShutdownDrainTimeout` then aborts.
 
 Implementation decisions (carried over from the machinery's prior homes — this
 record moves with the machinery):
@@ -8573,8 +8573,10 @@ record moves with the machinery):
   `UnsupportedVersion` and a close; the server then speaks
   `ProtocolVersion.Current` (minors are additive by the protocol's contract, so
   no per-minor branching yet).
-- **Database binding** checks `TryGetDatabase` on the server's engine, then tries to
-  open the database. A `DatabaseNotFoundException` gets `DatabaseNotFound` and a close.
+- **Database binding** checks `TryGetDatabase` on the server's engine, then waits for the
+  server's own open of the database
+  ([The open of a database at login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-open-of-a-database-at-login)).
+  A `DatabaseNotFoundException` gets `DatabaseNotFound` and a close.
   For any other `DatabaseException` on open, including a format refusal (#1099), the
   server authenticates the peer first. A successful authentication gets `Unavailable`
   with the engine's reason and diagnostics, stripped of file-operation details.
@@ -10359,7 +10361,7 @@ bounded peer-sent names) are in the area's
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
 | 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
@@ -10430,8 +10432,8 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot
-open or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
+still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
 database stands for. `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame; the handshake timeout and the session-close failure were silent before.
 

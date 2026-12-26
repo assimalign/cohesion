@@ -120,6 +120,7 @@
   <data name="DatabaseCreationFailed" xml:space="preserve"><value>Database '{0}' could not be created because a storage operation failed. Create it again after the condition is resolved. {1}</value></data>
   <data name="DatabaseInitializationInterrupted" xml:space="preserve"><value>Database '{0}' could not finish initialization.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
+  <data name="DatabaseStillOpening" xml:space="preserve"><value>Database '{0}' is still being opened. Connect again later.</value></data>
 
   <data name="UniqueIndexViolation" xml:space="preserve"><value>Unique index '{0}' on collection '{1}' rejects key ({2}) = ({3}) held by document '{4}' and duplicated by document '{5}'.</value></data>
 

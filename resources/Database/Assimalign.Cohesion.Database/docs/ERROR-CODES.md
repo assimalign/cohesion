@@ -69,6 +69,7 @@ immediately. The 30-second test timeout names the file and last error.
 | CK06006 | Write admission paused for a pending journal checkpoint (Degraded health) |
 | CK06007 | Unix root grants group write or access to others; a named foreign entry, failed directory inspection or failed mode change prevents automatic tightening |
 | CK06008 | Another engine or process is using or creating the database. Close it there and retry. |
+| CK06009 | The server is still opening the database at the login's deadline. Connect again later. |
 | CK06101 | A registered index root has an unsupported physical format |
 | CK06102 | An attached index reaches damaged metadata or node data |
 | CK06103 | Full-text prefix expansion exceeded its term or dictionary visit limit |
@@ -755,6 +756,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK06005 | Physical storage is absent | — |
 | CK06006 | Write admission paused for a pending journal checkpoint; persistent failures retain the offline window (#1283) | — |
 | CK06008 | Another engine or process is using or creating the database. Close it there and retry. | — |
+| CK06009 | The server is still opening the database at the login's deadline. Connect again later. | — |
 | CK07003 | Session operations overlap | — |
 | CK07004 | Session is closed | — |
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
