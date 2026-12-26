@@ -60,14 +60,15 @@ public sealed partial class SqlSetInnerSpillTests
             if (Environment.GetEnvironmentVariable("SQ_L4C_RECORD") is null)
             {
                 // Archived 1439d9ff6 on .NET 10.0.13 (both architectures); re-measured on .NET 11.0.0 x64 (24,000 B less per shape).
+                // #1524 saves 24 bytes per table scan, two per execution.
                 // #2319 saves 8 bytes per boxed statement context.
                 long expected = (RuntimeInformation.ProcessArchitecture, shape) switch
                 {
-                    (Architecture.Arm64 or Architecture.X64, 0) => 64432000,
-                    (Architecture.Arm64 or Architecture.X64, 1) => 63672000,
-                    (Architecture.Arm64 or Architecture.X64, 3) => 67200000,
-                    (Architecture.Arm64 or Architecture.X64, 4) => 62424000,
-                    (Architecture.Arm64 or Architecture.X64, 9) => 45824000,
+                    (Architecture.Arm64 or Architecture.X64, 0) => 64384000,
+                    (Architecture.Arm64 or Architecture.X64, 1) => 63624000,
+                    (Architecture.Arm64 or Architecture.X64, 3) => 67152000,
+                    (Architecture.Arm64 or Architecture.X64, 4) => 62376000,
+                    (Architecture.Arm64 or Architecture.X64, 9) => 45776000,
                     _ => throw new InvalidOperationException("Record the archived base for this architecture."),
                 };
                 measured.ShouldBe(expected);

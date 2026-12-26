@@ -51,8 +51,9 @@ public sealed class SqlHashFittingAllocationTests
             // #1880 defers the correlated projection closure, saving another 40 bytes apiece.
             // #1543 saves the 24-byte closure at transaction end on each of 1,000 executions.
             // A READ COMMITTED statement begins and ends its pin with 736 bytes less.
+            // #1524 saves 24 bytes per table scan.
             // #2319 drops the interlock field from the statement context, 8 bytes per boxed copy.
-            long[] originalBytes = [10352000, 10096000, 9680000, 4360000];
+            long[] originalBytes = [10328000, 10072000, 9656000, 4336000];
             long[] originalPeaks = [1440, 1384, 1384, 448];
             for (int index = 0; index < sql.Length; index++)
             {

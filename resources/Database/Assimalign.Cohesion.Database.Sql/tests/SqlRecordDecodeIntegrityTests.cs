@@ -63,6 +63,62 @@ public sealed class SqlRecordDecodeIntegrityTests
         failure.PageId.ShouldBe(damaged.PageId);
     }
 
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Record decode: ON CONFLICT reports a damaged row that a newer transaction wrote as damage, not as a conflict to retry (#1524)")]
+    [InlineData(RecordDamage.InvalidTag, "DO UPDATE SET val = EXCLUDED.val", true)]
+    [InlineData(RecordDamage.OtherObject, "DO UPDATE SET val = EXCLUDED.val", true)]
+    [InlineData(RecordDamage.OtherObject, "DO NOTHING", true)]
+    [InlineData(RecordDamage.ShorterThanStamps, "DO NOTHING", true)]
+    [InlineData(RecordDamage.InvalidTag, "DO NOTHING", false)]
+    public async Task ExecuteAsync_DamagedNewerUniqueRow_ShouldThrowWhatTheActionReads(RecordDamage damage, string action, bool corrupt)
+    {
+        // Arrange: the row was committed after the snapshot, which makes an intact one a conflict.
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("upsert-damage");
+        await using var session = await database.CreateSessionAsync();
+        await using var old = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, val INT NOT NULL)");
+        await using var transaction = await old.BeginTransactionAsync(IsolationLevel.Snapshot);
+        await SqlPartialIndexTests.Rows(old, "SELECT * FROM t");
+        await session.ExecuteAsync("INSERT INTO t VALUES (1,10)");
+        Damage(database, RowLocation(database, id: 1), damage);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => old.ExecuteAsync($"INSERT INTO t VALUES (1,20) ON CONFLICT(id) {action}").AsTask());
+
+        // Assert: DO NOTHING does not read the values.
+        failure.ShouldBeOfType(corrupt ? typeof(DatabaseCorruptionException) : typeof(DatabaseTransactionAbortedException));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Record decode: ON CONFLICT DO NOTHING fails on a row its first bytes do not name and reads no value of it (#1524)")]
+    [InlineData(RecordDamage.InvalidTag, false)]
+    [InlineData(RecordDamage.Truncated, false)]
+    [InlineData(RecordDamage.OtherObject, true)]
+    [InlineData(RecordDamage.ShorterThanStamps, true)]
+    public async Task ExecuteAsync_DamagedLiveUniqueRowDoNothing_ShouldReadItsStampsAlone(RecordDamage damage, bool corrupt)
+    {
+        // Arrange
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("upsert-damage");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY, val INT NOT NULL)");
+        await session.ExecuteAsync("INSERT INTO t VALUES (1,10)");
+        Damage(database, RowLocation(database, id: 1), damage);
+
+        // Act
+        DatabaseResult? result = null;
+        var failure = await Record.ExceptionAsync(async () => result = await session.ExecuteAsync("INSERT INTO t VALUES (1,20) ON CONFLICT(id) DO NOTHING"));
+
+        // Assert
+        if (corrupt)
+        {
+            failure.ShouldBeOfType<DatabaseCorruptionException>();
+            return;
+        }
+
+        failure.ShouldBeNull();
+        result.ShouldNotBeNull().AffectedCount.ShouldBe(0);
+    }
+
     /// <summary>How a test damages a row record.</summary>
     public enum RecordDamage
     {

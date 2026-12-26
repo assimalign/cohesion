@@ -216,9 +216,7 @@ internal sealed partial class SqlPlanExecutor
         // brackets we limit the work left for that wait outside the apply gate.
         // The scan retains one source-page pin across chunks, with no page latch.
         // Target writes use a different owner; decoded-row retention is bounded to 64.
-        using var scan = ScanVersions(previous, cancellationToken, statement.Metrics)
-            .Where(version => snapshot.IsVisible(version.Writer) &&
-                (version.Deleter == TransactionSequence.None || !snapshot.IsVisible(version.Deleter))).GetEnumerator();
+        using var scan = ScanVersions(previous, cancellationToken, statement.Metrics, snapshot).GetEnumerator();
         while (scan.MoveNext())
         {
             using var memory = new SqlDmlMemory(statement.Metrics, _definitions.StatementMemoryBudget);
