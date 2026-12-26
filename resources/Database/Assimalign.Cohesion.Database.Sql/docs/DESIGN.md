@@ -8228,9 +8228,10 @@ The listener filters process-wide events by names reserved to the SQL worker res
 suite, including its failing, healthy and provisional databases, to prevent cross-test matches.
 
 The group-commit flusher serves both published and provisional databases (#1275).
-It captures the storage snapshot before the instance snapshot, then flushes uncovered storages
-without taking the engine lock: create/open holds that lock while its construction commits wait
-on the durability gate. Published instances retain per-database failure/backoff handling.
+The storage snapshot lists the open databases' storages and one for each database under
+construction, several when opens run side by side. The flusher captures it before the instance
+snapshot, then flushes uncovered storages, because the commits of a construction wait on the
+durability gate. Published instances retain per-database failure/backoff handling.
 Provisional offline storages are skipped, disposed storages from failed construction are tolerated,
 and other provisional flush errors reach the constructing commit without a worker failure record.
 Only SQL and Key-Value use this provisional pass; Documents, Blob and Graph retain self-help
@@ -8375,8 +8376,8 @@ is retried like any other. Either way the database goes offline. Every operation
 `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's application reopens it
 with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a
 database already offline or closed is not counted. Until the decision a failure that never cleared
@@ -8396,8 +8397,8 @@ loop, so cadence is engine configuration; observers read it through
 
 A database disposed outside the engine (directly, or through a session's
 `SqlDatabaseSession.Database`) stays registered only until its close ends (owner decision 33 of
-2026-10-06, #1289). The close then tells the engine (`SqlDatabaseEngine.ForgetClosedDatabaseCore`,
-through the root's shared `DatabaseRegistry.Forget`), which stops tracking it, so a later
+2026-10-06, #1289). The close then tells the engine (`SqlDatabaseEngine.ForgetClosedDatabaseCore`),
+which stops tracking it, so a later
 `OpenDatabaseAsync` creates a fresh instance over the committed contents. For an
 in-memory database `InMemorySqlStorageStrategy` keeps the data, journal and backup
 streams for the engine's lifetime (`DatabaseMemoryFiles`). Open copies their bytes and
@@ -8406,18 +8407,12 @@ runs the same recovery. Engine disposal releases the bytes
 databases. While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
 and `GetDatabasesAsync` wait for the close and reopen the database, honoring the caller's token.
 A create of its name is refused as existing, and a drop or the engine's disposal waits for the
-close, so nothing reuses the files under it. A drop and an
-offline reopen wait while holding the engine's lock, as the drop's own close always did, so a
-holder's close that stalls (a data fsync that does not answer) stalls every create, open, drop,
-lookup, enumeration and handshake of the engine until it ends, and the drop's token is not
-observed during that wait (root `DESIGN.md`, "A database closed outside its engine is
-forgotten"). Before
-decision 33 the database stayed registered until it was dropped, and an open handed back the
-closed instance, whose use threw `ObjectDisposedException`. The forget reads the engine's
-lock-free instance snapshot and takes the engine's lock only through a bounded
-`Monitor.TryEnter` loop: a drop, an offline reopen and the engine's disposal dispose a database
-while holding that lock, and that disposal waits for a close a holder started, so a forget that
-blocked on the lock would deadlock with them. `SqlEngineContractTests` covers the reopen in
+close, so nothing reuses the files under it. The forget removes the instance under the lock of the
+registry, and only when the registry still holds that same instance. A holder's close that stalls
+(a fsync that does not answer) holds back the creates, opens and drops of this database and the
+engine's disposal, and no other database (root `DESIGN.md`, "A stalled close holds back its own
+database").
+`SqlEngineContractTests` covers the reopen in
 memory and on disk, closed directly and through a session (the reopened instance is new, holds
 the committed rows and not an uncommitted one, takes writes, and a second close and open keeps
 them), and the window: with the close held in its shutdown checkpoint by a data fsync that does
@@ -9806,12 +9801,13 @@ and add it again" as the only remedy.
   Canonical `AND`/`OR` chains render to the text the nested binary form rendered,
   so text stored before chains were n-ary reads back to the same chain. Reading the
   deepest definition back needs well under a default thread's stack in a release
-  build (the parser's cost is in the Sql.Language design); on a thread with less, the
+  build (the parser's cost is in the Sql.Language design), and an open runs on a thread
+  of its own with 16 MiB, whatever its caller has; on a thread with less, the
   parser reports `CS00007` rather than `CS00006`. `Load` and the bind then raise an
   `InsufficientExecutionStackException` that names the definition and says the
   catalog is not damaged, never the restore-from-backup hint, and the caller decides
-  what it means: `BindCatalog` fails the open, adding that the database should be
-  opened on a thread with a larger stack, while inside a statement (a DDL
+  what it means: `BindCatalog` fails the open, adding that the engine gave the open
+  too little stack, while inside a statement (a DDL
   re-parsing canonical text, or a table version bound on first use) the session
   fails the statement with `CS05004` like any other walk out of stack.
 - **When binding happens.** `SqlDatabase` binds every table on the recovered catalog
@@ -10140,9 +10136,7 @@ The related statement-path audit found no other shared application compilation m
 instances, and planner/evaluator expression maps are statement-local. The catalog and DDL admission
 locks protect metadata and counters, without calling SQL binding or application functions. Schema
 validation's cached hash is protected by the existing apply gate, which refuses competing applies
-without queuing and is not taken by ordinary statements. SQL's
-separate engine registry lock still spans database opening, including open-time binding; it is a
-lifecycle limitation, outside an existing session's statement path. PostgreSQL similarly separates
+without queuing and is not taken by ordinary statements. PostgreSQL similarly separates
 function metadata from execution state and defers plan preparation (`src/backend/executor/functions.c:80-105`);
 its session-local cache is not a cross-thread coordination implementation to copy here.
 

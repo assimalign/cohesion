@@ -559,9 +559,9 @@ The integration architecture, in the order the work items landed:
   refusal (`TransactionCoordinator.AbandonLockWaits`). Journal admission pauses and physical
   rewrite progress are Degraded with their existing codes and bounded detail. Health reads
   `OpenDatabases`, pending reopens and `FailedOpens` from immutable snapshots without opening,
-  reopening, waiting for databases or taking engine lifecycle locks. Create, open and drop
-  lifecycle calls take the engine's completion gate; success publishes its clear in the core's
-  section. Stored databases never attempted by this process are absent. A failed open of stored
+  reopening, waiting for databases or taking engine lifecycle locks. At most one create, open or
+  drop runs for a database name, and it publishes its outcome before it gives the name back.
+  Stored databases never attempted by this process are absent. A failed open of stored
   data remains Unhealthy, including a manual reopen with `ReopenOfflineDatabases = false`, with
   the structured failure code when present, exception type name, invariant UTC failure time and
   consecutive attempt count; exception messages never enter health. Successful open or create,

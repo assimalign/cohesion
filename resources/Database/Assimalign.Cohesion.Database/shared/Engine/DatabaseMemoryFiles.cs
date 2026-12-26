@@ -144,8 +144,8 @@ internal sealed class DatabaseMemoryFiles
 
         // Copied outside the lock, so the copy of a large database never blocks a lookup or a
         // create of another name. The closed streams cannot change any more, and the copy is
-        // published only if no other open, and no drop and create, replaced them meanwhile; the
-        // engines serialize their opens, so that is a defect of the caller, reported.
+        // published only if no other open, and no drop and create, replaced them meanwhile. An
+        // engine runs one operation of a name at a time, so that is a defect of the caller, reported.
         var reopened = new Files(Copy(closed.Data), Copy(closed.Journal), Copy(closed.Backup));
         lock (_sync)
         {

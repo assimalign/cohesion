@@ -78,9 +78,8 @@ a test. Transactions DESIGN records the lock order, events and exact counters. N
 Catalog writers wait for admission without holding the catalog monitor. Bootstrap runs before
 the size trigger is armed. The checkpointer never reads the catalog or exports registrations. The
 B-tree keeps its root page id through splits, merges and purges, so the bootstrap registration stays
-right for the life of the database. A close therefore writes no registration, and a drop or the
-disposal of the engine no longer waits for the grouped flush of one under the engine's lock (#2277).
-What such a close still does under that lock is the checkpoint of the storage.
+right for the life of the database. A close therefore writes no registration and waits for no
+grouped flush of one (#2277). What it still does is the checkpoint of the storage.
 
 ## Refused opens preserve every file (#1744)
 
@@ -871,9 +870,10 @@ The listener filters process-wide events by names reserved to the Key-Value work
 suite, including its failing, healthy and provisional databases, to prevent cross-test matches.
 
 The group-commit flusher serves both published databases and provisional file sets (#1275).
-It captures the storage snapshot before the instance snapshot, then flushes uncovered storages
-without taking the engine lock: create/open holds that lock while its construction commits wait
-on the durability gate. Published instances retain per-database failure/backoff handling.
+The storage snapshot lists the open databases' storages and one for each database under
+construction, several when opens run side by side. The flusher captures it before the instance
+snapshot, then flushes uncovered storages, because the commits of a construction wait on the
+durability gate. Published instances retain per-database failure/backoff handling.
 Provisional offline storages are skipped, disposed storages from failed construction are tolerated,
 and other provisional flush errors reach the constructing commit without a worker failure record.
 Only SQL and Key-Value use this provisional pass; Documents, Blob and Graph retain self-help
@@ -947,8 +947,8 @@ is retried like any other. Once offline, every operation is refused with
 `OfflineDatabases` until `OpenDatabaseAsync` reopens it (a hosted engine's application reopens it
 with backoff, owner decision 22). The engine takes it offline on a thread-pool thread, never the worker's,
 so a give-up that waits for a hung fsync of that database holds back none of the others, and it
-finds the database in its published snapshot, without its registry lock, so it never waits for
-another's open. Once the database is offline, or whenever it closes, the engine ends every
+finds the database in its published snapshot, without its registry lock.
+Once the database is offline, or whenever it closes, the engine ends every
 worker's failure record of it, so the engine reports `Running` at once and a reopened database
 starts a new streak; a
 database already offline or closed is not counted. `KeyValueWorkerResilienceTests` pins it: a
@@ -976,26 +976,18 @@ retains offline open instances and excludes closing ones.
 **A database closed outside the engine is skipped, then forgotten** (owner decision 33 of
 2026-10-06, #1289). A database its holder disposed (directly; `session.Database` is the same
 instance) stays registered only until its close ends. The close then tells the engine
-(`KeyValueDatabaseEngine.ForgetClosedDatabaseCore`, through the root's shared
-`DatabaseRegistry.Forget`), which stops tracking it, so a later `OpenDatabaseAsync` opens it again
+(`KeyValueDatabaseEngine.ForgetClosedDatabaseCore`), which stops tracking it, so a later
+`OpenDatabaseAsync` opens it again
 from its files as a new instance with every committed entry. In memory,
 `InMemoryKeyValueStorageStrategy` retains the three streams in `DatabaseMemoryFiles`
 until engine disposal. Reopening copies the closed streams and runs recovery over the copies.
 While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
 and `GetDatabasesAsync` wait for the close and reopen the database. A create of its name is refused
 as existing, and a drop or the engine's disposal waits for the close, so nothing reuses the files
-under it. Before decision 33 `OpenDatabaseAsync`,
-`TryGetDatabase` and `GetDatabasesAsync` returned the closed instance, which refused a new session
-with `ObjectDisposedException`, until the database was dropped or the engine recreated. The
-forget reads the engine's lock-free instance snapshot and takes the engine's lock only through a
-bounded `Monitor.TryEnter` loop: a drop, an offline reopen and the engine's disposal dispose a
-database while holding that lock, and that disposal waits for a close a holder started, so a
-forget that blocked on the lock would deadlock with them. The engine's create, open and drop now
-also check its disposal under the lock, so none of them registers or drops a database after the
-engine's disposal has taken its snapshot. Because a drop and an offline reopen wait for a holder's
-close under that lock, a close that stalls (a fsync that does not answer) stalls the engine's
-other registry operations until it ends, and a drop's token is not observed meanwhile (root
-`DESIGN.md`, "A stalled close stalls the engine's registry").
+under it. The forget removes the instance under the lock of the registry, and only when the
+registry still holds that same instance. A holder's close that stalls (a fsync that does not
+answer) holds back the creates, opens and drops of this database and the engine's disposal, and no
+other database (root `DESIGN.md`, "A stalled close holds back its own database").
 
 For the window between the close and the forget the workers skip the database:
 `KeyValueDatabase.IsClosed` reads the base's disposed flag, `KeyValueDatabaseEngine.IsOpen` is

@@ -976,9 +976,9 @@ public sealed class DatabaseEventSourceTests
         engine.OpenBarrier = release.Task;
         using var recorder = new DatabaseEventRecorder(EventLevel.Informational);
 
-        // Act: two opens both find no instance before the call and wait in the core together;
-        // released, they share the one instance the first makes. Then an open of the open database,
-        // and, once it is closed, an open that makes another instance.
+        // Act: the second caller finds no instance either and joins the open that waits in the core;
+        // released, both get the one instance it makes. Then an open of the open database, and, once
+        // it is closed, an open that makes another instance.
         var first = engine.OpenDatabaseAsync("raced");
         var second = engine.OpenDatabaseAsync("raced");
         release.SetResult();

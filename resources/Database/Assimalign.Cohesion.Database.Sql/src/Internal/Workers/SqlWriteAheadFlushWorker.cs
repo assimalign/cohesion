@@ -54,7 +54,7 @@ internal sealed class SqlWriteAheadFlushWorker : DatabaseWriteWorker<SqlDatabase
 
     protected override SqlDatabase[] GetDatabases()
     {
-        // Publication order is storage -> instance. Never take the engine lock on a lane.
+        // Publication order is storage -> instance.
         _storages = _engine.GetStorageSnapshot();
         return _engine.GetInstanceSnapshot();
     }
