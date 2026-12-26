@@ -107,7 +107,7 @@ coordinates use six cube faces with common rays at the antimeridian and poles.
 
 An earlier binding wins first. The ordinary planner compares exact seeks,
 label and type scans by the existing estimates, with exact seeks winning ties
-and a row-dependent MERGE seek retaining its priority. A usable trigram can
+and a seek by a value of the row keeping its place. A usable trigram can
 replace the winning label scan. A point seek then replaces a remaining
 single label or type scan at that position with the same estimate, provided
 the pattern requires that owner. When the winning scan has no usable point
@@ -1582,7 +1582,8 @@ so this cache adds no object size or eager allocation to ordinary writes. This f
 value lookup of transaction-state index additions at
 `community/kernel/src/main/java/org/neo4j/kernel/impl/newapi/TxStateIndexChanges.java:333-345`
 (local clone, behavior consulted; no code copied). Latest probes retain
-the dropped-index fallback to a label scan. Ordinary MATCH anchor selection is unchanged.
+the dropped-index fallback to a label scan. MATCH chooses its own seeks by a value of the row
+([below](#seeks-by-a-value-of-the-row)).
 EXPLAIN describes the probe and both branches; InMemory/TCP conformance and NativeAOT exercise the
 same stage. Ordinary INSERT/SET/DELETE/MATCH retain their existing paths and lock resources. Release fixtures
 retain their base allocation ceilings: the MERGE count box is allocated only in its branch, and
@@ -2375,7 +2376,8 @@ Typed and query parameters follow the same [numeric store assignment](#numeric-s
 when written to a property. Comparisons use their exact numeric values.
 
 Non-null parameters in inline maps or either side of a WHERE property equality supply index
-anchors, just as literals do; null supplies no anchor. Every execution chooses its anchors for its
+anchors, just as literals do; null and a value that no exact index holds, such as a vector, supply
+no anchor. Every execution chooses its anchors for its
 own values, also when it runs a kept plan ([Repeated statements](#repeated-statements-1538)).
 Execute and ExecutePaths bind the existing named scalar map on the wire without changing frame
 encoding; unbound parameters return ExecutionFailure carrying CG05001 and leave the connection
@@ -2545,6 +2547,41 @@ exhaustion is `CG05020`; work or the 64-hop path limit is `CG05004`, never silen
 Cancellation is observed during expansion and materialization. Repeated node/relationship
 variables enforce identity equality, and conflicting variable kinds fail before execution.
 
+
+### Seeks by a value of the row
+
+An equality can also take its value from the row that reaches the path: `x`, `e.from` or `e[0]`
+after UNWIND, `b.k` of an earlier clause or path, or an expression over them. Without this seek,
+the usual statement that loads edges,
+`UNWIND $edges AS e MATCH (a:N {k: e.from}) MATCH (b:N {k: e.to}) INSERT (a)-[:R]->(b)`,
+reads every `N` twice for each edge.
+
+```mermaid
+flowchart TD
+    Equality["a.k = expression"] --> Known{"Does the row supply<br/>all its variables?"}
+    Known -->|no| Residual["Checked for each candidate"]
+    Known -->|yes| Compare{"One entry in 200 of the label:<br/>fewer than other anchors?"}
+    Compare -->|no| Residual
+    Compare -->|yes| Row["Read the value of each row"]
+    Row -->|NULL| None["No match"]
+    Row -->|"No exact index holds it,<br/>or it cannot be read"| Scan["The best other anchor"]
+    Row -->|"Any other value"| Seek["Index seek"]
+```
+
+- **The planner chooses the seek once.** The row supplies the variables of earlier clauses, of
+  earlier paths of the same MATCH and of the statement around a subquery. A variable that the same
+  or a later path binds has no value yet, so its equality stays a residual.
+- **The count is assumed.** The planner does not know the value, so it takes one entry in 200 of the
+  label, at least 1. PostgreSQL does the same without statistics (`DEFAULT_EQ_SEL` in
+  `src/include/utils/selfuncs.h`; behavior consulted, no code copied). A label, a union or a type
+  with fewer entries stays the anchor. The seek of a constant wins a tie, because its count is
+  known. EXPLAIN shows the expression and leaves the estimate NULL.
+- **The executor reads the value once per row**, before it opens the index. NULL equals nothing. For
+  a value that no exact index holds (a list, a map, a point, a vector) and for an expression that
+  fails, it starts at the best other anchor, which the plan keeps in `GraphRowAnchor.Otherwise`. The
+  statement then gives the rows or the error that it gives without this seek.
+- **MERGE keeps its own rule**: its seek goes ahead of every scan, because the nodes that it creates
+  are in no published count.
 
 ### GQL path modes (#1733)
 
@@ -3242,7 +3279,7 @@ with both count fields null in T1.
 | `Match`, `Insert`, `Delete`, `DetachDelete` | Statement intent; details include residual filtering and an unsatisfiable-match flag |
 | `Match`, `OptionalMatch` below the root | Ordered matching clauses when there are several clauses or an optional; details include the local filter, unsatisfiable flag and new bindings null-extended on optional failure |
 | `ExpandPath` | One chosen finite MATCH pattern |
-| `NodeScan`, `LabelScan`, `IndexSeek` | Its actual anchor node ordinal, label, property and equality value; a seek reports the catalog index name (or physical label/property identity if catalog metadata is absent) |
+| `NodeScan`, `LabelScan`, `IndexSeek` | Its actual anchor node ordinal, label, property and equality value. A value of the row is shown as its expression, and the estimate is NULL. A seek reports the catalog index name (or physical label/property identity if catalog metadata is absent) |
 | `PointIndexSeek` | Selected node label or relationship type, index name, property and predicate kind (distance, box or equality). Execution checks the bound cover and retains the WHERE residual |
 | `RelationshipTypeScan` | Its anchor edge ordinal, direction and selected type names; postings tuple, union combination and physical/viable counting rules; no adjacency expansion for the posting edge |
 | `Expand` | One relationship expansion, in executor order: right of the anchor, then left; includes edge ordinal, direction and type/label expression |

@@ -71,8 +71,8 @@ internal sealed partial class GraphPlanner
     private GraphAnchor Anchor(GraphPathShape shape, AnchorSources sources, GqlExpression? predicate, IReadOnlySet<string> bound,
         IReadOnlySet<string>? inputs, CancellationToken token, bool sourceOnly, bool merging)
     {
-        var scans = inputs is not null && _database.Store.HasPointIndexes ? new List<GraphAnchor>() : null;
-        var anchor = ChooseAnchor(shape, sources, bound, token, sourceOnly, merging, scans);
+        var scans = predicate is not null && inputs is not null && _database.Store.HasPointIndexes ? new List<GraphAnchor>() : null;
+        var anchor = ChooseAnchor(shape, sources, bound, token, sourceOnly, merging, scans, inputs);
         return scans is not null && anchor.Property is null && anchor.UnionLabels is null
             ? PointAnchor(anchor, scans, shape, predicate!, inputs!, bound, token) : anchor;
     }
@@ -173,7 +173,8 @@ internal sealed partial class GraphPlanner
                 (vector ? _database.Store.FindVectorIndex(search.Index.Name, _snapshot) is null : _database.Store.FindPostings(search.Index.Name, _snapshot) is null);
             return search with { Limit = (int?)limit };
         }
-        var sources = keep ? null : new AnchorSources(_database, _snapshot, clause.Paths.Any(path => path.Selection is not null) ? null : clause.Predicate, _parameters);
+        var predicate = clause.Paths.Any(path => path.Selection is not null) ? null : clause.Predicate;
+        var sources = keep ? null : new AnchorSources(this, predicate, _parameters);
         var paths = new GraphPathPlan[clause.Paths.Count];
         for (int i = 0; i < paths.Length; i++)
         {
@@ -183,7 +184,7 @@ internal sealed partial class GraphPlanner
                 return clause;
             }
             paths[i] = sources is null ? path with { Anchor = _openAnchor }
-                : new GraphPathPlan(path.Pattern, Anchor(shape, sources, clause.Predicate, path.Bound, path.Inputs, token,
+                : new GraphPathPlan(path.Pattern, Anchor(shape, sources, predicate, path.Bound, path.Inputs, token,
                     sourceOnly: path.Selection is not null, merging: clause.Stage is GqlMergeStage)) { Shape = shape, Selection = path.Selection };
         }
         return clause with { Paths = paths };
