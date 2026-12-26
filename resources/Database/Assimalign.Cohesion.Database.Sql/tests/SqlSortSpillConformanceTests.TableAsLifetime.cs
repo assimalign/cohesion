@@ -195,15 +195,25 @@ public sealed partial class SqlSortSpillConformanceTests
             database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse();
             await using (var other = await database.CreateSessionAsync(guard.Token))
             {
-                var failure = await Should.ThrowAsync<DatabaseObjectLockedException>(async () =>
-                    await other.ExecuteAsync("CREATE VIEW parked_view AS SELECT 1 AS id", cancellationToken: guard.Token));
-                failure.Operation.ShouldBe("SQL definition DDL");
-                _output.WriteLine($"CTAS_PARKED|spill={spill}|viewRefusal={failure.Operation}|diagnostics={string.Join(',', failure.Diagnostics.Select(d => d.Code))}");
+                // A definition statement waits for admission and then for the copy's shared
+                // lease. Cancel it, so it holds nothing while the table DDL below waits.
+                int Waits() => recorder.Events.Count(e => e.EventId == 25 && Equals(e.Payload![0], database.DataStorage.Name.ToString()));
+                await using (var viewer = await database.CreateSessionAsync(guard.Token))
+                {
+                    using var viewCancel = CancellationTokenSource.CreateLinkedTokenSource(guard.Token);
+                    int before = Waits();
+                    var view = viewer.ExecuteAsync("CREATE VIEW parked_view AS SELECT 1 AS id", cancellationToken: viewCancel.Token).AsTask();
+                    while (Waits() == before) { view.IsCompleted.ShouldBeFalse(); await Task.Delay(1, guard.Token); }
+                    viewCancel.Cancel();
+                    await Should.ThrowAsync<OperationCanceledException>(() => view);
+                }
+                int parked = Waits();
+                _output.WriteLine($"CTAS_PARKED|spill={spill}|viewWait=Canceled");
                 // Both heap publication and tree creation share the copy's admission pause.
                 await using var indexed = await database.CreateSessionAsync(guard.Token);
                 var heap = other.ExecuteAsync("CREATE TABLE unrelated(id INT)", cancellationToken: guard.Token).AsTask();
                 var creating = indexed.ExecuteAsync("CREATE TABLE needs_data(id INT PRIMARY KEY)", cancellationToken: guard.Token).AsTask();
-                while (recorder.Events.Count(e => e.EventId == 25 && Equals(e.Payload![0], database.DataStorage.Name.ToString())) < 3)
+                while (Waits() < parked + 2)
                 {
                     if (heap.IsCompleted) { await heap; break; }
                     if (creating.IsCompleted) { await creating; break; }

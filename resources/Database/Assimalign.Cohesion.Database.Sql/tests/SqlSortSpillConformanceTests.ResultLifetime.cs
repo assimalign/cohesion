@@ -35,9 +35,8 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var session = await database.CreateSessionAsync();
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, default);
         var timestamp = new DateTimeOffset(2026, 11, 2, 12, 30, 0, TimeSpan.FromHours(-5));
-        var timeout = schema is null ? TimeSpan.Zero : TimeSpan.FromSeconds(7);
         var original = new SqlStatementContext(transaction, database.Coordinator, schema, "db",
-            transactionStart: timestamp, metadataLockTimeout: timeout);
+            transactionStart: timestamp);
         try
         {
             // Act
@@ -52,7 +51,6 @@ public sealed partial class SqlSortSpillConformanceTests
             {
                 context.TransactionStart.ShouldBe(timestamp.ToUniversalTime());
                 context.ProvisioningSchema.ShouldBe(schema); context.DatabaseName.ShouldBe("db");
-                context.MetadataLockTimeout.ShouldBe(timeout);
                 context.Metrics.ShouldBeSameAs(original.Metrics);
             }
         }
