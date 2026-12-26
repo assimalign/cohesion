@@ -154,7 +154,7 @@ public sealed class PostingBulkBuildTests
 
         // Act
         var error = Should.Throw<IndexException>(() =>
-            index.BulkBuild(writer, documents, postings.Append(invalid), CancellationToken.None).ToArray());
+            index.BulkBuild(writer, documents, postings.Append(invalid)).ToArray());
 
         // Assert
         error.Message.ShouldContain("CK06108");
@@ -206,7 +206,7 @@ public sealed class PostingBulkBuildTests
 
         // Act
         var error = Should.Throw<IndexException>(() =>
-            index.BulkBuild(writer, [(20UL, 1)], [(term, 20UL, default)], CancellationToken.None).ToArray());
+            index.BulkBuild(writer, [(20UL, 1)], [(term, 20UL, default)]).ToArray());
 
         // Assert
         error.Message.ShouldContain("CK06109");
@@ -319,6 +319,69 @@ public sealed class PostingBulkBuildTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - BulkBuild: Should look documents up in the written pages only beyond the granted memory")]
+    [InlineData(null, 3_000)]
+    [InlineData(0, 3_000)]
+    [InlineData(1, 1_976)]
+    [InlineData(2, 952)]
+    [InlineData(3, 0)]
+    public async Task BulkBuild_ReservedMemory_ShouldReplaceLookups(int? grants, int lookups)
+    {
+        // Arrange: four documents share a group of the reference set, so 256 groups hold 1,024 documents.
+        const int count = 3_000;
+        await using var harness = new IndexTestHarness();
+        var (_, index) = await PostingTestModel.CreateAsync(harness);
+        var writer = PostingTestModel.View(10);
+        var key = PostingTerm.EncodeKey("each");
+        ulong[] references = Enumerable.Range(0, count).Select(i => ((ulong)i / 4 << 16) + (ulong)i % 4).ToArray();
+        int branches = 0, asked = 0;
+        index.BranchSearchedForTest = _ => branches++;
+        Func<long, bool>? reserve = grants is null ? null : bytes =>
+        {
+            bytes.ShouldBe(PostingReferenceSet.SegmentBytes);
+            return asked++ < grants;
+        };
+
+        // Act
+        int consumed = index.BulkBuild(writer, references.Select(reference => (reference, 1)),
+            references.Select(reference => (key, reference, ReadOnlyMemory<byte>.Empty)), reserve).Sum();
+
+        // Assert
+        branches.ShouldBe(lookups);
+        asked.ShouldBe(grants is { } limit ? Math.Min(limit + 1, 3) : 0);
+        consumed.ShouldBe(2 * count);
+        (await PostingTestModel.ReferencesAsync(index, writer, key)).ShouldBe(references);
+        index.GetCounters(key).ShouldBe(new PostingCounters(count, count, count));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - BulkBuild: Should refuse a posting without a document with and without memory for the references")]
+    [InlineData(0, 4_000)]
+    [InlineData(1, 4_000)]
+    [InlineData(1, 1_999_998)]
+    [InlineData(int.MaxValue, 4_000)]
+    [InlineData(int.MaxValue, 4_001)]
+    [InlineData(int.MaxValue, 1_999_998)]
+    [InlineData(int.MaxValue, 0)]
+    [InlineData(int.MaxValue, 2_000_001)]
+    public async Task BulkBuild_PostingWithoutDocument_ShouldRefuseInput(int grants, int reference)
+    {
+        // Arrange: every reference from 1,000 to 2,000,000 that 1,000 divides, without 4,000.
+        await using var harness = new IndexTestHarness();
+        var (_, index) = await PostingTestModel.CreateAsync(harness);
+        var writer = PostingTestModel.View(10);
+        var key = PostingTerm.EncodeKey("lost");
+        var documents = Enumerable.Range(1, 2_000).Where(i => i != 4).Select(i => ((ulong)i * 1_000, 1));
+
+        // Act
+        var error = Should.Throw<IndexException>(() =>
+            index.BulkBuild(writer, documents, [(key, (ulong)reference, default)], _ => grants-- > 0).ToArray());
+
+        // Assert
+        error.Message.ShouldContain("CK06108");
+        index.GetCounters(key).ShouldBe(default(PostingCounters));
+        index.GetDocumentLength(writer, 1_000).ShouldBeNull();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - BulkBuild: full dictionary leaves reach the disk with their batch, not with the installation")]
     public async Task BulkBuild_ManyTerms_ShouldWriteDictionaryLeavesWithTheirBatch()
     {
@@ -342,10 +405,11 @@ public sealed class PostingBulkBuildTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - BulkBuild: seeded corpora agree with ordinary inserts before and after writes, undo and purge")]
-    [InlineData(1626, 20_003)]
-    [InlineData(1627, 461)]
-    [InlineData(1628, 509)]
-    public async Task BulkBuild_RandomDocumentsAndLaterMutations_ShouldMatchOrdinaryBuild(int seed, int count)
+    [InlineData(1626, 20_003, 0)]
+    [InlineData(1626, 20_003, int.MaxValue)]
+    [InlineData(1627, 461, 0)]
+    [InlineData(1628, 509, 1)]
+    public async Task BulkBuild_RandomDocumentsAndLaterMutations_ShouldMatchOrdinaryBuild(int seed, int count, int grants)
     {
         // Arrange
         var documents = MakeDocuments(seed, count);
@@ -372,7 +436,7 @@ public sealed class PostingBulkBuildTests
         // Act
         int consumed = 0;
         chunks = 0;
-        foreach (int size in bulk.BulkBuild(writer, documents.Select(doc => (doc.Reference, doc.Length)), sorted))
+        foreach (int size in bulk.BulkBuild(writer, documents.Select(doc => (doc.Reference, doc.Length)), sorted, _ => grants-- > 0))
         {
             size.ShouldBeInRange(1, 64);
             consumed += size;

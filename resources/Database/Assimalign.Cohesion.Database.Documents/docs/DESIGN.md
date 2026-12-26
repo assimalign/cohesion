@@ -2510,7 +2510,10 @@ writes a negative-root registration for its owner. The owner stays pinned while 
 is active. Stage visible references and lengths in unsigned reference order and postings
 in bytewise term, unsigned reference order. `DocumentPostingBuildInput` holds both inputs. It
 charges 48 bytes for a document and 192 bytes for a posting plus the bytes of its term and
-payload. Each document's extraction and 192 KiB of core workspace are charged beside it.
+payload. Each document's extraction and 192 KiB of core workspace are charged beside it. The
+core also keeps the documents' references in 4 KiB steps, about 16 bytes for each page of
+documents, when the budget has them left after the input is complete. A refusal of these makes the
+build slower and does not fail it.
 
 The first refusal hands every entry to one `StorageTempSorter` in the engine's temporary space.
 The sorter takes a quarter of the grant that the entries leave, at least 64 KiB, and the rest

@@ -381,7 +381,10 @@ work even for small pages.
 
 Builds charge owner and key discovery, candidate visits, an analysis high-water
 mark, 192 KiB for build workspace, 64 bytes per length marker and 192 bytes plus
-encoded key and payload per posting. Maintenance charges each analyzed value,
+encoded key and payload per posting. The build keeps the references of the elements in
+4 KiB steps, about 16 bytes for each record page, while the statement's memory has them
+left. A refusal of these makes the build slower and does not fail it.
+Maintenance charges each analyzed value,
 including old versions, and its lexemes and positions. Work includes Unicode scalar
 visits and term and marker processing. Search charges query scalars, field expansion,
 each visible match on both passes and relationship endpoint reads. Each posting pass

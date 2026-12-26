@@ -93,7 +93,7 @@ internal sealed partial class DocumentCatalog
         }
         input.Complete();
         var admission = TransactionCheckpointInterlock.ForStorage(_storage);
-        using var build = index.BulkBuild(context.Snapshot, input.Documents(), input.Postings(), token).GetEnumerator();
+        using var build = index.BulkBuild(context.Snapshot, input.Documents(), input.Postings(), input.TryReserve, token).GetEnumerator();
         while (true)
         {
             AfterIndexRetirementMutation?.Invoke("build-chunk-start");

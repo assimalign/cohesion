@@ -393,10 +393,19 @@ supplies (term bytes, reference, payload) in strict unsigned lexicographic
 order by term and then unsigned order by reference. The caller supplies at most
 `PostingIndex.MaxTerms` distinct terms per document. Indexing
 checks order across batch boundaries, key and payload sizes, and membership in
-the document stream. For consecutive document references the endpoints prove
-membership. Sparse references use the staged marker tree. Invalid input raises
-CK06108. A populated dictionary, a reattached handle or a second build attempt
-raises CK06109.
+the document stream. Invalid input raises CK06108. A populated dictionary, a
+reattached handle or a second build attempt raises CK06109.
+
+A model packs a page and a slot into a reference, so the references of one page are
+neighbors and there is a gap to the next page. `PostingReferenceSet` keeps them in
+memory: a group of 16 bytes, a number and 64 bits, for each 64 neighboring
+references with a document in ascending order. A binary search finds the group of a
+posting. A page of documents takes about 16 bytes, and 200,000 small documents take
+160 KB. The set asks the caller's `reserveMemory` for 256 groups at a time. After a
+refusal it covers the references up to there. For the references after them, and
+without the function, the build seeks every posting's document in the staged marker
+tree, which decodes half a leaf on average. References without any gap need no
+memory: the first, the last and their count prove membership.
 
 Calling `BulkBuild` validates the arguments. Its first `MoveNext` checks the
 target and reserves the handle for this build. A sequence left unenumerated

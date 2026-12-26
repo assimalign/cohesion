@@ -32,6 +32,17 @@ internal sealed class GraphMemoryOwner : IDisposable
         _bytes += bytes;
     }
 
+    /// <summary>
+    /// Adds bytes when the statement's limit has them left.
+    /// </summary>
+    internal bool TryAdd(long bytes)
+    {
+        ObjectDisposedException.ThrowIf(_memory is null, this);
+        if (bytes > _memory.Limit - _memory.RetainedBytes) { return false; }
+        Add(bytes);
+        return true;
+    }
+
     internal void Release(long bytes)
     {
         ObjectDisposedException.ThrowIf(_memory is null, this);

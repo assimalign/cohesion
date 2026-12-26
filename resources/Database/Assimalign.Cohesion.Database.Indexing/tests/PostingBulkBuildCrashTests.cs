@@ -70,7 +70,7 @@ public sealed class PostingBulkBuildCrashTests
         var journal = new CrashSimulationStream(writeThrough: false) { DurableFlushesOnly = true };
         await using var harness = new IndexTestHarness(journal: journal);
         var (_, index) = await PostingTestModel.CreateAsync(harness);
-        using var build = index.BulkBuild(PostingTestModel.View(10), Markers(), Postings(), limit, CancellationToken.None).GetEnumerator();
+        using var build = index.BulkBuild(PostingTestModel.View(10), Markers(), Postings(), limit, null, CancellationToken.None).GetEnumerator();
         long confirmed = harness.Storage.JournalLength;
         int initial = journal.FlushCount;
 
@@ -106,12 +106,12 @@ public sealed class PostingBulkBuildCrashTests
         await harness.CommitAsync(creator);
         long confirmed = journal.CaptureDurable().LongLength;
         int flushes = journal.FlushCount;
-        first.BulkBuild(PostingTestModel.View(10), Markers(), Postings(), CancellationToken.None).Sum().ShouldBe(2 * Documents);
+        first.BulkBuild(PostingTestModel.View(10), Markers(), Postings()).Sum().ShouldBe(2 * Documents);
         long start = harness.Storage.JournalLength;
         start.ShouldBeGreaterThan(confirmed);
         journal.FlushCount.ShouldBe(flushes);
         int limit = checked((int)(start - confirmed) + 1);
-        using var build = second.BulkBuild(PostingTestModel.View(11), Markers(), Postings(), limit, CancellationToken.None).GetEnumerator();
+        using var build = second.BulkBuild(PostingTestModel.View(11), Markers(), Postings(), limit, null, CancellationToken.None).GetEnumerator();
 
         // Act
         build.MoveNext().ShouldBeTrue();
@@ -137,7 +137,7 @@ public sealed class PostingBulkBuildCrashTests
         await ReserveOwnerAsync(harness);
         var catalogRegistration = harness.IndexManager.ExportRegistrations();
         var (_, index) = await PostingTestModel.CreateAsync(harness);
-        using var build = index.BulkBuild(PostingTestModel.View(10), Markers(), Postings(), 1, CancellationToken.None).GetEnumerator();
+        using var build = index.BulkBuild(PostingTestModel.View(10), Markers(), Postings(), 1, null, CancellationToken.None).GetEnumerator();
         for (int consumed = 0; consumed < 2 * Documents; consumed += build.Current)
         {
             build.MoveNext().ShouldBeTrue();
@@ -189,7 +189,7 @@ public sealed class PostingBulkBuildCrashTests
         try
         {
             using var cancellation = new CancellationTokenSource();
-            using var build = index.BulkBuild(PostingTestModel.View(10), Markers(), Postings(), cancellation.Token).GetEnumerator();
+            using var build = index.BulkBuild(PostingTestModel.View(10), Markers(), Postings(), cancellationToken: cancellation.Token).GetEnumerator();
             int consumed = 0;
             while (true)
             {
