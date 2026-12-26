@@ -72,6 +72,12 @@ public sealed class GraphQueryRequest : GraphRequest
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gql);
         var statement = (GqlQueryStatement)new GqlQueryParser(allowCustomFunctions: true, options).Parse(gql);
+        ThrowIfInvalid(statement);
+        return new GraphQueryRequest(statement, parameters);
+    }
+
+    internal static void ThrowIfInvalid(GqlQueryStatement statement)
+    {
         var error = statement.FirstError;
         if (error is not null)
         {
@@ -80,7 +86,6 @@ public sealed class GraphQueryRequest : GraphRequest
             if (error.Code == GraphStatementTooComplex.ParserCode) { throw GraphStatementTooComplex.FromParse(error); }
             throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphQueryRequestFromGqlDatabaseParse, error.Code, error.Message), statement.Diagnostics);
         }
-        return new GraphQueryRequest(statement, parameters);
     }
 
     private sealed class DebugView

@@ -390,8 +390,9 @@ Lock markers use a lazy per-writer grant journal under the lock-table monitor. E
 mode mask remembers its preceding mask and first-grant stamp. Same-mode regrants do no journal
 lookup or append, so journal size follows distinct resources and mode changes.
 Reverse undo restores the exact pre-marker mask, releasing newly acquired resources and key
-locks and reverting upgrades while preserving earlier holdings. Release retains the journal
-when an enclosing marker remains, transferring the child grants to that scope; last release
+locks and reverting upgrades while preserving earlier holdings. A lock that `ReleaseSince` gave
+up after the marker stays free, because another owner can hold it by then. Release retains the
+journal when an enclosing marker remains, transferring the child grants to that scope; last release
 transfers all grants to the root. End drops the journal; the last marked owner's release or end
 resets the journal directory to null and restores the lookup-free grant path. The waits-for graph continues to be
 read from the current table and queue; undo schedules every affected queue before notifying
@@ -1304,22 +1305,39 @@ larger than 64 KB, so it is bounded (#1390 review): at most 16 blockers of the w
 4 queued requests of each, and 4 blockers of each of those, the rest counted (`... (+N more)`,
 `and N more requests`).
 
-**Release visits only the owner's resources (#1363 review).** Beside the table, the lock
-manager lists every resource each owner was granted or queued for, and `ReleaseAll` and
-`AbandonPending` walk that list instead of the whole table. Waking waiters only there loses
-nothing: a request waits only for the grants and the queued requests of its own resource, and
-every grant and queued request of the owner is on a resource the list names, so no waiter
-elsewhere becomes grantable when an owner leaves. Before, every transaction end enumerated the table under the
-lock manager's lock, so its cost grew with every other transaction's locks and with the
-table's high-water mark (a dictionary enumerates every slot it ever used): after one
-transaction deleted 200,000 keys or rows, every later end paid for 200,000 slots with the table
-empty. An auto-commit KeyValuePair `GET` took 158 µs and a Sql primary-key seek 321 µs then,
-and 2.1 and 16 µs with the owner's list (in-memory engine, Release, four alternating process
-pairs pinned to the same cores); with an empty history the two are equal within noise. A resource stays
-listed after the owner's wait for it was canceled; the release then finds no grant or request
-of the owner there. PostgreSQL's `LockReleaseAll` likewise walks the backend's own lock table
-and proc-lock lists, never the shared table (`src/backend/storage/lmgr/lock.c:2338`, `:2377`,
-`:2511-2540`).
+**A lock takes little memory.** A transaction keeps a lock for every key it writes until it ends, so
+a million inserted rows are a million entries. Nearly every entry has one holder and never a queue.
+So an entry stores one holder in place. Its list of further holders and its queue exist from the
+moment somebody needs them. The table is a set of entries that finds an entry by its resource, so
+it stores the resource once. When an owner ends and leaves a table of more than 1,024 places with
+seven of eight free, the table gives them back. What an owner holds is a list of entries, 8 bytes
+for each.
+
+| One transaction, one session | Bytes for each | Time for each |
+| --- | --- | --- |
+| Exclusive lock on one of 1,000,000 keys | 116, of which the entry is 80 | 400 ns to take, 95 ns to release |
+| Row inserted into an SQL table with a primary key | 141, with one lock | |
+| Row updated by SQL | 281, with two locks | |
+| Pair written by Key-Value | 272, with two locks | |
+
+The lock manager never escalates. SQL Server replaces the row locks of a statement by one lock on
+the table once they reach 5,000, and other writers of the table then wait, also those on other rows.
+Here every written key keeps its own lock, so the number of rows a transaction writes never changes
+who waits. PostgreSQL has no such limit either, because it notes a row's lock in the row. The one
+place that takes a single lock after a number of them is Graph's `MERGE`, for its patterns.
+
+**Release visits only the owner's resources (#1363 review).** Beside the table, the lock manager
+lists the entries each owner holds, in the order of their first grants. `ReleaseAll` walks that
+list and the owner's queued requests instead of the whole table, and `AbandonPending` walks the
+queued requests. Waking waiters only there loses nothing: a request waits only for the grants and
+the queued requests of its own resource, and the two lists name every grant and queued request of
+the owner, so no waiter elsewhere becomes grantable when an owner leaves. An end that enumerated
+the table would pay for every other transaction's locks. In a table of 200,000 places, an
+auto-commit KeyValuePair `GET` took 158 µs that way and 2.1 µs with the owner's list, and a Sql
+primary-key seek 321 µs and 16 µs (in-memory engine, Release, four alternating process pairs pinned
+to the same cores). `ReleaseSince` and the rollback to a savepoint take their entries off the end of
+the list. PostgreSQL's `LockReleaseAll` likewise walks the backend's own lock table and proc-lock
+lists, never the shared table (`src/backend/storage/lmgr/lock.c:2338`, `:2377`, `:2511-2540`).
 
 The #1250 timing guard releases ten owned locks beside 1,000 versus 100,000 foreign locks.
 It alternates sizes in one non-parallel process, compares the minima of five rounds, and allows

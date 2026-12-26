@@ -51,6 +51,11 @@ internal sealed class GraphParameters : IReadOnlyDictionary<string, object?>
     /// </summary>
     internal void CapturePart(object part) => Snapshots?.Add(part);
 
+    /// <summary>
+    /// Whether an expression of the statement reads the value.
+    /// </summary>
+    internal bool IsCaptured(string name) => _captured.Contains(name);
+
     internal bool MayContain(string name, int accesses) => Fact(name, accesses, scalar: false);
     internal bool IsScalar(string name, int accesses) => Fact(name, accesses, scalar: true);
 

@@ -110,10 +110,16 @@ label and type scans by the existing estimates, with exact seeks winning ties
 and a row-dependent MERGE seek retaining its priority. A usable trigram can
 replace the winning label scan. A point seek then replaces a remaining
 single label or type scan at that position with the same estimate, provided
-the pattern requires that owner. Consider positive top-level AND conjuncts
-in source order and choose the ordinally first point index on a matching
-property. No intersection or scoring is involved. The bounds must be available
-before the path is expanded. Execution evaluates them for each input binding.
+the pattern requires that owner. When the winning scan has no usable point
+index, the planner tries the other single label and type scans of the path,
+cheapest first, up to twice the estimate of the winner. A label and a type
+often have nearly as many entries, so a small difference must not hide the
+index. The limit bounds what the start of the path loses when a region holds
+every point. A winning union of labels keeps its place. Consider positive
+top-level AND conjuncts in source order and choose the ordinally first point
+index on a matching property. No intersection or scoring is involved. The
+bounds must be available before the path is expanded. Execution evaluates
+them for each input binding.
 
 * Equality seeks the single `CellAt` leaf, with identity bounds zero through
   UInt64.MaxValue. Signed zero and horizontal duplicates remain candidates.
@@ -1382,7 +1388,8 @@ describes update stages and their targets without executing them.
 
 Autocommit runs at ReadCommitted and pins its statement snapshot. Every mutation entry point,
 including typed creates/deletes and catalog/schema writes, retakes a ReadCommitted snapshot after
-taking the writer lock. A GQL write replans against that snapshot so queued increments serialize.
+taking the writer lock. A GQL write takes its plan again for that snapshot, a kept one when it fits,
+so queued increments serialize.
 Both plans use the same parameter values, even if the caller changes a list during the wait.
 Refresh replaces only the statement view. The earlier pin still protects the newer view from
 pruning without another transaction begin or rollback in the journal. Explicit Snapshot writers
@@ -1900,6 +1907,69 @@ ArgumentOutOfRangeException from the base instead of the array's IndexOutOfRange
 The wrapper layout and GetRowsAsync remain unchanged. IsMissing retains its capability-first
 NotSupportedException for every ordinal.
 
+### Repeated statements (#1538)
+
+Each open `GraphDatabase` keeps the statements that its sessions ran, so a repeated text is parsed
+and planned once. Embedded sessions and server sessions look the text up in the same place. The key
+is the whole text by ordinal comparison, so an application gains by passing values as parameters.
+
+| Part of an execution | Repeated statement |
+| --- | --- |
+| Syntax tree and diagnostics | Kept from the first execution |
+| Stages, pattern shapes, projections, grouping, ordering, subplans of EXISTS, comprehensions and CALL | Kept from the first planning that succeeds |
+| Labels, relationship types and properties without data, and the warnings about them | Kept with the state of the catalog that was read |
+| Parameter snapshot and the checks of names and types | Runs again |
+| OFFSET, LIMIT and the LIMIT of SEARCH | Computed again, because they can read a parameter |
+| Anchor of each path and its estimate | Chosen again for the values and the counts of now |
+| Index lookup of SEARCH | Runs again on the snapshot of the operation |
+| EXPLAIN | Planned again from the kept tree |
+
+This is the way of one statement through the store:
+
+```mermaid
+flowchart TD
+    Text["Text of a request"] --> Tree{"Tree kept?"}
+    Tree -->|no| Parse["Parse"]
+    Tree -->|yes| Version{"Does the snapshot see<br/>every catalog change?"}
+    Parse --> Version
+    Version -->|no| Full["Plan in full, keep nothing"]
+    Version -->|yes| Plan{"Plan with the same key?"}
+    Plan -->|yes| Bind["Bind parameters and page,<br/>choose the anchors"]
+    Plan -->|no| Keep["Plan in full, keep a copy<br/>without values and anchors"]
+    Bind --> Run["Execute"]
+    Full --> Run
+    Keep --> Run
+```
+
+The key of a plan is the tree, whether the request returns paths, the state of the catalog, and for
+each parameter its name and its kind (`GraphParameterKind`). The kind is the type of a scalar. For a
+list or a map that the statement reads, it also says at which depths a composite, an unsigned number
+or a missing value can occur, because that is all that planning asks about it. One text can
+therefore have several entries, and they share one tree.
+
+`GraphCatalog.FindVersion` gives the state of the catalog a number. Every change of a label, a type,
+a property name, an index, a constraint or the graph type starts a new number before it is written.
+A snapshot has a number only when it sees every change. While a transaction that changed the catalog
+is open, neither that transaction nor another one reuses or keeps a plan, and a reader with an older
+snapshot plans for itself. A rolled back change also ends in a new number, so the next execution
+plans once more. Permissions are checked by the session at each execution and are no part of a plan.
+
+A plan refers to the nodes of its tree by identity, so a caller that passes a tree of its own
+(`GraphQueryRequest`) takes no part. A text with an error is not kept, and its diagnostics come from
+the parser every time. A statement that has REDUCE and a list or map parameter is planned at every
+execution, because the number of its items counts against the limit of the reduction. A page value
+that binding cannot use sends the statement to the full planning, which reports the error.
+
+Several executions read one entry at the same time, and none of them changes it. Binding copies the
+records of the plan that hold a value, and evaluation caches belong to the execution.
+
+The store is `DatabaseStatementCache<TEntry>` in the root's
+[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538), with
+its limits: 128 entries and 16 MiB of estimated weight for each open database, no entry over 2 MiB
+of weight and no text over 40,960 characters. The weight of an entry is what the parser and the
+planner allocated for it plus its text and the names of its parameters, which is an upper bound for
+what it keeps.
+
 ### Correlated pattern subplans (#1537, GQ-E1)
 
 GraphCorrelatedSubplan owns the planned inner MATCH stream and its lexical argument contract.
@@ -2319,10 +2389,11 @@ Typed and query parameters follow the same [numeric store assignment](#numeric-s
 when written to a property. Comparisons use their exact numeric values.
 
 Non-null parameters in inline maps or either side of a WHERE property equality supply index
-anchors, just as literals do; null supplies no anchor. Plans are rebuilt on every execution.
-Any future plan cache must recompute anchors that depend on parameter values. Execute and
-ExecutePaths bind the existing named scalar map on the wire without changing frame encoding;
-unbound parameters return ExecutionFailure carrying CG05001 and leave the connection ready.
+anchors, just as literals do; null supplies no anchor. Every execution chooses its anchors for its
+own values, also when it runs a kept plan ([Repeated statements](#repeated-statements-1538)).
+Execute and ExecutePaths bind the existing named scalar map on the wire without changing frame
+encoding; unbound parameters return ExecutionFailure carrying CG05001 and leave the connection
+ready.
 
 Label expressions (#1139, #1245) supply required labels from a pattern's pure conjunction (`:A`,
 `:A&B`, `:A:B`) and from non-negated labeled predicates in the clause's top-level `AND` chain

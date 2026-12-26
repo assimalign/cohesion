@@ -642,8 +642,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     {
         try
         {
-            var request = GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters);
-            return new GraphQueryRequest(request.Statement, parameters) { ScalarsOnly = true };
+            var shared = _databaseSession!.Database.ReadStatement(statement);
+            return new GraphQueryRequest(shared.Syntax, parameters) { ScalarsOnly = true, Shared = shared };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {
@@ -658,7 +658,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     {
         try
         {
-            return new GraphPathsQueryRequest(GraphQueryRequest.FromGql(_engine.ParserOptions, statement, parameters).Statement, parameters);
+            var shared = _databaseSession!.Database.ReadStatement(statement);
+            return new GraphPathsQueryRequest(shared.Syntax, parameters) { Shared = shared };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {

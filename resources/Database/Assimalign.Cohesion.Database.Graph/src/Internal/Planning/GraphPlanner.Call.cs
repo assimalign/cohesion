@@ -33,7 +33,7 @@ internal sealed partial class GraphPlanner
             { throw new GraphPlanningException("CG03003", ErrorMessages.CallImportDuplicate, call.Location); }
         }
         var planner = new GraphPlanner(_database, _snapshot)
-        { _parsed = statement.Text is not null || _parsed,
+        { _parsed = statement.Text is not null || _parsed, _keeps = _keeps,
             _nativeExpressions = new ReductionPlanningState(null) { SharedWork = work } };
         GraphCompositePlan? composite = null;
         GraphPlan inner;

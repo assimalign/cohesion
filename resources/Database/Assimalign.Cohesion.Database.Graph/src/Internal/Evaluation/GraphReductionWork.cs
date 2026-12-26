@@ -7,10 +7,13 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 [System.Diagnostics.DebuggerTypeProxy(typeof(GraphReductionWork.DebugView))]
 internal sealed class GraphReductionWork
 {
+    private const int limit = 65536;
     private readonly CancellationToken _token;
-    private int _remaining = 65536;
+    private int _remaining = limit;
 
     internal GraphReductionWork(CancellationToken token) { _token = token; }
+
+    internal bool IsUsed => _remaining != limit;
 
     internal void Visit(GqlExpression expression)
     {
