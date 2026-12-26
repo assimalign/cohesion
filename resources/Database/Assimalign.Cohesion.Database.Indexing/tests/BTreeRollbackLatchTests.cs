@@ -74,6 +74,31 @@ public sealed class BTreeRollbackLatchTests
         await harness.Manager.CommitAsync(reader);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Rollback: a tree whose pages cannot be restored throws the storage's error at its readers and writers")]
+    public async Task Cursor_AfterARollbackThatCannotRestoreTheTree_ShouldThrowTheStorageError()
+    {
+        // Arrange: a transaction changes more pages than the pool holds, and the storage writes no more.
+        await using var harness = new IndexTestHarness();
+        var index = await CreateIndexAsync(harness);
+        var setup = await harness.BeginAsync();
+        for (long i = 0; i < 10; i++) { await index.InsertAsync(setup, WideKey(i), (ulong)i); }
+        await harness.CommitAsync(setup);
+        var reader = await harness.Manager.BeginAsync();
+        var writer = await harness.BeginAsync();
+        await using var opened = index.OpenCursor(reader, IndexKeyRange.All);
+        var doomed = await harness.BeginAsync();
+        for (long i = 100; i < 1_600; i++) { await index.InsertAsync(doomed, WideKey(i), (ulong)i); }
+        harness.Storage.TakeOffline(StorageOfflineCause.CheckpointFailures, "its checkpoints kept failing", new TimeoutException());
+
+        // Act
+        Should.Throw<StorageOfflineException>(harness.GetStorageTransaction(doomed).Rollback);
+
+        // Assert
+        await Should.ThrowAsync<StorageOfflineException>(async () => await opened.MoveNextAsync());
+        await Should.ThrowAsync<StorageOfflineException>(async () => await ReferencesAsync(index, reader));
+        await Should.ThrowAsync<StorageOfflineException>(async () => await index.InsertAsync(writer, WideKey(50), 50));
+    }
+
     /// <summary>
     /// A writer grows the tree in a transaction and rolls it back, over and over, while cursors
     /// read the whole tree. Every cursor must read exactly the committed entries. Against the code

@@ -101,17 +101,18 @@ public sealed class StorageConsistencyCheckTests
             }
         };
 
-        // Act
-        var failure = Should.Throw<InvalidOperationException>(() =>
-        {
-            if (commit) { transaction.Commit(); }
-            else { transaction.Rollback(); }
-        });
+        // Act: a page that is not what recovery rebuilds takes the storage offline in a rollback,
+        // which has no caller left to undo it.
+        var failure = commit
+            ? Should.Throw<InvalidOperationException>(transaction.Commit)
+            : Should.Throw<StorageOfflineException>(transaction.Rollback).InnerException.ShouldBeOfType<InvalidOperationException>();
         check.Rebuilding = null;
-        transaction.Rollback();
+        if (commit) { transaction.Rollback(); }
 
         // Assert
         corruptions.ShouldBe(1);
+        transaction.IsActive.ShouldBeFalse();
+        storage.IsOffline.ShouldBe(!commit);
         failure.Message.ShouldContain($"page {pages[1]}");
         failure.Message.ShouldContain($"offset {Page.Size - 100}");
         failure.Message.ShouldContain(commit ? "from its PageDelta" : "after its rollback");

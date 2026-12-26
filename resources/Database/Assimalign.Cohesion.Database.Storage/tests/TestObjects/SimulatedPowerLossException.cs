@@ -21,7 +21,7 @@ public sealed class SimulatedPowerLossException : IOException
     /// Asserts that <paramref name="action"/> ends in the simulated power loss, and returns it:
     /// thrown as itself, or as the cause of the <see cref="StorageOfflineException"/> its storage
     /// goes offline with, whether a durable flush (#1243), a drain of the journal's append buffer
-    /// (#1252) or a header slot write (#1268) lost power. Either way the process is gone; the test
+    /// (#1252), a header slot write (#1268) or a rollback's page restore lost power. Either way the process is gone; the test
     /// reopens what the media holds.
     /// </summary>
     /// <param name="action">The operation that loses power.</param>

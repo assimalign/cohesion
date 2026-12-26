@@ -765,8 +765,9 @@ ordinary storage transaction contention is retried as busy.
   probe measured 6 truncations in 6 s instead of 458, and a journal peak of 700-884
   times the size trigger).
   A failure the worker cannot recover from is not the worker's: a failed durable flush
-  (#1243), drain of the journal's append buffer (#1252) or header slot write (#1268) takes
-  the database offline, the workers skip it, and `OfflineDatabases` reports it. A drain
+  (#1243), drain of the journal's append buffer (#1252), header slot write (#1268) or restore
+  of a rolled-back page takes the database offline, the workers skip it, and
+  `OfflineDatabases` reports it. A drain
   fails on whichever thread needs the records on the file, a worker's group flush,
   checkpoint or page write-back included, and its cause is `StorageOfflineCause.JournalFlush`
   like the fsync's. Before #1268 the engines' pumps caught outside
@@ -1282,7 +1283,8 @@ the process. Its diagnostic carries the model code in `Diagnostics[0].Code`, one
 `CV06102`, `CD06102`, `CG06012`, `CB06002`. Every wire server reports it as
 `Unavailable`. `DatabaseOfflineException.Create` builds it from the storage error, and its
 message names what failed from the storage's typed `StorageOfflineException.Cause`
-(`JournalFlush`, `DataFlush`, `HeaderWrite` for a device operation; `CheckpointFailures`,
+(`JournalFlush`, `DataFlush`, `HeaderWrite`, `PageRestore` for a device operation;
+`CheckpointFailures`,
 `PageWriteBackFailures`, `WriteAheadFlushFailures`, `VersionPurgeFailures` and
 `JournalSizeLimit` when the engine gave up on the database, owner decision 25: "its
 checkpoints kept failing and its engine gave up on it (…)"; the root words each cause itself,

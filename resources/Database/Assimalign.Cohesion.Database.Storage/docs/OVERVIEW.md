@@ -47,14 +47,16 @@ representation. Each engine keeps its layout in `src/Internal/Storage/`.
   to a user-space buffer, frames built in place, which drains to the operating system in one
   write before every commit is acknowledged (every durability mode), every reader, the
   write-ahead gate and a checkpoint's truncation (#1252, PostgreSQL's WAL buffers).
-- **Offline on a failed journal write, fsync or header write** — a durable flush of the journal
-  or the data file (#1243), a write of the journal's buffer (#1252), or a header slot write
-  that fails once issued (#1268) takes the storage offline (`StorageOfflineException`,
+- **Offline on a failed journal write, fsync, header write or page restore**: a durable flush of
+  the journal or the data file (#1243), a write of the journal's buffer (#1252), a header slot
+  write that fails once issued (#1268), or a page of a rolled-back transaction that cannot be
+  restored takes the storage offline (`StorageOfflineException`,
   `CK06002`): nothing more is written to either file, closing included, until the file set
   is reopened and its recovery
   decides every unconfirmed commit (PostgreSQL's PANIC on a failed WAL fsync).
   `StorageOfflineException.Cause` (`StorageOfflineCause`: `JournalFlush`, `DataFlush`,
-  `HeaderWrite`) names what failed, and the first failure is kept for the life of the instance.
+  `HeaderWrite`, `PageRestore`) names what failed, and the first failure is kept for the life of
+  the instance.
   Storage raises `OnOffline` once with that failure so the engine can end the database's
   lock waits immediately. `CommitRecordWritten` marks a commit that may survive.
 - **Checkpoint triggers** — `CheckpointJournalSize` asks for a checkpoint when the journal

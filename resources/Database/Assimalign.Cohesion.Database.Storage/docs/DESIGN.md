@@ -1184,7 +1184,7 @@ object ids, so a table scan stops decoding the whole database.
   free-byte hint, record and index directory entries and matching current write page,
   then takes the map lock to return the id and advance its free generation.
   Commit uses pending frees. Rollback uses the allocations recorded at first touch.
-  A failed restore leaves the bracket active and every id reserved for retry.
+  A restore that keeps failing takes the storage offline before any id is returned.
   Another transaction can take an id as soon as it is free. Its first touch waits
   for the transaction lock and finds the page unlocked.
   The frees used to run first, under the owner lock
@@ -1831,7 +1831,8 @@ shadow with the pooled page, outside the LSN and checksum fields:
 - after every commit, each page the commit journaled a delta or image for, and each page it
   touched and left unchanged; a commit's shadows take effect only with its commit record, as
   recovery's do;
-- after every rollback, each page it restored;
+- after every rollback, each page it restored; a difference there takes the storage offline, and is
+  not repeated;
 - at every first touch above the redo point, before even a spill can replace the base
   image. The pre-image must equal what recovery rebuilds at the page's LSN.
 - at every checkpoint, every shadowed page, before the truncation discards the records.
@@ -1951,8 +1952,22 @@ offline" below). The bookkeeping below still holds for every failed append, offl
   are restored from their pre-images, the bracket's page write locks and its place in
   the active count are released, and the scope is completed in the same step, before
   the append failure propagates; disposing the scope afterwards does not roll it back
-  a second time. A failure while restoring the pages leaves the bracket active, so the
-  caller can retry it.
+  a second time.
+- **A page that cannot be restored takes the storage offline.** A restore needs the device when
+  the pool evicted the page: it is read back, and the frame it takes may hold a changed page that
+  has to be written first. The restore changes the page only once everything it needs is in memory,
+  so a failure is repeated safely, up to five times with 100 ms of pauses for a page: a device often
+  works again at once, and a pool whose frames are all pinned frees one soon. If the fifth attempt
+  fails too, the storage goes offline with `StorageOfflineCause.PageRestore` and the bracket ends.
+  A fault of the engine itself, such as a difference the consistency check finds, does the same at
+  the first attempt. No caller repeats a rollback, so a bracket left active would keep its page
+  write locks and refuse every checkpoint for the life of the process. The structures whose latches
+  the bracket enlisted may be restored in part. `StoragePageLatch` therefore refuses every later
+  hold of those latches with the storage's error: a statement that waited for an index during the
+  rollback fails, where it would otherwise return too few rows and succeed. Recovery redoes no
+  change of a bracket without a commit record, so the reopen has the pages as they were.
+  `StorageRollbackFailureTests` fails one write, a few and every write of a rollback;
+  `SqlStatementRollbackFailureTests` does the same to an `UPDATE` larger than the buffer pool.
 
 ### A failed durable flush takes the storage offline (#1243)
 
@@ -1973,12 +1988,15 @@ The storage does the same without stopping the process. When a durable flush of 
 journal's append buffer (a drain, #1252: "The append buffer"), or a durable flush of the data
 file (the checkpoint's and the header write's data flush) throws, or a header slot write fails
 once it was issued (#1268, "A header write that fails after its slot write was issued" below),
-the storage goes **offline**. `StorageOfflineException.Cause` (`StorageOfflineCause`) names which
-of the three files' operations failed: `JournalFlush` for any failure to get the journal onto its
+the storage goes **offline**. So it does when a page of a rolled-back bracket cannot be restored
+("A page that cannot be restored takes the storage offline", above).
+`StorageOfflineException.Cause` (`StorageOfflineCause`) names which
+operation failed: `JournalFlush` for any failure to get the journal onto its
 file, a drain as much as an fsync, since either leaves the journal's tail on the media unknown
 (the storage's own message names the operation: "a write of the journal" or "a durable flush of
-the journal"); `DataFlush`; or `HeaderWrite`. The engines' coded refusals word it ("a write or
-flush of the journal", "a durable flush of the data file", "a write of the file header"); a
+the journal"); `DataFlush`; `HeaderWrite`; or `PageRestore`. The engines' coded refusals word it
+("a write or flush of the journal", "a durable flush of the data file", "a write of the file
+header", "the restore of a rolled-back page"); a
 caller that tells the causes apart reads the enum, never the message:
 
 - **The failing call throws `StorageOfflineException`** (`CK06002`), carrying the I/O
@@ -2055,7 +2073,7 @@ Exception)` is that entry point:
 
 - **Five causes are the engine's.** `CheckpointFailures`, `PageWriteBackFailures`,
   `WriteAheadFlushFailures` and `VersionPurgeFailures` name the worker whose work kept failing;
-  `JournalSizeLimit` names the cap. `StorageOfflineException.Cause` reads them like the three
+  `JournalSizeLimit` names the cap. `StorageOfflineException.Cause` reads them like the four
   device causes, and an engine's refusal words them ("its checkpoints kept failing and its engine
   gave up on it"). A device cause passed here is refused with `ArgumentOutOfRangeException`: only
   the storage reports its own device failures, so a cause never claims an fsync that did not fail.
