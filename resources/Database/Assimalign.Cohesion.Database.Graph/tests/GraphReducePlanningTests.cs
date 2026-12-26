@@ -145,6 +145,53 @@ public sealed class GraphReducePlanningTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph] - Reduce kind unions reach CAST and property values when one of their kinds fits")]
+    [InlineData("RETURN CAST(reduce(a=[1],y IN [1] | 5) AS STRING)", "5")]
+    [InlineData("RETURN CAST(reduce(a=[],y IN [1,2] | y) AS INT)", 2L)]
+    [InlineData("RETURN CAST(reduce(a={k:1},y IN [1] | 'x') AS STRING)", "x")]
+    [InlineData("RETURN CAST(reduce(a=TRUE,y IN [1] | 5) AS INT)", 5L)]
+    [InlineData("WITH reduce(a=[1],y IN [1] | 5) AS r RETURN CAST(r AS STRING)", "5")]
+    [InlineData("MATCH (n:N {k:reduce(a=CAST('2026-01-02' AS DATE),y IN [1] | y)}) RETURN n.k", 1L)]
+    public async Task ExecuteAsync_UnionWithOneFittingKind_ShouldUseTheValueAsync(string query, object expected)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("reduce-union-cast", new());
+        var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("INSERT (:N {k:1})", cancellationToken: CancellationToken.None);
+        var values = new List<object?>();
+
+        // Act
+        await using var rows = (DatabaseResultSet)await session.ExecuteAsync(query, cancellationToken: CancellationToken.None);
+        await foreach (var row in rows.GetRowsAsync(CancellationToken.None)) { values.Add(row.GetValue(0)); }
+
+        // Assert
+        values.ShouldBe(new[] { expected });
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - CAST over reduce is refused at planning when no kind fits, else by the value")]
+    [InlineData("reduce(a=[1],y IN [1] | {k:1}) AS STRING", true)]
+    [InlineData("reduce(a=[1],y IN [1] | TRUE) AS INT", true)]
+    [InlineData("reduce(a=TRUE,y IN [1] | FALSE) AS INT", true)]
+    [InlineData("reduce(a=[1],y IN [] | 5) AS STRING", false)]
+    [InlineData("reduce(a=5,y IN [1] | TRUE) AS INT", false)]
+    public async Task ExecuteAsync_CastOfUnfitReduction_ShouldRefuseAsync(string cast, bool planning)
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("reduce-cast-refusal", new());
+        var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        string query = $"RETURN CAST({cast})";
+
+        // Act
+        var plan = await Record.ExceptionAsync(async () => await session.ExecuteAsync("EXPLAIN " + query, cancellationToken: CancellationToken.None));
+        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(query, cancellationToken: CancellationToken.None));
+
+        // Assert
+        (plan is DatabaseException).ShouldBe(planning);
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(planning ? "CG03003" : "CG02013");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph] - Reduce shape closure observes cancellation after recorded scope progress")]
     public void Plan_CanceledShapeClosure_ShouldStopAtNextVisit()
     {
