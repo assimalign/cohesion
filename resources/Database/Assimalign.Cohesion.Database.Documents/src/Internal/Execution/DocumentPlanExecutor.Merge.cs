@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,17 +16,16 @@ internal static partial class DocumentPlanExecutor
 
     private readonly record struct PendingMergeAction
     {
-        public PendingMergeAction(MergeActionKind kind, byte[]? content, ReadOnlyMemory<byte> preImage, ulong version)
+        public PendingMergeAction(MergeActionKind kind, byte[]? content, DocumentEvaluationContext? preImage)
         {
             Kind = kind;
             Content = content;
             PreImage = preImage;
-            Version = version;
         }
 
         public MergeActionKind Kind { get; }
         public byte[]? Content { get; }
-        public ReadOnlyMemory<byte> PreImage { get; }
+        public DocumentEvaluationContext? PreImage { get; }
         public ulong Version { get; init; }
     }
 
@@ -80,10 +78,7 @@ internal static partial class DocumentPlanExecutor
                 var kind = update ? MergeActionKind.Update : MergeActionKind.Delete;
                 ReserveKey(id, kind);
                 byte[]? content = update ? await PatchAsync(matched, row).ConfigureAwait(false) : null;
-                ReadOnlyMemory<byte> preImage = delete && returning is not null
-                    ? retainLookupContent ? matched.RawContent : JsonMarshal.GetRawUtf8Value(matched.Content).ToArray()
-                    : default;
-                Add(id, kind, content, preImage, matched.Version);
+                Add(id, kind, content, delete && returning is not null ? matched : null);
             }
             else if (plan.Statement.Insert is { } insertion)
             {
@@ -101,7 +96,7 @@ internal static partial class DocumentPlanExecutor
                     content = EncodeWriteValue(value, "INSERT", plan.Statement.Location);
                 }
                 finally { memory.Release(memory.Bytes - nested.RetainedBytes - before); }
-                Add(id, MergeActionKind.Insert, content, default, 0);
+                Add(id, MergeActionKind.Insert, content, null);
             }
         }
 
@@ -113,13 +108,14 @@ internal static partial class DocumentPlanExecutor
             {
                 Observe(DocumentMergePhase.Returning);
                 var (key, action) = pending.GetAt(index);
-                if (action.Kind != MergeActionKind.Delete)
+                if (action.PreImage is { } deleted)
                 {
-                    action = action with { Version = (ulong)database.DataStorage.ReserveTransactionSequence() };
-                    pending.SetAt(index, action);
+                    await returning.AddAsync(deleted, returningContext).ConfigureAwait(false);
+                    continue;
                 }
-                var image = action.Kind == MergeActionKind.Delete ? action.PreImage : action.Content!;
-                await returning.AddAsync(new Document(new DocumentId(key), new DocumentVersion(action.Version), image), returningContext).ConfigureAwait(false);
+                action = action with { Version = (ulong)database.DataStorage.ReserveTransactionSequence() };
+                pending.SetAt(index, action);
+                await returning.AddAsync(new Document(new DocumentId(key), new DocumentVersion(action.Version), action.Content!), returningContext).ConfigureAwait(false);
             }
         }
         Observe(DocumentMergePhase.BeforeApply);
@@ -192,11 +188,14 @@ internal static partial class DocumentPlanExecutor
             { pendingMemory.Charge(256L + key.Length * 2L); }
         }
 
-        void Add(string key, MergeActionKind kind, byte[]? content, ReadOnlyMemory<byte> preImage, ulong originalVersion)
+        void Add(string key, MergeActionKind kind, byte[]? content, DocumentEvaluationContext? preImage)
         {
-            if ((content is not null || !preImage.IsEmpty) && database.SkipMergeCharge?.Invoke(DocumentMergeCharge.PendingContent) != true)
-            { pendingMemory.Charge(32L + (content?.Length ?? preImage.Length)); }
-            pending.Add(key, new PendingMergeAction(kind, content, preImage, originalVersion));
+            if (database.SkipMergeCharge?.Invoke(DocumentMergeCharge.PendingContent) != true)
+            {
+                if (content is not null) { pendingMemory.Charge(32L + content.Length); }
+                if (preImage is { } deleted) { RetainSource(deleted, pendingMemory, memory); }
+            }
+            pending.Add(key, new PendingMergeAction(kind, content, preImage));
         }
 
         DocumentPlanningException RepeatedTarget(string key) => new("CD01046", string.Format(CultureInfo.CurrentCulture,

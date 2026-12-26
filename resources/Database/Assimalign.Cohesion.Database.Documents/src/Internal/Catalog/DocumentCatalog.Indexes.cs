@@ -557,13 +557,12 @@ internal sealed partial class DocumentCatalog
         var reference = new DocumentContentReference(document.HeadLocation, document.Length, document.Checksum);
         try
         {
-            return DocumentIndexKeys.Read(reserve is null ? _storage.ReadContent(reference) : _storage.ReadContentForTraversal(reference),
-                metadata, out distinct, cancellationToken, reserve, cellAt: PlanarCellAt, geoKeys: GeoKeys, documentId: document.Id);
+            return DocumentIndexKeys.Read(_storage.ReadContent(reference), metadata,
+                out distinct, cancellationToken, reserve, cellAt: PlanarCellAt, geoKeys: GeoKeys, documentId: document.Id);
         }
         catch (Exception error) when (error is System.Text.Json.JsonException or FormatException)
         {
-            throw new StorageCorruptionException(string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.DocumentStorageReadContentFailure2, error.Message));
+            throw DocumentStorage.InvalidContent(error.Message);
         }
     }
 
@@ -583,7 +582,7 @@ internal sealed partial class DocumentCatalog
         using var grant = memory.Reserve();
         grant.Charge(32L + duplicate.Length);
         var reference = new DocumentContentReference(duplicate.HeadLocation, duplicate.Length, duplicate.Checksum);
-        var content = _storage.ReadContentForTraversal(reference);
+        var content = _storage.ReadContent(reference);
         string values = DocumentUniqueKeyFormatter.Values(content, metadata.Paths, grant.Charge, cancellationToken);
         return DocumentConstraintViolationException.Duplicate(metadata.Name,
             GetCollections(snapshot).First(collection => collection.Id == metadata.CollectionId).Name,
