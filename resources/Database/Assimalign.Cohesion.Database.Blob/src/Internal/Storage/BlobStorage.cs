@@ -29,6 +29,9 @@ internal sealed class BlobStorage : Assimalign.Cohesion.Database.Storage.Storage
     // (true), and before an undo takes its deletion back (false).
     internal Action<PageId, int, ReadOnlyMemory<byte>, bool>? VersionChanging { get; set; }
 
+    // Called before a download reads the next chunk. Tests end the transaction or run the purge here.
+    internal Action? ContentReading { get; set; }
+
     internal void RegisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).RegisterWriteStream(context);
     internal void UnregisterWriteStream(TransactionContext context) => ((BlobTransactionRecordSpace)Records).UnregisterWriteStream(context);
 
