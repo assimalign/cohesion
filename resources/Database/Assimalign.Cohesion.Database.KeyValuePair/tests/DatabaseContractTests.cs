@@ -10,7 +10,6 @@ using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.KeyValuePair.Protocol;
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
@@ -54,8 +53,13 @@ public sealed partial class DatabaseContractTests
     // Whether the session ends after a failed request.
     private static bool EndsAfterFailure => false;
 
-    private static void SetAcceptedRole(DatabaseServer server, DatabaseRole role)
-        => ((KeyValueDatabaseServer)server).AcceptedRole = role;
+    private static void AddPrincipals(KeyValueDatabaseBuilder database, DeclaredPrincipal[] principals)
+    {
+        foreach (var principal in principals)
+        {
+            database.AddPrincipal(principal.Name, principal.Role, principal.Choose);
+        }
+    }
 
     private static bool EndsResponse(ProtocolMessageType type) => type is ProtocolMessageType.Error or (ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete;
 
@@ -74,8 +78,8 @@ public sealed partial class DatabaseContractTests
     private sealed partial class HeaderReadStrategy : KeyValueStorageStrategy
     {
         public override KeyValueStorage CreateStorage(string databaseName) => throw new NotSupportedException();
-        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false)
-            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume));
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default)
+            => OpenFiles(false, (data, journal, backup) => OpenExisting(databaseName, data, journal, backup, null, resume, cancellationToken));
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => true;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["Sales"];
@@ -84,7 +88,7 @@ public sealed partial class DatabaseContractTests
     private sealed partial class FailingStrategy : KeyValueStorageStrategy
     {
         public override KeyValueStorage CreateStorage(string databaseName) => throw _failure;
-        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw _failure;
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default) => throw _failure;
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => _exists;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["Sales"] : [];
@@ -105,7 +109,7 @@ public sealed partial class DatabaseContractTests
             return KeyValueStorage.Create(files.Data, files.Journal, files.Backup, databaseName, _pause.Durability);
         }
 
-        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false) => throw new NotSupportedException();
+        public override KeyValueStorage OpenStorage(string databaseName, bool resume = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName) => false;
         internal override IEnumerable<DatabaseName> GetDatabaseNames() => [];

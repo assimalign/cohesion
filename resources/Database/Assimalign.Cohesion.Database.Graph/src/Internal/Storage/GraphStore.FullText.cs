@@ -48,7 +48,7 @@ internal sealed partial class GraphStore
 
     private Found? SearchDefinition(string name, TransactionSnapshot snapshot, ulong revision)
     {
-        foreach (ulong id in Ids(3))
+        foreach (ulong id in DefinitionIds())
         {
             if (Find(3, id, snapshot) is { } found && found.Record.Revision == revision && found.Record.Label == name) { return found; }
         }
@@ -69,7 +69,7 @@ internal sealed partial class GraphStore
     {
         var analyze = AnalyzeText ?? throw new InvalidOperationException(ErrorMessages.FullTextUnavailable);
         var latest = Latest(context);
-        foreach (ulong id in Ids(3))
+        foreach (ulong id in DefinitionIds())
         {
             // A writer predating a drop maintains the pinned generation too.
             // Resolve by owner before looking up the possibly reused name.
@@ -127,8 +127,7 @@ internal sealed partial class GraphStore
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
         var snapshot = Latest(context);
         var analyze = AnalyzeText ?? throw new InvalidOperationException(ErrorMessages.FullTextUnavailable);
-        ulong id;
-        do { id = (ulong)_storage.ReserveTransactionSequence(); } while (id <= 2);
+        ulong id = ReserveIndexId();
         // A kind-3 posting marker carries the ordinal catalog name and an empty key.
         var definition = new GraphRecord(3, id, Label: name, PropertyKey: "", Revision: 2);
         byte[] bytes = await EncodeAsync(definition, context.Sequence).ConfigureAwait(false);
@@ -161,7 +160,7 @@ internal sealed partial class GraphStore
         }
         else
         {
-            foreach (var node in StreamLabels(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node.Id); }
+            foreach (ulong node in StreamLabelIds(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node); }
         }
         documents.Sort(static (left, right) => left.Reference.CompareTo(right.Reference));
         postings.Sort(static (left, right) =>

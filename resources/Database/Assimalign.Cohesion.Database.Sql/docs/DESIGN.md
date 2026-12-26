@@ -1020,12 +1020,14 @@ first segment a database could take (a leading dot is safe) and link components 
 A default RootPath is refused with its own message; an empty RootPath remains in-memory. An in-memory engine has no
 space unless TempDirectory is explicitly set. The options snapshot includes TempDirectory,
 TempSpaceQuota and StatementTempSpaceQuota. Root plain SELECT sorts, including CTAS source roots, eligible plain hash aggregation/DISTINCT, hash joins and normalized join buffers consume this substrate as described below; other operators retain their current memory policy.
+Transactions write [undo that no longer fits in memory](#transaction-undo-limit) to the same space.
 
 TempSpaceQuota is nullable: an explicit nonnegative physical-byte cap, or min(10 GiB, 25% of
 available bytes) measured after startup sweeping. An unavailable probe uses zero until CreateRun
 retries successfully. Zero refuses page growth. StatementTempSpaceQuota is nullable: an explicit nonnegative cap, or four times
 StatementMemoryBudget (saturating at Int64.MaxValue). Quotas include 8 KiB framing and both
 input and output files during a merge, and are released when the run/statement is disposed.
+Undo counts in TempSpaceQuota only, and its bytes are released when its transaction ends.
 
 The floor delegate uses a lock-free published database snapshot, so the temp monitor cannot
 invert the engine registry/storage lock order. File engines reserve at least one database, even before
@@ -1964,12 +1966,16 @@ records the covered cells and transport-specific exclusions.
 
 ## Transaction undo limit
 
-CS05067 also covers the shared 64 MiB transaction undo ledger limit.
-The diagnostic advises committing in smaller transactions. The coordinator
+CS05067 also covers a statement whose undo found no room in the
+[transaction undo ledger](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#transaction-undo-ledger).
+The ledger moves undo past 64 MiB to the engine's temporary space, next to the files of queries,
+so the code means that this space is full, unavailable or absent. The message has the reason and
+advises committing in smaller transactions. The quota of one statement, `StatementTempSpaceQuota`,
+does not count undo, because undo outlives its statement. The coordinator
 rolls back the physical statement and discards its undo suffix. Earlier writes
 remain available for commit or rollback. The ledger includes row locations,
-encoded keys, full-text receipts and a fixed charge for each retained row-link
-or deferred-state before-image. A successful statement retains that charge,
+encoded keys, full-text receipts, row links after a savepoint (4 or 20 bytes each) and a fixed
+charge for each retained deferred-state before-image. A successful statement retains that charge,
 independently of its statement memory grant.
 
 ## Savepoint conformance (#1726, XT-5)
@@ -5944,7 +5950,7 @@ can request more work. The Q8D benchmark measures Build including open, recovery
 
 `SqlDatabaseEngineBuilder` declares the databases its engine owns
 through `AddDatabase(string, Action<SqlDatabaseBuilder>?)`.
-`SqlDatabaseBuilder` holds one database's default collation, scripts and
+`SqlDatabaseBuilder` holds one database's default collation, principals, scripts and
 `SqlProvisioningMode` (`Apply`, the default, or `Verify`, decision 55). `BuildAsync` is the primary
 path; `Build()` bridges it on the thread pool, so it never captures the caller's synchronization
 context. A database name must follow the area's one name rule (#1392: 1 to 128 ASCII letters,
@@ -5991,7 +5997,12 @@ stateDiagram-v2
 6. **Provisioning** runs in database declaration order. Apply opens or creates the
    database. Verify requires an existing database. Both check the collation, expand suppliers
    and validate the complete list before executing any statement of this database. Verify
-   checks receipts without executing scripts. Build checks for unresolved definitions and
+   checks receipts without executing scripts. Between that validation and the first statement,
+   Apply stores the declared
+   [principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database).
+   A build that refuses a script's changed text therefore changes no principal. When a statement
+   fails later, the new principals stay. Verify refuses a declared principal that is not stored
+   exactly as it is declared (`CS03202`). Build checks for unresolved definitions and
    unregistered column domains before returning.
 7. **Return.** A failure in phases 4 to 6 disposes the engine (servers, workers, open databases)
    before the build throws; the worker pumps are joined.
@@ -8400,7 +8411,9 @@ listener, never reuse of the disposed pair.
 An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loopback
 or listeners without a network address (in-memory, named pipe, Unix domain socket).
 A non-loopback TCP listener requires an
-explicit authenticator at server creation (`CK07103`). The engine is likewise
+explicit authenticator at server creation (`CK07103`). With an authenticator of its own a
+program also declares the principals of each database, because a caller that no principal
+stands for is refused at the login (`CK07107`). The engine is likewise
 owned by the composition root: engines are data machines (create → use →
 dispose), and the server never disposes its engine.
 
@@ -8447,7 +8460,8 @@ record moves with the machinery):
   authenticators.
 - **Every request needs the owner's role**, a statement and a `COPY` alike
   ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
-  The server checks it before it parses the text.
+  The role comes from the principals that the database stores. The server checks it before it
+  parses the text.
 - **`MaxSessions` counts handshaking sessions too** — an unauthenticated
   connection holds a slot, otherwise the cap would not bound resource use at
   all. Over-limit connections get the `Unavailable` error frame immediately at
@@ -9727,8 +9741,9 @@ The dialect's diagnostics table lists the codes. See
 [persisted definitions](#persisted-definitions-canonical-text-parsed-once) for
 parse failures, deferred binding errors and declaring builds. No runtime
 `ArithmeticException` escapes expression evaluation. A collation mismatch reports
-`CS03102`. Verify requires an existing database (`CS03103`) and matching completed
-script receipts (`CS03202`). See [supplying scripts](#supplying-scripts-during-the-engine-build)
+`CS03102`. Verify requires an existing database (`CS03103`), and matching completed
+script receipts and principals (`CS03202`). See
+[supplying scripts](#supplying-scripts-during-the-engine-build)
 for checksum and statement refusals.
 
 A statement that tries to fetch an unreadable row page fails with the storage
@@ -10169,7 +10184,7 @@ bounded peer-sent names) are in the area's
 | --- | --- | --- | --- | --- |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason, with the file details the error frame leaves out, cut to 1024 characters), `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the server's reason with what the error frame leaves out, which is file details or the issuer, the subject and the number of groups of a caller without a principal; cut to 1024 characters), `suppressedCount` (int) |
 | 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
 | 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
@@ -10241,10 +10256,10 @@ graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRe
 `ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
 the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
-`DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
-open, is still being opened or is offline (#1243). `SessionFaulted` is the catch-all that used to
-leave only an internal-error frame; the handshake timeout and the session-close failure were
-silent before.
+`DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
+still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
+database stands for. `SessionFaulted` is the catch-all that used to leave only an
+internal-error frame; the handshake timeout and the session-close failure were silent before.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
@@ -12706,11 +12721,12 @@ but every reader validates independently. Each execution owns its executor,
 cursors, grants, buffers, cancellation, counters and spill handles. Entries
 retain no index tree, session, transaction or result set.
 
-Eight buckets of up to sixteen entries cap each open database at 128 plans.
-A reader takes one immutable array. Admission prepends to a replacement array,
-keeping the newest prefix that fits both limits. A single compare-exchange
-publishes it. A losing writer stops. A change in either generation or the
-function environment can replace the directory in one operation.
+The entries live in the root's
+[shared statement store](../../Assimalign.Cohesion.Database/docs/DESIGN.md#shared-statement-store-1538).
+Eight buckets of up to sixteen entries cap each open database at 128 plans, and
+the entry whose last use is the oldest leaves first. A change in either generation
+or the function environment can replace the directory, and the store in it, in one
+operation.
 
 Each bucket holds at most 2 MiB of estimated weight, 16 MiB in total. Text over
 40,960 UTF-16 characters bypasses lookup and publication. Charge 1,024 units

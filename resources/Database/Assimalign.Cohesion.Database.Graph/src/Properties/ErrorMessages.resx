@@ -95,8 +95,7 @@
   <data name="CompositeShapes" xml:space="preserve"><value>Composite operands have incompatible result shapes.</value></data>
   <data name="UnionMemoryExceeded" xml:space="preserve"><value>UNION duplicate elimination exceeds the statement memory budget.</value></data>
   <data name="SetStateMemoryExceeded" xml:space="preserve"><value>EXCEPT or INTERSECT retained state exceeds the statement memory budget.</value></data>
-  <data name="EntityListWireUnsupported" xml:space="preserve"><value>Lists of nodes or relationships cannot be returned over the wire yet. Use ExecutePaths with a read-only MATCH to return a node, relationship, or path.</value></data>
-  <data name="ExecuteScalarRequired" xml:space="preserve"><value>Execute accepts scalar projections. Use ExecutePaths with a read-only MATCH to return a node, relationship, or path.</value></data>
+  <data name="ExecuteScalarRequired" xml:space="preserve"><value>Execute returns scalar, list and map columns. Return a node, relationship or path inside a list or map, or use ExecutePaths with a read-only MATCH.</value></data>
   <data name="CompositeLimit" xml:space="preserve"><value>Graph values are limited to depth 64, 65536 values and 16777216 encoded bytes.</value></data>
   <data name="CompositeMalformed" xml:space="preserve"><value>Malformed or oversized Graph composite value.</value></data>
   <data name="CompositeRequired" xml:space="preserve"><value>This operation requires a list or map with a valid index or field name.</value></data>
@@ -167,7 +166,7 @@
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
   <data name="DatabaseStillOpening" xml:space="preserve"><value>Database '{0}' is still being opened. Connect again later.</value></data>
 
-  <data name="RecordFormatUnsupported" xml:space="preserve"><value>Unsupported graph record format. This engine requires format 6. Please recreate the database with this engine. No upgrade path is available.</value></data>
+  <data name="RecordFormatUnsupported" xml:space="preserve"><value>Unsupported graph record format. This engine requires format 8. Please recreate the database with this engine. No upgrade path is available.</value></data>
 
   <data name="RelationshipTypePostingInvalid" xml:space="preserve"><value>Malformed graph relationship-type posting key.</value></data>
   <data name="LabelPostingInvalid" xml:space="preserve">
@@ -179,6 +178,8 @@
   <data name="RelationshipTypeIdInvalid" xml:space="preserve"><value>A relationship requires a nonempty catalog type identity.</value></data>
 
   <data name="AdjacencyKeyInvalid" xml:space="preserve"><value>Invalid graph adjacency key length.</value></data>
+  <data name="DirectoryKeyInvalid" xml:space="preserve"><value>Invalid graph element directory key length.</value></data>
+  <data name="DirectoryMissing" xml:space="preserve"><value>The graph holds elements, but the registration of a tree that locates them is missing.</value></data>
 
   <data name="EndpointDeleted" xml:space="preserve"><value>Graph write conflict: an endpoint was deleted after the transaction snapshot.</value></data>
 
@@ -306,11 +307,9 @@
   <data name="ValidateRelationshipGraphPlanning3" xml:space="preserve"><value>Inserted relationships require a type and a directed pattern.</value></data>
   <data name="ValidateRelationshipGraphPlanning4" xml:space="preserve"><value>An inserted relationship type cannot be empty or only whitespace.</value></data>
   <data name="StatementTooComplexCreateDatabase" xml:space="preserve"><value>Statement too complex: running it needs more stack than the executing thread has left. Reduce the nesting of its parentheses and negations, or run it on a thread with a larger stack.</value></data>
-  <data name="StringPropertyTooLarge" xml:space="preserve"><value>{0} encode to at least {1} bytes, more than the {2} bytes one graph record can hold.</value></data>
-  <data name="GraphRecordCodecEncodeFailure" xml:space="preserve"><value>{0} encode to {1} bytes, more than the {2} bytes one graph record can hold.</value></data>
+  <data name="IndexDefinitionTooLarge" xml:space="preserve"><value>A property index definition's label and property key encode to {0} bytes, more than the {1} bytes one graph record can hold.</value></data>
   <data name="GraphRecordCodecPropertiesArgument" xml:space="preserve"><value>Graph properties support null, Boolean, String, Decimal, integral types, and finite floating point values.</value></data>
-  <data name="GraphRecordCodecKeyFailure" xml:space="preserve"><value>An indexed property value encodes to {0} bytes, more than the {1}-byte index key it must fit.</value></data>
-  <data name="GraphRecordCodecTryKeyArgument" xml:space="preserve"><value>Unsupported graph property index scalar.</value></data>
+  <data name="IndexScalarUnsupported" xml:space="preserve"><value>Unsupported graph property index scalar.</value></data>
   <data name="GraphRecordCodecNumberKeyArgument" xml:space="preserve"><value>Graph index bounds require finite numeric values.</value></data>
   <data name="EngineDescription" xml:space="preserve"><value>{0} engine '{1}'</value></data>
   <data name="OptionPositiveRequirement" xml:space="preserve"><value>must be positive.</value></data>
@@ -386,7 +385,7 @@
   <data name="VectorLimit" xml:space="preserve"><value>Vector SEARCH requires an integer limit from 0 through 4096.</value></data>
   <data name="VectorSearchIndex" xml:space="preserve"><value>No visible vector index '{0}' covers the requested element kind.</value></data>
   <data name="VectorFilterBinding" xml:space="preserve"><value>The inner vector SEARCH filter cannot reference '{0}'. Only the search variable, parameters and literals are in scope.</value></data>
-  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>{0} Commit in smaller transactions.</value></data>
   <data name="DatabaseFilesBusy" xml:space="preserve"><value>Database '{0}' cannot be accessed because another engine or process is using or creating it. Close it there and retry.</value></data>
   <data name="DatabaseFilesNoExclusiveLocks" xml:space="preserve"><value>Database '{0}' cannot restart creation automatically. This file system or runtime setting provides no exclusive file locks, so the engine cannot prove that no other process uses the files. If no other process uses them, call DropDatabaseAsync on an engine that does not declare the database, then start this engine again.</value></data>
   <data name="DatabaseFilesInspectionFailed" xml:space="preserve"><value>Database '{0}' cannot be inspected or cleared safely. Preserve the files, check directory permissions, links and exclusive access, then retry.</value></data>
@@ -395,6 +394,7 @@
   <data name="VerifyMissing" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. The database does not exist. Verify mode does not create it. Create it first or declare it in Apply mode.</value></data>
   <data name="VerifyCreationIncomplete" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. Creation did not finish. Verify mode cannot finish it. Declare the database in Apply mode to complete creation.</value></data>
   <data name="VerifyUnavailable" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. {2}</value></data>
+  <data name="VerifyMissingPrincipal" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. The declared principal '{2}' is not stored as it is declared. Verify mode does not store it. Declare the database in Apply mode first.</value></data>
   <data name="VerifyPending" xml:space="preserve"><value>Graph engine '{0}' cannot verify database '{1}'. A script returned {2} pending statement(s). The first is '{3}'.</value></data>
   <data name="ScriptNameInvalid" xml:space="preserve"><value>Script '{0}' needs a unique name of at most 128 characters.</value></data>
   <data name="ScriptTextBlank" xml:space="preserve"><value>Script '{0}' needs a GQL statement.</value></data>
@@ -406,4 +406,10 @@
   <data name="ScriptBlank" xml:space="preserve"><value>Graph engine '{0}', database '{1}': statement {2} is null or blank.</value></data>
   <data name="ScriptOpenTransaction" xml:space="preserve"><value>The statement left a transaction open. It was rolled back. Each statement must commit independently.</value></data>
   <data name="ScriptStatementFailure" xml:space="preserve"><value>Graph engine '{0}', database '{1}', statement {2} failed. {3} Statement: {4}</value></data>
+  <data name="PrincipalAlreadyDeclared" xml:space="preserve"><value>Database '{0}' already declares principal '{1}'.</value></data>
+  <data name="PrincipalOriginAlreadyDeclared" xml:space="preserve"><value>Principals '{1}' and '{2}' of database '{0}' are declared with the same origin.</value></data>
+  <data name="PrincipalWithoutOrigin" xml:space="preserve"><value>Principal '{1}' of database '{0}' is declared without an origin. Choose one with FromExternal or FromExternalGroup.</value></data>
+  <data name="PrincipalRecordInvalid" xml:space="preserve"><value>The stored principal is not valid.</value></data>
+  <data name="CallerWithoutPrincipal" xml:space="preserve"><value>Database '{0}' has no principal for caller '{1}'.</value></data>
+  <data name="CallerWithoutPrincipalDetail" xml:space="preserve"><value>No principal of the database stands for subject '{0}' of issuer '{1}' or for one of the caller's {2} groups.</value></data>
 </root>

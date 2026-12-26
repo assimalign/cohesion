@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Execution.Internal;
@@ -22,7 +21,7 @@ public sealed partial class OqlQueryParser
             _depth--;
             return new OqlLiteralExpression(null, Span(start, start));
         }
-        var left = ParsePrimary();
+        var left = ParseOperand();
         while (!Failed)
         {
             if (minimumPrecedence <= 3 && (Is("IN") || Is("BETWEEN") || Is("LIKE") || Is("NOT")))
@@ -31,7 +30,7 @@ public sealed partial class OqlQueryParser
                 if (Take("IN"))
                 {
                     var values = new List<OqlExpression>();
-                    if (!Take(TokenType.LeftParen))
+                    if (IsSteppedGroup() || !Take(TokenType.LeftParen))
                     {
                         left = new OqlInExpression(left, ParseExpression(4), negated, Span(start, Previous));
                         continue;
@@ -116,6 +115,78 @@ public sealed partial class OqlQueryParser
         }
         _depth--;
         return left;
+    }
+
+    // A step binds tighter than every operator and reads the value before it, as DOT and LBRACKET do in
+    // Couchbase's n1ql.y. Fixed steps after a name belong to its path, also behind parentheses.
+    private OqlExpression ParseOperand()
+    {
+        var start = Current;
+        var operand = ParsePrimary();
+        // A sign or a word before the operand gave it its steps already, and a star has no value.
+        if (start.Type != TokenType.LeftParen && operand is OqlUnaryExpression or OqlStarExpression) { return operand; }
+        for (int steps = 0; !Failed && IsStep(_position);)
+        {
+            if (operand is OqlPathExpression path && IsFixedStep())
+            {
+                operand = ParsePath(start, [.. path.Segments]);
+                continue;
+            }
+            if (++steps > 128) { Error("CD00005", ErrorMessages.OqlQueryParserParseExpressionVoid, Current); break; }
+            operand = ParseStep(start, operand);
+        }
+        return operand;
+    }
+
+    private OqlExpression ParseStep(Lexeme start, OqlExpression operand)
+    {
+        if (Take(TokenType.Dot)) { return new OqlNavigationExpression(operand, Identifier(allowKeyword: true), Span(start, Previous)); }
+        bool isMember = IsFixedStep();
+        Advance();
+        var token = Current;
+        if (isMember && Take(TokenType.String))
+        {
+            Advance();
+            return new OqlNavigationExpression(operand, Unquote(token.Text), Span(start, Previous));
+        }
+        if (Current.Type is TokenType.RightBracket or TokenType.Asterisk)
+        {
+            Error("CD00002", ErrorMessages.SubscriptExpected, token);
+            return operand;
+        }
+        var first = Current.Type == TokenType.Colon ? null : ParseExpression();
+        if (Failed) { return operand; }
+        if (Take(TokenType.Colon))
+        {
+            var end = Current.Type == TokenType.RightBracket ? null : ParseExpression();
+            if (!Failed) { Expect(TokenType.RightBracket, "']'"); }
+            return new OqlNavigationExpression(operand, (first, end), Span(start, Previous));
+        }
+        Expect(TokenType.RightBracket, "']'");
+        return new OqlNavigationExpression(operand, first!, Span(start, Previous));
+    }
+
+    // A dot before a star belongs to the projection, not to the value.
+    private bool IsStep(int index) => _tokens[index].Type == TokenType.LeftBracket ||
+        _tokens[index].Type == TokenType.Dot && _tokens[index + 1].Type != TokenType.Asterisk;
+
+    // A member name, or a position that is written as a nonnegative integer.
+    private bool IsFixedStep() => Current.Type == TokenType.Dot ||
+        _position + 2 < _tokens.Count && _tokens[_position + 2].Type == TokenType.RightBracket &&
+        _tokens[_position + 1] is var token && (token.Type == TokenType.String ||
+            token.Type == TokenType.Integer && int.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out _));
+
+    // Parentheses after IN hold a list, unless a step follows them: IN (a)[0] reads the value of (a).
+    private bool IsSteppedGroup()
+    {
+        if (Current.Type != TokenType.LeftParen) { return false; }
+        int nesting = 0;
+        for (int index = _position; index + 1 < _tokens.Count; index++)
+        {
+            if (_tokens[index].Type == TokenType.LeftParen) { nesting++; }
+            else if (_tokens[index].Type == TokenType.RightParen && --nesting == 0) { return IsStep(index + 1); }
+        }
+        return false;
     }
 
     private OqlExpression ParsePrimary()
@@ -428,6 +499,7 @@ public sealed partial class OqlQueryParser
                         Error("CD00002", ErrorMessages.WindowTargetExpected, Current);
                         return call;
                     }
+                    _hasWindow = true;
                     if (Take(TokenType.LeftParen))
                     {
                         var specification = ParseWindowSpecification(Previous);
@@ -440,7 +512,7 @@ public sealed partial class OqlQueryParser
                 { Error("CD01044", ErrorMessages.WindowPlacementInvalid, start); }
                 return call;
             }
-            var path = ParsePath(start, name);
+            var path = ParsePath(start, [new(name, null)]);
             if (Take(TokenType.Dot))
             {
                 Expect(TokenType.Asterisk, "'*'");
@@ -478,25 +550,25 @@ public sealed partial class OqlQueryParser
         return null;
     }
 
+    // The path of an assignment, an UNSET or an index key names a place, so every step of it is fixed.
     private OqlPathExpression ParseDocumentPath()
     {
         var start = Current;
         string name = Identifier();
-        return ParsePath(start, name);
+        return ParsePath(start, [new(name, null)], isTarget: true);
     }
 
-    private OqlPathExpression ParsePath(Lexeme start, string name)
+    private OqlPathExpression ParsePath(Lexeme start, List<OqlPathSegment> segments, bool isTarget = false)
     {
-        List<OqlPathSegment> segments = [new(name, null)];
-        while (!Failed)
+        while (!Failed && IsStep(_position) && (isTarget || IsFixedStep()))
         {
-            if (Current.Type == TokenType.Dot && _position + 1 < _tokens.Count && _tokens[_position + 1].Type == TokenType.Asterisk) { break; }
             if (Take(TokenType.Dot))
             {
                 segments.Add(new OqlPathSegment(Identifier(allowKeyword: true), null));
             }
-            else if (Take(TokenType.LeftBracket))
+            else
             {
+                Advance();
                 var token = Current;
                 if (Take(TokenType.String))
                 {
@@ -512,10 +584,6 @@ public sealed partial class OqlQueryParser
                 }
 
                 Expect(TokenType.RightBracket, "']'");
-            }
-            else
-            {
-                break;
             }
         }
         return new OqlPathExpression(segments.AsReadOnly(), Span(start, Previous));

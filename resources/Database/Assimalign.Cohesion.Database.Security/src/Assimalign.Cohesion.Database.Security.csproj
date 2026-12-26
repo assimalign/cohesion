@@ -2,5 +2,7 @@
 	<PropertyGroup>
 		<RootNamespace>Assimalign.Cohesion.Database.Security</RootNamespace>
 	</PropertyGroup>
-
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Security" Module="CallerClaims" />
+	</ItemGroup>
 </Project>

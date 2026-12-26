@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -131,9 +130,10 @@ internal static partial class DocumentPlanExecutor
         return matches;
     }
 
-    // Reads the documents one after the other. Each is lent until the next one is asked for.
-    private static IEnumerable<DocumentEvaluationContext> ReadDocuments(DocumentDatabase database, DocumentOperation operation,
-        IEnumerable<DocumentCatalogEntry> entries, bool keepsBytes, DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
+    // Reads the documents one after the other. Each is lent until the next one is asked for. A select
+    // that needs no content gets the ids and the versions of the catalog.
+    private static IEnumerable<DocumentEvaluationContext> ReadDocuments(DocumentOperation operation,
+        IEnumerable<DocumentCatalogEntry> entries, bool readsContent, bool keepsBytes, DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken)
     {
         using var lent = evaluator.Memory.Reserve();
         foreach (var entry in entries)
@@ -141,11 +141,15 @@ internal static partial class DocumentPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
             lent.Rewind(0);
+            if (!readsContent)
+            {
+                lent.Charge(128L);
+                yield return new DocumentEvaluationContext(default, entry.Id, entry.Version);
+                continue;
+            }
             lent.Charge(128L + entry.Length);
-            operation.Session.LastQueryDocumentsRead++;
-            var document = database.ReadDocument(entry);
-            using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
-            yield return new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, keepsBytes ? document.Content : default);
+            using var json = operation.ReadDocument(entry, out var content);
+            yield return new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version, keepsBytes ? content : default);
         }
     }
 }

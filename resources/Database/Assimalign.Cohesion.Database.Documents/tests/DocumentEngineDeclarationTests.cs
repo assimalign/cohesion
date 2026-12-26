@@ -107,10 +107,12 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
         // Act
         var duplicate = Should.Throw<InvalidOperationException>(() => builder.AddDatabase("SALES"));
         var blank = Should.Throw<ArgumentException>(() => builder.AddDatabase(" "));
+        Should.Throw<InvalidDataException>(() => builder.AddDatabase("reports", _ => throw new InvalidDataException()));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
         var frozen = Should.Throw<InvalidOperationException>(() => builder.AddDatabase("late"));
 
-        // Assert: refused case-insensitively, as database names compare.
+        // Assert: refused case-insensitively, as database names compare. A callback that throws
+        // declares nothing.
         duplicate.Message.ShouldBe("Document engine 'declarations' already declares database 'sales'.");
         blank.ParamName.ShouldBe("name");
         frozen.Message.ShouldBe("Document engine 'declarations': composition is frozen after a build attempt.");
@@ -215,6 +217,7 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
             MaintenanceInterval = TimeSpan.FromMinutes(4),
             DeferredUndoRetryDelay = TimeSpan.FromMilliseconds(250),
             UndoLedgerLimit = 512 * 1024,
+            UndoMemoryLimit = 48 * 1024,
             TimeProvider = clock,
         };
 
@@ -240,6 +243,7 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
         copy.MaintenanceInterval.ShouldBe(options.MaintenanceInterval);
         copy.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
         copy.UndoLedgerLimit.ShouldBe(options.UndoLedgerLimit);
+        copy.UndoMemoryLimit.ShouldBe(options.UndoMemoryLimit);
         copy.TimeProvider.ShouldBeSameAs(clock);
         copy.RootPath.ShouldNotBeNull();
         copy.RootPath.ShouldBe(options.RootPath);
@@ -250,7 +254,7 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
         typeof(DocumentDatabaseEngineOptions).GetProperties().Length.ShouldBe(14);
         typeof(DocumentDatabaseEngineOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(18);
+            .Length.ShouldBe(19);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Declarations: a name that breaks the database-name rule is refused at the declaration")]

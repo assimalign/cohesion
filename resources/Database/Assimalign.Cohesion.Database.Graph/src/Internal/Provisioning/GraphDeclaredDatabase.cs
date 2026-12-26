@@ -61,6 +61,14 @@ internal static class GraphDeclaredDatabase
 
         // Check even the last name before an earlier registration gets a chance to change data.
         var applied = await CheckScriptsAsync(database, declaration, token).ConfigureAwait(false);
+        if (declaration.Provisioning == GraphProvisioningMode.Verify &&
+            database.Principals.FindMissing(declaration.Principals) is { } principal)
+        {
+            throw DatabaseException.CreateGraphFailure("CG03017", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.VerifyMissingPrincipal, engine.Name, name, principal.Name));
+        }
+        database.ApplyPrincipals(declaration.Principals, token);
+
         int position = 0;
         foreach (var script in declaration.Scripts)
         {

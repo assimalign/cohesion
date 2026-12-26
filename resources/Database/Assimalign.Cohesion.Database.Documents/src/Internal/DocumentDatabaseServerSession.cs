@@ -388,6 +388,13 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
+            DatabaseRole role = database.Principals.FindRole(_authenticator, principal);
+            if (role == DatabaseRole.None)
+            {
+                await RefuseCallerAsync(principal, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             try
             {
                 _databaseSession = await database.CreateSessionAsync(deadline).ConfigureAwait(false);
@@ -400,7 +407,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
+            SetAuthenticatedPrincipal(startup.Principal, principal, role);
 
             await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), deadline).ConfigureAwait(false);
             return true;
@@ -498,7 +505,8 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             ThrowIfNotPermitted(DatabaseRole.Owner);
             if (execute is not null)
             {
-                var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true, _engine.ParserOptions).Parse(execute.Statement);
+                var shared = _databaseSession!.Database.ReadStatement(execute.Statement);
+                var statement = shared.Syntax;
                 using var parametersJson = JsonDocument.Parse(execute.Parameters, new JsonDocumentOptions { MaxDepth = 256 });
                 var result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
@@ -523,7 +531,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                             }
                         }
                     }
-                    return new DocumentQueryRequest(statement, parameters);
+                    return new DocumentQueryRequest(shared, parameters);
                 }, cancellationToken).ConfigureAwait(false);
                 await WriteResultAsync(result, cancellationToken, statement.OqlExpression.Location).ConfigureAwait(false);
             }
@@ -786,6 +794,18 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
         DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
         string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
         return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
+    }
+
+    /// <summary>
+    /// Refuses the handshake of an authenticated caller that no principal of the database stands
+    /// for. The event also says which claims the caller has.
+    /// </summary>
+    private ValueTask RefuseCallerAsync(ClaimsPrincipal caller, string database, string principal)
+    {
+        _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeRefused;
+        string message = DatabaseWire.PrepareRefusal(caller, database, principal, out string detail, out byte[] diagnostics);
+        DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.NotAuthorized, detail);
+        return TryWriteErrorAsync(ProtocolErrorCode.NotAuthorized, message, diagnostics);
     }
 
     /// <summary>

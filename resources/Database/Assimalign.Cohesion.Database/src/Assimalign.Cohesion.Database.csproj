@@ -3,6 +3,11 @@
 		<RootNamespace>Assimalign.Cohesion.Database</RootNamespace>
 	</PropertyGroup>
 	<ItemGroup>
+		<CohesionValueType Include="ValueObjects\DatabasePrincipalName.cs" ObjectRuntimeType="String"
+			ObjectNamespace="Assimalign.Cohesion.Database" ObjectAccessModifier="public"
+			ObjectHasImplicitOperators="true" ObjectHasIsValidMethod="true" ObjectComparison="OrdinalIgnoreCase" />
+	</ItemGroup>
+	<ItemGroup>
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
 		<CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="EventThrottle" />
 	</ItemGroup>

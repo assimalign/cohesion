@@ -12,6 +12,7 @@ using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Tests;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Testing;
@@ -121,6 +122,31 @@ public sealed class GraphScriptTests : IDisposable
         // Assert
         first.Message.ShouldContain("statement 2 failed");
         second.Message.ShouldContain("statement 1 failed");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph] - Verify requires each declared principal as it is declared, and a build that a script stops stores none")]
+    public async Task BuildAsync_ChangedPrincipal_ShouldBeStoredOnlyInApplyMode()
+    {
+        // Arrange
+        ValueTask<GraphDatabaseEngine> DeclareAsync(GraphProvisioningMode mode, DatabaseRole role, string label = "Item") => StartAsync(database =>
+        {
+            database.Provisioning = mode;
+            database.AddPrincipal("app", role, principal => principal.FromExternal("https://id.example", "svc-app"));
+            database.Script("seed", $"INSERT (:{label})");
+        });
+        await using (await DeclareAsync(GraphProvisioningMode.Apply, DatabaseRole.Reader)) { }
+
+        // Act
+        var stopped = await Should.ThrowAsync<DatabaseException>(async () => await DeclareAsync(GraphProvisioningMode.Apply, DatabaseRole.Owner, "Other"));
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await DeclareAsync(GraphProvisioningMode.Verify, DatabaseRole.Owner));
+
+        // Assert: the role is still the first one.
+        stopped.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03019");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03017");
+        failure.Message.ShouldBe("Graph engine 'inventory' cannot verify database 'shop'. The declared principal 'app' is not stored as it is declared. "
+            + "Verify mode does not store it. Declare the database in Apply mode first.");
+        await using var verified = await DeclareAsync(GraphProvisioningMode.Verify, DatabaseRole.Reader);
+        verified.State.ShouldBe(EngineState.Running);
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph] - A read-only script has a record and no SHOW surface lists it")]

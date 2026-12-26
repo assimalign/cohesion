@@ -31,7 +31,7 @@ internal sealed class KeyValueCatalog
     private const int entrySpaceFormatKind = 2;
 
     private readonly KeyValueStorage _storage;
-    // Bootstrap and close serialize the two record writers. Readers, checkpoints and
+    // Serializes the writers of the two records. Readers, checkpoints and
     // statement holders never acquire this permit. The monitor protects publication
     // only and is never held across admission, physical writes or durability waits.
     private readonly SemaphoreSlim _writer = new(1, 1);

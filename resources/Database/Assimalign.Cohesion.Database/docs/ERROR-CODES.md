@@ -86,6 +86,7 @@ immediately. The 30-second test timeout names the file and last error.
 | CK07104 | A TCP listener requires TLS but its options supply no server certificate |
 | CK07105 | The bound listener still reports a file handle. Hand over a listening TCP or Unix domain socket |
 | CK07106 | The request needs a higher role than the session's principal has |
+| CK07107 | The database has no principal for the caller. The server refuses the login |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
@@ -335,7 +336,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03106 | A migration plan has a mismatched source hash or an invalid operation payload |
 | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
 | CS03201 | Declared script checksum, target, ownership or receipt is inconsistent |
-| CS03202 | Verification found an incomplete or missing script receipt |
+| CS03202 | Verification found an incomplete or missing script receipt, or a declared principal that is not stored as it is declared |
 | CS03203 | Declared script contains transaction control |
 | CS03204 | A declared script statement was refused |
 | CS03206 | A supplier returned invalid script declarations or a duplicate name. |
@@ -382,7 +383,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05045 | Execution/budgets |
 | CS05057 | Execution/budgets, including an aggregate in a CHECK |
 | CS05060 | Execution/budgets |
-| CS05067 | Execution/budgets — retained statement memory, including recursive working/intermediate ranges, shared CTE buffers and DISTINCT state (#1719), grouping-set state, index-build chunk workspace (CREATE [UNIQUE] INDEX, UNIQUE/PRIMARY KEY constraints and migration/rollback rebuilds; #1808), rewrite/backfill chunks and plain DELETE CASCADE closures (about 840 B per two-column row; default 64 MiB caps the closure at about 79,900 rows; the 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget); plain SELECT join buffers, matches, groups, aggregate inputs, sorting/top-N, output/DISTINCT, retained results, relation/subquery caches, LATERAL loop frames, retained inner rows and joined output, and set state share the grant; SQL spilled-result reader workspace, retained decoded rows and decoding overlap share the result grant; application-produced binary rows/keys and an undeliverable first reader refuse spilling and a session caps undisposed spilled client results at eight; CTAS admits kept rows, independent of capacity (#1776, #1762); plain hash aggregation/DISTINCT spill eligibility, key/record codec limits, an over-budget single group and eight-level repartition exhaustion retain this code; hash joins retain it for ineligible or oversized build records, decoded records that cannot fit G/4, insufficient minimum working sets, and reservations that optional arenas cannot satisfy (#1789). Also raised when an entry would exceed the transaction undo ledger limit of 64 MiB |
+| CS05067 | Execution/budgets — retained statement memory, including recursive working/intermediate ranges, shared CTE buffers and DISTINCT state (#1719), grouping-set state, index-build chunk workspace (CREATE [UNIQUE] INDEX, UNIQUE/PRIMARY KEY constraints and migration/rollback rebuilds; #1808), rewrite/backfill chunks and plain DELETE CASCADE closures (about 840 B per two-column row; default 64 MiB caps the closure at about 79,900 rows; the 100,000-row chain needs about 84 MB and a larger StatementMemoryBudget); plain SELECT join buffers, matches, groups, aggregate inputs, sorting/top-N, output/DISTINCT, retained results, relation/subquery caches, LATERAL loop frames, retained inner rows and joined output, and set state share the grant; SQL spilled-result reader workspace, retained decoded rows and decoding overlap share the result grant; application-produced binary rows/keys and an undeliverable first reader refuse spilling and a session caps undisposed spilled client results at eight; CTAS admits kept rows, independent of capacity (#1776, #1762); plain hash aggregation/DISTINCT spill eligibility, key/record codec limits, an over-budget single group and eight-level repartition exhaustion retain this code; hash joins retain it for ineligible or oversized build records, decoded records that cannot fit G/4, insufficient minimum working sets, and reservations that optional arenas cannot satisfy (#1789). Also raised when the undo of the transaction found no room in memory or in a temporary file. The message gives the reason |
 | CS05068 | Execution/budgets — UPDATE target matched by multiple source associations (before writes) |
 | CS05069 | Execution/budgets — direct RIGHT, FULL or parenthesized joined DML source would require a different target-outer execution tree |
 | CS05070 | Execution/capabilities — FULL JOIN lacks a safe mandatory hash equality or has an unproven ON evaluation |
@@ -606,7 +607,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
 | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
 | CG01026 | SEARCH requires a visible index of the requested family and element kind |
-| CG02009 | Graph size limit including 8,092-byte ordinary fields, 16 MiB logical records, 127 full-text fields and 1,024-byte encoded terms |
+| CG02009 | Graph size limit including 16 MiB for a node or an edge, 8,092 bytes for a definition, 127 full-text fields and 1,024-byte encoded terms |
 | CG02013 | Value error including invalid point coordinates, CRS, point member, vector dimension or component, vector inequality, an unrankable vector, mismatched similarity dimensions or an invalid vector SEARCH query or limit |
 | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
@@ -628,7 +629,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
 | CG03015 | Unknown full-text analyzer |
 | CG03016 | Verify found a missing database, an unfinished creation or files that prevent opening the database. |
-| CG03017 | Verify found a pending named script or a callback returned statements |
+| CG03017 | Verify found a pending named script, a callback returned statements, or a declared principal is not stored as it is declared |
 | CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
 | CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
 | CG03101 | Graph schema declaration — duplicate node label, relationship type or index name, missing edge endpoint, or unsupported property type |
@@ -640,7 +641,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05001 | Execution/budgets |
 | CG05004 | Execution/budgets — physical work or qualifying 65th hop, including selectors and full-text operations |
 | CG05008 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history, full-text workspace and output. Also raised when an entry would exceed the transaction undo ledger limit of 64 MiB |
+| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history, full-text workspace and output. Also raised when the undo of the transaction found no room in memory or in a temporary file. The message gives the reason |
 | CG05022 | Execution — selected shortest-path record is absent while reconstruction's operation remains active |
 | CG05023 | Execution — invalid bound MERGE pattern lock identity |
 | CG05024 | Execution — aggregate inside a list comprehension predicate or projection |
@@ -656,7 +657,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05034 | Estimated GQL parse memory exceeds the configured byte limit |
 | CG06006 | Storage/durability — storage or index failure, including denied access and storage going offline during creation. Also reports malformed catalog records, including unknown owner bytes, invalid point extents and invalid vector dimensions or similarities |
 | CG06012 | Storage/durability — storage went offline during open or while the database was in use |
-| CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
+| CG06017 | Unsupported Graph record or tree registration version, including format 6 during clean or crash open |
 | CG06018 | Storage/durability |
 | CG06019 | Format — the graph catalog record version differs from 12. Recreate the database. |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
@@ -669,7 +670,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 |---|---|
 | CB02007 | Values/types |
 | CB04001 | Transactions/locking |
-| CB05001 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions |
+| CB05001 | The undo of the transaction found no room in memory or in a temporary file. The message gives the reason. Commit in smaller transactions |
 | CB06002 | Storage/durability — storage went offline during open or while the database was in use |
 | CB06003 | Storage/durability |
 | CB06004 | Storage/durability |
@@ -745,7 +746,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK04006 | Transaction commit or rollback is in progress | — |
 | CK04007 | Running operation prevents transaction commit | — |
 | CK04008 | Undo marker is foreign, released, discarded or ended; undo control context is foreign, stale, a statement view or a snapshot pin (#1726) | — |
-| CK04009 | Partial undo or failed statement memory compensation is running or incomplete, or a statement/control/end prevents control admission; retry its target or an earlier marker, or roll back the transaction (#1726) | — |
+| CK04009 | Partial undo or failed statement memory compensation is running or incomplete, or a statement/control/end prevents control admission; retry its target or an earlier marker, or roll back the transaction (#1726). Also after a temporary undo file could not be read | — |
 | CK04010 | An open write stream prevents undo marker creation, release or rollback-to (#1726) | — |
 | CK04011 | A transaction has reached the supported limit of 65,535 open write streams (#1726) | — |
 | CK04012 | Savepoint control requires an explicit transaction with an owned kernel binding (#1726) | — |
@@ -770,7 +771,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD04104 | No explicit document transaction is open for COMMIT or ROLLBACK (#1725) | — |
 | CD04105 | OQL collection/index DDL inside an explicit transaction (#1725) | — |
 | CD05016 | Result byte/frame limit exceeded | — |
-| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808). Also raised when an entry would exceed the transaction undo ledger limit of 64 MiB | — |
+| CD05018 | Retained SELECT sources/groups, window partitions/keys/frames/replay inputs/results, compound equality/multiset/sort/output state, ordered candidate buckets, key-lookup caches, aggregate state/values, DML pending buffers including MERGE actions, RETURNING results or index-build workspace exceed the statement memory budget (#1632, #1727, #1729, #1753, #1755, #1804, #1805, #1808). Also raised when the undo of the transaction found no room in memory or in a temporary file. The message gives the reason | — |
 | CD05019 | Serialized RETURNING value exceeds 256 levels, including the named projection wrapper (#1727) | — |
 | CD05020 | Shared work budget exhausted in subqueries, expression sources, key joins, MERGE probes, set operations or windows (#1731, #1732, #1804, #1805) | — |
 | CD05021 | Statement planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open (#1803) | — |
@@ -812,7 +813,7 @@ failures use the binding category; return-type failures use the value category.
 | CV02016 | Key-value function result violates its declared return type | — |
 | CV02017 | A key-value parameter, function argument or declaration uses a dense vector, spatial value or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
-| CV05004 | An entry would exceed the transaction undo ledger limit of 64 MiB. Commit in smaller transactions | — |
+| CV05004 | The undo of the transaction found no room in memory or in a temporary file. The message gives the reason. Commit in smaller transactions | — |
 | CV05005 | Estimated command parse memory exceeds 64 MiB | — |
 
 ## Planar operations

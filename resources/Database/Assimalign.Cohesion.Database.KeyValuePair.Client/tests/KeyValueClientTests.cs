@@ -320,6 +320,24 @@ public class KeyValueClientTests
         failure.ConnectionUsable.ShouldBeFalse();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - Errors: a caller without a principal gets no connection")]
+    public async Task ConnectAsync_CallerWithoutPrincipal_ShouldMapNotAuthorized()
+    {
+        // Arrange
+        await using var harness = await KeyValueClientTestHarness.StartAsync(
+            configureServer: options => options.Authenticator = new AcceptingAuthenticator());
+
+        // Act
+        var failure = await Should.ThrowAsync<KeyValueClientException>(async () =>
+            await harness.Client.ConnectAsync(KeyValueClientTestHarness.Timeout()));
+
+        // Assert
+        failure.Kind.ShouldBe(KeyValueClientErrorKind.NotAuthorized);
+        failure.Code.ShouldBe(ProtocolErrorCode.NotAuthorized);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07107");
+        failure.ConnectionUsable.ShouldBeFalse();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - Errors: a client-side range violation never reaches the wire")]
     public async Task Scan_PrefixWithBounds_ShouldThrowArgumentException()
     {
@@ -338,6 +356,12 @@ public class KeyValueClientTests
     {
         protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, System.Threading.CancellationToken cancellationToken)
             => ValueTask.FromResult<ClaimsPrincipal?>(null);
+    }
+
+    private sealed class AcceptingAuthenticator : DatabaseAuthenticator
+    {
+        protected override ValueTask<ClaimsPrincipal?> AuthenticateCoreAsync(string database, string principal, ReadOnlyMemory<byte> evidence, System.Threading.CancellationToken cancellationToken)
+            => ValueTask.FromResult<ClaimsPrincipal?>(new(new ClaimsIdentity([new Claim("sub", "svc-app")], "Test")));
     }
 
     // Overrides one hook; the base's empty bodies cover the other two.

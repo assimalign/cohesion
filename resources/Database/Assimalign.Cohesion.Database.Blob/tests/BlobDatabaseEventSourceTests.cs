@@ -47,6 +47,13 @@ public sealed class BlobDatabaseEventSourceTests
         return DatabaseContractTests.AssertOpenRefusalEventAsync(BlobDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - A refused caller is logged with the issuer and the subject that no principal stands for")]
+    public Task HandshakeRefused_CallerWithoutPrincipal_ShouldNameIssuerAndSubject()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertCallerRefusalEventAsync(BlobDatabaseEventSource.Log, 3);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {

@@ -42,6 +42,33 @@ internal static partial class TestWire
         await test(channel);
     }
 
+    // Asks for a session of the principal "tester" and reads the refusal up to the end of the connection.
+    internal static async Task<(string Message, ProtocolDiagnostic[] Diagnostics)> ReadRefusalAsync(
+        InMemoryConnectionListener listener, string database, ProtocolErrorCode expected, CancellationToken token)
+    {
+        await using var connection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
+        await using var channel = new ProtocolChannel(connection.AsStream(), Family, leaveOpen: true);
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester");
+        await SendAsync(channel, ProtocolMessageType.Startup, startup.Encode(), token);
+        if (expected != ProtocolErrorCode.Internal)
+        {
+            await ReadAsync(channel, ProtocolMessageType.Authenticate, token);
+            await SendAsync(channel, ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, token);
+        }
+
+        ProtocolDiagnostic[] diagnostics = [];
+        if (expected is ProtocolErrorCode.Unavailable or ProtocolErrorCode.NotAuthorized)
+        {
+            var frame = await ReadAsync(channel, ProtocolMessageType.Diagnostics, token);
+            diagnostics = [.. ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries];
+        }
+
+        var error = ProtocolErrorMessage.Decode((await ReadAsync(channel, ProtocolMessageType.Error, token)).Payload.Span);
+        error.Code.ShouldBe(expected);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();
+        return (error.Message, diagnostics);
+    }
+
     internal static async Task SendAsync(ProtocolChannel channel, ProtocolMessageType type,
         ReadOnlyMemory<byte> payload, CancellationToken token)
     {

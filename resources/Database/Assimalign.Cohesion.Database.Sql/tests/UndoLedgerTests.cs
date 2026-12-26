@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
+using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Transactions;
@@ -17,6 +18,73 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed class UndoLedgerTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public UndoLedgerTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - A transaction with 200 MiB of undo ends in a heap that cannot hold its undo")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_ThreeTimesTheDefaultLimit_ShouldEndInSmallHeap(bool commit)
+    {
+        // Arrange
+        if (!HeapProcess.IsChild)
+        {
+            await HeapProcess.RunAsync(_output, 192 * 1024 * 1024, ExecuteAsync_ThreeTimesTheDefaultLimit_ShouldEndInSmallHeap, commit);
+            return;
+        }
+        const int rows = 2_000;
+        using var root = new SpillRoot("");
+        await using var engine = SqlDatabaseEngine.Create("huge", new() { RootPath = root.DirectoryPath });
+        var database = await engine.CreateDatabaseAsync("huge");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE items (k INT PRIMARY KEY, p TEXT)");
+        foreach (string index in new[] { "a ON items(p)", "b ON items(p, k)", "c ON items(p DESC)" })
+        {
+            await session.ExecuteAsync("CREATE INDEX " + index);
+        }
+        for (int k = 0; k < rows; k += 200)
+        {
+            await session.ExecuteAsync("INSERT INTO items VALUES " + string.Join(",", Enumerable.Range(k, 200)
+                .Select(key => $"({key},'0{key * 7919L % 1_000_003:D7}{new string('x', 940)}')")));
+        }
+        string committed = await ReadAsync();
+        long idle = GC.GetTotalMemory(forceFullCollection: true), peak = 0;
+        await using var transaction = await session.BeginTransactionAsync();
+
+        // Act
+        string written = committed;
+        for (int round = 0; root.CountFiles() < 6; round++)
+        {
+            char letter = (char)('a' + round % 26);
+            await session.ExecuteAsync($"UPDATE items SET p = '{letter}' || SUBSTRING(p FROM 2)");
+            written = letter + committed[1..];
+            peak = Math.Max(peak, GC.GetTotalMemory(forceFullCollection: true) - idle);
+        }
+        long spilled = root.CountBytes();
+        if (commit) { await transaction.CommitAsync(); }
+        else { await transaction.RollbackAsync(); }
+
+        // Assert
+        _output.WriteLine($"{spilled >> 20} MiB in files, {peak >> 20} MiB more in memory");
+        spilled.ShouldBeGreaterThan(192L << 20);
+        peak.ShouldBeLessThan(128L << 20);
+        root.CountFiles().ShouldBe(0);
+        (await ReadAsync()).ShouldBe(commit ? written : committed);
+
+        async Task<string> ReadAsync()
+        {
+            await using var result = (await session.ExecuteAsync("SELECT MIN(p), COUNT(*), SUM(k) FROM items WHERE p >= '0'"))
+                .ShouldBeAssignableTo<DatabaseResultSet>();
+            var values = new List<object?>();
+            await foreach (var row in result.GetRowsAsync()) { values.AddRange([row.GetValue(0), row.GetValue(1), row.GetValue(2)]); }
+            return string.Join(",", values);
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Mixed indexed writes match a twin without discarded work")]
     [InlineData(17, "16887C79B3C9394254593643B9A6990058D75453FDA45BDC554E7201272F36D0")]
     [InlineData(83, "93B37D2424D12F90046C701690408ED8A429A63EF37A61D07C3CD177C01F5E6C")]

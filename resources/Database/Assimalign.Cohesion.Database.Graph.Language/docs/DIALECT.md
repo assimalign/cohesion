@@ -186,7 +186,7 @@ declarations and mode. OPEN definitions omit the suffix. SHOW uses existing row 
 InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with CK00001.
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Dropping the last element leaves a declared empty type. The catalog stores the mode in
-format 12 and refuses other formats with CG06019 before any write. Graph entities use format 6.
+format 12 and refuses other formats with CG06019 before any write. Graph entities use format 8.
 
 Standalone commands run on the session's database:
 
@@ -287,7 +287,8 @@ Double-quoted identifiers double an embedded `"`: `"a""b"` names `a"b` in variab
 labels, relationship types, property keys and aliases. Rendered label expressions and
 source-free projection names use the same escape. A missing closing quote is CG00003.
 Catalog metadata must fit one 8,092-byte encoded record. An oversized definition
-fails with CG02009 and preserves the session (#1235).
+fails with CG02009 and preserves the session (#1235). The labels and properties of a node, and
+the type and properties of an edge, may take 16 MiB together.
 
 ### Numeric store assignment
 
@@ -393,8 +394,8 @@ This reconciliation includes a composite ending a NEXT chain. Carried path varia
 path kind in every operand; path member access is CG03003 before reading data. Quoted display
 names bind later references and star by their decoded variable names.
 Value encoding accounts for values from all operands. EXPLAIN retains grouping and shows every operand and its
-correlated subplans. The #1662 entity-list wire gate is checked for every operand, including empty
-ones, before execution. No disk or wire format changes are needed.
+correlated subplans. The Execute gate for entity columns is checked for every operand, including
+empty ones, before execution.
 
 ## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
@@ -523,10 +524,10 @@ and direction, bound-identity and own-property filtering raises CG05004; endpoin
 Variables inside quantifiers are lists in source order, including under RETURN * and WITH *.
 FOR/UNWIND preserve the singleton entity kind; list expressions and aggregates can consume them.
 Using a group as a singleton, accessing `r.w`, deleting the list, or referencing a group in a map
-inside a repeated segment is CG03003. Execute returns a provably empty Max=0 group as `[]` and retains CG05001
-for possible nonempty lists of nodes or relationships. Group provenance survives result-preserving
-expressions and container access. Project scalar values
-after FOR/UNWIND, or project a full named path through ExecutePaths. No wire format is added.
+inside a repeated segment is CG03003. Execute returns a group as a list of its nodes or
+relationships. Group provenance survives result-preserving
+expressions and container access. A full named path crosses Execute inside a list or map and
+ExecutePaths as itself.
 
 Node and INSERT quantifiers are CG00002. Questioned paths after an edge or subpath,
 subpath assignments and nested quantifiers remain named CK00001. Inline WHERE follows the selector execution contract below. Outer path modes execute (#1733 below). A touching `--` after `}`, `+`, `*` or a subpath's `)` is CG00008.
@@ -740,8 +741,12 @@ Bare binding references also permit entity equality and IS NULL tests in value e
 entity/path equality compares identity across independent materializations.
 
 The wire Execute gate uses static planned projection kinds before data access or mutation.
-`MATCH (a) RETURN *` now parses and fails with ExecutionFailure containing ExecutePaths
-(previously ParseFailure). `INSERT ... RETURN a` and `INSERT ... RETURN *` fail before writing.
+A column that is itself a node, relationship or path is CG05001 with a message that names
+ExecutePaths. `MATCH (a) RETURN *`, `INSERT ... RETURN a` and `INSERT ... RETURN *` fail this way,
+before writing. A list or map can contain nodes, relationships and paths: `RETURN collect(a)`,
+`RETURN [a, r]`, `RETURN {person: a}` and a group variable cross Execute, also after a write, with
+the values of an in-process result. An entity counts as one of the 65,536 values, and its labels and
+properties count toward the 16 MiB of a row (CG02013).
 Computed scalar columns such as `a.age + 1` pass; EXPLAIN returns scalar descriptions even for
 entity projections. ExecutePaths accepts one bound variable, DISTINCT included, or star over one
 named binding. Computed/multiple columns or star over several bindings are CG05001. The
@@ -823,8 +828,11 @@ or `$name`/`@name` parameters. Invalid literal forms are CG00002 and overflow is
 Parameters must hold non-negative integral values in the signed 64-bit range; invalid
 graph values, including NULL and floating types, fail CG02013 before reads or writes. Non-finite and unsupported CLR values fail CG03003 during binding.
 
-Paging never reduces mutation inputs. For reads, LIMIT without ORDER BY can stop upstream work,
-while ordered finite pages retain a top set bounded by OFFSET + LIMIT. Grouping consumes its
+Paging after a write never reduces what the write changes. LIMIT without ORDER BY can stop
+upstream work, also ahead of a write in the same statement:
+`MATCH (n:Person) WITH n LIMIT 10 SET n.seen = TRUE` reads ten nodes, and an error that only a
+later node would raise is not raised. Ordered finite pages retain a top set bounded by
+OFFSET + LIMIT. Grouping consumes its
 input incrementally. Final rows and paths remain materialized within the statement memory budget;
 the default 256 MiB grant preserves the former 100,000-row envelope for one-property SET,
 FOR/INSERT, entity RETURN and QueryPaths, except for text-index posting maintenance described below. Capacity depends on row width and retained intermediate
@@ -943,9 +951,8 @@ The relational operators `<`, `<=`, `>` and `>=` refuse vectors with CG02013.
   overflow to infinity and underflow of a nonzero component to zero.
 * Exact property indexes refuse point or vector keys with CG03003 at creation
   or write. Text indexes skip them. A declared property type mismatch is CG03003.
-* Names and ordinary fields still fit 8,092 bytes. The complete logical record
-  including typed values fits 16 MiB. Larger elements fail with CG02009.
-  Retained statement memory exhaustion raises CG05020.
+* A node or an edge with its names and all of its values fits 16 MiB. Larger
+  elements fail with CG02009. Retained statement memory exhaustion raises CG05020.
 
 ## Core functions and CAST
 
@@ -1057,7 +1064,7 @@ WHERE keeps TRUE only. Projection is required and cannot aggregate over the inne
 Pattern collections can nest and appear in RETURN, WHERE, scalar SET values, aggregate operands,
 list comprehensions, list predicates and reduce. Existing limits, cancellation and scalar-only
 property storage apply. EXPLAIN shows CollectApply, its correlated names and inner projection.
-Scalar lists use GraphValueCodec; entity-valued lists remain refused until #1662.
+Lists of scalars, nodes, relationships and paths use GraphValueCodec.
 Path modes, selectors, parenthesized quantified groups, map comprehensions and allReduce are
 outside this form. See [reference semantics](DESIGN.md#pattern-comprehensions-1736-gq-c3).
 
@@ -1079,8 +1086,8 @@ EXPLAIN. Dynamic numeric bounds truncate toward zero then require Int32 range, m
 runtime conversion. Invalid list sources or bounds
 are CG02014; filters require Boolean/NULL (CG02013).
 
-Scalar projections over entity groups/path lists, such as `[r IN rs | r.w]`, cross Execute.
-Entity-valued results retain the existing static gate until #1662. Scalar lists use GraphValueCodec. Each visited element/copy consumes
+Projections over entity groups/path lists, such as `[r IN rs | r.w]` and `[r IN rs | r]`, cross
+Execute with GraphValueCodec. Each visited element/copy consumes
 statement work (CG05004); every materialized list and nested result shares the memory grant
 (CG05020). Constructed-value bounds retain CG02013, and failure rolls back writes.
 
@@ -1125,8 +1132,9 @@ back writes. EXPLAIN validates and describes the forms without invoking expressi
 
 Scalar reductions over entity groups, such as `reduce(s=0,r IN rs | s+r.w)`, cross Execute.
 Shape analysis includes both the seed and possible repeated body results, so an empty source
-cannot bypass entity-result admission. Entity-valued wire results retain the existing gate
-until #1662. Lists and maps use GraphValueCodec. See [design and local reference evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
+cannot bypass the Execute gate for a result that is itself an entity. Lists and maps use
+GraphValueCodec, also with entities. See [design and local reference
+evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
 
 ## Point indexes
 
@@ -1376,7 +1384,7 @@ within one field. Boolean operands can match across fields.
 
 A full-text definition allows at most 127 properties. A normalized
 posting key, including its field byte when present, fits 1,024 UTF-8 bytes. Excessive
-keys and oversized records use CG02009.
+keys and oversized definitions use CG02009.
 
 `SHOW INDEXES` returns DATABASE_NAME, LABEL_ID, LABEL_NAME, INDEX_NAME, PROPERTY_KEY,
 IS_UNIQUE, INDEX_KIND, ELEMENT_KIND, ANALYZER, DIMENSION and SIMILARITY.
@@ -1489,12 +1497,12 @@ extraction and insertion). A SET costs one label visit plus L_old+L_new for each
 text index. An unrelated SET n.seen=true pays the same extraction and token maintenance,
 because the indexed value moves to a new stored version. Extraction reserves 128 bytes plus
 256 bytes per distinct token; staged rows, keys and backfill buffers add their own charges. The defaults remain 1,000,000
-work units and 256 MiB. Exhaustion fails atomically with CG05004 or CG05020. A property and
-its node must fit the existing single-record limit (CG02009); oversized strings are refused,
-never silently omitted from an otherwise indexed row. In particular a 1 MiB value writes no
-text postings. Old snapshots keep removed tokens and dropped trees until their snapshot pins
+work units and 256 MiB. Exhaustion fails atomically with CG05004 or CG05020. A long string is
+indexed in full or its statement is refused, never silently omitted from an otherwise indexed
+row. In particular a value of more than 1,000,000 code points exceeds the default work grant.
+Old snapshots keep removed tokens and dropped trees until their snapshot pins
 release. A Snapshot writer maintains dropped exact trees too: it reads its own writes and
-still refuses a value exceeding the exact tree's 1,016-byte encoded-key prefix with CG02009.
+still refuses a point or vector value with CG03003.
 Maintenance then persists a retirement receipt and frees at most 64 owner pages
 per pass, deleting the receipt after its final batch. Reopen resumes pending reclamation.
 With one initial p property per node and the default grants, measured adjacent pass/refusal

@@ -48,6 +48,13 @@ public sealed class KeyValueDatabaseEventSourceTests
         return DatabaseContractTests.AssertOpenRefusalEventAsync(KeyValueDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - A refused caller is logged with the issuer and the subject that no principal stands for")]
+    public Task HandshakeRefused_CallerWithoutPrincipal_ShouldNameIssuerAndSubject()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertCallerRefusalEventAsync(KeyValueDatabaseEventSource.Log, 3);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Each repeatable event has its own interval and exact total")]
     public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
     {

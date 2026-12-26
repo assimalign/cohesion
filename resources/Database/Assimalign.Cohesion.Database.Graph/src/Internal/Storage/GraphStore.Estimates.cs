@@ -12,14 +12,8 @@ internal sealed partial class GraphStore
 {
     internal Action? OnIndexDefinitionRead { get; set; }
 
-    // The live postings of a relationship type, as EstimateLabelCount counts those of a label.
     internal long EstimateRelationshipTypeCount(string type)
-    {
-        lock (_sync)
-        {
-            return _relationshipTypeTokens.TryGetValue(type, out var tokens) ? _relationshipTypePostings.Sum(tokens) : 0;
-        }
-    }
+        => EstimatePostings(_relationshipTypeTokens, type, _relationshipTypePostings);
 
     internal IReadOnlyList<(string Label, string Property, ulong Id, bool Text)> GetIndexIdentities(TransactionSnapshot snapshot)
     {
@@ -29,12 +23,12 @@ internal sealed partial class GraphStore
 
     internal long EstimateIndexCount(ulong indexId, string label, object value, TransactionSnapshot snapshot, CancellationToken token)
     {
-        if (!GraphRecordCodec.TryKey(value, out var key)) { return 0; }
+        var key = GraphRecordCodec.Key(value);
         var count = ResolveIndex(indexId).CountRange(snapshot,
             new IndexKeyRange(Composite(key, 0), Composite(key, ulong.MaxValue), true, true),
             entryLimit: 512, pageLimit: 32, cancellationToken: token);
         // An incomplete prefix must not masquerade as a selective exact count. The label's
-        // estimate is a conservative fallback, including numeric projection collisions.
+        // estimate is a conservative fallback. Values that share a key count together.
         return count.IsComplete ? count.Count : Math.Max(count.Count + 1, EstimateLabelCount(label));
     }
 }

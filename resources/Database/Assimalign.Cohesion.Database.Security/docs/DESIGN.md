@@ -50,6 +50,9 @@ implementation's core runs.
   that vouches for it (`Claim.Issuer`) and the groups. `Web.Authentication` describes its
   callers in the same way, so code that turns a token or a certificate into claims can
   serve both. An `IPrincipal` alone says nothing about the issuer or the groups.
+- **One place reads the claims.** `shared/CallerClaims` finds the subject and the groups of a
+  caller. This project compiles it for its events, and the five engines for the role of the caller.
+  It is source and no public type, because an application has no use for it.
 - **A principal that is not authenticated is a refusal.** The runtime also has principals
   that prove nobody: one without an identity, and one whose `ClaimsIdentity` was created
   without an authentication type. `AuthenticateAsync` returns null for them, so a server
@@ -57,7 +60,9 @@ implementation's core runs.
   returns decides.
 - **Authentication and authorization stay separate.** The authenticator runs once per
   session and never decides a role: what a caller may do is decided by the
-  database that it opens, so one caller can have different roles in two databases.
+  database that it opens, so one caller can have different roles in two databases. The
+  database finds the role among the principals that it stores
+  ([Principals stored in a database](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database)).
   A role claim is what the issuer says about the caller, also when it is spelled like
   a role of this enum. The database does not read role claims, and nothing asks
   `ClaimsPrincipal.IsInRole`. The server session holds the `DatabaseRole` and checks
@@ -126,8 +131,8 @@ needs no reflection.
 
 ## Non-goals
 
-- No store of principals yet. Every caller that the authenticator accepts is an owner
-  of the database that it opens.
+- No store of principals. Each database keeps its own, in its own storage. The engines
+  read and write them, and this project knows only the roles.
 - No model-specific rules. Which role a statement needs, and grants on single objects,
   belong to each model's engine project (`Database.{Model}`), not to separate security
   satellites, which were removed in the model consolidation.

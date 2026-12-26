@@ -30,6 +30,12 @@ public abstract class DatabaseServerOptions
     /// Set <see cref="DatabaseAuthenticator.AllowAll"/> explicitly to accept every caller
     /// under the principal name they supply.
     /// </summary>
+    /// <remarks>
+    /// <see cref="DatabaseAuthenticator.AllowAll"/> makes every caller an owner. With any other
+    /// authenticator a caller also needs a principal of the database that it opens, and is refused
+    /// with <c>CK07107</c> without one. Declare principals with <c>AddPrincipal</c> on the builder of
+    /// the database.
+    /// </remarks>
     public DatabaseAuthenticator? Authenticator { get; set; }
 
     /// <summary>Gets or sets the maximum accepted concurrent sessions; defaults to 100.</summary>

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,13 +14,14 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal static partial class DocumentPlanExecutor
 {
     internal static async ValueTask<DatabaseResult> ExecuteAsync(DocumentDatabase database, DocumentOperation operation,
-        OqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
+        OqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken,
+        DocumentStatement? shared = null)
     {
         operation.EnsureActive();
         cancellationToken.ThrowIfCancellationRequested();
         var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         if (error is not null) { throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryRequestFromOqlDatabaseParse, error.Code, error.Message), statement.Diagnostics); }
-        var plan = new DocumentPlanner(database.Catalog, operation.Context.Snapshot, parameters, cancellationToken, functions: database.Engine.Functions, inLists: operation.InLists).Plan(statement.OqlExpression, operation: operation);
+        var plan = new DocumentPlanner(database.Catalog, operation.Context.Snapshot, parameters, cancellationToken, functions: database.Engine.Functions, inLists: operation.InLists, shared: shared).Plan(statement.OqlExpression, operation: operation);
         return plan switch
         {
             DocumentSetOperationPlan compound => await ExecuteSetOperationAsync(database, operation, compound, parameters, cancellationToken).ConfigureAwait(false),
@@ -43,7 +45,7 @@ internal static partial class DocumentPlanExecutor
     private static void RetainSource(DocumentEvaluationContext source, DocumentAggregateMemory.Reservation reservation,
         DocumentAggregateMemory memory)
     {
-        reservation.Charge(memory.ValueBytes(source.Content) + source.RawContent.Length);
+        reservation.Charge(source.Content.ValueKind == JsonValueKind.Undefined ? 128L : memory.ValueBytes(source.Content) + source.RawContent.Length);
         if (source.Id is not null) { reservation.Retain(source.Id); }
     }
 

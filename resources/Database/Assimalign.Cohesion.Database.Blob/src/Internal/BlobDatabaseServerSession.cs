@@ -383,6 +383,13 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
+            DatabaseRole role = database.Principals.FindRole(_authenticator, principal);
+            if (role == DatabaseRole.None)
+            {
+                await RefuseCallerAsync(principal, startup.Database, startup.Principal).ConfigureAwait(false);
+                return false;
+            }
+
             // A database a worker of the engine is failing on is refused, with its code, until the
             // failure ends or the engine gives up on it; the engine's other databases are served
             // (owner decision 42). Checked after authentication, as the offline refusal is, so an
@@ -407,7 +414,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            SetAuthenticatedPrincipal(startup.Principal, principal, _server.AcceptedRole);
+            SetAuthenticatedPrincipal(startup.Principal, principal, role);
 
             await WriteFrameAsync(ProtocolMessageType.Ready, _channel!.Negotiate(negotiated, startup.Capabilities).Encode(), deadline).ConfigureAwait(false);
             return true;
@@ -852,6 +859,18 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
         BlobDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.Unavailable, refusal.Message);
         string message = DatabaseWire.PrepareRefusal(refusal, database, out var diagnostics);
         return TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics);
+    }
+
+    /// <summary>
+    /// Refuses the handshake of an authenticated caller that no principal of the database stands
+    /// for. The event also says which claims the caller has.
+    /// </summary>
+    private ValueTask RefuseCallerAsync(ClaimsPrincipal caller, string database, string principal)
+    {
+        _closeReason = BlobDatabaseEventSource.CloseReason.HandshakeRefused;
+        string message = DatabaseWire.PrepareRefusal(caller, database, principal, out string detail, out byte[] diagnostics);
+        BlobDatabaseEventSource.Log.HandshakeRefused(this, database, principal, ProtocolErrorCode.NotAuthorized, detail);
+        return TryWriteErrorAsync(ProtocolErrorCode.NotAuthorized, message, diagnostics);
     }
 
     /// <summary>

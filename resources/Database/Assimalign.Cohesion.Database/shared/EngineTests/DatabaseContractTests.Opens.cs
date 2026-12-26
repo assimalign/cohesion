@@ -56,6 +56,24 @@ public sealed partial class DatabaseContractTests
         refusal.ShouldBe((ProtocolErrorCode.AuthenticationFailed, null, "Authentication failed for principal 'tester'."));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database] - A caller without a principal hears first that the database is still being opened, and is refused when it is open")]
+    public async Task Handshake_CallerWithoutPrincipal_ShouldHearOfTheRunningOpenFirstAsync()
+    {
+        // Arrange: the principals are in the database, so nobody can look the caller up before it is open.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await using var host = await SlowOpenHost.StartAsync(TimeSpan.FromSeconds(2), new AcceptingAuthenticator(CreateCaller("svc-app")), timeout.Token);
+
+        // Act
+        var early = await host.LoginAsync(timeout.Token);
+        host.Release();
+        var late = await host.LoginAsync(timeout.Token);
+
+        // Assert
+        (early.Error, early.Code).ShouldBe((ProtocolErrorCode.Unavailable, "CK06009"));
+        (late.Error, late.Code).ShouldBe((ProtocolErrorCode.NotAuthorized, "CK07107"));
+        host.Opens.ShouldBe(1);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database] - An open goes on after the login that started it has left")]
     public async Task Handshake_PeerLeavesDuringTheOpen_ShouldKeepTheOpenAsync()
     {
