@@ -37,6 +37,12 @@ internal abstract record SqlPlan
         get => (_features & 2) != 0;
         set => _features = (byte)((_features & ~2) | (value ? 2 : 0));
     }
+    // What a write evaluates for its rows, which is SET, ON CONFLICT or RETURNING, may read the table it writes.
+    internal bool WriteReadsTarget
+    {
+        get => (_features & 8) != 0;
+        set => _features = (byte)((_features & ~8) | (value ? 8 : 0));
+    }
     internal bool ContainsSequences => this is SqlSequenceScopePlan;
     internal SqlSequenceUsage? SequenceUsage => (this as SqlSequenceScopePlan)?.Usage;
 }

@@ -656,6 +656,63 @@ public sealed class SqlBeginAgainTests
         (await test.ValuesAsync("SELECT COUNT(DISTINCT id) FROM c")).ShouldBe([rows]);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - Begin again: Should write each row once when a statement of many batches begins again")]
+    [InlineData("UPDATE c SET n = n + 1, p = CASE WHEN id = 3000 THEN 1 + grow(id) * 0 ELSE 2 END", "UPDATE t SET v = 10 WHERE id = 1", false, 3000, 3000)]
+    [InlineData("UPDATE c SET n = n + 1, p = CASE WHEN id = 3000 THEN 1 + grow(id) * 0 ELSE 2 END", "UPDATE t SET v = 10 WHERE id = 1", true, 3000, 3000)]
+    [InlineData("UPDATE c SET n = n + 1 WHERE CASE WHEN id = 1 THEN grow(id) ELSE 1 END > 0", "UPDATE c SET n = 5 WHERE id = 2900", false, 3000, 3005)]
+    [InlineData("UPDATE c SET n = n + 1 WHERE CASE WHEN id = 1 THEN grow(id) ELSE 1 END > 0", "UPDATE c SET n = 5 WHERE id = 2900", true, 3000, 3005)]
+    [InlineData("DELETE FROM c WHERE n = 0 AND CASE WHEN id = 1 THEN grow(id) ELSE 1 END > 0", "UPDATE c SET n = 5 WHERE id = 2900", false, 2999, 5)]
+    [InlineData("DELETE FROM c WHERE n = 0 AND CASE WHEN id = 1 THEN grow(id) ELSE 1 END > 0", "UPDATE c SET n = 5 WHERE id = 2900", true, 2999, 5)]
+    public async Task ExecuteAsync_BatchesLoseARow_ShouldWriteEachRowOnceAsync(string statement, string change, bool readCommitted, int affected, int sum)
+    {
+        // Arrange: a row changes after the search met the first one, or a parent after two batches are written.
+        await using var test = await StartAsync();
+        await test.ExecuteAsync("CREATE TABLE c (id INT PRIMARY KEY, p INT REFERENCES t (id), n INT)");
+        await test.ExecuteAsync("INSERT INTO c SELECT i, 2, 0 FROM generate_series(1, 3000) s(i)");
+        await using var transaction = readCommitted ? await test.Session.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token) : null;
+        test.Change(change);
+
+        // Act
+        var result = await test.Session.ExecuteAsync(statement, cancellationToken: test.Token);
+        if (transaction is not null) { await transaction.CommitAsync(test.Token); }
+
+        // Assert: the last two statements would wait for a lock that is left behind.
+        result.AffectedCount.ShouldBe(affected);
+        test.Session.LastRepeats.ShouldBe(1);
+        (await test.ValuesAsync("SELECT SUM(n) FROM c")).ShouldBe([sum]);
+        await test.ExecuteAsync("UPDATE c SET n = 1");
+        await test.ExecuteAsync("UPDATE t SET v = 11");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Begin again: Should lose no update of 8 clients that write many batches")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_ManyClientsWriteBatches_ShouldLoseNoUpdateAsync(bool readCommitted)
+    {
+        // Arrange
+        await using var test = await StartAsync();
+        await test.ExecuteAsync("CREATE TABLE c (id INT PRIMARY KEY, n INT)");
+        await test.ExecuteAsync("INSERT INTO c SELECT i, 0 FROM generate_series(1, 2500) s(i)");
+        var sessions = new List<SqlDatabaseSession>();
+        for (int client = 0; client < 8; client++) { sessions.Add(await test.Database.CreateSessionAsync(test.Token)); }
+
+        // Act
+        await Task.WhenAll(sessions.Select(session => Task.Run(async () =>
+        {
+            for (int count = 0; count < 3; count++)
+            {
+                await using var transaction = readCommitted ? await session.BeginTransactionAsync(IsolationLevel.ReadCommitted, test.Token) : null;
+                (await session.ExecuteAsync("UPDATE c SET n = n + 1", cancellationToken: test.Token)).AffectedCount.ShouldBe(2500);
+                if (transaction is not null) { await transaction.CommitAsync(test.Token); }
+            }
+        }, test.Token)));
+
+        // Assert
+        (await test.ValuesAsync("SELECT MIN(n) FROM c")).ShouldBe([24]);
+        (await test.ValuesAsync("SELECT MAX(n) FROM c")).ShouldBe([24]);
+        foreach (var session in sessions) { await session.DisposeAsync(); }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Begin again: Should stay in its transaction when a control statement is refused during the wait")]
     [InlineData("BEGIN")]
     [InlineData("COMMIT")]

@@ -135,9 +135,9 @@ internal sealed partial class SqlPlanner
                 if (_catalog.BindingGeneration == generation)
                 {
                     UsesSqlFunctions = planner.UsesSqlFunctions;
-                    // UnknownRead is consumed by the INSERT decision above. It
+                    // These three are consumed by the write decisions above. They
                     // must not change specialization of a cached plain SELECT.
-                    plan.WindowUsage = window.Usage & ~SqlWindowUsage.UnknownRead;
+                    plan.WindowUsage = window.Usage & ~(SqlWindowUsage.UnknownRead | SqlWindowUsage.DeferredRead | SqlWindowUsage.CommonTable);
                     if (plan is SqlSequenceScopePlan scope) { scope.Input.WindowUsage = plan.WindowUsage; }
                     return plan;
                 }
@@ -384,6 +384,7 @@ internal sealed partial class SqlPlanner
             if (state.Relations?.TryGetValue(named.TableName, out var commonTable) == true)
             {
                 state.Dependencies!.Add(commonTable);
+                SqlWindowBinding.Include(SqlWindowUsage.CommonTable);
                 return new SqlRelationSource(commonTable);
             }
         }
@@ -1109,6 +1110,40 @@ internal sealed partial class SqlPlanner
     {
         var (table, evaluator, source, queries) = BindDmlSources(update.Table, update.From, update.Where, update);
         RecordReferentialSequenceUsage(table, deleting: false);
+        // What the search reads does not count: it ends before the first write.
+        List<(int Ordinal, SqlBoundExpression Value)> assignments;
+        bool readsTarget;
+        SqlWindowUsage usage;
+        using (var window = new SqlWindowBinding(_functions, collectTables: true))
+        {
+            assignments = BindAssignments(update, table, evaluator, ref queries);
+            readsTarget = SqlWindowBinding.Reads(table);
+            usage = window.Usage;
+        }
+        SqlWindowBinding.Include(usage);
+
+        SqlBoundExpression? where = null;
+        if (update.Where is not null)
+        {
+            RejectAggregateInDmlWhere(update.Where);
+            ValidatePredicate(update.Where, evaluator, "WHERE", _subqueryTypes);
+            where = evaluator.BindPredicate(update.Where);
+        }
+
+        var input = new SqlUpdatePlan(table, assignments, where,
+            source is null ? SelectAccessPath(table, update.Where, evaluator) : SqlScanPath.Instance)
+        {
+            Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
+            Returning = BindWriteReturning(update.Returning, table, source, update.Table, ref readsTarget),
+            // With a recursion in the statement no WITH relation is read before the first row needs it.
+            WriteReadsTarget = readsTarget || (usage & SqlWindowUsage.CommonTable) != 0 && _commonTableState!.HasRecursion,
+        };
+        return WrapSubqueries(input, queries);
+    }
+
+    private List<(int Ordinal, SqlBoundExpression Value)> BindAssignments(SqlUpdateExpression update, SqlCatalogTable table,
+        SqlExpressionEvaluator evaluator, ref IReadOnlyList<SqlSubqueryBinding> queries)
+    {
         if (_queryScopes?.HasDmlValueSubquery == true)
         {
             var values = BindActionQueries(update.Assignments.MapToArray(assignment => assignment.Value),
@@ -1152,23 +1187,7 @@ internal sealed partial class SqlPlanner
             assignments.Add((ordinal, table.Columns[ordinal].Enum is { } type
                 ? evaluator.BindEnum(assignment.Value, value, type) : value));
         }
-
-        SqlBoundExpression? where = null;
-        if (update.Where is not null)
-        {
-            RejectAggregateInDmlWhere(update.Where);
-            ValidatePredicate(update.Where, evaluator, "WHERE", _subqueryTypes);
-            where = evaluator.BindPredicate(update.Where);
-        }
-
-        var input = new SqlUpdatePlan(table, assignments, where,
-            source is null ? SelectAccessPath(table, update.Where, evaluator) : SqlScanPath.Instance)
-        {
-            Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
-            Returning = source is null ? BindReturning(update.Returning, table, update.Table)
-                : BindSourceReturning(update.Returning, source, update.Table),
-        };
-        return WrapSubqueries(input, queries);
+        return assignments;
     }
 
     /// <summary>Binds a DELETE's row filter.</summary>
@@ -1187,12 +1206,13 @@ internal sealed partial class SqlPlanner
             where = evaluator.BindPredicate(delete.Where);
         }
 
+        bool readsTarget = false;
         var input = new SqlDeletePlan(table, where,
             source is null ? SelectAccessPath(table, delete.Where, evaluator) : SqlScanPath.Instance)
         {
             Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
-            Returning = source is null ? BindReturning(delete.Returning, table, delete.Table)
-                : BindSourceReturning(delete.Returning, source, delete.Table),
+            Returning = BindWriteReturning(delete.Returning, table, source, delete.Table, ref readsTarget),
+            WriteReadsTarget = readsTarget,
         };
         return WrapSubqueries(input, queries);
     }

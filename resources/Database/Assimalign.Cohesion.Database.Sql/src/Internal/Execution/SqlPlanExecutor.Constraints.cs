@@ -761,7 +761,7 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken cancellationToken, bool current = false, List<SqlParentReference>? references = null,
         Dictionary<(ulong ObjectId, ulong Location), SqlConstraintDelete>? deletions = null,
         SqlConstraintUpdates? updates = null, bool checksOnly = false, bool skipChecks = false,
-        TransactionSnapshot? foreignKeySnapshot = null, SqlInsertBatch? batch = null)
+        TransactionSnapshot? foreignKeySnapshot = null, SqlInsertBatch? batch = null, bool ownRows = false)
     {
         // The table version's CHECK predicates were parsed and bound once, when the catalog
         // loaded or the DDL that produced this version ran; a write only evaluates the bound
@@ -817,7 +817,7 @@ internal sealed partial class SqlPlanExecutor
             bool snapshotChecked = false;
             // Rows this statement replaces in the parent table can take a key away or bring one.
             bool settled = updates?.Holds(parent) != true;
-            bool ownRows = selfKeys is not null && batch?.Savepoint is not null;
+            bool earlierRows = selfKeys is not null && (ownRows || batch?.Savepoint is not null);
             for (int index = 0; index < owed.Count + rows.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -849,7 +849,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     if (entry != 0 && deletions?.ContainsKey((parent.ObjectId, entry)) != true)
                     {
-                        UseParent(parent, SqlRecordLocation.Unpack(entry), statement, references, ownRows);
+                        UseParent(parent, SqlRecordLocation.Unpack(entry), statement, references, earlierRows);
                         continue;
                     }
 
@@ -872,7 +872,7 @@ internal sealed partial class SqlPlanExecutor
                     // Pending parents are already exclusively owned by this statement.
                     // Synthetic MERGE insert locations never name a storage row.
                     if (updates?.ContainsKey((parent.ObjectId, SqlRecordLocation.Pack(match.Location.PageId, match.Location.SlotIndex))) == true) { continue; }
-                    UseParent(parent, match.Location, statement, references, ownRows);
+                    UseParent(parent, match.Location, statement, references, earlierRows);
                 }
             }
         }

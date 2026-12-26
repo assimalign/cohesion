@@ -131,7 +131,8 @@ public sealed class SqlResultAfterEndTests
     [InlineData("SELECT fail(id) FROM t", true, false)]
     [InlineData("SELECT fail(id) FROM t FOR UPDATE", false, true)]
     [InlineData("EXPLAIN ANALYZE SELECT fail(id) FROM t FOR UPDATE", false, true)]
-    [InlineData("INSERT INTO copy SELECT id, v FROM t", false, false)]
+    [InlineData("INSERT INTO copy SELECT id, v FROM t", false, true)]
+    [InlineData("INSERT INTO copy SELECT id, v FROM t", true, false)]
     public async Task ExecuteAsync_FailsAfterTheStartOfARollback_ShouldReportTheEndAsync(string sql, bool damage, bool kept)
     {
         // Arrange

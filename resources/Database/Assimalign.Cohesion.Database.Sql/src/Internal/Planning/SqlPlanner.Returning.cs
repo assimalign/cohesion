@@ -30,6 +30,23 @@ internal sealed partial class SqlPlanner
         }
     }
 
+    // RETURNING of UPDATE or DELETE runs while the statement writes, so what it may read counts.
+    private IReadOnlyList<SqlProjection>? BindWriteReturning(IReadOnlyList<SqlSelectColumn>? returning,
+        SqlCatalogTable table, SqlDmlSource? source, SqlTableReference target, ref bool readsTarget)
+    {
+        if (returning is null) { return null; }
+        IReadOnlyList<SqlProjection>? projections;
+        SqlWindowUsage usage;
+        using (var window = new SqlWindowBinding(_functions, collectTables: true))
+        {
+            projections = source is null ? BindReturning(returning, table, target) : BindSourceReturning(returning, source, target);
+            readsTarget |= SqlWindowBinding.Reads(table);
+            usage = window.Usage;
+        }
+        SqlWindowBinding.Include(usage);
+        return projections;
+    }
+
     private IReadOnlyList<SqlProjection>? BindReturning(IReadOnlyList<SqlSelectColumn>? returning,
         SqlCatalogTable table, SqlTableReference target)
     {

@@ -848,15 +848,16 @@ fraction of the budget with rows of one text value:
 | DISTINCT on the value | 1/7 | 9 MB |
 | GROUP BY the value | 1/10 | 6 MB |
 
-An INSERT of VALUES, an UPDATE or a MERGE keeps all of its new rows until they are written, so the
-values it stores have to fit together. A staged row holds its record and its moved values in one
-array, and that array and the values it was encoded from are charged until the statement ends or
-gives the row up: three times the length. Joined UPDATE, MERGE and referential actions charge the
-values where they collect the rows and add the length of the array.
+An INSERT of VALUES, a MERGE or an UPDATE of one bracket keeps all of its new rows until they are
+written, so the values it stores have to fit together. A staged row holds its record and its moved
+values in one array, and that array and the values it was encoded from are charged until the
+statement ends or gives the row up: three times the length. Joined UPDATE, MERGE and referential
+actions charge the values where they collect the rows and add the length of the array.
 
-INSERT SELECT does the same for each batch and gives the memory back after it (see "INSERT SELECT
-batches" below), so that a batch often holds one row with a large value. A row that ON CONFLICT
-updates takes three times the length there too, because its assignments made new values.
+INSERT SELECT and an UPDATE of more rows do the same for each batch and give the memory back after
+it (see "INSERT SELECT batches" and "UPDATE and DELETE batches" below), so that a batch often holds
+one row with a large value. A row that ON CONFLICT updates takes three times the length there too,
+because its assignments made new values.
 
 CREATE TABLE AS and a rewrite work in batches of 64 rows. A batch with large values is smaller: it
 ends at 64 full records or at a sixteenth of the budget, whichever is less, so neither statement
@@ -2436,10 +2437,10 @@ retirement entries leave a marker-only list immediately, so repeated update/undo
 behind a retained snapshot; root commit transfers surviving entries to ordinary pruning.
 The record-space adapter removes outgoing lineage when undo deletes a created predecessor or
 clears its replacement tombstone. Row/index/key-lock undo shares the kernel's reverse order.
-An exact concurrent presence directory contains only live lineage touched by marked writers.
-Undo and prune skip both stamp decoding and the links monitor when that directory has no entry;
-never-marked writers populate no directory. Restore and retirement update it under the existing
-links monitor, and root end removes that writer's entries. Repeated undo retains only live links.
+The writer in a link tells whether undo has to forget it: only a writer that has used markers can
+write the row again. Undo and prune look the link up under the links monitor while such a writer is
+active, and they decode the stamps only when there is one to forget. Without such a writer they skip
+both. To forget a link that does not exist records no undo. Repeated undo retains only live links.
 
 Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
@@ -7183,6 +7184,8 @@ project reference or InternalsVisibleTo change is required.
   entering the apply gate. Tree read latches end before residual/subquery evaluation;
   the cursor is disposed even on evaluation failure or cancellation. Materialized
   targets give Halloween protection when SET moves keys within the sought range.
+  A statement with more rows than one batch materializes only their places
+  ("UPDATE and DELETE batches" below).
   The final-state `BuildConstraintUpdates` validation and `EnsureLatestVersion`
   first-updater-wins checks are unchanged. A bound access path whose tree was
   detached or whose catalog identity changed (including reuse of its name for a
@@ -7737,7 +7740,8 @@ project reference or InternalsVisibleTo change is required.
   `BTreeRecordVersionIndex` in Indexing binds each live secondary index to the
   shared undo ledger. See [SQL creation and open](#sql-creation) for the recovery order.
 - **Write statements execute in two phases; the physical bracket is per
-  statement.** Phase one — no physical bracket: scan
+  statement**, or per batch when an INSERT SELECT, UPDATE or DELETE has many rows.
+  Phase one, with no physical bracket: scan
   through the statement snapshot, collect targets, acquire an IntentExclusive
   table lock and an Exclusive lock per target row through the lock manager
   (asynchronous waits, cancellation-honoring; deadlocks detected here,
@@ -13789,6 +13793,74 @@ wrote no row in any batch gives them back after the last one. Overlapping insert
 deadlock across batches. The victim can roll back and retry. An early constraint
 failure can precede a later source error. Identity and sequence draws survive a failed insert.
 
+**UPDATE and DELETE batches.** The search of a plain UPDATE or DELETE ends before the first write.
+So a statement never meets a row that it wrote, also when SET moves the key that the search reads.
+Rows that fit one batch are written in one bracket and need no savepoint. A batch takes at most
+1,024 rows and 1/64 of StatementMemoryBudget, or 1 KiB if that is more. Its first row always fits.
+
+The first row beyond a batch changes what the statement keeps: it drops the rows it read and
+notes only their places (`SqlRowPlaces`). A place is the distance from the one before it, one to
+ten bytes, in blocks of 8 KiB (a 16th of a budget below 128 KiB). Blocks in memory are charged to
+the statement and take up to a quarter of its budget. Later blocks go to a temporary file. An
+engine without temporary files keeps all of them in memory and refuses with CS05067 once they no
+longer fit. The temporary files refuse with their own codes, CK05002 at the quota of the
+statement. The statement then writes in this order:
+
+1. It locks every row and checks that its version is still the latest one. A row that another
+   transaction changed since the search is a [write conflict](#a-statement-begins-again), as in one
+   bracket. The places are sorted for this, 65,536 at a time and fewer with a budget below 32 MiB.
+2. It takes a savepoint.
+3. For each batch it reads the rows again by their places, computes the new ones, checks them,
+   takes the locks on parent rows and unique keys and writes in one bracket. Between two brackets a
+   checkpoint or another writer can run.
+4. It adds the entries of the unique indexes whose keys can move, again in batches. A new key may
+   be the old key of a row in a later batch (`SET id = id + 1`), so these entries wait until every
+   old one is gone. A partial unique index waits always, because its predicate may depend on any
+   column. The places of the new rows are a second list with the same limits.
+
+A failure, a cancellation included, undoes the finished batches to the savepoint. A statement can
+therefore begin again after a batch, for example because a parent row changed. Earlier work of the
+transaction stays, and the locks taken after the savepoint are given back. An interrupted undo
+blocks commit. With several rows that fail, the batch that comes first decides which error is
+reported. If another thread ends the transaction during the statement, the statement reports that
+end and leaves no lock.
+
+A batch also ends at 64 full records or 1/16 of the budget of large values. Rows that fit one
+batch as they were read can grow too large for one bracket: once the new values take a quarter of
+the budget, the rows computed so far become the first batch.
+
+Some statements need all of their new rows at once. They write one bracket and hold every row in
+memory:
+
+- SET or RETURNING reads the table that the statement writes, or calls a function that may read it.
+  A subquery in SET counts only if it names that table. WHERE may read it, because the search is
+  over before the first write.
+- The RETURNING list of an UPDATE draws from a sequence, because its calls follow all those of SET.
+- SET reads a WITH relation and a relation of the statement is recursive. Such a statement reads its
+  WITH relations when a row first needs them, which can be after the first batch.
+- An UPDATE changes the key of a table that refers to itself, or a key that a NO ACTION reference
+  looks at. These checks judge the keys that are left at the end of the statement. A deferred NO
+  ACTION check waits for COMMIT and does not count. RESTRICT is never deferred.
+- SET gives a column its default, the default calls a function and the engine runs application code.
+- A DELETE from a table that refers to itself or whose rows are the parents of an ON DELETE action.
+  The closure of these rows is held anyway.
+- UPDATE FROM, DELETE USING, MERGE and an UPDATE with ON UPDATE actions.
+
+The rows of RETURNING keep the order of the search. The list is held until the statement ends and is
+not charged, whether there is one bracket or many.
+
+The cost for 2,000,000 rows of two INT columns in a database with files:
+
+| Statement | Time | Highest memory use | Kept until COMMIT |
+| --- | --- | --- | --- |
+| `UPDATE t SET v = v + 1` | 18 s | 1,200 MiB | 675 MiB |
+| The same with an index on `v` | 26 s | 1,260 MiB | 700 MiB |
+| `UPDATE t SET k = k + 1`, `k` is the primary key | 19 s | 1,200 MiB | 675 MiB |
+| `DELETE FROM t` | 11 s | 900 MiB | 535 MiB |
+
+What is left until COMMIT are the two locks of each row, on the row and on its unique key, and its
+undo. The number of rows never turns these locks into one lock on the table.
+
 Parameterized LATERAL frames and retained rows use the loop reservations described above.
 Planning, traversal stacks, ordinary current row/evaluated frames, collation arrays and storage-level
 scan/seek/system-view scratch remain outside the grant. COUNT(*) and low-cardinality GROUP BY
@@ -13808,8 +13880,8 @@ selected write values and encoded replacement versions before retaining each ite
 Cascade deletion/update storage uses the same grant when owned by a joined statement. CS05067
 refuses exhaustion before the apply bracket writes anything. The outer joined-statement scope
 releases every reservation on success, refusal, constraint failure and cancellation, including
-WITH/subquery work and cascade retries. Plain UPDATE, DELETE and ON CONFLICT retain their
-existing allocation paths and do not create this owner.
+WITH/subquery work and cascade retries. Plain UPDATE, DELETE and ON CONFLICT do not create this
+owner.
 
 The joined-DML metrics state lazily owns its existing reference-identity ledger. Arrays and shared
 boxed/text/binary/CHAR cells use the hash table's conservative size rules; each retained object

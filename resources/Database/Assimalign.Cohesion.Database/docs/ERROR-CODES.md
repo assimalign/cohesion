@@ -105,6 +105,10 @@ engine quota (CK05001), statement quota (CK05002) and free-space reserve (CK0500
 refusals during materialization report CS05067. Temporary integrity and I/O failures
 keep their own codes.
 
+A large UPDATE or DELETE reports CS05067 when the engine has no temporary files and the places of
+its rows do not fit into the statement memory budget. In an engine with temporary files it reports
+the refusal of these files instead (CK05001, CK05002 or CK05003).
+
 ## Sql
 
 An omitted statement semicolon produces the informational note `CS00009`.
