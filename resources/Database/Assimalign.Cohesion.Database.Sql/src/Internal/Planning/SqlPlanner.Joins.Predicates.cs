@@ -12,13 +12,8 @@ internal sealed partial class SqlPlanner
     /// <summary>Attaches proven non-throwing singleton restrictions without changing ON/WHERE residuals.</summary>
     private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan, bool pinFirst = false)
     {
-        if (plan.Tree is not null || _queryScopes?.DeferQueryEvaluation == true)
+        if (plan.Tree is not null)
         {
-            if (plan.Tree is null && plan.Steps.Count > 0 && plan.Steps[0].Access?.InnerBinding == 0)
-            {
-                // The first step seeks into the first input with a key of the second, so the second is read first.
-                plan = plan with { FirstBinding = 1 };
-            }
             // Restrictions retain their written level across grouped and swapped boundaries.
             return PlanPartialJoinAccess(plan with { Inputs = plan.Bindings.MapToArray(_ => new SqlJoinInput(SqlScanPath.Instance, null)) });
         }
@@ -83,13 +78,15 @@ internal sealed partial class SqlPlanner
             ? DerivedInput(filters[i], plan.Columns)
             : new SqlJoinInput(binding.Source.Table is { } table ? SelectAccessPath(table, predicates[i]) : SqlScanPath.Instance,
                 Conjunction(filters[i])));
+        if (HasOuterAccessScope) { SelectOuterAccess(plan, inputs, nullable); }
         var steps = plan.Steps.CopyToArray();
         int first = steps.Length > 0 && steps[0].Access?.InnerBinding == 0 ? 1 : 0;
         if (steps.Length > 0 && steps[0].Kind == SqlJoinType.Inner)
         {
             bool Unique(int binding) => inputs[binding].Access is SqlIndexSeekPath seek && seek.Index.IsUnique &&
-                seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
-            int? preferred = pinFirst || Unique(0) ? 0 : Unique(1) ? 1 : null;
+                seek.EqualityValues.Count == seek.Index.ColumnNames.Count || inputs[binding].Access is SqlOuterSeekPath { IsUniqueKey: true };
+            int? preferred = pinFirst || Unique(0) ? 0 : Unique(1) ? 1 : inputs[0].Access is SqlOuterSeekPath ? 0
+                : inputs[1].Access is SqlOuterSeekPath ? 1 : null;
             if (preferred is int driver)
             {
                 first = driver;

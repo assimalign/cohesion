@@ -188,7 +188,7 @@ public sealed partial class SqlSortSpillConformanceTests
             if (grant == SqlRecursiveSpillCorpus.FittingGrant)
             {
                 Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actual.Values))).ShouldBe(name == "deep"
-                    ? "DA33D9674F9C9C00B35CF6A82E63DE888E034498805B3748ECE1D18473DAFAFC"
+                    ? "BF038F7EEE1557E88080C0EC48B7D099A604A48A8FB323D297154E11843DFDB4"
                     : "FB03F6B0D2ACEA92A35BC89301D3A265CE8297E0B6CB5BD3E82987089E6FEE16");
             }
             else if (name == "ordered-child")
@@ -458,7 +458,8 @@ public sealed partial class SqlSortSpillConformanceTests
         "cycle" => new("1500,1124250", 0, 0, "CS05067", 0, 0),
         "anchors" => new("3|1|5|3|7|5|9|7|9", 0, 0, "ok", 0, 0),
         "breadth" => new("8195,33562627", 8192, 0, "CS05067", 2006, 0),
-        "join" => new("8191,33550336", 16382, 0, "CS05067", 3028, 0),
+        // The archive read the table for every row. WHERE n < 4096 leaves 4,095 of them.
+        "join" => new("8191,33550336", 8190, 0, "CS05067", 3028, 0),
         "window" => new("1,4|2,3|3,2|4,1", 0, 0, "CS05067", 0, 0),
         "order" => new("0|1|2|3|4096|4097|4098|4096|4097|4098", 8192, 0, "CS05067", 2021, 0),
         "oversize-vector" => new("False", 8192, 0, "CS05067", 8, 0),

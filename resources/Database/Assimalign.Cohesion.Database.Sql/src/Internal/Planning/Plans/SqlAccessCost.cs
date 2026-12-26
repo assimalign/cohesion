@@ -25,6 +25,17 @@ internal class SqlAccessCost
     }
 }
 
+// A seek on constants that competes with one on a key of an enclosing row, which no probe can count.
+internal sealed class SqlOuterSeekCost : SqlAccessCost
+{
+    internal SqlOuterSeekCost(IReadOnlyList<SqlIndexSeekPath> alternatives, SqlOuterSeekPath outer) : base(alternatives)
+    {
+        Outer = outer;
+    }
+
+    internal SqlOuterSeekPath Outer { get; }
+}
+
 // Keep the evidence for either winner on the statement's access path.
 // Ordinary seeks keep the same cost object size, and unique lookups need no object.
 internal sealed class SqlSpatialComparisonCost : SqlAccessCost

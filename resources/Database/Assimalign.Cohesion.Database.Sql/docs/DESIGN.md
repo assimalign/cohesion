@@ -3805,8 +3805,6 @@ for an index. #1629's exact DP search may replace eligible three-to-eight relati
 graphs with a certified plan after costing left-deep and bushy candidates (see the costing section below). Fallback
 later steps seek into the added input, and LEFT always preserves its left side. Each LEFT
 step tests its own residual before deciding whether to extend an unmatched row with NULL.
-The first pair also swaps where restrictions stay at their written level: in an assigned or
-inserted value, in a MERGE action and beside a recursive query.
 Proven non-throwing single-binding WHERE conjuncts also filter inputs before pair allocation and
 choose equality/range access through the SELECT selector (#1521). WHERE restrictions on a
 LEFT step's nullable binding remain above the join; right-only ON restrictions may filter
@@ -4494,9 +4492,9 @@ once, avoiding repeated argument walks. Arguments of an aggregate of the grouped
 read source rows, including its ungrouped columns (`parse_agg.c:1385-1405`).
 Grouped outer columns compare bound grouping values and types, including USING
 merges and coercions (`parse_clause.c:1722`), rather than physical lookup ordinals.
-Access-path selection uses the bound scope,
-so an outer-only predicate cannot narrow an inner index. No correlation-value memoization, child
-execution metric, per-row child seek or semi/anti-join rewrite is introduced.
+An equality with a value of an enclosing row can select an index of the child ("Keys from an
+enclosing row" below). A child runs once per outer row: there is no memoization of its
+results, no execution metric of its own and no semi-join or anti-join rewrite.
 EXPLAIN lists independent SET and VALUES children under Subqueries. When a binding is
 correlated, CorrelatedSubqueries displays the child plans in binding order, followed by the
 ordinary Update or Insert plan. Joined UPDATE also displays the association input. MERGE
@@ -4520,6 +4518,40 @@ CHECK and DEFAULT permanently exclude subqueries (CS01075 and CS01076). Nested C
 each use site to its slot number when the statement is planned; it needs no
 language-assembly friend access or public AST constructors. See [DIALECT.md](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#subqueries-and-query-source-inserts-1021)
 for the exact supported forms and semantics.
+
+### Keys from an enclosing row
+
+`EXISTS (SELECT 1 FROM item i WHERE i.ord = o.id)` reads `item` through an index on `ord`. The
+planner binds a `SqlOuterSeekPath`: an index and one bound expression per leading key column. Each
+run of the subquery computes these values from the enclosing row and opens an ordinary seek. The
+complete WHERE stays the residual predicate, as it does for a seek on constants.
+
+| Question | Rule |
+| --- | --- |
+| Which terms | `column = value`, either way round, in the AND terms of WHERE. In a join also the ON terms of a LEFT step for its own input, and WHERE for every input that no LEFT step extends with NULL. |
+| Which values | Columns of enclosing rows, constants and parameters, with a sign, `+`, `-`, `*` and standard casts. A value with a function call or a subquery selects no index. |
+| Which indexes | Every ordered index without a predicate. A text key needs the collation of the comparison. A complete unique key comes first, then the longest prefix, then the name. |
+| Constants beside it | A complete unique key of constants stays. Otherwise the longer prefix is used. Where both have the same length, costing counts the entries of the constant and keeps it up to 16. |
+| A NULL key, or one the column cannot hold | No row is equal to it, so the run reads nothing. |
+| A key that fails, or text with half of a surrogate pair | The run uses the path of the constants alone. The residual predicate then reports the failure, if a row reaches it. |
+| An index that was dropped or replaced | The run scans. |
+
+Ranges, IN lists, OR, joins with a tree (RIGHT, FULL, LATERAL and parenthesized joins) and the
+bodies of views do not use a key of an enclosing row. The rows of such a seek have no usable order,
+so ORDER BY in the subquery sorts them.
+
+Join costing cannot probe a value that it does not have. It assumes one row for a complete unique
+key and 16 rows for any other key. EXPLAIN prints the key without an estimate, except the one row
+of a unique key.
+
+### Subqueries that are planned before they can run
+
+The value of an INSERT, UPDATE or MERGE action, every query beside a recursive WITH and every
+query over a view with one are planned before anything of them may be computed: the subquery may
+never run, or runs for a later iteration. Their tables use indexes like those of any other query.
+While such a statement is planned, a comparand is computed only when it consists of literals,
+parameters, operators, COLLATE and casts to types that are not domains. Any other comparand, such
+as a function call, selects no index there and is computed for each row.
 
 ## Derived sources and DML WHERE subqueries (#1113, part b)
 
@@ -4585,7 +4617,7 @@ SQL's combined operators, not a shared or independently executable algebra:
 | `ConflictArbiter` | An inferred partial unique arbiter, its catalog predicate and the conjuncts proving inference |
 | `LockRows` | Strength, targeted FROM names and wait policy above the identity-bearing SELECT or join. |
 | `Select` | Bound projection, filter, ordering and result modifiers above the chosen access. |
-| `TableScan`, `IndexSeek`, `OrderedIndexScan` | Heap scan or heap-fetching index access. Indexed accesses name the catalog index and applicable bounds. |
+| `TableScan`, `IndexSeek`, `OrderedIndexScan` | Heap scan or heap-fetching index access. Indexed accesses name the catalog index and applicable bounds. A bound that comes from an enclosing row prints as `outer.` and the column's name, or as `(expression)`. |
 | `IndexOnlyScan` | Single-table access that supplies every required value from one resolved index. ANALYZE includes visible index entries read and base rows fetched. |
 | `IndexScanWithHeapFetch` | A covering candidate executed with base-row fetches. ANALYZE includes both read counters. |
 | `NestedLoopJoin`, `HashJoin`, `JoinStep` | N-way written-order join; each JoinStep describes its kind and has its own scan or correlated index seek child |

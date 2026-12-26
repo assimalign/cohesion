@@ -266,8 +266,9 @@ internal sealed partial class SqlPlanExecutor
             best = best with { Cost = new([]) { Estimate = bestCount } };
             // Random row fetches cost more than a sequential read. Only an exact base count may
             // justify abandoning a seek; an incomplete probe is explicitly just a lower bound.
-            if (bestCount.Value.Count > 16)
+            if (bestCount.Value.Count > SqlOuterSeekPath.AssumedRows)
             {
+                if (original.Cost is SqlOuterSeekCost { Outer: { } outer }) { return outer; }
                 var total = Probe(table, null);
                 if (total is { IsComplete: true } exact && bestCount.Value.Count * 4 >= exact.Count)
                 { return new SqlScanPath { Cost = new([]) { Estimate = total } }; }

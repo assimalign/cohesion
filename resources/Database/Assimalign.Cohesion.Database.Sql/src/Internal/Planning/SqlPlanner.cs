@@ -503,7 +503,7 @@ internal sealed partial class SqlPlanner
         out Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>? predicates)
     {
         predicates = null;
-        if (_queryScopes?.DeferQueryEvaluation == true || ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || conjuncts.Count == 0 || _commonTableState?.BindingUnused == true)
+        if (ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || conjuncts.Count == 0 || _commonTableState?.BindingUnused == true)
         {
             return SqlScanPath.Instance;
         }
@@ -540,7 +540,7 @@ internal sealed partial class SqlPlanner
         Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>> predicates, IReadOnlyList<SqlCatalogIndex>? indexes = null,
         IReadOnlyList<SqlBoundExpression>? restrictions = null, int offset = 0)
     {
-        if (_queryScopes?.DeferQueryEvaluation == true || ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || predicates.Count == 0 && restrictions is null || _commonTableState?.BindingUnused == true)
+        if (ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || predicates.Count == 0 && restrictions is null || _commonTableState?.BindingUnused == true)
         {
             return SqlScanPath.Instance;
         }
@@ -789,7 +789,8 @@ internal sealed partial class SqlPlanner
         bool columnOnLeft = true, SqlExpressionEvaluator? scope = null)
     {
         var evaluator = scope ?? new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken);
-        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, evaluator, indexBound: true))
+        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, evaluator, indexBound: true) ||
+            _queryScopes?.DeferQueryEvaluation == true && !IsWrittenValue(comparand))
         {
             return;
         }

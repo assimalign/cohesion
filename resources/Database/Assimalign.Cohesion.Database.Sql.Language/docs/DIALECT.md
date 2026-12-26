@@ -2406,6 +2406,7 @@ SET and VALUES show each scalar child under Subqueries or CorrelatedSubqueries, 
 the mutation and its normal inputs. MERGE keeps action subqueries under MergeAction. Each
 count child carries its LIMIT, OFFSET, FETCH or TOP clause in its plan detail. Plain EXPLAIN
 does not execute volatile functions in these children.
+An index bound that comes from an enclosing row prints as `outer.column`.
 Rows travel unchanged in existing SQL header/row/complete frames.
 
 ## Referential actions

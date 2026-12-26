@@ -206,7 +206,7 @@ internal sealed partial class SqlPlanExecutor
         return selected;
 
         // Keep an existing non-spatial access path and its original evaluation order.
-        SqlScanPath? Exact(string reason) => access is SqlScanPath ? new() { SpatialReason = reason } : null;
+        SqlScanPath? Exact(string reason) => access is SqlScanPath and not SqlOuterSeekPath ? new() { SpatialReason = reason } : null;
 
         static object? Argument(SqlBoundCall call, int index, SqlExpressionEvaluator evaluator)
         {
