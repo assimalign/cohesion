@@ -190,6 +190,18 @@ public sealed class LockManager
     // standalone lock manager: a request that would wait there is refused (WaitInsideApply).
     private Func<bool>? _insideApply;
 
+    // The requests that look for their grant right now and do not sleep yet (LookForGrant). A look that finds its
+    // grant adds one to the credit and a look in vain takes one. Without credit one request of sixteen looks, and
+    // each look in vain then doubles that number, up to its limit. The first look that finds its grant gives the
+    // whole credit back. _unlooked counts those that did not look.
+    private int _looking;
+    private int _lookCredit = maxLookCredit;
+    private int _lookEvery = minLookEvery;
+    private int _unlooked;
+    private const int maxLookCredit = 8;
+    private const int minLookEvery = 16;
+    private const int maxLookEvery = 64;
+
     // How a lock request's wait ended, as the LockWaitStop event names it.
     private const string waitGranted = "Granted";
     private const string waitCancelled = "Cancelled";
@@ -217,6 +229,13 @@ public sealed class LockManager
     internal Action<CancellationTokenSource>? WaitTimerArmed { get; set; }
     internal Action? BeforeWaitOutcome { get; set; }
     internal Action? BeforeGrantNotification { get; set; }
+
+    // How long the first request of a queue looks for its grant before it sleeps. The second one waits for two
+    // transactions and looks twice as long. MaxLooking is how many requests look at a time, and how many places from
+    // the front of its queue a request may stand for it: none with one core. A test sets them.
+    internal TimeSpan LookTime { get; set; } = TimeSpan.FromMicroseconds(150);
+    internal int MaxLooking { get; set; } = Math.Min(2, Environment.ProcessorCount / 2);
+    internal int LookingCount => Volatile.Read(ref _looking);
 
 /// <summary>
     /// Acquires a lock on the specified resource for the specified transaction,
@@ -253,6 +272,11 @@ public sealed class LockManager
     /// In the coordinator's engine mode a request the table grants at once costs no more than a
     /// standalone one. One that has to wait observes the caller's token, any scoped lock timeout,
     /// and the storage going offline, which fails it (<see cref="Abandon"/>).
+    /// </para>
+    /// <para>
+    /// One of the first requests in a queue may hold the calling thread for up to 300 microseconds
+    /// to see whether its grant comes at once. The returned task is then complete although the
+    /// request waited.
     /// </para>
     /// </remarks>
     public ValueTask AcquireAsync(
@@ -403,6 +427,7 @@ public sealed class LockManager
         List<Waiter>? granted = null;
         List<Waiter>? victims = null;
         bool deadlocked = false;
+        int place = 0;
 
         lock (_sync)
         {
@@ -415,7 +440,7 @@ public sealed class LockManager
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorLockManagerAcquireCoreAsyncFailure, owner, mode, resource));
             }
 
-            if (CanGrantNewLocked(entry, owner.Value, mode, out int place))
+            if (CanGrantNewLocked(entry, owner.Value, mode, out place))
             {
                 GrantLocked(entry, owner.Value, mode, queued: null, ref victims);
                 WakeScheduledLocked(ref granted, ref victims);
@@ -485,6 +510,7 @@ public sealed class LockManager
             using var registration = cancellationToken.Register(static state => ((Waiter)state!).Cancel(waitCancelled), waiter);
             using var timeoutRegistration = timeoutToken.Register(static state => ((Waiter)state!).Cancel(waitTimedOut), waiter);
             using var abandonRegistration = abandonToken.Register(static state => ((Waiter)state!).Cancel(waitAbandoned), waiter);
+            if (place < MaxLooking) { LookForGrant(waiter.Completion.Task, place); }
             await waiter.Completion.Task.ConfigureAwait(false);
         }
         finally
@@ -494,6 +520,61 @@ public sealed class LockManager
             {
                 TransactionEventSource.Log.LockWaitStop(_database, owner, resource, mode, WaitOutcome(waiter), startWritten, started);
             }
+        }
+    }
+
+    /// <summary>
+    /// Watches a request at the front of its queue for a moment, so that a grant that comes soon finds it awake.
+    /// </summary>
+    /// <param name="outcome">The end of the request's wait.</param>
+    /// <param name="place">The number of requests before it in the queue.</param>
+    /// <remarks>
+    /// Waking a request that sleeps takes a thread of the pool and about as long as a short transaction. An engine
+    /// that lets one writer in at a time would leave its lock unused for that long after every transaction. The
+    /// request is in the queue already, so nothing changes in the order of the grants, the search for deadlocks, or
+    /// what a cancellation, a timeout and an offline storage do to it. Where the waits are longer than a look, as
+    /// behind a durable commit, the looks end in vain and the requests nearly stop to look. HotSpot's monitors spin
+    /// before they block in the same way, for a time that grows and shrinks with their success (objectMonitor.cpp).
+    /// </remarks>
+    private void LookForGrant(Task outcome, int place)
+    {
+        if (Volatile.Read(ref _lookCredit) == 0)
+        {
+            if (Interlocked.Increment(ref _unlooked) < Volatile.Read(ref _lookEvery)) { return; }
+            Volatile.Write(ref _unlooked, 0);
+        }
+
+        if (Interlocked.Increment(ref _looking) <= MaxLooking)
+        {
+            long started = Stopwatch.GetTimestamp();
+            while (!outcome.IsCompleted && Stopwatch.GetElapsedTime(started) < LookTime * (place + 1))
+            {
+                Thread.SpinWait(8);
+            }
+
+            CountLook(outcome.IsCompletedSuccessfully);
+        }
+
+        Interlocked.Decrement(ref _looking);
+    }
+
+    // Two requests may count at the same time and one of the two is lost. Nobody relies on the exact numbers.
+    private void CountLook(bool found)
+    {
+        int credit = Volatile.Read(ref _lookCredit);
+
+        if (found)
+        {
+            Volatile.Write(ref _lookCredit, credit == 0 ? maxLookCredit : Math.Min(credit + 1, maxLookCredit));
+            Volatile.Write(ref _lookEvery, minLookEvery);
+        }
+        else if (credit != 0)
+        {
+            Volatile.Write(ref _lookCredit, credit - 1);
+        }
+        else
+        {
+            Volatile.Write(ref _lookEvery, Math.Min(Volatile.Read(ref _lookEvery) * 2, maxLookEvery));
         }
     }
 
