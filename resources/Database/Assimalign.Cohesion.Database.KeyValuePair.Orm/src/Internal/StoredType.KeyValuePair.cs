@@ -24,7 +24,9 @@ internal sealed partial class StoredType
     public bool TryReadText(string text, out object? value) => TryConvert(() => ParseText(text), out value);
 
     private partial object ToItem(object value) => value is double or float && !double.IsFinite(Convert.ToDouble(value, CultureInfo.InvariantCulture))
-        ? throw new OverflowException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NumberNotStored, value)) : ToBasic(value);
+        ? throw new OverflowException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NumberNotStored,
+            ((IFormattable)value).ToString(null, CultureInfo.InvariantCulture)))
+        : ToBasic(value);
 
     private partial object ReadItem(JsonElement cell) => ReadScalar(cell);
 }
