@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Threading.Tasks;
 
+using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing;
@@ -23,6 +24,21 @@ public sealed partial class DatabaseContractTests
     public Task IndexMaintenanceWorker_Failure_ShouldKeepDatabaseOnline()
         => CheckIndexFailureAsync<SqlDatabase>();
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Index maintenance removes the deleted texts of a full-text index")]
+    public Task IndexMaintenanceWorker_DeletedTexts_ShouldRemoveThem()
+        => CheckIndexSweepAsync<SqlDatabase>(async database =>
+        {
+            await using var session = await database.CreateSessionAsync();
+            await session.ExecuteAsync("CREATE TABLE items (id INT PRIMARY KEY, k VARCHAR(400))");
+            await session.ExecuteAsync("CREATE INDEX ix ON items USING FULLTEXT (k)");
+            await session.ExecuteAsync("INSERT INTO items VALUES " + string.Join(',', Enumerable.Range(1, rangeSize).Select(i => $"({i}, 'shared word{i}')")));
+        }, database => database.IndexPruning, DeleteRangeAsync, database =>
+        {
+            var registration = database.IndexManager.ExportRegistrations().Single(item => item.Definition.Name == "ix");
+            database.IndexManager.TryGetPosting(registration.ObjectId, "ix", out var index).ShouldBeTrue();
+            return Task.FromResult(index.GetCounters(new IndexKey("shared"u8.ToArray())).EntryCount);
+        });
+
     private static async Task SeedRangeAsync(SqlDatabase database)
     {
         await using var session = await database.CreateSessionAsync();
@@ -36,7 +52,8 @@ public sealed partial class DatabaseContractTests
     {
         var registration = database.IndexManager.ExportRegistrations().Single(item => item.Definition.Name == "ix");
         ulong owner = database.IndexManager.PageOwner(registration);
-        return (database.IndexManager.FindTree(owner)!, owner, database.IndexPruning);
+        database.IndexManager.FindManager(owner)!.TryGetIndex(owner, "ix", out var tree).ShouldBeTrue();
+        return (tree, owner, database.IndexPruning);
     }
 
     private static async Task DeleteRangeAsync(SqlDatabase database)

@@ -1,3 +1,5 @@
+using System;
+
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Indexing.Internal;
@@ -71,36 +73,68 @@ internal sealed partial class HnswPages
         pin.MarkDirty();
     }
 
-    // A concurrent structural mutation may add incoming edges or roll back the
-    // tail. Its bracket invalidates the proof of repair before publishing either.
-    // Detached slots stay on their durable stack until a new proof completes.
+    // A walk removes the elements that were dead below its bound when it began. A writer that runs
+    // now adds none to them: its stamps are at or above that bound. The walk can go on when the
+    // writer links no element to a dead one. See Follow.
+    internal PrunePosition ClaimWrite(StorageTransaction bracket)
+    {
+        using var pin = Write(bracket, Registration.RootPageId);
+        var body = GetMetadataBody(pin);
+        if (body[pruneOffset + 1] == 0) { return default; }
+        var progress = ReadPrunePosition();
+        if (progress.Bridge == 0) { return progress; }
+        ClearBridge(bracket, pin, body, progress);
+        progress.Bridge = 0;
+        WritePrunePosition(bracket, progress);
+        return progress;
+    }
+
+    // Tells a running walk about a new element, which it need not visit.
+    internal void Follow(StorageTransaction bracket, PrunePosition walk, long element, int level)
+    {
+        // The walk has not visited the tail yet, and the new element stands behind it.
+        if (walk.Newer == 0 && walk.Next != 0 && walk.Phase < PrunePhase.Entry) { walk.Newer = element; }
+        if (walk.Best == 0 || level > walk.BestLevel)
+        {
+            walk.Best = element;
+            walk.BestLevel = level;
+        }
+        WritePrunePosition(bracket, walk);
+    }
+
+    // Recovery and the undo of the walk's best element take away what the walk relies on, so it
+    // begins again. Detached slots stay on their durable stack until a new walk completes.
     internal void ClaimMutation(StorageTransaction bracket)
     {
         using var pin = Write(bracket, Registration.RootPageId);
         var body = GetMetadataBody(pin);
         if (body[pruneOffset + 1] == 0) { return; }
         var progress = ReadPrunePosition();
-        if (progress.Bridge != 0)
-        {
-            // A detached old head is still a one-way bridge for readers. Seed a
-            // new insertion from the active chain so it cannot link to the stack.
-            long seed = progress.Best != 0 ? progress.Best : ReadUInt32(body, 28);
-            ClearHeadBridge(bracket, progress.Bridge);
-            WriteAddress(body, 24, seed);
-            body[7] = checked((byte)(seed == 0 ? 0 : ReadLevel(seed)));
-            pin.MarkDirty();
-        }
+        if (progress.Bridge != 0) { ClearBridge(bracket, pin, body, progress); }
         WritePrunePosition(bracket, new PrunePosition { Pending = true, Retired = progress.Retired });
     }
 
+    // A detached old head is still a one-way bridge for readers. Seed a new insertion from the
+    // active chain so it cannot link to the stack.
+    private void ClearBridge(StorageTransaction bracket, StoragePageHandle pin, Span<byte> body, PrunePosition progress)
+    {
+        long seed = progress.Best != 0 ? progress.Best : ReadUInt32(body, 28);
+        ClearHeadBridge(bracket, progress.Bridge);
+        WriteAddress(body, 24, seed);
+        body[7] = checked((byte)(seed == 0 ? 0 : ReadLevel(seed)));
+        pin.MarkDirty();
+    }
+
+    // An element that dies during a walk is work for the next one.
     internal void MarkPrunePending(StorageTransaction bracket)
     {
         using var pin = Write(bracket, Registration.RootPageId);
         var body = GetMetadataBody(pin);
         ref byte flags = ref body[pruneOffset + pruneFlagsOffset];
-        if ((flags & prunePending) == 0)
+        byte wanted = body[pruneOffset + 1] == 0 ? prunePending : (byte)(prunePending | pruneDeferred);
+        if ((flags & wanted) != wanted)
         {
-            flags |= prunePending;
+            flags |= wanted;
             pin.MarkDirty();
         }
     }

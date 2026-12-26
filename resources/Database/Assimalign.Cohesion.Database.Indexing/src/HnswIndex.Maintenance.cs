@@ -14,6 +14,11 @@ public sealed partial class HnswIndex
     internal Action? BeforePruneRollbackForTest { get; set; }
     internal Action<string>? AfterPruneCommitForTest { get; set; }
 
+    // The elements of the graph, once a walk has counted them all, and the count of the present
+    // walk. An insert that is rolled back counts until the next walk. The latch guards both.
+    private long? _elementCount;
+    private long? _walkedElements;
+
     // The model holds its apply gate during recovery. Walk newest first so successive
     // aborted versions of one reference unwind the latest-version dictionary in order.
     internal long Purge(StorageTransaction bracket, IReadOnlySet<TransactionSequence> writers)
@@ -53,21 +58,26 @@ public sealed partial class HnswIndex
         return changed;
     }
 
-    // One directory grant visits sixteen source elements, with a separate durable
-    // boundary for each change of phase. Origins, candidates and visited tables in
-    // a repair are bounded by the immutable degree and construction breadth.
-    internal (long Removed, bool Completed) Prune(TransactionSequence bound, CancellationToken token)
+    private const int elementsPerGrant = 16;
+    // Each repair is a search, and writers wait for the whole grant.
+    private const int repairsPerGrant = 4;
+
+    // One directory grant visits sixteen source elements, with a separate committed
+    // boundary for each change of phase. The journal keeps their order. Origins, candidates and
+    // visited tables in a repair are bounded by the immutable degree and construction breadth.
+    internal IndexSweepStep Prune(TransactionSequence bound, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         HnswPages.PrunePhase? finished = null;
         int removed = 0;
         bool completed = false;
+        ulong walkBound;
         Latch.EnterWrite();
         try
         {
             token.ThrowIfCancellationRequested();
             var position = Pages.ReadPrunePosition();
-            if (!position.Pending && !position.Started && position.Retired == 0) { return (0, true); }
+            if (!position.Pending && !position.Started && position.Retired == 0) { return new(0, true, bound.Value); }
             // Rollback restores reader-visible page buffers under this same write hold.
             using var bracket = _options.Storage.BeginTransaction("IndexPrune", unchecked((long)Registration.OwnerId));
             try
@@ -77,8 +87,10 @@ public sealed partial class HnswIndex
                 {
                     position.Started = true;
                     position.Bound = bound.Value;
+                    _walkedElements = 0;
                     position.BeginWalk(HnswPages.PrunePhase.Discover, Pages.ReadTail());
                 }
+                walkBound = position.Bound;
                 var phase = position.Phase;
                 if (phase == HnswPages.PrunePhase.Entry)
                 {
@@ -100,7 +112,8 @@ public sealed partial class HnswIndex
                 }
                 else
                 {
-                    for (int i = 0; i < 16 && position.Next != 0; i++)
+                    int repairs = 0;
+                    for (int i = 0; i < elementsPerGrant && repairs < repairsPerGrant && position.Next != 0; i++)
                     {
                         token.ThrowIfCancellationRequested();
                         if (phase == HnswPages.PrunePhase.Reclaim)
@@ -112,18 +125,19 @@ public sealed partial class HnswIndex
                             Pages.Reclaim(bracket, id);
                             removed++;
                         }
-                        else { VisitForPrune(bracket, ref position, token); }
+                        else if (VisitForPrune(bracket, ref position, token)) { repairs++; }
                         AfterPruneElementForTest?.Invoke();
                     }
                     if (position.Next == 0)
                     {
+                        if (phase == HnswPages.PrunePhase.Discover) { _elementCount = _walkedElements; }
                         completed = EndWalk(ref position);
                     }
                 }
                 if (completed || phase != position.Phase) { finished = phase; }
                 Pages.WritePrunePosition(bracket, position);
                 token.ThrowIfCancellationRequested();
-                bracket.Commit();
+                bracket.Commit(awaitDurability: false);
             }
             finally
             {
@@ -132,10 +146,11 @@ public sealed partial class HnswIndex
         }
         finally { Latch.ExitWrite(); }
         if (finished.HasValue && AfterPruneCommitForTest is { } observer) { observer(finished.Value.ToString()); }
-        return (removed, completed);
+        return new(removed, completed, walkBound);
     }
 
-    private void VisitForPrune(StorageTransaction bracket, ref HnswPages.PrunePosition position, CancellationToken token)
+    // True when the visit searched for new links.
+    private bool VisitForPrune(StorageTransaction bracket, ref HnswPages.PrunePosition position, CancellationToken token)
     {
         long id = position.Next;
         var state = Pages.WalkBack(id, position.Newer);
@@ -145,16 +160,18 @@ public sealed partial class HnswIndex
         {
             if (Pages.Detach(bracket, id, state, position.Best, position.Retired)) { position.Bridge = id; }
             position.Retired = id;
+            _elementCount--;
             // Its older neighbor now points forward to the last surviving successor.
-            return;
+            return false;
         }
         position.Newer = id;
         if (position.Phase == HnswPages.PrunePhase.Repair)
         {
-            _graph.Repair(bracket, id, state, position.Bound, position.Best, token);
+            return _graph.Repair(bracket, id, state, position.Bound, position.Best, token);
         }
-        else if (position.Phase == HnswPages.PrunePhase.Discover)
+        if (position.Phase == HnswPages.PrunePhase.Discover)
         {
+            _walkedElements++;
             if (reclaimable || state.Tombstone) { position.FoundDead = true; }
             if (!reclaimable && (state.Tombstone || state.Deleter != 0)) { position.Deferred = true; }
             if (!reclaimable && !state.Tombstone)
@@ -167,6 +184,7 @@ public sealed partial class HnswIndex
                 }
             }
         }
+        return false;
     }
 
     private bool EndWalk(ref HnswPages.PrunePosition position)

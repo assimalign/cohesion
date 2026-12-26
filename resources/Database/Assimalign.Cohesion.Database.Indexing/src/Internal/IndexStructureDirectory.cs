@@ -26,6 +26,11 @@ internal sealed class IndexStructureDirectory
         lock (_sync) { return _structures.Exists(structure => structure.OwnerId == owner); }
     }
 
+    internal IndexStructure? Find(ulong owner, string name)
+    {
+        lock (_sync) { return _byIdentity.GetValueOrDefault((owner, name)); }
+    }
+
     internal void Add(IndexStructure structure, bool exclusiveOwner = false)
     {
         lock (_sync)

@@ -8428,9 +8428,9 @@ the provisional storage snapshot described above:
   good, leaving every deferred writer holding its locks until the database closed. The
   stub-era seam was untouched, as designed: activation changed the worker body and
   nothing else.
-- **`SqlIndexMaintenanceWorker`** visits queued B+Tree leaves. The worker resolves the
-  physical page owner under the apply gate and skips retiring owners. The full version purge
-  pass sweeps the directory independently (#1195).
+- **`SqlIndexMaintenanceWorker`** visits queued B+Tree leaves and walks queued full-text
+  indexes. The worker resolves the physical page owner under the apply gate and skips retiring
+  owners. The full version purge pass sweeps the directory independently (#1195).
 
 **Lifecycle (create → use → dispose):** the worker threads live exactly as long
 as the engine. Disposal signals the pumps, joins the threads *before* closing
@@ -13119,6 +13119,9 @@ The full version purge pass sweeps up to 64 leaves through the current manager u
 apply gate. The index maintenance worker processes leaves reported by deletes, undo, recovery
 and visits to neighboring leaves. Each run takes the gate at most 16 times for up to 16 leaves
 each. A failure costs space and leaves the database online.
+
+A full-text index with a tenth of dead entries waits for the worker as a whole, and it walks the
+index in turns with the leaves.
 
 Both paths use the coordinator's safe `PruneBound`. An entry with a deleter at or above that
 bound stays visible to snapshots that need it. A visit unlinks an empty leaf and returns its

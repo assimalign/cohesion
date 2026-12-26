@@ -51,9 +51,9 @@ public sealed class PostingEmptyTermTests
         full.ShouldBeGreaterThanOrEqualTo(empty + dictionaryHeight);
         index.GetCounters(words[0].Term).ShouldBe(new PostingCounters(0, 0, 0));
         index.EnumerateTerms(IndexKeyRange.All).ShouldBeEmpty();
-        long journal = harness.Storage.Journal.Length;
+        long journal = harness.Storage.Log.Length;
         await PruneToEndAsync(harness, index, deleter + 1);
-        harness.Storage.Journal.Length.ShouldBe(journal);
+        harness.Storage.Log.Length.ShouldBe(journal);
 
         // Act: the same terms come back.
         await InsertAsync(harness, index, 30, documents, words);
@@ -156,17 +156,17 @@ public sealed class PostingEmptyTermTests
         (await PostingTestModel.ReferencesAsync(index, PostingTestModel.View(), word.Term)).ShouldBe(older);
 
         // Act
-        long journal = harness.Storage.Journal.Length;
+        long journal = harness.Storage.Log.Length;
         await PruneToEndAsync(harness, index, 30);
-        long kept = harness.Storage.Journal.Length;
+        long kept = harness.Storage.Log.Length;
         await PruneToEndAsync(harness, index, 31);
-        long dropped = harness.Storage.Journal.Length;
+        long dropped = harness.Storage.Log.Length;
         await PruneToEndAsync(harness, index, 31);
 
         // Assert: only the pass after the writer's end has something to do.
         kept.ShouldBe(journal);
         dropped.ShouldBeGreaterThan(kept);
-        harness.Storage.Journal.Length.ShouldBe(dropped);
+        harness.Storage.Log.Length.ShouldBe(dropped);
         (await PostingTestModel.ReferencesAsync(index, PostingTestModel.View(), word.Term)).ShouldBe(older);
         await StatementAsync(harness, index, 40, 6, word);
         (await PostingTestModel.ReferencesAsync(index, PostingTestModel.View(), word.Term)).ShouldBe([.. older, 6UL]);

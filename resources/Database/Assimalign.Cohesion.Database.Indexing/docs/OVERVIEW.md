@@ -63,7 +63,8 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 `BTreeIndexManager.PruneAsync(bound, token)` removes safe committed tombstones in batches of
 at most 64 leaves. It resumes after cancellation or after exhausting its budget.
 The owning coordinator runs this sweep under the apply gate. A `BTreePruneQueue` shared by
-the database's trees also directs the index worker to leaves with many dead entries.
+the database's indexes also directs the index worker to leaves with many dead entries, and to
+full-text and vector indexes in which a tenth of the entries is dead.
 Both paths unlink empty leaves and free empty ancestors. The root and last leaf stay.
 `BTreeIndexManagerOptions.PruneBound` lets a unique insert prune its key's history and a full
 leaf make room for an insert. Read cursors stay read-only. Physical page rollback follows

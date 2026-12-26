@@ -10,23 +10,26 @@ namespace Assimalign.Cohesion.Database.Indexing;
 
 public sealed partial class PostingIndex
 {
-    private IndexKey _pruneTerm;
-    private PostingPosition _prunePosition;
+    private readonly IndexSweepPlace _prunePlace = new();
     internal long CompletedPrunePasses { get; private set; }
 
     internal (long Removed, bool Completed) PruneLeaf(TransactionSequence bound, CancellationToken token)
+        => PruneLeaf(_prunePlace, bound, token);
+
+    // Runs under the apply gate, so one walk moves at a time.
+    internal (long Removed, bool Completed) PruneLeaf(IndexSweepPlace place, TransactionSequence bound, CancellationToken token)
     {
-        var term = _pruneTerm;
-        var position = _prunePosition;
+        var term = place.Term;
+        var position = place.Position;
         StorageTransaction? bracket = null;
         try
         {
             long removed = Maintain(() => bracket ??= Storage.BeginTransaction("IndexPrune", unchecked((long)Registration.OwnerId)),
                 ref term, ref position, bound.Value, null, token, out bool completed);
             token.ThrowIfCancellationRequested();
-            bracket?.Commit();
-            _pruneTerm = term;
-            _prunePosition = position;
+            bracket?.Commit(awaitDurability: false);
+            place.Term = term;
+            place.Position = position;
             if (completed) { CompletedPrunePasses++; }
             return (removed, completed);
         }
