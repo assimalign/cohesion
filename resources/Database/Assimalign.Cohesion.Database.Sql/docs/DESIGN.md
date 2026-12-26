@@ -8370,6 +8370,8 @@ lifecycle; the server starts and stops around it.
 The server machinery — accept loop, session state machine and frame pump,
 guardrails, two-phase drain — lives **inside this package** (`Server/` for the
 public surface, `Internal/` for the pump and context), not in a shared library.
+The login is [shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session)
+of the root, compiled into this package.
 This is the fifth and final placement, and the history is deliberate evidence
 discipline (each move recorded in the area DESIGN decision log): folded into
 `Database.Hosting` (2026-07-12) → resurrected as a shared `Database.Server`
@@ -8380,14 +8382,16 @@ the evidence, the evidence exceeded the prediction (even the execute pump
 proved common, because model #2 rides the root's text-execute seam), and the
 proven core was extracted back into `Database.Server` → **the owner reviewed
 the evidence and chose per-model duplication anyway** (2026-07-14): the shared
-library was removed, and each model package carries its **own full copy** of
+library was removed, and each model package carries its **own copy** of
 the machinery. The trade-off was stated and accepted — model independence
 (each model server free to evolve its pump, framing, and guardrails without
 coordinating a shared base) outweighs the duplication/drift cost; **wire-behavior
 parity is maintained by the protocol contract and per-model E2E suites, not by
 shared code**. The copies are allowed to be textually near-identical today —
 divergence over time is sanctioned, and no linked-source or shared-internals
-mechanism may be used to fake the independence. The prediction-vs-evidence
+mechanism may be used to fake the independence. The login is outside it: no model varies it,
+and its order decides what a stranger can learn, so it is one shared file, as the database area
+rule asks. The prediction-vs-evidence
 table from the extraction is preserved in the area `DESIGN.md` §3.10. The root
 bases (`DatabaseServer`/`DatabaseServerSession`, which every model's server derives from since
 phase 4 of the concrete-types plan; the `IDatabaseServer`, `IDatabaseServerContext` and

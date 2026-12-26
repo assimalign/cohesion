@@ -28,7 +28,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// the server machinery (owner decision 2026-07-14, made with this second model's
 /// extraction evidence in hand: model independence outweighs the duplication
 /// cost — wire parity is held by the protocol contract and per-model E2Es, not
-/// by shared code; see docs/DESIGN.md). The key-value command grammar
+/// by shared code; see docs/DESIGN.md). Only the login is one shared source file of
+/// the root. The key-value command grammar
 /// (<c>docs/COMMANDS.md</c>) travels the protocol's existing Execute message
 /// (statement text + named tuple-codec parameters) into the root's text-execute
 /// seam, and the model's result sets ride the generic ResultHeader/Row/Complete

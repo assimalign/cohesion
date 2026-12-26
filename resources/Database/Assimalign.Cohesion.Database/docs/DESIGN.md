@@ -1165,7 +1165,7 @@ ordinary storage transaction contention is retried as busy.
   storage I/O (fsync, page writes, checkpoint), which has no async fast path.
 - **Server *contracts* live here — and they are the only area-wide server
   requirement; servers are per-model, each model package carrying its own copy
-  of the server machinery** (owner decision 2026-07-14, settled on review of
+  of the server machinery except the login** (owner decision 2026-07-14, settled on review of
   the second model server's extraction evidence). A server fronts exactly
   **one** engine — `DatabaseServer.Engine` is singular — so
   model-specific wire behavior has a home. Each model ships its own
@@ -1174,7 +1174,8 @@ ordinary storage transaction contention is retried as busy.
   phase 6 of the concrete-types plan) in its model package (`SqlDatabaseServer` in `Database.Sql`,
   `KeyValueDatabaseServer` in `Database.KeyValuePair`), with the machinery
   (accept loop, session state machine and frame pump, guardrails, two-phase
-  drain) internal to that package. The placement history is deliberate
+  drain) internal to that package. The login is
+  [shared source](#the-login-of-a-server-session). The placement history is deliberate
   evidence discipline: the shared base that briefly existed at n=1 was folded
   into `Database.Sql` with an extraction trigger recorded; the second model
   server fired it and the proven core was extracted into a shared
@@ -1718,6 +1719,30 @@ The server records the bound address once, before accepting connections. Hosting
 read `DatabaseServer.EndPoint` to find the port assigned to a TCP listener configured
 with port zero. The setter rejects null and a second assignment. The address remains
 available after the server stops.
+
+## The login of a server session
+
+`shared/Engine/DatabaseModelServerSession.cs` holds the handshake of all five servers. Each model
+compiles the same file and derives its server session from the class in it.
+
+- **The login is a chain of steps:** the startup frame, the open of the database, the
+  authentication, the admission. A step that ends the login has told the peer and the log why, and
+  the later ones do not run.
+- **Only the admission decides about an authenticated caller:** whether its database can be used,
+  which role it has there, and with which engine session it goes on. No earlier step tells a peer
+  anything about a database that exists.
+- **One deadline covers the steps.** It is `AuthenticationTimeout`, and a slow open gives it once
+  more ([below](#the-open-of-a-database-at-login)). A peer that is late is dropped without an error
+  frame.
+- **The model supplies what differs:** how it reads and writes a frame, its events, the texts of its
+  refusals, its principals and its engine session. Blob also refuses a database that one of its
+  workers fails on, after the role is known.
+- **Why once.** The order of these steps decides what a stranger can learn. With five copies, a
+  change to the order had to be right five times. The request loops of the models differ and stay
+  in the models.
+
+The contract test `DatabaseContractTests.HandshakeRecord.cs` holds every byte and every event of
+fifteen logins and compares the five servers with it.
 
 ## The open of a database at login
 
