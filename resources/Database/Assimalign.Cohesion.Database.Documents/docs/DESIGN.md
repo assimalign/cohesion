@@ -3597,51 +3597,14 @@ The catalog stores immutable definitions and content references.
 The catalog keeps every stored version of its records in memory (#1529). There is one
 `RecordDirectory` each for the collections, the documents and the index definitions. The documents
 and the index definitions of a collection lie under its id. Lookups and listings answer from there
-and read no page.
+and read no page. The type is shared source of `Database.Transactions` and is described in
+[its design](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#version-directory-of-a-catalog):
+the order of the versions of a name, the point at which each change enters, and what is locked.
 
-**One history per name.** A `RecordHistory` links the versions of a name in the order in which they
-were written. A `RecordVersion` holds the place of its record, its writer, its deleter and what the
-record says: for a document the version number and the place, length and checksum of its content. A
-lookup starts at the newest version. The first version whose writer the snapshot sees decides. When
-the snapshot sees its deleter too, the name is absent, and no older version counts. This is the
-rule of one visible version per chain that PostgreSQL's heap-only tuples follow
-(src/backend/access/heap/README.HOT:171-176, 187-192).
-
-A writer holds the database writer lock from its first change to its end. The versions of one writer
-therefore lie side by side, and a history is in the order of the commits, even when a ReadCommitted
-writer began before the versions it replaces (#1281). When a writer replaces its own version, nobody
-can see the old one, and it leaves the history at once. It stays while the writer has a savepoint,
-because the writer can go back to it.
-
-**The directory follows the storage.** A change enters it at the point where no snapshot can tell
-the difference:
-
-| Change | When the directory changes |
-| --- | --- |
-| Save | After the physical bracket: the previous version gets its deleter, and the new version is added |
-| Delete | After the physical bracket: the version gets its deleter |
-| Undo to a savepoint or of a whole transaction | Before each record: a version leaves, or its deletion is taken back |
-| Purge | Before each record: the version leaves |
-| Open | After recovery: all versions without a deleter are added |
-
-A deletion is entered before its transaction can commit. A snapshot that sees the transaction was
-taken later and finds the deletion; for every other snapshot it makes no difference. When the
-bracket of an undo or a purge fails, the directory is ahead of the storage until the retry. No
-snapshot sees that either: what the purge deletes is deleted for all of them, and a transaction
-whose undo has failed stays in flight for all others and runs no statement itself (CK04009). A name
-without versions leaves the directory, and so does a collection without documents.
-`DocumentTransactionRecordSpace` reports each change of an undo and of the purge, so no lookup and
-no worker has to search for versions that are gone.
-
-**Locks.** A lookup takes no lock. It finds the name in a table whose readers never wait and follows
-the links of the history. A change of the directory and a listing's copy of the next 256 names take
-one lock for that step alone. Nothing else is taken under it, and it is never held across a page
-read, the decoding of JSON, a sort or an await. A name that a snapshot sees cannot leave during its
-listing, and a name written after the snapshot is left out.
-
-**Order.** The names under one parent also lie in ordinal order, in blocks of at most 256. A listing
-and a prefix scan therefore need no sort, and a new name moves a part of one block. Ids that grow
-with time fill one block after the other.
+A `DocumentContentVersion` says for a document its version number and the place, length and checksum
+of its content. A mutation holds the database writer lock from its first change to its end, as the
+directory requires. `DocumentTransactionRecordSpace` reports each record that an undo or the purge
+is about to change, so no lookup and no worker has to search for versions that are gone.
 
 **Memory.** The directory grows with the number of documents and not with their size. A document
 with one version takes about 255 bytes, measured with a million documents whose ids have 17
@@ -3981,10 +3944,10 @@ entries, and persists any changed root registration (a backstop: a tree's root p
 through splits since #1159, so registrations change only when a tree is created). Deletion
 tombstones metadata and keys in one
 bracket. The surrounding logical transaction also owns all chunk writes/tombstones. The catalog
-enters the new version and the deleter of the old one in its directory only after the physical
-bracket succeeds. The shared version ledger records record and index mutations, so logical rollback
-erases the writer's keys and restores old tombstones. The caller aborts the logical operation after
-failure.
+enters the new version and the deleter of the old one in its directory when the physical bracket
+has committed and before the transaction can end. The shared version ledger records record and
+index mutations, so logical rollback erases the writer's keys and restores old tombstones. The
+caller aborts the logical operation after failure.
 
 Equal old/new values still receive distinct document-version references. Logical undo records each
 posting; physical failure rolls the whole bracket back and reattaches roots before logical undo.

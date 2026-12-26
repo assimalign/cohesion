@@ -520,6 +520,52 @@ public partial class TransactionCoordinatorRollbackTests
     }
 
     /// <summary>
+    /// The step after the bracket's commit belongs to the apply: an end on another thread waits for it
+    /// and undoes the statement afterwards. A step that throws leaves the statement to that undo.
+    /// </summary>
+    /// <param name="throws">Whether the step throws.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - Coordinator rollback: a rollback waits for the step after the bracket's commit")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RollbackAsync_InTheStepAfterTheCommit_ShouldUndoAfterTheStep(bool throws)
+    {
+        // Arrange
+        using var storage = RollbackStorage.Create();
+        await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var fault = new InvalidOperationException("Injected failure of the step.");
+        Task? rollingBack = null;
+        int recordsInStep = 0;
+        bool waited = false;
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            byte[] record = new byte[RecordVersionStamp.HeaderSize + 1];
+            RecordVersionStamp.WriteWriter(record, writer.Sequence);
+            var (pageId, slotIndex) = storage.Insert(bracket, record);
+            coordinator.VersionStore.RecordCreated(writer.Sequence, pageId, slotIndex);
+            return ValueTask.FromResult(7);
+        }, committed: result =>
+        {
+            result.ShouldBe(7);
+            using (ExecutionContext.SuppressFlow()) { rollingBack = Task.Run(() => coordinator.RollbackAsync(writer).AsTask()); }
+            waited = !rollingBack.Wait(TimeSpan.FromMilliseconds(250));
+            recordsInStep = RecordCount(storage);
+            if (throws) { throw fault; }
+        }));
+        await rollingBack.ShouldNotBeNull().WaitAsync(_timeout);
+
+        // Assert
+        error.ShouldBe(throws ? fault : null);
+        waited.ShouldBeTrue();
+        recordsInStep.ShouldBe(1);
+        writer.State.ShouldBe(TransactionState.RolledBack);
+        RecordCount(storage).ShouldBe(0);
+        coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
+    }
+
+    /// <summary>
     /// The coordinator's lock-manager view (#1226) and the end's failing of queued requests (#1225)
     /// compose: when a rollback defers its undo, the writer's request still queued behind another
     /// transaction fails at once and is never granted, while the writer keeps the lock it holds,

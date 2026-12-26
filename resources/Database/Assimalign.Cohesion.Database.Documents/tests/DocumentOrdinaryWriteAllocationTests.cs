@@ -45,10 +45,10 @@ public sealed class DocumentOrdinaryWriteAllocationTests
         text.ShouldContain("architecture=" + RuntimeInformation.ProcessArchitecture, Case.Sensitive);
         var bytes = text.Split(';')[0]["allocations=".Length..].Split(',').Select(value => long.Parse(value, CultureInfo.InvariantCulture)).ToArray();
 
-        // The minima measured with the catalog's records in memory (#1529).
+        // The minima measured with the catalog's records in memory (#1529), which change before the statement ends.
         // Keep the 128-byte allowance and the 129-byte injection check.
-        long putCeiling = (indexed ? 22776L : 16272L) + 128;
-        long deleteCeiling = (indexed ? 13784L : 7320L) + 128;
+        long putCeiling = (indexed ? 23064L : 16560L) + 128;
+        long deleteCeiling = (indexed ? 13888L : 7424L) + 128;
         void Check() { bytes[0].ShouldBeLessThanOrEqualTo(putCeiling); bytes[1].ShouldBeLessThanOrEqualTo(deleteCeiling); }
         if (injectedBytes == 0) { Check(); }
         else { Should.Throw<ShouldAssertException>(Check); }
