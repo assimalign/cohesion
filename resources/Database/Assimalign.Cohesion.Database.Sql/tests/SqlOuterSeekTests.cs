@@ -140,8 +140,7 @@ public sealed class SqlOuterSeekTests
         string rows = await RowsAsync(session, sql);
 
         // Assert
-        plan.ShouldNotContain("= outer.");
-        plan.ShouldNotContain("(expression)");
+        plan.ShouldNotMatch(@"IndexSeek\|[^;]*(= outer\.|\(expression\))");
         rows.ShouldBe(expected);
     }
 
@@ -600,7 +599,7 @@ public sealed class SqlOuterSeekTests
 
         // Assert
         changed.ShouldBe("1,11;2,8");
-        plan.ShouldNotContain("= outer.");
+        plan.ShouldNotMatch(@"IndexSeek\|[^;]*= outer\.");
         scanned.ShouldBe(changed);
     }
 

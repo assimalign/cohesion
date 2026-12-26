@@ -144,6 +144,7 @@ internal sealed partial class SqlPlanExecutor
                 applied = 0;
                 foreach (var (pageId, slotIndex, _, newValues, newVersion) in replacements)
                 {
+                    statement.Metrics.Spill?.Kept?.Forget();
                     if ((applied++ & 63) == 0) { cancellationToken.ThrowIfCancellationRequested(); }
                     var location = _storage.InsertVersion(bracket, plan.Table.ObjectId, newVersion, statement.Coordinator.VersionStore);
                     _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(pageId, slotIndex),
@@ -273,6 +274,7 @@ internal sealed partial class SqlPlanExecutor
                         }
                         foreach (var update in updates.Values)
                         {
+                            statement.Metrics.Spill?.Kept?.Forget();
                             cancellationToken.ThrowIfCancellationRequested();
                             var location = _storage.InsertVersion(bracket, update.Table.ObjectId, update.NewVersion, statement.Coordinator.VersionStore);
                             _storage.RowVersionLinks.Add(SqlRecordLocation.Pack(update.Location.PageId, update.Location.SlotIndex),

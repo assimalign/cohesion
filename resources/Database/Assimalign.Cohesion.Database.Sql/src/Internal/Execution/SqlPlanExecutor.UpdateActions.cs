@@ -408,6 +408,7 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var row in updates.Values)
         {
+            statement.Metrics.Spill?.Kept?.Forget();
             cancellationToken.ThrowIfCancellationRequested();
             var location = _storage.InsertVersion(bracket, row.Table.ObjectId, row.NewVersion, statement.Coordinator.VersionStore);
             if (row.Location.PageId.Value >= 0)

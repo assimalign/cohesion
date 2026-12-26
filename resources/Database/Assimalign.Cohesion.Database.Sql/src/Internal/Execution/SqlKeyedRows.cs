@@ -26,13 +26,14 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class SqlKeyedRows : IDisposable
 {
-    private const long objectBytes = 88;
+    private const long objectBytes = 96;
     private const int unkeyed = -1;
 
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
     private readonly long _limit;
     private readonly SqlWindowMemory? _owner;
+    private readonly SqlKeptRows? _kept;
     // One bucket for each entry slot. Both hold an entry number plus one, so zero is an empty bucket.
     private int[] _first = [];
     private int[] _last = [];
@@ -47,12 +48,14 @@ internal sealed class SqlKeyedRows : IDisposable
     /// <param name="budget">The statement's memory budget in bytes.</param>
     /// <param name="limit">The most bytes this store may take of the budget.</param>
     /// <param name="owner">The ledger of the stage that owns the store, or null when the statement owns it.</param>
-    internal SqlKeyedRows(SqlStatementMetrics metrics, long budget, long limit, SqlWindowMemory? owner = null)
+    /// <param name="kept">The ledger of rows the statement can drop, when the store holds such rows.</param>
+    internal SqlKeyedRows(SqlStatementMetrics metrics, long budget, long limit, SqlWindowMemory? owner = null, SqlKeptRows? kept = null)
     {
         _metrics = metrics;
         _budget = budget;
         _limit = limit;
         _owner = owner;
+        _kept = kept;
     }
 
     /// <summary>
@@ -179,7 +182,11 @@ internal sealed class SqlKeyedRows : IDisposable
     private bool TryReserve(long bytes)
     {
         if (bytes > _limit - _bytes || bytes > _budget - _metrics.HashMemoryBytes) { return false; }
-        if (_owner is null) { _metrics.ReservePlainSelectMemory(bytes, _budget); }
+        if (_kept is not null)
+        {
+            if (!_kept.TryReserve(bytes)) { return false; }
+        }
+        else if (_owner is null) { _metrics.ReservePlainSelectMemory(bytes, _budget); }
         else { _owner.Reserve(bytes); }
         _bytes += bytes;
         return true;
@@ -187,7 +194,8 @@ internal sealed class SqlKeyedRows : IDisposable
 
     private void Release(long bytes)
     {
-        if (_owner is null) { _metrics.ReleasePlainSelectMemory(bytes); }
+        if (_kept is not null) { _kept.Release(bytes); }
+        else if (_owner is null) { _metrics.ReleasePlainSelectMemory(bytes); }
         else { _owner.Release(bytes); }
         _bytes -= bytes;
     }

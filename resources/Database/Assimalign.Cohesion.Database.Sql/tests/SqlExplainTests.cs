@@ -134,8 +134,8 @@ public sealed class SqlExplainTests
         rows.ShouldContain(row => Equals(row[2], expected));
         if (expected == "CorrelatedSubqueries")
         {
-            rows.Count(row => Equals(row[2], "TableScan")).ShouldBe(2);
-            rows.ShouldContain(row => Equals(row[2], "TableScan") && Equals(row[3], "dbo.u"));
+            rows.Single(row => Equals(row[2], "TableScan"))[3].ShouldBe("dbo.t");
+            rows.Single(row => Equals(row[2], "KeyedTableScan"))[3].ShouldBe("dbo.u");
         }
         if (statement.Contains("age >=", StringComparison.Ordinal))
         {

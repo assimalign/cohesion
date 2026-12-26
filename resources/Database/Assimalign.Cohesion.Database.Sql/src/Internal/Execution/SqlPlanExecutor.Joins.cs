@@ -258,7 +258,8 @@ internal sealed partial class SqlPlanExecutor
         var rows = new object?[plan.Steps.Count + 1][];
         try
         {
-            foreach (var first in ReadInput(plan.FirstBinding))
+            foreach (var first in dmlTarget is null && OpenKeptDriver(plan, statement, cancellationToken) is { } driver
+                ? ReadKeptDriver(driver, ReadInput(InnerBinding(plan, 0))) : ReadInput(plan.FirstBinding))
             {
                 rows[0] = new object?[plan.Columns.Count + (dmlTarget is null ? 0 : 1)];
                 first.CopyTo(rows[0], plan.Bindings[plan.FirstBinding].Offset);
@@ -287,7 +288,9 @@ internal sealed partial class SqlPlanExecutor
                     if (cursors[level] is null)
                     {
                         IEnumerable<object?[]> candidates;
-                        if (plan.Steps[level].Hash is { } hashKeys)
+                        if (hashes[level] is null && plan.Steps[level].Hash is not null && dmlTarget is null &&
+                            ReadKeptInner(plan, level, outer, statement, cancellationToken) is { } kept) { candidates = kept; }
+                        else if (plan.Steps[level].Hash is { } hashKeys)
                         {
                             if (hashes[level] is null)
                             {
@@ -405,6 +408,8 @@ internal sealed partial class SqlPlanExecutor
                     ? RowValues(SpatialRows(source.Table!, spatial, statement, cancellationToken))
                     : plan.Inputs[binding].Access is SqlOuterSeekPath outer
                     ? RowValues(ReadOuterSeek(source.Table!, outer, _subqueryValues, statement, cancellationToken))
+                    : plan.Inputs[binding].Access is SqlKeyedRowsPath keyed
+                    ? RowValues(ReadKeyedRows(source.Table!, keyed, _subqueryValues, statement, cancellationToken))
                     : plan.Inputs[binding].Access is SqlJoinKeysPath keys
                     ? RowValues(JoinKeyRows(source.Table!, keys, statement, cancellationToken))
                     : ReadRelation(source, statement, cancellationToken, derivedRows);

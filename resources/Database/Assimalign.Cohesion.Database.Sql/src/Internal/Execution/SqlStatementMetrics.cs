@@ -421,6 +421,7 @@ internal sealed class SqlStatementMetrics
     internal void ReserveHashMemory(long bytes, long budget)
     {
         if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.CheckLedgerHeadroom(bytes); }
+        Spill?.Kept?.Yield(bytes, budget);
         if (bytes > budget - _memoryBytes) { SqlHashSpillMetrics.YieldOptionalMemory(this, bytes, budget); }
         if (bytes > budget - _memoryBytes)
         {
