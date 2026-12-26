@@ -18,7 +18,6 @@ internal static class GqlPathRenderer
     {
         var builder = new StringBuilder();
         var pending = new Stack<object>();
-        bool renderWrites = false;
         pending.Push(path);
         while (pending.TryPop(out var item))
         {
@@ -31,12 +30,7 @@ internal static class GqlPathRenderer
                     else
                     {
                         var stages = query.Stages;
-                        for (int i = stages.Count - 1; i >= 0; i--)
-                        {
-                            if (!renderWrites && stages[i] is GqlCallStage call)
-                            { renderWrites = call.ContainsWrites(); }
-                            Push(i == 0 ? null : " ", stages[i]);
-                        }
+                        for (int i = stages.Count - 1; i >= 0; i--) { Push(i == 0 ? null : " ", stages[i]); }
                     }
                     break;
                 case GqlCompositeQuery composite:
@@ -82,9 +76,9 @@ internal static class GqlPathRenderer
                     for (int i = insertion.Paths.Count - 1; i >= 0; i--) { Push(i == 0 ? null : ", ", insertion.Paths[i]); }
                     pending.Push("INSERT ");
                     break;
-                case GqlMergeStage merge when renderWrites: builder.Append(GqlMergeRenderer.Render(merge)); break;
-                case GqlSetStage set when renderWrites: builder.Append("SET ").Append(GqlMergeRenderer.RenderSet(set.Items)); break;
-                case GqlRemoveStage remove when renderWrites:
+                case GqlMergeStage merge: builder.Append(GqlMergeRenderer.Render(merge)); break;
+                case GqlSetStage set: builder.Append("SET ").Append(GqlMergeRenderer.RenderSet(set.Items)); break;
+                case GqlRemoveStage remove:
                     builder.Append("REMOVE ").AppendJoin(", ", remove.Items.Select(item => item switch
                     {
                         GqlRemovePropertyItem property => Name(property.Variable) + "." + Name(property.Property),
@@ -92,7 +86,7 @@ internal static class GqlPathRenderer
                         _ => "<invalid>",
                     }));
                     break;
-                case GqlDeleteStage delete when renderWrites:
+                case GqlDeleteStage delete:
                     builder.Append(delete.Detach ? "DETACH DELETE " : "DELETE ").AppendJoin(", ", delete.Variables.Select(Name));
                     break;
                 case GqlReturnStage result:
@@ -266,7 +260,11 @@ internal static class GqlPathRenderer
                     { Push(i == 0 ? null : " " + logical.Operator.ToString().ToUpperInvariant() + " ", logical.Operands[i]); }
                     Push("(");
                     break;
-                case GqlUnaryExpression unary: Push("(", unary.Operator, " ", unary.Operand, ")"); break;
+                case GqlUnaryExpression unary:
+                    // A sign before a bare number would become part of the number.
+                    bool number = unary.Operand is GqlLiteralExpression { Value: not (null or bool or string) };
+                    Push("(", unary.Operator, " ", number ? "(" : null, unary.Operand, number ? "))" : ")");
+                    break;
                 case GqlIsNullExpression test: Push("(", test.Operand, test.IsNegated ? " IS NOT NULL)" : " IS NULL)"); break;
                 case GqlTruthTestExpression test:
                     Push("(", test.Operand, test.IsNegated ? " IS NOT " : " IS ", test.TruthValue is null ? "UNKNOWN" : test.TruthValue.Value ? "TRUE" : "FALSE", ")");
