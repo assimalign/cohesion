@@ -448,13 +448,12 @@ plan while future readers use the replacement. Both commit and rollback are exer
 Planning considers string equality and positive conjunctive CONTAINS, ENDS WITH and STARTS
 WITH on required labels. A per-clause ordinal variable/property table collects text predicates
 once, keeping selection linear in predicates plus index definitions. Exact seeks retain their normal preference. Text seeks enumerate
-only the pattern's first trigram range and mandatorily recheck the stored string, label and
-identity. There is no posting intersection; selectivity is only that of the first trigram.
-Estimates use label cardinality alone, without counting any trigram. Text access only replaces
+one trigram's range of the pattern and mandatorily recheck the stored string, label and
+identity; "Choosing the trigram" below says which. Estimates use label cardinality alone,
+without counting any trigram. Text access only replaces
 the label scan at the node and label chosen without text indexes, after exact seeks and
 relationship anchors compete; it never takes another node's anchor or tie. Each visible anchor
-posting costs one work unit, as a visible label posting does. Extracting the single anchor
-charges no work and retains no pattern-token directory. Recheck preserves position,
+posting costs one work unit, as a visible label posting does. Recheck preserves position,
 multiplicity, order and ordinal case-sensitive semantics. Snapshot and statement-overlay
 versions use the same predicate. Parameter values bind anew for every execution; the anchor
 keeps the bound pattern and execution rechecks its eligibility before cursor open. Fewer
@@ -463,7 +462,47 @@ retain strict planning validation; in-process lone-surrogate literals retain eva
 CG02013 when a row evaluates them. As with exact seeks, a real seek can avoid evaluating a
 residual error on excluded rows; DIALECT gives the example. Supplementary pairs count once;
 combining marks remain separate. EXPLAIN exposes TextIndexSeek/LabelScan, parameter and
-execution-decision flags, the first-trigram anchor and recheck. There is no scoring or SEARCH surface.
+execution-decision flags, the anchor rule with the number of distinct trigrams it may count, and
+recheck. There is no scoring or SEARCH surface.
+
+**Choosing the trigram.** The postings of a trigram are sorted by node identity, and every
+trigram of the pattern leads to every match. A seek can therefore leave one trigram and go on
+with another behind the last identity it read, with the same rows in the same order. The
+private `TextPostings` of `GraphStore` starts with the pattern's first trigram. After 16
+postings it counts what is left of a sample of the pattern's trigrams and goes on with the one
+that has the fewest left:
+
+- The sample holds the distinct trigrams at up to 16 evenly spaced positions, always with the
+  first and the last. Counting for a long pattern costs no more than for one of 18 code points.
+- A count is `BTreeIndex.CountRange` over what is left of one trigram. It stops at the fewest
+  postings found so far, at four times the postings read and at 65,536 postings. A posting that
+  the snapshot does not see uses up the limit as well, and a page bound covers empty leaves. A
+  count that stops early is not used.
+- When no other trigram has fewer left, the seek goes on with the same one. It counts again each
+  time it has read four times as many postings. A complete count is at most four times what was
+  read, so at most one more round follows it.
+- The cursor of the chosen trigram replaces the current one, so a seek holds one cursor batch at
+  a time and its reservation stays 8,192 bytes.
+
+What a seek has read pays for its counting: an entry counts in about 15 ns and a posting read
+with its node takes about 2 microseconds, so the 16 counts of a round cost less than the reads
+before it. A search with a `LIMIT` that is reached within 16 postings and one with a rare first
+trigram cost what they would without the choice. Counting charges no work. The replacement has
+fewer postings left than the trigram it replaces, so a seek never reads more postings than the
+pattern's first trigram has, and a statement fits every grant that a seek of the first trigram
+fits.
+
+Merging the postings of the two rarest trigrams before a node is read was measured and is not
+done. It needs a second cursor batch, which can refuse a statement that a label scan of the same
+memory grant answers, and it saved no time. The measurement: 20,000 English paragraphs of 408
+characters on average, one text index, 31 patterns of 3 to 47 characters, warm cache.
+
+| Access | Work units | Time |
+| --- | ---: | ---: |
+| Label scan | 620,000 | 2,012 ms |
+| Seek of the first trigram | 148,856 | 365 ms |
+| Seek with this choice | 50,605 | 188 ms |
+| This choice, merged with the second-rarest trigram | 50,617 | 194 ms |
 
 Extraction consumes one work unit per code point. Before retaining a distinct token it
 reserves 256 bytes covering set capacity, key/change arrays and transaction undo; its set

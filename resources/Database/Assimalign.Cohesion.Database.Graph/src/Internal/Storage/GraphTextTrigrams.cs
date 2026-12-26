@@ -12,6 +12,8 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 /// <summary>Ordinal code-point tokens; three 21-bit scalars fit in one unsigned integer.</summary>
 internal static class GraphTextTrigrams
 {
+    private const int maxSampled = 16;
+
     internal static bool IsValidPattern(object? value)
     {
         if (value is not string text) { return false; }
@@ -50,22 +52,56 @@ internal static class GraphTextTrigrams
         {
             token.ThrowIfCancellationRequested();
             visit?.Invoke(1);
-            rolling = ((rolling << 21) | (uint)scalar.Value) & 0x7fffffffffffffffUL;
+            rolling = Append(rolling, scalar);
             count++;
             if (count < 3 || seen.Contains(rolling)) { continue; }
             reserve?.Invoke(256); // Set capacity, owned key, change buffer and transaction undo entry.
             seen.Add(rolling);
-            yield return Key(3, rolling);
+            yield return Key(rolling);
         }
     }
 
-    private static IndexKey Key(byte length, ulong value)
+    internal static ulong First(string text)
+    {
+        ulong trigram = 0;
+        int count = 0;
+        foreach (var scalar in text.EnumerateRunes())
+        {
+            trigram = Append(trigram, scalar);
+            if (++count == 3) { break; }
+        }
+        return trigram;
+    }
+
+    // The distinct trigrams at up to 16 evenly spaced positions, from the first to the last.
+    internal static ulong[] Sample(string text)
+    {
+        int positions = -2;
+        foreach (var _ in text.EnumerateRunes()) { positions++; }
+        var sample = new List<ulong>(Math.Min(positions, maxSampled));
+        ulong rolling = 0;
+        int position = -3;
+        int taken = 0;
+        foreach (var scalar in text.EnumerateRunes())
+        {
+            rolling = Append(rolling, scalar);
+            position++;
+            if (position < 0 || position != (positions <= maxSampled ? taken : (int)((long)taken * (positions - 1) / (maxSampled - 1)))) { continue; }
+            if (!sample.Contains(rolling)) { sample.Add(rolling); }
+            if (++taken == maxSampled) { break; }
+        }
+        return sample.ToArray();
+    }
+
+    internal static IndexKey Key(ulong trigram)
     {
         var bytes = new byte[9];
-        bytes[0] = length;
-        BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(1), value);
+        bytes[0] = 3;
+        BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(1), trigram);
         return new IndexKey(bytes);
     }
+
+    private static ulong Append(ulong trigram, Rune scalar) => ((trigram << 21) | (uint)scalar.Value) & 0x7fffffffffffffffUL;
 
     internal static bool Matches(object? actual, object? pattern, string operation) => actual is string text && pattern is string value && operation switch
     {
