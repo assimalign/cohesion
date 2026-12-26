@@ -22,6 +22,7 @@ internal sealed partial class DocumentPlanner
         OqlLiteralExpression { Value: bool } => DatabaseType.Boolean,
         OqlLiteralExpression { Value: decimal or int or long } => DatabaseType.Decimal,
         OqlSubqueryExpression or OqlArrayExpression or OqlObjectExpression or OqlStarExpression => DatabaseType.Json,
+        OqlNavigationExpression { IsSlice: true } => DatabaseType.Json,
         OqlComprehensionExpression comprehension => comprehension.IsFirst ? StaticType(comprehension.Projection, functions) : DatabaseType.Json,
         OqlMetaExpression meta => meta.Member == "id" ? DatabaseType.String : DatabaseType.Decimal,
         OqlUnaryExpression { Operator: ".*" } => DatabaseType.Json,

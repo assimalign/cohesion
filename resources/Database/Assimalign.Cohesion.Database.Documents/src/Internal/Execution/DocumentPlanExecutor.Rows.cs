@@ -61,6 +61,7 @@ internal static partial class DocumentPlanExecutor
         {
             OqlArrayExpression or OqlObjectExpression or OqlSubqueryExpression => true,
             OqlComprehensionExpression { IsFirst: false } or OqlCallExpression { Name: "ARRAY_AGG" } => true,
+            OqlNavigationExpression { IsSlice: true } => true,
             OqlStarExpression when row.Bindings is not null => true,
             OqlPathExpression { Segments: [{ Name: string name }] } when name == query.GroupAs || IsJoined(query, name) => true,
             _ => row.Content.ValueKind != JsonValueKind.Undefined &&

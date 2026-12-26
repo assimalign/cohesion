@@ -345,6 +345,7 @@ internal sealed partial class DocumentPlanner
             {
                 OqlStarExpression or OqlUnaryExpression { Operator: ".*" } => "document",
                 OqlPathExpression path => path.Segments.LastOrDefault().Name ?? $"column{projections.Count + 1}",
+                OqlNavigationExpression { Member: { } member } => member,
                 OqlWindowExpression window => window.Call.Name.ToLowerInvariant(),
                 OqlCallExpression call => call.Name.ToLowerInvariant(),
                 OqlMetaExpression meta => meta.Member!,
@@ -716,7 +717,7 @@ internal sealed partial class DocumentPlanner
                     IsConstant(quantified.Predicate, new DocumentBindingScope(quantified.Variable, bound));
             case OqlPathExpression { Segments.Count: > 0 } path:
                 return DocumentBindingScope.Resolve(bound, path.Segments[0].Name, out _) is not null;
-            case OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
+            case OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression or OqlNavigationExpression:
                 foreach (var child in PredicateChildren(expression)) { if (!IsConstant(child, bound)) { return false; } }
                 return true;
             case OqlLiteralExpression or OqlMissingExpression or OqlParameterExpression:
@@ -741,7 +742,8 @@ internal sealed partial class DocumentPlanner
         functions ??= DocumentFunctionCatalog.Standard;
         return expression switch
         {
-            OqlComprehensionExpression or OqlQuantifiedExpression or OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression => PredicateChildren(expression).Any(child => ContainsAggregate(child, functions)),
+            OqlComprehensionExpression or OqlQuantifiedExpression or OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression or
+                OqlNavigationExpression => PredicateChildren(expression).Any(child => ContainsAggregate(child, functions)),
             OqlArrayExpression array => array.Elements.Any(child => ContainsAggregate(child, functions)),
             OqlObjectExpression obj => obj.Members.Any(member => ContainsAggregate(member.Value, functions)),
             OqlWindowExpression window => WindowChildren(window).Any(child => ContainsAggregate(child, functions)),
@@ -776,7 +778,7 @@ internal sealed partial class DocumentPlanner
                 Validate(quantified.Collection, allowAggregate, functions: functions);
                 Validate(quantified.Predicate, allowAggregate, functions: functions);
                 return;
-            case OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
+            case OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression or OqlNavigationExpression:
                 foreach (var child in PredicateChildren(expression)) { Validate(child, allowAggregate, functions: functions, allowWindow: allowWindow); }
                 return;
             case OqlSubqueryExpression:
@@ -874,7 +876,7 @@ internal sealed partial class DocumentPlanner
             ValidateGrouped(quantified.Predicate, query, variables, scopes, functions, scopes.Enter(quantified, quantified.Variable, bound), outerNames);
             return;
         }
-        if (expression is OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression)
+        if (expression is OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression or OqlNavigationExpression)
         {
             foreach (var child in PredicateChildren(expression)) { ValidateGrouped(child, query, variables, scopes, functions, bound, outerNames); }
             return;
@@ -942,6 +944,7 @@ internal sealed partial class DocumentPlanner
         (OqlLikeExpression a, OqlLikeExpression b) => a.Negated == b.Negated && EquivalentChildren(a, b, query, variables, scopes, leftScope, rightScope, localDepth),
         (OqlCaseExpression a, OqlCaseExpression b) => (a.Operand is null) == (b.Operand is null) &&
             (a.Otherwise is null) == (b.Otherwise is null) && a.Branches.Count == b.Branches.Count && EquivalentChildren(a, b, query, variables, scopes, leftScope, rightScope, localDepth),
+        (OqlNavigationExpression a, OqlNavigationExpression b) => HaveSameShape(a, b) && EquivalentChildren(a, b, query, variables, scopes, leftScope, rightScope, localDepth),
         (OqlPathExpression a, OqlPathExpression b) => EquivalentPath(a, b, query, variables, leftScope, rightScope, localDepth),
         (OqlLiteralExpression a, OqlLiteralExpression b) => DocumentExpressionEvaluator.Compare(a.Value, b.Value) == 0,
         (OqlWindowDefinition a, OqlWindowDefinition b) => a.Name == b.Name && EquivalentExpression(a.Specification, b.Specification, query, variables, scopes, leftScope, rightScope, localDepth),
@@ -965,6 +968,11 @@ internal sealed partial class DocumentPlanner
         (OqlUnaryExpression a, OqlUnaryExpression b) => a.Operator == b.Operator && EquivalentExpression(a.Operand, b.Operand, query, variables, scopes, leftScope, rightScope, localDepth),
         _ => false,
     };
+
+    // Whether two steps read the same kind of part, so that their operands and positions decide the rest.
+    private static bool HaveSameShape(OqlNavigationExpression left, OqlNavigationExpression right)
+        => left.Member == right.Member && left.IsSlice == right.IsSlice &&
+            (left.Start is null) == (right.Start is null) && (left.End is null) == (right.End is null);
 
     private static bool EquivalentPath(OqlPathExpression left, OqlPathExpression right, OqlSelectExpression query, IReadOnlySet<string>? variables,
         DocumentBindingScope? leftScope, DocumentBindingScope? rightScope, int localDepth)

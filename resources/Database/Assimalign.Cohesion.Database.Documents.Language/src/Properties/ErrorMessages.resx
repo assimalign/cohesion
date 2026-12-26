@@ -25,7 +25,7 @@
   <data name="IncludeMissingLeadingKey" xml:space="preserve"><value>INCLUDE MISSING is permitted only on the leading scalar index key.</value></data>
   <data name="OqlQueryParserParseCreateIndexVoid2" xml:space="preserve"><value>Index key paths must be distinct.</value></data>
   <data name="MergeActionOrderInvalid" xml:space="preserve"><value>MERGE actions must occur once each in UPDATE, DELETE, INSERT order.</value></data>
-  <data name="MergeSourceAliasRequired" xml:space="preserve"><value>A MERGE expression source requires AS followed by an alias, or a final named path member.</value></data>
+  <data name="MergeSourceAliasRequired" xml:space="preserve"><value>A MERGE expression source requires AS followed by an alias, or a final member name.</value></data>
   <data name="MergeActionsMissing" xml:space="preserve"><value>MERGE requires at least one action.</value></data>
   <data name="MergeRenderInvalid" xml:space="preserve"><value>The MERGE tree contains an unsupported shape or exceeds the rendering depth limit.</value></data>
   <data name="OqlQueryParserParseUpdateVoid" xml:space="preserve"><value>UPDATE requires at least one SET assignment or UNSET path.</value></data>
@@ -49,6 +49,7 @@
   <data name="OqlQueryParserParsePrimaryVoid6" xml:space="preserve"><value>Invalid argument count for OQL function '{0}'.</value></data>
   <data name="OqlQueryParserParsePrimaryVoid7" xml:space="preserve"><value>Expected an expression.</value></data>
   <data name="OqlQueryParserParsePathVoid" xml:space="preserve"><value>Expected a nonnegative array index or quoted property name.</value></data>
+  <data name="SubscriptExpected" xml:space="preserve"><value>Expected an array position, a slice or a quoted property name.</value></data>
   <data name="OqlQueryParserParseSelectVoid" xml:space="preserve"><value>SELECT VALUE requires an expression.</value></data>
   <data name="OqlQueryParserParseSelectVoid2" xml:space="preserve"><value>SELECT VALUE requires an expression other than star.</value></data>
   <data name="ReturningValueInvalid" xml:space="preserve"><value>RETURNING RAW or VALUE requires one expression without a star or alias.</value></data>
