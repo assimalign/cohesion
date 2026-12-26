@@ -120,10 +120,10 @@ internal sealed class TransactionEventSource : EventSource
     internal double SlowLockWaitThresholdMilliseconds => Volatile.Read(ref _slowLockWaitThresholdMilliseconds);
 
     /// <summary>
-    /// Counts a transaction the coordinator began tracking: the opening transition of the
+    /// Counts a transaction the manager lists as open for its coordinator: the opening transition of the
     /// <c>current-transactions</c> gauge.
     /// </summary>
-    /// <param name="context">The tracked context; snapshot pins move no counters.</param>
+    /// <param name="context">The listed context; snapshot pins move no counters.</param>
     [NonEvent]
     public void TransactionTracked(TransactionContext context)
     {
@@ -135,7 +135,7 @@ internal sealed class TransactionEventSource : EventSource
     }
 
     /// <summary>
-    /// Counts a transaction the coordinator stopped tracking because it ended: the closing
+    /// Counts a transaction the manager no longer lists as open because it ended: the closing
     /// transition of the <c>current-transactions</c> gauge.
     /// </summary>
     /// <param name="context">The ended context; snapshot pins move no counters.</param>

@@ -83,7 +83,7 @@ Isolation replacement refuses a context with live savepoint tokens, even at the 
 
 ReplaceIsolationLevel returns an immutable replacement context with the same id, sequence and
 begin snapshot. Earlier handles and statement views share one end/apply lifecycle. Registration
-changes under manager lock before coordinator tracking; those locks are never nested. The context
+changes under the manager lock, which also guards the list of open transactions. The context
 end latch follows manager lock, as in ClaimEnd. Stale and untracked handles, running statement
 applies and ending transactions each have a distinct TransactionAbortedException message.
 Statement views and pins are ArgumentException caller errors. The manager refuses READ COMMITTED
@@ -502,6 +502,11 @@ at their own boundary. The short-record rule is tracked separately by #1372.
 
 `TransactionId` is a GUID — a good *external* identity for sessions, diagnostics, and the wire protocol, but unordered. Visibility decisions need a total order, so this project also has `TransactionSequence`, a monotonically increasing `ulong` assigned at begin. Readers and writers both keep storage-counter sequences; no virtual identifier is introduced, and the public session surface remains free of MVCC mechanics.
 
+A context makes its `TransactionId` when somebody first reads it. A random GUID costs a system
+call (about 300 ns on Linux), and an auto-commit read or a statement pin never shows its identity.
+Every handle of a transaction (a statement view, a replacement after `SET TRANSACTION`) reads the
+identity of the context the manager began, and two first reads at once agree on one.
+
 ## Snapshot semantics
 
 `TransactionSnapshot` captures `(owner, minimum, maximum, active-set)` and answers `IsVisible(writer)`:
@@ -513,7 +518,34 @@ at their own boundary. The short-record rule is tracked separately by #1372.
 
 Note the deliberate simplification: a version whose writer *aborted* below `minimum` must never be consulted, so the version store — not the snapshot — is responsible for unlinking aborted versions during rollback/recovery. That keeps the snapshot a pure value object with no commit-log lookup. This duty is a contract member: `VersionStore.PurgeWriterAsync(writer)`, called by the manager on rollback/abort and by recovery for every sequence the journal cannot prove committed.
 
-`ReadCommitted` refreshes the snapshot per statement; `Snapshot` (the default) and `Serializable` fix it at begin. The refresh mechanism: the context's `Snapshot` property re-captures from the manager's live active table on every access while the transaction is active — each statement reads it once. `Serializable` layers conflict detection on top and is a post-MVP feature — the enum member exists so the surface doesn't churn. A lock-protected integrity check can call `TransactionContext.CaptureCommittedSnapshot()` to include committed writers and its own changes under either isolation level.
+**What a snapshot copies.** The active set is the ascending list of the active transactions whose
+sequence somebody can test for visibility (`Internal/ActiveSequences`), kept beside the active
+table under the manager's lock. A visibility check looks a writer up by binary search. Four rules
+hold for it, and the first three keep the copy cheap:
+
+- **A snapshot pin is not in it.** A pin never stamps a version, so no snapshot has to know that
+  it is active. Its begin and end leave the list alone. The prune bound still counts it.
+- **Snapshots share one copy.** The array is made at the first capture after a writer began or
+  ended, and every capture until the next such change keeps the same array. Nobody writes to it.
+- **A capture outside a begin takes no lock while nothing changed.** The first capture after a
+  change publishes the array with the next sequence as one immutable `ActiveWriters`. Later
+  captures read that reference. A writer's begin and end withdraw it under the manager's lock,
+  before they return and before the end releases a lock. A capture that follows a commit or a
+  lock grant therefore never sees the earlier state. The published next sequence can trail the
+  storage counter by the sequences of pins and of non-manager consumers. None of those stamps a
+  version, so the maximum stays a correct bound.
+- **A visibility marker is in it.** `BeginVisibilityMarkerAsync` begins a pin whose own sequence
+  other sessions test: SQL publishes a table rewrite under it, and a snapshot that does not see
+  the marker keeps reading the retired rows. Its begin and end are changes like a writer's. In
+  all else, the gauge and the events included, it is a pin. The sequence of an ordinary pin must
+  never be tested, because a snapshot captured while that pin is active reads it as decided.
+
+PostgreSQL shares the idea: `GetSnapshotDataReuse` returns the last snapshot as long as no
+transaction with an xid completed since (`src/backend/storage/ipc/procarray.c`). A Cohesion
+transaction has its sequence from its begin, not from its first write, so here a reader's begin
+and end are changes too, unless it is a pin.
+
+`ReadCommitted` refreshes the snapshot per statement; `Snapshot` (the default) and `Serializable` fix it at begin. The refresh mechanism: the context's `Snapshot` property captures the writers in flight on every access while the transaction is active — each statement reads it once. `Serializable` layers conflict detection on top and is a post-MVP feature — the enum member exists so the surface doesn't churn. A lock-protected integrity check can call `TransactionContext.CaptureCommittedSnapshot()` to include committed writers and its own changes under either isolation level.
 
 The model can register a cancellable `TransactionContext.BeforeCommit` validation on the shared
 end latch. Explicit commit runs it under the root end gate, after active operations have drained
@@ -546,6 +578,44 @@ internal `PruneBound` also takes the minimum of every active snapshot or seriali
 transaction's snapshot, under the lock the begin holds while it captures that snapshot
 ("Shared per-database composition", below). A manager rejects a
 context begun on a different manager instance (identity check, not just type check).
+
+### Beginning and ending under several clients
+
+Every statement of an auto-commit client begins and ends a transaction, and a READ COMMITTED
+statement begins and ends a pin, so the manager's one lock is what clients meet first. The work
+under it is kept to the table changes themselves:
+
+- **One begin step.** A coordinated manager assigns the sequence, captures the snapshot, enters
+  the context in the active table and counts it in the `current-transactions` gauge in one take
+  of the lock. It makes no log call: only a first apply enrolls a writer in the journal.
+- **One table of open transactions.** `TransactionCoordinator.GetOpenContexts` reads the
+  manager's active table. A context carries a flag that says whether the coordinator still lists
+  it as open. A transaction that left the active table while the coordinator completes its end
+  (the version store takes its tombstones over) waits in a second, small table until then.
+- **A transaction that only read ends in one step.** It applied no statement and made no
+  savepoint, so it has no ledger entry and no record in the coordinator's log. `TryEndReader`
+  claims its end, sets the state, and takes it off the active table and the list of open
+  transactions in one take of the lock, then releases its locks. The ordinary end takes over
+  whenever one of these conditions fails, and it alone decides every refusal.
+
+A transaction has effects once an apply was admitted or a savepoint was made. The context notes the
+first one (`HadEffects`), and the version store is told of a commit only then. A caller that
+registers versions with the version store outside an apply breaks the write-ahead rule and gets
+neither pruning nor undo for them.
+
+**The locks of a reader.** Most readers hold none, so their end asks the lock manager first
+(`LockManager.MayOwn`), without the lock manager's lock. The lock manager counts its owners by
+the low six bits of their sequences. A false yes is possible and costs one release that finds
+nothing. A false no is not possible for a request that finished before the end began. A request
+that runs at the same moment is covered by a pair of full fences. The request raises the count,
+then its caller checks the transaction's state after the grant. The end sets the state, then
+reads the count. One of the two sees the other: the end releases the grant, or the caller gives
+it back ("Ending a transaction under a running statement", rule 3).
+
+**Disposal.** A reader has ended when its end leaves the manager's lock, so disposal has
+nothing to wait for: it finds the transaction active and aborts it, or does not find it. The
+release of the reader's locks can follow the disposal. It touches the lock manager alone, never
+the storage that closes next.
 
 ### A commit record that was written but not made durable
 
@@ -1742,11 +1812,11 @@ writer list twice: into a new generation of its file header, made durable before
 and into the checkpoint record appended after it. The header copy survives a lost checkpoint
 record and holds any number of sequences (Storage DESIGN.md, "Checkpoints").
 
-**Lazy enrollment and read-only ends (#1280).** Begin still reserves a storage-counter sequence
-and inserts the context into the manager's active table under its begin lock, capturing exactly
-the same snapshot as before. The journal-bound log's begin call observes cancellation but appends
-nothing and tracks no reader. The first admitted apply calls EnterWriter before opening its
-physical bracket: it appends one logical begin record and adds the sequence to the writer set.
+**Lazy enrollment and read-only ends (#1280).** Begin reserves a storage-counter sequence,
+captures the snapshot and inserts the context into the manager's active table under its begin
+lock. The coordinated manager appends nothing for a begin, and its log tracks no reader. The
+first admitted apply calls EnterWriter before opening its physical bracket: it appends one logical
+begin record and adds the sequence to the writer set.
 An apply remains a writer even if its callback makes no changes or its bracket rolls back; this
 conservative classification avoids inspecting model mutations. Later applies append no second
 logical begin. A commit or abort of a sequence outside that set returns without the log gate: no lifecycle
@@ -1878,23 +1948,19 @@ the record again against the saved owner and both stamps before mutating it.
 The transaction limit bounds the volatile ledger. Only the prune queue holds all committed
 candidates. Its visits use one fixed batch buffer.
 
-The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
-and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured
-while an older writer was active can retain a floor below the current oldest
-active transaction, so using only the oldest active sequence would reclaim visible data.
-`PruneBound` is the minimum of every active sequence and every active snapshot or
-serializable transaction's snapshot `Minimum`, read under the manager lock that `BeginAsync` holds while it
-assigns the sequence, captures the snapshot and enters the active table, so it covers a
-transaction from the moment its snapshot exists. The bound used to start from
-`OldestActive` and take snapshot floors only from the coordinator's open contexts, which a
-transaction joins after the manager's begin returns. A purge pass in that window pruned
-below the new snapshot's floor: the reader then found neither the reclaimed version nor its
-successor, whose writer it saw in flight, and read an existing record as absent. An
-adversarial probe (six readers looking documents up, one writer, a purge loop, 20 seconds)
-read 121 of 5.7 million existing documents as absent with the old bound and none of about
-four million, in each of two runs, with this one
-(`Prune_SnapshotBegunOnTheManagerAlone_ShouldKeepTheVersionItSees` reproduces the window's
-state deterministically). A read-committed transaction adds only its sequence: its
+The safe prune bound starts at the higher of the next sequence and `recoveredSequenceFloor`.
+The manager lowers it, under one take of its lock, to every active sequence, to the snapshot
+`Minimum` of every active snapshot or serializable transaction, and to the begin snapshot's
+`Minimum` of every transaction that left the active table while the coordinator still completes
+its end (`TransactionManager.GetPruneBound`). A snapshot captured while an older writer was
+active can retain a floor below the current oldest active transaction, so using only the oldest
+active sequence would reclaim visible data. The bound is read under the manager lock that
+`BeginAsync` holds while it assigns the sequence, captures the snapshot and enters the active
+table, so it covers a transaction from the moment its snapshot exists. A floor counted any
+later leaves a window in which a purge pass prunes below it: the reader then finds neither the
+reclaimed version nor its successor, whose writer it saw in flight, and reads an existing record
+as absent (`Prune_SnapshotBegunOnTheManagerAlone_ShouldKeepTheVersionItSees` holds this).
+A read-committed transaction adds only its sequence: its
 `Snapshot` is captured afresh on every access, so between statements it holds the bound no
 further back than itself, as a PostgreSQL backend resets its `xmin` once it holds no snapshot
 (`src/backend/utils/time/snapmgr.c:937-955`). A read-committed statement's snapshot keeps the
@@ -1950,7 +2016,7 @@ only through this package's `InternalsVisibleTo` grant to its own tests:
 |---|---|---|
 | `BeforeCheckpoint(long[] writers)` | under the lifecycle append gate, just before `storage.Checkpoint(writers)`, inside the same `try` | the writers a checkpoint lists, a checkpoint held open against a concurrent lifecycle append, a failed checkpoint |
 | `SequenceReserved()` | in the manager's sequence allocator, after the storage reserved the sequence and before the context returns | a begin that reached the coordinator while a checkpoint holds the append gate (the reader may now finish; its first apply waits) |
-| `BeforeContextTrackedAsync(TransactionContext context)` | after manager registration, before coordinator tracking, with neither lock held | pause begin while disposal aborts its context and clears the coordinator table (#1351) |
+| `BeforeBeginReturnsAsync(TransactionContext context)` | after the manager registered the transaction, before its begin returns, with no lock held | pause begin while disposal aborts its context and completes (#1351) |
 | `BeforeCommitRecord(long sequence)` | under the lifecycle monitor just before the commit append | refusal of independent writes and recursive apply during commit |
 | `BeforeAbortRecord(long sequence)` | inside the `try` of the abort record's append, before the journal append; a throw rejects the record | a lost abort record on a storage that stays online |
 | `UndoMarkerValidated()` | after optimistic rollback-to validation, before control admission | release on another flow invalidates the marker before the admitted recheck |
@@ -2084,7 +2150,7 @@ reads exact values.
 
 | Counter | Kind | Transition |
 | --- | --- | --- |
-| `current-transactions` | gauge | +1 when the coordinator tracks a context (`BeginAsync`, excluding pins); −1 once per context when it stops: `UntrackEnded`, which only the end that removes the context reaches, or `DisposeAsync`, for each context its disposal still held |
+| `current-transactions` | gauge | +1 when the manager registers a context for the coordinator (excluding pins); −1 once per context when it is no longer listed as open: a reader's one-step end, `UntrackEnded` after any other end, or `DisposeAsync` for each context still listed |
 | `transactions-per-second` | rate | a tracked context other than a snapshot pin begins |
 | `commits-per-second` | rate | a context other than a snapshot pin ends `Committed` (an unconfirmed commit included) |
 | `rollbacks-per-second` | rate | a context other than a snapshot pin ends rolled back or aborted, including an aborted commit or disposal's abort |
@@ -2105,14 +2171,12 @@ which is once per autocommit statement (#1343 D6 reads statement throughput from
 together, so the begin and end `Interlocked` operations of every database in the process share
 them (#1343 D6 sanctions these counters).
 
-**A begin racing the coordinator's disposal.** `BeginAsync` tracks the context after the
-manager's begin returns. The coordinator's disposal aborts every active context and then clears
-its table, counting each one out of the gauge. A context the manager's disposal aborted before
-`BeginAsync` added it would be added after that clearing and never counted out, so `BeginAsync`
-runs `UntrackEnded` right after adding it: a context that is no longer active leaves the gauge
-there, and one the later clearing counts is no longer in the table when `UntrackEnded` looks. No
-timing assumption is needed: the internal `BeforeContextTrackedAsync` hook pauses begin after
-manager registration, and a non-parallel test completes disposal before resuming tracking. The
+**A begin racing the coordinator's disposal.** The manager registers a context, lists it as open
+and counts it in the gauge in one take of its lock, which disposal takes to set its flag. A begin
+is therefore refused, or disposal finds its context, aborts it and counts it out. The flag on the
+context decides who counts it out, so an end that completes at the same moment does not count it
+again. The internal `BeforeBeginReturnsAsync` hook pauses a begin after the registration, and a
+non-parallel test completes disposal before the begin returns. The
 test requires one observed crossing of that window; its timeout is only a hang ceiling. The
 gauge must return and all rates stay fixed. Cancellation before begin, a refused
 second end, a canceled rollback followed by disposal, and each successful end path are covered
@@ -2145,7 +2209,7 @@ versions, including pinned ones and arrivals for the next round.
 
 ## AOT posture
 
-Static composition, contracts and value objects; `FrozenSet<ulong>` for the active
+Static composition, contracts and value objects; a sorted array for the active
 set. The shared composition and engine adapters use ordinary calls and BCL
 synchronization. No reflection, dynamic code generation, or `Microsoft.Extensions.*`.
 Foreign marker tests use owned coordinator savepoint tokens; only the batch-observer setter
@@ -2164,8 +2228,8 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 ## Index pruning in the version-purge pass (#1195)
 
 The four-argument `TransactionCoordinator` constructor retains an index callback for the lifetime
-of the database. `PruneBound` combines manager snapshot minima, the recovered floor and open
-coordinator contexts. The coordinator visits these contexts under its lock. The manager lock
+of the database. `PruneBound` combines the active sequences, the snapshot minima of open
+transactions and the recovered floor, all under the manager lock. The manager lock
 never waits for coordinator apply or log gates.
 
 `RunVersionPurgePass` retries undo and makes the first row visit. It then takes the apply gate

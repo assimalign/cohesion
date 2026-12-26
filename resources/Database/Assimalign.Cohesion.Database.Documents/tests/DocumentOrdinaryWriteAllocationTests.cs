@@ -47,8 +47,8 @@ public sealed class DocumentOrdinaryWriteAllocationTests
 
         // The minima measured with the catalog's records in memory (#1529).
         // Keep the 128-byte allowance and the 129-byte injection check.
-        long putCeiling = (indexed ? 22776L : 16272L) + 128;
-        long deleteCeiling = (indexed ? 13784L : 7320L) + 128;
+        long putCeiling = (indexed ? 22344L : 15840L) + 128;
+        long deleteCeiling = (indexed ? 13352L : 6888L) + 128;
         void Check() { bytes[0].ShouldBeLessThanOrEqualTo(putCeiling); bytes[1].ShouldBeLessThanOrEqualTo(deleteCeiling); }
         if (injectedBytes == 0) { Check(); }
         else { Should.Throw<ShouldAssertException>(Check); }

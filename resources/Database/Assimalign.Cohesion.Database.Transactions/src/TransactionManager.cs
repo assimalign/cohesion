@@ -86,13 +86,24 @@ public sealed class TransactionManager : IAsyncDisposable
     private readonly string _database;
     private readonly Dictionary<ulong, TransactionContext> _active = new();
 
+    // The sequences of _active without the plain snapshot pins, which nobody tests for visibility:
+    // what a snapshot copies.
+    private readonly ActiveSequences _writers = new();
+
+    // Whether a coordinator composed this manager. Its log records writers alone, so a transaction
+    // that only read ends in one step (TryEndReader). The transactions the coordinator began are
+    // listed as open until it finished their end. _finishing holds those of them that left _active:
+    // the coordinator still hands their tombstones to the version store. Guarded by _sync.
+    private readonly bool _coordinated;
+    private readonly Dictionary<ulong, TransactionContext> _finishing = new();
+
     // Writers whose transaction ended but whose undo did not complete. Each one is still
     // in _active and still holds its locks.
     private readonly HashSet<ulong> _deferredUndo = new();
 
     // Serializes the retries of deferred undo, so two retries never undo one writer at once.
     private readonly SemaphoreSlim _undoRetryGate = new(1, 1);
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
 
     // When the next retry of deferred undo is due (#1226 owner decision): about 100 ms after a
     // deferral, doubling after each failed retry up to the limit. Guarded by _sync.
@@ -112,7 +123,8 @@ public sealed class TransactionManager : IAsyncDisposable
         VersionStore versionStore,
         Func<TransactionSequence>? sequenceAllocator = null,
         TimeProvider? time = null,
-        string? database = null)
+        string? database = null,
+        bool coordinated = false)
     {
         _log = log;
         _lockManager = lockManager;
@@ -120,6 +132,7 @@ public sealed class TransactionManager : IAsyncDisposable
         _sequenceAllocator = sequenceAllocator;
         _undoBackoff = new DeferredUndoBackoff(time ?? TimeProvider.System);
         _database = database ?? string.Empty;
+        _coordinated = coordinated;
     }
 
     /// <summary>
@@ -341,38 +354,49 @@ public sealed class TransactionManager : IAsyncDisposable
     /// operations' statement views, Sql statements and KeyValuePair commands, #1363).
     /// </para>
     /// </remarks>
-    internal TransactionSequence PruneBound
+    internal TransactionSequence PruneBound => GetPruneBound(TransactionSequence.None);
+
+    /// <summary>
+    /// Gets <see cref="PruneBound"/> for a manager whose sequences start above <paramref name="floor"/>:
+    /// an idle manager's bound is then the floor when it has assigned no higher sequence.
+    /// </summary>
+    /// <param name="floor">A sequence that no version stamped before this manager reaches.</param>
+    internal TransactionSequence GetPruneBound(TransactionSequence floor)
     {
-        get
+        lock (_sync)
         {
-            lock (_sync)
+            var bound = new TransactionSequence(_lastSequence + 1);
+
+            if (floor > bound)
             {
-                var bound = new TransactionSequence(_lastSequence + 1);
+                bound = floor;
+            }
 
-                foreach (var (sequence, context) in _active)
+            foreach (var (sequence, context) in _active)
+            {
+                if (sequence < bound.Value)
                 {
-                    if (sequence < bound.Value)
-                    {
-                        bound = new TransactionSequence(sequence);
-                    }
-
-                    if (context.IsolationLevel == IsolationLevel.ReadCommitted)
-                    {
-                        continue;
-                    }
-
-                    // Fixed at begin for snapshot and serializable isolation, so reading it here
-                    // captures nothing.
-                    var minimum = context.Snapshot.Minimum;
-
-                    if (minimum < bound)
-                    {
-                        bound = minimum;
-                    }
+                    bound = new TransactionSequence(sequence);
                 }
 
-                return bound;
+                // The snapshot of the other levels is fixed at begin.
+                if (context.IsolationLevel != IsolationLevel.ReadCommitted && context.BeginSnapshot.Minimum < bound)
+                {
+                    bound = context.BeginSnapshot.Minimum;
+                }
             }
+
+            // A statement can still read through a transaction that ended under it. One that only read
+            // ends in one step and is in neither table afterwards.
+            foreach (var context in _finishing.Values)
+            {
+                if (context.BeginSnapshot.Minimum < bound)
+                {
+                    bound = context.BeginSnapshot.Minimum;
+                }
+            }
+
+            return bound;
         }
     }
 
@@ -386,10 +410,14 @@ public sealed class TransactionManager : IAsyncDisposable
     public ValueTask<TransactionContext> BeginAsync(
         IsolationLevel isolationLevel = IsolationLevel.Snapshot,
         CancellationToken cancellationToken = default) =>
-        BeginAsync(isolationLevel, isSnapshotPin: false, cancellationToken);
+        BeginAsync(isolationLevel, TransactionContextKind.Transaction, isListed: false, cancellationToken);
 
-    internal ValueTask<TransactionContext> BeginSnapshotPinAsync(CancellationToken cancellationToken) =>
-        BeginAsync(IsolationLevel.Snapshot, isSnapshotPin: true, cancellationToken);
+    /// <summary>
+    /// Begins a transaction the coordinator lists as open until it calls <see cref="Unlist"/>.
+    /// </summary>
+    internal ValueTask<TransactionContext> BeginListedAsync(
+        IsolationLevel isolationLevel, TransactionContextKind kind, CancellationToken cancellationToken) =>
+        BeginAsync(isolationLevel, kind, isListed: true, cancellationToken);
 
     internal TransactionContext ReplaceIsolationLevel(TransactionContext context, IsolationLevel isolationLevel)
     {
@@ -423,7 +451,7 @@ public sealed class TransactionManager : IAsyncDisposable
     }
 
     private async ValueTask<TransactionContext> BeginAsync(
-        IsolationLevel isolationLevel, bool isSnapshotPin, CancellationToken cancellationToken)
+        IsolationLevel isolationLevel, TransactionContextKind kind, bool isListed, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
@@ -456,10 +484,26 @@ public sealed class TransactionManager : IAsyncDisposable
                 _lastSequence = sequence;
             }
 
-            var snapshot = CaptureSnapshotLocked(new TransactionSequence(sequence));
+            var snapshot = CreateSnapshot(new TransactionSequence(sequence), _writers.Capture(), _lastSequence + 1);
             context = new TransactionContext(
-                this, TransactionId.NewId(), new TransactionSequence(sequence), isolationLevel, snapshot, isSnapshotPin);
+                this, new TransactionSequence(sequence), isolationLevel, snapshot, kind, isListed);
             _active[sequence] = context;
+
+            if (context.IsHiddenWhileActive)
+            {
+                _writers.Add(sequence);
+            }
+
+            if (isListed)
+            {
+                TransactionEventSource.Log.TransactionTracked(context);
+            }
+
+            if (_coordinated)
+            {
+                // The coordinator's log has no begin record to append: the first apply enrolls a writer.
+                return context;
+            }
         }
 
         try
@@ -470,7 +514,7 @@ public sealed class TransactionManager : IAsyncDisposable
         {
             lock (_sync)
             {
-                _active.Remove(context.Sequence.Value);
+                LeaveActiveLocked(context.Sequence);
             }
 
             throw;
@@ -512,6 +556,12 @@ public sealed class TransactionManager : IAsyncDisposable
     public async ValueTask CommitAsync(TransactionContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (TryEndReader(context, TransactionState.Committed))
+        {
+            return;
+        }
+
         var owned = ClaimEnd(context);
 
         try
@@ -583,7 +633,7 @@ public sealed class TransactionManager : IAsyncDisposable
     {
         lock (_sync)
         {
-            _active.Remove(context.Sequence.Value);
+            LeaveActiveLocked(context.Sequence);
         }
 
         // The state changes before the locks release: a request granted after the
@@ -620,6 +670,12 @@ public sealed class TransactionManager : IAsyncDisposable
     public async ValueTask RollbackAsync(TransactionContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (TryEndReader(context, TransactionState.RolledBack))
+        {
+            return;
+        }
+
         var owned = ClaimEnd(context, allowPendingUndo: true);
 
         try
@@ -837,31 +893,108 @@ public sealed class TransactionManager : IAsyncDisposable
     }
 
     /// <summary>
-    /// Captures a fresh snapshot for the specified owner from the current active table.
+    /// Gets the transactions the coordinator lists as open: every one that is active, and every one
+    /// that ended while the coordinator still finishes its end.
     /// </summary>
-    internal TransactionSnapshot CaptureSnapshot(TransactionSequence owner)
+    internal List<TransactionContext> GetOpenContexts()
     {
         lock (_sync)
         {
-            return CaptureSnapshotLocked(owner);
+            return GetOpenContextsLocked();
         }
     }
 
-    private TransactionSnapshot CaptureSnapshotLocked(TransactionSequence owner)
+    /// <summary>
+    /// Stops listing an ended transaction as open. Does nothing for one that is no longer listed.
+    /// </summary>
+    internal void Unlist(TransactionContext context)
     {
-        ulong next = _lastSequence + 1;
-        ulong minimum = next;
-        var active = new List<TransactionSequence>(_active.Count);
-
-        foreach (ulong sequence in _active.Keys)
+        // A transaction that only read left the list as it ended.
+        if (!context.IsListed)
         {
-            active.Add(new TransactionSequence(sequence));
+            return;
+        }
 
-            if (sequence < minimum)
+        lock (_sync)
+        {
+            UnlistLocked(context);
+        }
+    }
+
+    /// <summary>
+    /// Stops listing every transaction as open, for the coordinator's disposal, after this manager's.
+    /// </summary>
+    /// <returns>The transactions that were still listed.</returns>
+    internal List<TransactionContext> UnlistAll()
+    {
+        lock (_sync)
+        {
+            var open = GetOpenContextsLocked();
+
+            foreach (var context in open)
             {
-                minimum = sequence;
+                UnlistLocked(context);
+            }
+
+            return open;
+        }
+    }
+
+    private List<TransactionContext> GetOpenContextsLocked()
+    {
+        var open = new List<TransactionContext>(_active.Count + _finishing.Count);
+
+        foreach (var context in _active.Values)
+        {
+            // A writer whose undo is deferred stays active after the coordinator finished its end.
+            if (context.IsListed)
+            {
+                open.Add(context);
             }
         }
+
+        open.AddRange(_finishing.Values);
+        return open;
+    }
+
+    // The flag decides, so a transaction leaves the current-transactions gauge once, whichever of its
+    // end, the coordinator's disposal and a second end comes first.
+    private void UnlistLocked(TransactionContext context)
+    {
+        if (context.IsListed)
+        {
+            context.IsListed = false;
+            _finishing.Remove(context.Sequence.Value);
+            TransactionEventSource.Log.TransactionUntracked(context);
+        }
+    }
+
+    /// <summary>
+    /// Captures a fresh snapshot for the specified owner: the writers in flight now.
+    /// </summary>
+    /// <remarks>
+    /// Without the manager's lock when no writer began or ended since the last capture. A writer's
+    /// begin and end withdraw what was published before they return, and before the end releases a
+    /// lock, so a capture that follows either never sees the earlier state.
+    /// </remarks>
+    internal TransactionSnapshot CaptureSnapshot(TransactionSequence owner)
+    {
+        var writers = _writers.Published;
+
+        if (writers is null)
+        {
+            lock (_sync)
+            {
+                writers = _writers.Publish(_lastSequence + 1);
+            }
+        }
+
+        return CreateSnapshot(owner, writers.Sequences, writers.Next);
+    }
+
+    private static TransactionSnapshot CreateSnapshot(TransactionSequence owner, ulong[] active, ulong next)
+    {
+        ulong minimum = active.Length == 0 ? next : active[0];
 
         // The owner itself is in flight at capture time.
         if (owner.Value != 0 && owner.Value < minimum)
@@ -947,7 +1080,7 @@ public sealed class TransactionManager : IAsyncDisposable
 
         lock (_sync)
         {
-            _active.Remove(sequence.Value);
+            LeaveActiveLocked(sequence);
         }
 
         _lockManager.ReleaseAllUnfiltered(sequence);
@@ -1025,6 +1158,77 @@ public sealed class TransactionManager : IAsyncDisposable
         }
 
         return total;
+    }
+
+    /// <summary>
+    /// Ends a transaction that has only read, under one take of the manager's lock: it wrote no
+    /// version and has no record in the coordinator's log, so its place in the active table and the
+    /// locks it may hold are all there is to give back.
+    /// </summary>
+    /// <param name="context">The transaction to end.</param>
+    /// <param name="outcome">The state the transaction ends in.</param>
+    /// <returns>
+    /// False, with nothing changed, when the ordinary end must decide: the transaction did more than
+    /// read, the end must be refused, or the manager is closing.
+    /// </returns>
+    /// <remarks>
+    /// The transaction has ended when the manager's lock is left, so disposal has nothing to wait for:
+    /// it either finds the transaction still active, or no longer finds it.
+    /// </remarks>
+    private bool TryEndReader(TransactionContext context, TransactionState outcome)
+    {
+        if (!_coordinated || context is null || context.IsStatementView ||
+            !ReferenceEquals(context.Manager, this))
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            // Lock order: this lock precedes the context's end latch, as in ClaimEnd.
+            if (_disposed || !context.TryEndReader(outcome))
+            {
+                return false;
+            }
+
+            UnlistLocked(context);
+            LeaveActiveLocked(context.Sequence);
+        }
+
+        // The state changed before the locks release, as at every end. A lock request can still run at
+        // this moment. Its owner count and this end's state are each written before a full fence and the
+        // other is read after it, so either the request is seen here, or the engine's check after its
+        // grant sees the ended transaction and gives the grant back.
+        Interlocked.MemoryBarrier();
+
+        if (_lockManager.MayOwn(context.Sequence))
+        {
+            _lockManager.ReleaseAllUnfiltered(context.Sequence);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Takes a transaction off the active table. One the coordinator lists as open stays listed until
+    /// the coordinator finished its end (<see cref="Unlist"/>).
+    /// </summary>
+    private void LeaveActiveLocked(TransactionSequence sequence)
+    {
+        if (!_active.Remove(sequence.Value, out var context))
+        {
+            return;
+        }
+
+        if (context.IsHiddenWhileActive)
+        {
+            _writers.Remove(sequence.Value);
+        }
+
+        if (context.IsListed)
+        {
+            _finishing[sequence.Value] = context;
+        }
     }
 
     /// <summary>

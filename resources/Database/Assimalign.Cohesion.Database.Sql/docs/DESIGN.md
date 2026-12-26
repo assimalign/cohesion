@@ -8591,7 +8591,7 @@ catalog reference. Sharing avoids copying every definition for every unchanged B
 The first admitted data statement or every end path releases the configuration pin exactly once;
 construction and canceled gate waits unwind both registrations. Offline storage retains
 recovery-owned cleanup. SET takes no data locks. Lock order is root state, manager registration,
-context end latch; coordinator tracking follows manager release. No storage/page latch spans
+context end latch. No storage/page latch spans
 those operations. End cores run outside root state; operation admission excludes configuration
 during data work. Auto-commit creates no configuration pin.
 If kernel disposal has claimed the private pin, cleanup leaves its abort to the kernel and
@@ -11353,9 +11353,10 @@ and frozen missing values are copied. CONTINUE moves the exact volatile cursor/b
 durable last reservation. RESTART removes the counter so allocation resumes at START.
 Failed preparation and crash recovery use the kind 14 reclamation intent.
 
-A short-lived coordinator snapshot pin brackets catalog publication: it is active before the
-swap and rolled back just afterwards. Its sequence is a visibility marker, with no persisted
-record. A statement whose fixed MVCC snapshot cannot see that marker retains the pre-truncation
+A short-lived visibility marker (`BeginVisibilityMarkerAsync`) brackets catalog publication: it is
+active before the swap and rolled back just afterwards. It is a coordinator snapshot pin whose
+sequence snapshots do record as active, with no persisted record. A statement whose fixed MVCC
+snapshot cannot see that marker retains the pre-truncation
 table descriptions, indexes and directly dependent views, even when binding starts after
 publication. This covers BEGIN, auto-commit and ReadCommitted statements without allocating a
 catalog capture or an extra planner field on ordinary stored reads. The fixed visibility snapshot

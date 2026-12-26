@@ -131,7 +131,7 @@ internal sealed partial class SqlPlanExecutor
                 TransactionContext? marker = null;
                 try
                 {
-                    marker = await statement.Coordinator.BeginSnapshotPinAsync(cancellationToken).ConfigureAwait(false);
+                    marker = await statement.Coordinator.BeginVisibilityMarkerAsync(cancellationToken).ConfigureAwait(false);
                     await _catalog.PublishStorageReplacementAsync(previous, named, replacements, indexes, PublishedRegistrations(indexes),
                         retiredIndexes, restartIdentity, marker.Sequence,
                         actualObject,

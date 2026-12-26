@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Frozen;
 using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Transactions;
@@ -20,7 +19,8 @@ namespace Assimalign.Cohesion.Database.Transactions;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Transactions.TransactionSnapshot.DebugView))]
 public sealed class TransactionSnapshot
 {
-    private readonly FrozenSet<ulong> _active;
+    // Ascending, and shared by every snapshot captured while no writer begins or ends.
+    private readonly ulong[] _active;
 
     /// <summary>
     /// Initializes a new <see cref="TransactionSnapshot"/>.
@@ -46,12 +46,28 @@ public sealed class TransactionSnapshot
         Minimum = minimum;
         Maximum = maximum;
 
-        var set = new HashSet<ulong>();
+        var sequences = new List<ulong>();
         foreach (var sequence in active)
         {
-            set.Add(sequence.Value);
+            sequences.Add(sequence.Value);
         }
-        _active = set.ToFrozenSet();
+        sequences.Sort();
+        _active = [.. sequences];
+    }
+
+    /// <summary>
+    /// Initializes the snapshot a transaction manager captures.
+    /// </summary>
+    /// <param name="owner">The sequence of the transaction that owns this snapshot.</param>
+    /// <param name="minimum">The oldest sequence that was still active when the snapshot was taken.</param>
+    /// <param name="maximum">The next sequence that had not yet been assigned when the snapshot was taken.</param>
+    /// <param name="active">The active sequences in ascending order. The array is kept, so nobody writes to it again.</param>
+    internal TransactionSnapshot(TransactionSequence owner, TransactionSequence minimum, TransactionSequence maximum, ulong[] active)
+    {
+        Owner = owner;
+        Minimum = minimum;
+        Maximum = maximum;
+        _active = active;
     }
 
     /// <summary>
@@ -95,7 +111,7 @@ public sealed class TransactionSnapshot
         {
             return true;
         }
-        return !_active.Contains(writer.Value);
+        return Array.BinarySearch(_active, writer.Value) < 0;
     }
 
     private sealed class DebugView
