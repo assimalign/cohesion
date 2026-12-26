@@ -10236,8 +10236,9 @@ Index registrations publish with the index DDL that event 12 reports.
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
 `ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
-`ConnectionAborted`, `TransportFailed`, `Faulted`, or `Unknown` (an out-of-memory failure, which
-the pump does not catch). The handshake refuses with `ProtocolViolation` a first frame that is
+`ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
+dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
+catch). The handshake refuses with `ProtocolViolation` a first frame that is
 not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` a database that cannot
 open or is offline (#1243). `SessionFaulted` is the catch-all that used to leave only an

@@ -69,6 +69,13 @@ public sealed class KeyValueDatabaseEventSourceTests
             timestamp => source.StatementParseFailed(session, database, failure, timestamp));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(KeyValueDatabaseEventSource.Log, 5, 7);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Each unexpected session fault remains visible")]
     public void SessionFaulted_RepeatedFault_ShouldReportBothOccurrences()
     {

@@ -74,6 +74,7 @@
   <data name="DatabaseServerSessionAbortFailure" xml:space="preserve"><value>The server is shutting down.</value></data>
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>

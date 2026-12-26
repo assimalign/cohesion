@@ -50,6 +50,13 @@ public sealed class DocumentDatabaseEventSourceTests
         name.ShouldBe("Assimalign.Cohesion.Database.Documents");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(DocumentDatabaseEventSource.Log, 7, 9);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Documents] - DocumentDatabaseEventSource: Should generate a manifest in strict mode")]
     [UnconditionalSuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode", Justification = "Test-only manifest validation reflects over the event source; test assemblies are not trimmed.")]
     [UnconditionalSuppressMessage("Trimming", "IL2111:DynamicallyAccessedMembers", Justification = "Test-only manifest validation reflects over the event source; test assemblies are not trimmed.")]

@@ -72,6 +72,13 @@ public sealed class BlobDatabaseEventSourceTests
             timestamp => source.TransferFailed(session, "files", ProtocolErrorCode.ExecutionFailure, failure, timestamp));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(BlobDatabaseEventSource.Log, 5, 7);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each unexpected session fault remains visible")]
     public void SessionFaulted_RepeatedFault_ShouldReportBothOccurrences()
     {

@@ -72,6 +72,13 @@ public sealed partial class SqlDatabaseEventSourceTests
             timestamp => source.StatementTooComplex(database, 64, timestamp));
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - A database closed beside a session ends it without an error event")]
+    public Task SessionClosed_DatabaseClosedBesideSession_ShouldNotReportFault()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertClosedDatabaseEventsAsync(SqlDatabaseEventSource.Log, 5, 7);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Each unexpected session fault remains visible")]
     public void SessionFaulted_RepeatedFault_ShouldReportBothOccurrences()
     {

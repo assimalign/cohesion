@@ -238,6 +238,14 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             // carries; nothing is reported to the peer.
             _closeReason = reason;
         }
+        catch (ObjectDisposedException) when (_databaseSession is { Database.IsClosed: true })
+        {
+            // The database was closed or dropped beside the session, which cannot serve it again.
+            // The peer connects anew. No part of the server failed.
+            _closeReason = GraphDatabaseEventSource.CloseReason.DatabaseClosed;
+            string message = DatabaseWire.PrepareClosedDatabase(_databaseSession.Database.Name, out byte[] diagnostics);
+            await TryWriteErrorAsync(ProtocolErrorCode.Unavailable, message, diagnostics).ConfigureAwait(false);
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             // The peer gets an internal error frame only; the event carries the failure.
@@ -607,10 +615,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
-        catch (ObjectDisposedException exception) when (!_transportDisposed)
+        catch (ObjectDisposedException exception) when (!_transportDisposed && !_databaseSession!.Database.IsClosed)
         {
-            // Early session/database guards precede the engine's statement bracket. Preserve
-            // their direct-API contract while answering a disposed wire statement with a code.
+            // Early session guards precede the engine's statement bracket. Preserve their
+            // direct-API contract while answering a disposed wire statement with a code. The pump
+            // answers for a database that is closed.
             var reported = (DatabaseException)_databaseSession!.Database.TranslateKernelFailure(exception);
             await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(reported.Diagnostics), cancellationToken).ConfigureAwait(false);
             await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, reported.Message, cancellationToken).ConfigureAwait(false);

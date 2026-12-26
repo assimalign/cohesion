@@ -486,6 +486,14 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     remedy if the stall matters; it is not done, because this behavior predates decision 33.
   - **Engine-initiated closes are unchanged**: a drop, an offline reopen and the engine's disposal
     remove the database first, so its forget finds nothing to do.
+  - **A client's session ends with its database.** A server session holds the closed instance and
+    can never serve the reopened one. At the next request, or in the middle of a running one, the
+    client gets `Unavailable` with `CK07006` and the connection closes. The server writes no
+    error event, only `SessionClosed` with the reason `DatabaseClosed`. A client that connects
+    again gets the reopened database, or `DatabaseNotFound` after a drop. A failure that already
+    has a code, such as a commit of an aborted transaction, is answered as before. The engines
+    raise `ObjectDisposedException` in process, and the filter asks for a closed database too, so
+    a disposed object of the server itself stays a fault.
 
   In-memory databases reopen with their data too (#1272): `shared/Engine/DatabaseMemoryFiles` keeps each
   in-memory file set's streams until it is dropped or the engine is disposed (the disposal

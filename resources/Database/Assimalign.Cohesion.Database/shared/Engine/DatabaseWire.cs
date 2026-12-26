@@ -49,6 +49,14 @@ internal static class DatabaseWire
         return exception.Message;
     }
 
+    // The last answer of a session whose database was closed or dropped beside it.
+    internal static string PrepareClosedDatabase(string database, out byte[] diagnostics)
+    {
+        string message = string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.SessionDatabaseClosed, database);
+        diagnostics = ErrorDiagnostic("CK07006", message);
+        return message;
+    }
+
     internal static byte[] EncodeError(ProtocolErrorCode code, string message)
         => new ProtocolErrorMessage(code, BoundFailureText(message)).Encode();
 

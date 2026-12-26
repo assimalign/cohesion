@@ -20,6 +20,7 @@
   <data name="TimeoutInvalid" xml:space="preserve"><value>Server timeouts must be nonnegative timer durations or Timeout.InfiniteTimeSpan.</value></data>
   <data name="DiagnosticsOmitted" xml:space="preserve"><value> Additional diagnostics were omitted to fit the wire response.</value></data>
   <data name="ServerSessionFaulted" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
+  <data name="SessionDatabaseClosed" xml:space="preserve"><value>Database '{0}' was closed or dropped. Connect again to use it.</value></data>
   <data name="StartupExpected" xml:space="preserve"><value>Expected a startup frame but received {0}.</value></data>
   <data name="ProtocolVersionUnsupported" xml:space="preserve"><value>Protocol major version {0} is not supported; the server speaks {1}.</value></data>
   <data name="DatabaseNotFound" xml:space="preserve"><value>The server's engine has no database named '{0}'.</value></data>
