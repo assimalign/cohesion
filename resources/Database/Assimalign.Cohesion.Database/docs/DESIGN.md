@@ -188,8 +188,9 @@ preserving declaration metadata and evaluation order when groups split during in
 
 `shared/Engine/DatabaseStatementCache.cs` keeps what a model knows about the statements of one open
 database. A model derives its entry from `DatabaseStatementEntry`, which has the text and a weight.
-SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Documents
-keeps parsed statements under the text alone.
+SQL keeps bound plans and adds the parameter types and the catalog generation to the key. Graph
+keeps plans too and adds the parameter kinds and the version of its catalog. Documents keeps parsed
+statements under the text alone.
 
 The hash of the text selects one of eight buckets. A bucket is an immutable array, so a reader takes
 no lock. A writer builds a new array and publishes it with one compare-exchange. A writer that loses
