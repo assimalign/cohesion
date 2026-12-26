@@ -475,9 +475,11 @@ public sealed class DocumentDatabase : DatabaseInstance
             // An explicit transaction records the error its caller sees as the cause of its abort.
             // A failure the offline storage caused is reported with the database's offline code
             // (#1243); the unconfirmed commit that took it offline keeps its own type.
-            var offline = TranslateOffline(error);
-            var reported = ReferenceEquals(offline, error) ? TranslateKernelFailure(error) : offline;
-            await operation.AbortAsync(reported).ConfigureAwait(false);
+            // If another thread ended the transaction, the session or the database meanwhile, that end is the error.
+            var reported = operation.FindEnd(error) ?? TranslateFailure(error);
+            try { await operation.AbortAsync(reported).ConfigureAwait(false); }
+            // The close of the database ends the transaction itself. It must not replace the statement's outcome.
+            catch (ObjectDisposedException) when (IsClosed) { }
             if (ReferenceEquals(reported, error)) { throw; }
             throw reported;
         }

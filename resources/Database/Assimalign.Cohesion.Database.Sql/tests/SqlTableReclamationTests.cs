@@ -761,10 +761,14 @@ public sealed partial class SqlTableReclamationTests
             database.TableReclamation.ReclaimedPages.ShouldBe(0);
         }
         finally { release.Set(); }
-        var result = (await scan).ShouldBeAssignableTo<DatabaseResultSet>();
-        int read = 0;
-        await foreach (var row in result.GetRowsAsync(timeout.Token)) { row.GetValue(0).ShouldNotBeNull(); read++; }
-        read.ShouldBe(100);
+        if (rollbackReader) { (await Should.ThrowAsync<DatabaseException>(() => scan)).Diagnostics[0].Code.ShouldBe("CK04005"); }
+        else
+        {
+            var result = (await scan).ShouldBeAssignableTo<DatabaseResultSet>();
+            int read = 0;
+            await foreach (var row in result.GetRowsAsync(timeout.Token)) { row.GetValue(0).ShouldNotBeNull(); read++; }
+            read.ShouldBe(100);
+        }
         visits.ShouldBe(100);
         if (indexed) { reader.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldStartWith("seek:"); }
         if (!rollbackReader) { await snapshot.CommitAsync(timeout.Token); }

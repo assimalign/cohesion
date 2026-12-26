@@ -22,6 +22,11 @@ internal sealed class KeyValueStorage : Assimalign.Cohesion.Database.Storage.Sto
     private KeyValueStorage(StorageStream data, StorageStream journal, StorageStream backup)
         : base(StorageModel.KeyValue, data, journal, backup) { }
 
+    /// <summary>
+    /// Called before a command reads the record of an index entry. Only tests set it, to stop a command between two entries.
+    /// </summary>
+    internal Action? EntryReading { get; set; }
+
     // Resolve durability before either initial page is written.
     public static KeyValueStorage Create(StorageStream data, StorageStream journal, StorageStream backup, string name, StorageCommitDurability? durability)
     {
