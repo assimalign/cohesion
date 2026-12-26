@@ -116,6 +116,7 @@ internal sealed partial class SqlPlanner
                 {
                     var query = PlanQuery(definition.Body);
                     relation = BindDerivedOutput(query, definition.Name, definition.Columns, definition.Body).Derived! with { IsCommonTable = true };
+                    KeepLargeValues(query);
                 }
                 relation.Query.WindowUsage = window.Usage;
                 dependencies.Add(relation, state.Dependencies);

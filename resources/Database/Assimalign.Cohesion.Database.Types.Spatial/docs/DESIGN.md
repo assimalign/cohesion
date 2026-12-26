@@ -597,7 +597,12 @@ these edges towards the query and omit directions covered to the extent.
 On the cube every unseen cell differs along some world axis by at least
 one grid width 2/2^L from the central cell. This holds across faces
 because grid intervals line up after signed permutations. Divide that
-width by 2.5 to get a lower bound on the angular gap. Subtract the angular
+width by 2.5 to get a lower bound on the angular gap. A neighbourhood
+inside one face has a closer bound. A path out of it crosses one of its
+four edges first, so take the gap from the position to the edges of each
+axis, less one cube unit for the projection. Divide it by the largest
+gradient of that axis in the neighbourhood, √((1+u²)(1+u²+v²)) at the
+largest |u| and |v|. Subtract the angular
 guard and multiply by the radius or the WGS84 lower scale. Reduce the
 resulting bound for either domain by a relative 10⁻¹² and another binary64
 step, clamping at zero. This also handles underflow. Stop only when k

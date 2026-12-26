@@ -80,7 +80,7 @@ public sealed partial class PostingIndex
         foreach (var (reference, length) in documents)
         {
             token.ThrowIfCancellationRequested();
-            if (length < 0 || (!first && reference <= previous)) { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            if (length < 0 || (!first && reference <= previous)) { throw new IndexException(ErrorMessages.SortedBuildInput); }
             yield return new(default, reference, default, length);
             previous = reference;
             first = false;
@@ -91,10 +91,10 @@ public sealed partial class PostingIndex
         {
             token.ThrowIfCancellationRequested();
             if (term.Length is 0 or > MaxTermLength || payload.Length > MaxPayloadLength)
-            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            { throw new IndexException(ErrorMessages.SortedBuildInput); }
             int order = term.CompareTo(lastTerm);
             if (order < 0 || (order == 0 && reference <= previous))
-            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+            { throw new IndexException(ErrorMessages.SortedBuildInput); }
             // The source may reuse its key and payload buffers on the next MoveNext.
             if (order != 0) { lastTerm = new IndexKey(term.Encoded.ToArray()); }
             previous = reference;
@@ -108,14 +108,14 @@ public sealed partial class PostingIndex
         Latch.EnterWrite();
         try
         {
-            if (!_bulkBuildAvailable) { throw new IndexException(ErrorMessages.PostingBuildTarget); }
+            if (!_bulkBuildAvailable) { throw new IndexException(ErrorMessages.SortedBuildTarget); }
             RequireEmptyDictionary();
             _bulkBuildAvailable = false;
         }
         finally { Latch.ExitWrite(); }
 
         var terms = new PostingTree.BulkWriter(_tree);
-        var dictionary = new PostingDictionaryBulkWriter(Storage, Latch, Registration.OwnerId);
+        var dictionary = new BTreeBulkWriter(Storage, Latch, Registration.OwnerId);
         var lengthBytes = new byte[sizeof(int)];
         PostingValue markers = default;
         IndexKey activeTerm = default;
@@ -126,7 +126,8 @@ public sealed partial class PostingIndex
         {
             if (documents == 0) { return; }
             byte[] state = terms.Finish(bracket);
-            dictionary.Append(bracket, activeTerm, state);
+            if (!dictionary.TryAppend(activeTerm.Encoded.Span, 0, 0, state)) { throw new IndexException(ErrorMessages.SortedBuildInput); }
+            dictionary.Write(bracket);
             if (activeTerm.Length == 0) { markers = new PostingValue(Registration.RootPageId, state); }
         }
 
@@ -163,7 +164,7 @@ public sealed partial class PostingIndex
                             if (documents == 0 || entry.Reference < firstReference || entry.Reference > lastReference ||
                                 (lastReference - firstReference != (ulong)(documents - 1) &&
                                  !_tree.TryGetLatest(markers, entry.Reference, out _)))
-                            { throw new IndexException(ErrorMessages.PostingBuildInput); }
+                            { throw new IndexException(ErrorMessages.SortedBuildInput); }
                         }
                         terms.Append(bracket, new PostingRecord(entry.Reference, 0, writer, 0, payload));
                     }
@@ -198,7 +199,7 @@ public sealed partial class PostingIndex
     {
         // Includes the private document key and retained physical entries whose live count is zero.
         if (_dictionary.TryGetDictionaryKey(default, true, out _))
-        { throw new IndexException(ErrorMessages.PostingBuildTarget); }
+        { throw new IndexException(ErrorMessages.SortedBuildTarget); }
     }
 
     private readonly record struct BulkEntry(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload, int Length);

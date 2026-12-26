@@ -149,6 +149,7 @@ public sealed class DocumentDatabase : DatabaseInstance
             }
         };
         Catalog.IndexBuildMemoryBudget = engine.EngineOptions.StatementMemoryBudget;
+        Catalog.TempSpace = engine.TempSpace;
         Catalog.ReclamationCheckpointDue = () => engine.CheckpointNeededSignal.IsSet || storage.IsCheckpointDue(engine.EngineOptions.CheckpointInterval);
     }
 

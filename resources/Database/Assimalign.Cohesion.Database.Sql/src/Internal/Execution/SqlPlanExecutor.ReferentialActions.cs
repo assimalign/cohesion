@@ -363,7 +363,7 @@ internal sealed partial class SqlPlanExecutor
                                         (deletion.Table.ObjectId, SqlRecordLocation.Pack(deletion.Location.PageId, deletion.Location.SlotIndex), constraint),
                                         child, update.NewValues[ordinal], value, statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget));
                                 }
-                                changed |= !Equals(update.NewValues[ordinal], value);
+                                changed |= !Equals(SqlLargeValue.Read(update.NewValues[ordinal]), value);
                                 update.NewValues[ordinal] = value;
                                 update.Assigned.Add(ordinal);
                             }

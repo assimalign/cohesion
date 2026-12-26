@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -15,6 +16,9 @@ internal sealed partial class SqlPlanExecutor
     internal static Action<SqlSpilledResultSet, DatabaseRow>? TableAsSourceReading { get; set; }
     internal static Action<byte[]>? TableAsRecordEncoded { get; set; }
     internal static Action? TableAsCopyCreditChecked { get; set; }
+
+    // The charge of the largest record that is a row by itself.
+    private const long tableAsRecordBytes = 32L + SlottedPage.MaxRecordSize;
 
     private async Task<DatabaseResult> ExecuteCreateTableAsAsync(SqlCreateTableAsPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
@@ -99,6 +103,8 @@ internal sealed partial class SqlPlanExecutor
                             byte[] record = SqlRowCodec.Encode(table, values, builder.Sequence);
                             TableAsRecordEncoded?.Invoke(record);
                             long bytes = 32L + record.Length;
+                            // A record with values to store outside the row can be of any size, so it joins only a small batch.
+                            if (batch.Count != 0 && bytes > tableAsRecordBytes && batchBytes + bytes > LargeBatchBytes) { await FlushAsync().ConfigureAwait(false); }
                             if (source is SqlMaterializedResultSet materializedSource && (!bufferReserved || consumed is not null))
                             {
                                 consumed ??= new(materializedSource);
@@ -136,7 +142,7 @@ internal sealed partial class SqlPlanExecutor
                                     cancellationToken.ThrowIfCancellationRequested();
                                     // The abandonment intent undoes the entire unreachable owner;
                                     // no per-row undo ledger needs to survive each bounded bracket.
-                                    _storage.InsertRow(bracket, table.ObjectId, record);
+                                    _storage.InsertVersion(bracket, table.ObjectId, record, versions: null);
                                 }
                                 return ValueTask.FromResult(true);
                             }, false, cancellationToken).ConfigureAwait(false);
@@ -217,8 +223,9 @@ internal sealed partial class SqlPlanExecutor
     {
         // Called only after the original copy admission refuses. A null/fixed-width
         // source may release too few cell bytes to admit even the first batch. Its
-        // existing 64 storable records and 536 B list have a fixed 520,472 B bound.
-        if (bytes > _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes) { return 0; }
+        // existing 64 storable records and 536 B list have a fixed 520,472 B bound. A record
+        // that carries values to store outside the row has no such bound and needs its admission.
+        if (bytes <= tableAsRecordBytes && bytes > _definitions.StatementMemoryBudget - statement.Metrics.HashMemoryBytes) { return 0; }
         statement.Metrics.ReserveHashMemory(bytes, _definitions.StatementMemoryBudget); return bytes;
     }
 

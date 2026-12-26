@@ -319,6 +319,28 @@ public sealed class PostingBulkBuildTests
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - BulkBuild: full dictionary leaves reach the disk with their batch, not with the installation")]
+    public async Task BulkBuild_ManyTerms_ShouldWriteDictionaryLeavesWithTheirBatch()
+    {
+        // Arrange: one document's markers and 6,400 terms make 101 batches.
+        const int terms = 6_400;
+        await using var harness = new IndexTestHarness();
+        var (_, index) = await PostingTestModel.CreateAsync(harness);
+        var postings = Enumerable.Range(1, terms).Select(i => (new IndexKey(new byte[] { (byte)(i >> 8), (byte)i }), 1UL, ReadOnlyMemory<byte>.Empty));
+        using var build = index.BulkBuild(PostingTestModel.View(10), [(1UL, terms)], postings).GetEnumerator();
+        int empty = harness.Storage.GetOwnerIndexPageCount(PostingTestModel.Owner);
+
+        // Act
+        for (int consumed = 0; consumed < terms + 1; consumed += build.Current) { build.MoveNext().ShouldBeTrue(); }
+        int staged = harness.Storage.GetOwnerIndexPageCount(PostingTestModel.Owner);
+        build.MoveNext().ShouldBeFalse();
+        int installed = harness.Storage.GetOwnerIndexPageCount(PostingTestModel.Owner);
+
+        // Assert
+        (staged - empty).ShouldBeGreaterThan(20);
+        (installed - staged).ShouldBeInRange(0, 2);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - BulkBuild: seeded corpora agree with ordinary inserts before and after writes, undo and purge")]
     [InlineData(1626, 20_003)]
     [InlineData(1627, 461)]

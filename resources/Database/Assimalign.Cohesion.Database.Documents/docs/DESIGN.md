@@ -17,7 +17,9 @@ sql.dat, keyvalue.dat, document.dat, graph.dat or blob.dat. An empty storage-nam
 one holding only files of an interrupted create or drop is also recognized. Those names
 use the same five stems and the extensions .dat, .log and .bak.
 The default .cohesion-temp directory is
-recognized by name; this model has no configurable temp directory.
+recognized by name; this model has no configurable temp directory. It holds the undo of
+[large transactions](#failed-statements-in-explicit-transactions-1225) and the sorted input of
+[full-text index builds](#bulk-construction-and-recovery).
 .DS_Store files are recognized. Other root entries, including reparse points, are foreign.
 
 A foreign entry refuses construction with DatabaseException and structured CK06007. The message
@@ -2352,10 +2354,10 @@ prefix `0xC0` and explicit NULL, wrong kinds and malformed pairs get
 range and share the root, generation, undo binding and reclamation horizon.
 
 CREATE checks all visible points at its snapshot before creating pages.
-The bounded B-tree build then extracts one key per version and applies chunks
-of at most 64 entries using the original version stamps. It charges the
-identity list, extraction buffers, JSON metadata, path, grid arithmetic and
-retained chunk before use. Maintenance reserves both versions' key sets and
+The bounded B-tree build then extracts one key per version, sorts the keys in
+runs and applies chunks of at most 64 entries using the original version stamps.
+It charges the identity list, extraction buffers, JSON metadata, path, grid
+arithmetic and the run before use. Maintenance reserves both versions' key sets and
 undo records from the remaining statement grant and leases content and DOM
 scratch for one version at a time. Exhaustion raises CD05018. A well-formed
 pair outside the index extent raises CD02032 before posting application.
@@ -2563,9 +2565,16 @@ Under exclusive index DDL admission, reserve the generation and validate the enc
 before building. A detached posting manager creates the empty index. The same durable bracket
 writes a negative-root registration for its owner. The owner stays pinned while construction
 is active. Stage visible references and lengths in unsigned reference order and postings
-in bytewise term, unsigned reference order. Charge the statement grant for both sorted
-inputs, one extraction at a time and 192 KiB of core workspace. The inputs remain in
-memory, with no spill. Exceeding the grant fails with CD05018 and abandons the owner.
+in bytewise term, unsigned reference order. `DocumentPostingBuildInput` holds both inputs. It
+charges 48 bytes for a document and 192 bytes for a posting plus the bytes of its term and
+payload. Each document's extraction and 192 KiB of core workspace are charged beside it.
+
+The first refusal hands every entry to one `StorageTempSorter` in the engine's temporary space.
+The sorter takes a quarter of the grant that the entries leave, at least 64 KiB, and the rest
+stays for the extractions. When it is the extraction of a document that does not fit, the waiting
+entries go to the sorter and the document is read once more. An engine without a root path has no
+temporary space, and a sort can be refused by the space's quota or by the free space on the disk.
+These builds fail with CD05018 and abandon the owner. The files are deleted when the build ends.
 
 Advance `PostingIndex.BulkBuild` under checkpoint admission for each storage transaction
 of at most 64 input records. Checkpointing can proceed between steps. The final advance
@@ -4029,12 +4038,13 @@ removes the entries between the values.
 
 Index leaf entry references are packed metadata page/slot locations. Leaf entries carry writer and
 deleter stamps through the existing index API. A build walks the visible documents in the catalog's
-directory, which it never locks across a document. It computes one document's postings at a time and
-inserts them inside the physical write bracket, while the caller holds the database writer lock.
-Build staging is O(one chunk plus the largest per-document posting set), independent of the number
-of documents and the total expanded posting count; persisted tree pages and the storage/WAL bracket
-have their own memory costs. Each inserted posting preserves its source document's writer stamp. The
-new index definition is invisible to snapshots predating its creation; those snapshots use scans.
+directory, which it never locks across a document. It computes one document's postings at a time,
+while the caller holds the database writer lock, and copies them into a run. A full run is sorted by
+key and inserted, so consecutive entries go to the same leaf whatever order the keys have. A run
+takes up to half of the statement memory budget, so build staging does not grow with the number of
+documents or the total expanded posting count; persisted tree pages and the storage/WAL bracket have
+their own memory costs. Each inserted posting preserves its source document's writer stamp. The new
+index definition is invisible to snapshots predating its creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
@@ -4070,14 +4080,17 @@ has no pages left. The commits return without waiting for a flush. After a follo
 worker releases the gate before confirming pending commits at 16 MiB. A crash can lose the last
 commits. Open queues every registered tree that is not live, and maintenance repeats any lost work.
 
-Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket,
-durable chunks and one final definition publication. The logical transaction and writer reservation
-span all chunks. The documents come from the catalog's directory in the order of their ids, and they
-are validated in that order. The build retains only a bounded chunk and one document's extracted
-keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys
-without a collection-wide set. It retains the previous entry reference and resolves the two document
-IDs only on a collision. Build state shares the configured statement memory budget; direct raw
-catalogs default to 256 MiB.
+Scalar and array builds use a durable root/registration bracket, chunks of at most 64 postings and
+one final definition publication. The chunks do not wait for the disk one by one. The build waits
+when 16 MiB of journal are open, and the commit of the transaction confirms the rest. The logical
+transaction and writer reservation span all chunks. The documents come from the catalog's directory
+in the order of their ids, and they are validated in that order. The build retains only one sorted
+run (`IndexEntryRun`) and one document's extracted keys. A run is charged for its two arrays, the
+keys by their encoded sizes. When a document does not fit beside the run, the build inserts the run,
+returns its memory and reads the document again. UNIQUE validation walks adjacent built keys without
+a collection-wide set. It retains the previous entry reference and resolves the two document IDs
+only on a collision. Build state shares the configured statement memory budget; direct raw catalogs
+default to 256 MiB.
 
 A build that exceeds the retained-memory budget fails with CD05018. Events 15 and 16 identify the
 database and physical object. Event 16 includes the outcome. Event 17 reports committed page counts
@@ -5211,13 +5224,22 @@ byte. This model retains no state requiring a family reset and declares no reset
 return therefore sends only a needed ROLLBACK. The exact two-byte public record/payload replaces
 the former form without a compatibility reader; see Database.Protocol DESIGN.
 
-Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. The durable apply helper handles root creation, B-tree build chunks and publication. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
-A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
+Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading
+every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash
+boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed
+live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition
+whose receipt was already deleted releases its owner-directory reference on the next pass. The
+durable apply helper handles root creation and publication. Per-checkpoint journal peaks include
+final publication metadata and must fit the configured trigger plus the largest measured chunk
+delta. A short snapshot fence advances the coordinator's idle horizon beyond each reserved build
+owner before allocation. The older logical creator pins that owner for the entire build; after a
+failed creator ends, committed chunks can retire without waiting for another user transaction.
+Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
-Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for posting chunks and
-extracted-key sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,016/6,992
-bytes without an index and 22,000/12,936 bytes with one. Guards allow 128 bytes of runtime headroom
-and reject an injected 129-byte allocation.
+Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for extracted-key
+sets. The Release fixture on .NET 11 x64 measures PUT/DELETE minima of 16,016/6,992 bytes without an
+index and 22,000/12,936 bytes with one. Guards allow 128 bytes of runtime headroom and reject an
+injected 129-byte allocation.
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.871 s at d33f62363 and 2.732 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 

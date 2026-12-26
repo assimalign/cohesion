@@ -543,17 +543,46 @@ internal sealed partial class SqlPlanExecutor
         else { candidates = Scan(table, statement, cancellationToken, snapshot); }
         foreach (var row in candidates)
         {
-            bool match = true;
+            if (MatchesConstraintKey(row.Location, row.Values, key, keys, statement)) { yield return row; }
+        }
+    }
+
+    private bool MatchesConstraintKey((PageId PageId, int SlotIndex) location, object?[] values, SqlBoundConstraintKey key,
+        object?[] keys, SqlStatementContext statement)
+    {
+        try
+        {
             for (int ordinal = 0; ordinal < key.Ordinals.Length; ordinal++)
             {
-                if (!ValuesEqual(row.Values[key.Ordinals[ordinal]], keys[ordinal], key.Collations[ordinal], statement.Metrics))
-                {
-                    match = false;
-                    break;
-                }
+                if (!ValuesEqual(values[key.Ordinals[ordinal]], keys[ordinal], key.Collations[ordinal], statement.Metrics)) { return false; }
             }
-            if (match) { yield return row; }
+            return true;
         }
+        catch (StorageCorruptionException) when (IsUndoneRow(key.Table, location, values, statement)) { return false; }
+    }
+
+    // A latest-state read returns the rows of undecided writers too. The undo of such a writer can
+    // remove a value that is stored outside the row between the row's decoding and the comparison.
+    // The row goes with its value, so it is no match. The locks above decide which rows a check may
+    // not miss, and none of those can still be undone.
+    private bool IsUndoneRow(SqlCatalogTable table, (PageId PageId, int SlotIndex) location, object?[] values, SqlStatementContext statement)
+    {
+        // A writer leaves the active set only after its undo, so what was active here is still in the row's stamp.
+        var committed = statement.Transaction.CaptureCommittedSnapshot();
+        if (!_storage.TryReadRecord(location.PageId, location.SlotIndex, table.ObjectId, out var record)) { return true; }
+        if (!committed.IsVisible(SqlRowCodec.ReadStamps(record.Span).Writer)) { return true; }
+
+        // The slot, and the value's own slots, can hold another writer's row by now.
+        var pointers = SqlRowCodec.ReadPointers(record.Span);
+        foreach (var value in values)
+        {
+            if (value is not SqlLargeValue large) { continue; }
+            int index = pointers?.FindIndex(pointer => pointer.Location == large.Pointer.Location) ?? -1;
+            if (index < 0) { return true; }
+            var stored = pointers![index];
+            if (_storage.ReadLargeValue(table.ObjectId, stored.Location, stored.Length, stored.Checksum) is null) { return false; }
+        }
+        return true;
     }
 
     private static bool HasRow(IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> rows)

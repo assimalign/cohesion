@@ -1774,7 +1774,18 @@ ranges and general wildcard patterns are outside this grammar.
 
 ### Scalar and array index builds
 
-Scalar and array index builds use durable brackets of at most 64 postings and one final definition publication (#1808). Beyond resident catalog state, it retains an exact-size snapshot of existing name references, a bounded source/posting chunk and one document's extracted keys. UNIQUE validation walks adjacent built keys and retains no collection-wide key set. All build reservations share StatementMemoryBudget and CD05018; a failed build abandons its owner. DROP INDEX retains old trees for pinned snapshots and reclaims their exact owners after the safe horizon.
+Scalar and array index builds use durable brackets of at most 64 postings and one final definition
+publication (#1808). Beyond resident catalog state, it retains an exact-size snapshot of existing
+name references, one run of keys, which takes up to half of the grant and is sorted before it is
+inserted, and one document's extracted keys. UNIQUE validation walks adjacent built keys and retains
+no collection-wide key set. All build reservations share StatementMemoryBudget and CD05018; a failed
+build abandons its owner. DROP INDEX retains old trees for pinned snapshots and reclaims their exact
+owners after the safe horizon.
+
+A full-text index build charges the words of all documents to the same budget. An engine with a root
+path moves them to temporary files when the budget is used up, so the size of the collection has no
+limit there. The build then fails with CD05018 only when one document does not fit in the memory
+that is left or when the temporary space is full.
 
 Within one document, a build fails at the first bad value in navigation order. Raw
 `{"a":"\uD800","b":1.0000000000000000000000000000001}` under `(a,b)` raises
@@ -1787,14 +1798,14 @@ During CREATE UNIQUE INDEX, extraction validates every key before the completed 
 | Build state | First refusal |
 |---|---|
 | Name snapshot | 24 + 8 × name count, plus other live build state, exceeds the statement grant |
-| Chunk and one document's JSON/keys | Actual chunk slots, encoded key sizes and extraction workspace exceed the remaining grant |
+| One document's JSON/keys | The extraction workspace and one key exceed the grant; a run that is in the way is inserted first and gives its memory back |
 | Duplicate valued UNIQUE keys | CD03020 after the tree is built; NULL and MISSING remain distinct |
 | Oversized scalar component plus an empty or fully filtered array comprehension | No key is formed, so no CD02026; a formed key beyond 1024 bytes refuses CD02026, as on PUT. A later non-scalar UNIQUE component still refuses CD02021 first |
 | Default 64 MiB grant; one document with a 20 MiB ASCII name in variants; WHEN v.name = 'x' or != 'x' | = and != build, comparing without decoding the name; ordered comparisons (<, <=, >, >=) reserve decoded string space first and refuse CD05018 before decoding. Transient WHEN scratch is charged as a per-document high-water mark, so repeated comparisons retain only their largest single comparison |
 | Key components or WHEN string-comparison operands with invalid UTF-8 or unpaired surrogate escapes, including oversized and later components | InvalidOperationException, as in ordinary maintenance; validation allocates no decoded string |
 | Raw OpenWrite content with an accessed number that cannot round-trip exactly as Decimal | CK06003, including rounded or underflowed values; duplicates and numbers outside accessed paths are not validated by a build |
 | Default 64 MiB grant; one document `{"v":1,"a":[0,...]}` with 1,400,000 zeros; `CREATE INDEX ix ON items(v)` | CD05018: cumulative pooled DOM growth buffers plus content and other live build state exceed the grant, even though `a` is unindexed |
-| 64 KiB grant; one `one` document `{"arr":[0,...,N-1]}`; `CREATE INDEX ix ON items(DISTINCT ARRAY v FOR v IN arr END)` | N=336 succeeds; N=337 is the first CD05018, from extraction/key state alongside the current chunk |
+| 64 KiB grant; one `one` document `{"arr":[0,...,N-1]}`; `CREATE INDEX ix ON items(DISTINCT ARRAY v FOR v IN arr END)` | N=336 succeeds; N=337 is the first CD05018, from extraction/key state alongside the first keys of the run |
 
 A one-document scalar build fits 64 KiB; 128 small documents build under 16 KiB. A default 64 MiB engine builds 250,000 small documents and one document with 10,000 array keys. These are measured examples, not fixed population limits.
 

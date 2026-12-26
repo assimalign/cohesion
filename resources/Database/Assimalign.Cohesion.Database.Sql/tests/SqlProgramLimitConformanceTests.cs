@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,8 +23,7 @@ public sealed class SqlProgramLimitConformanceTests
 {
     public static IEnumerable<object[]> Cases()
     {
-        foreach (string name in new[] { "Insert", "InsertSelect", "Update", "Upsert", "SetDefault",
-            "KeyInsertUnique", "KeyInsertNonUnique", "KeyUpdate", "KeyUpsert" })
+        foreach (string name in new[] { "KeyInsertUnique", "KeyInsertNonUnique", "KeyUpdate", "KeyUpsert" })
         { yield return [name]; }
     }
 
@@ -41,17 +39,17 @@ public sealed class SqlProgramLimitConformanceTests
         foreach (string sql in Setup(name)) { await session.ExecuteAsync(sql, cancellationToken: timeout.Token); }
         await using var transaction = await session.BeginTransactionAsync(timeout.Token);
         await session.ExecuteAsync("INSERT INTO marker VALUES (9)", cancellationToken: timeout.Token);
-        var before = await ReadAsync(session, name, timeout.Token);
+        var before = await ReadAsync(session, timeout.Token);
 
         // Act
         var failure = await Should.ThrowAsync<SqlEvaluationException>(async () =>
             await session.ExecuteAsync(Statement(name), Parameters(name), timeout.Token));
 
         // Assert
-        CheckFailure(failure.Message, failure.Diagnostics, name);
+        CheckFailure(failure.Message, failure.Diagnostics);
         transaction.State.ShouldBe(TransactionState.Active);
         session.CurrentTransaction.ShouldBeSameAs(transaction);
-        (await ReadAsync(session, name, timeout.Token)).ShouldBe(before);
+        (await ReadAsync(session, timeout.Token)).ShouldBe(before);
         await transaction.CommitAsync(timeout.Token);
         await using var marker = (DatabaseResultSet)await session.ExecuteAsync("SELECT id FROM marker", cancellationToken: timeout.Token);
         (await SqlT1ScalarTests.ReadAsync(marker)).ShouldHaveSingleItem()[0].ShouldBe(9);
@@ -72,7 +70,7 @@ public sealed class SqlProgramLimitConformanceTests
         foreach (string sql in Setup(name)) { await connection.ExecuteAsync(sql, cancellationToken: TestTimeout.Token()); }
         await connection.ExecuteAsync("BEGIN", cancellationToken: TestTimeout.Token());
         await connection.ExecuteAsync("INSERT INTO marker VALUES (9)", cancellationToken: TestTimeout.Token());
-        var before = await connection.QueryAsync(Query(name), cancellationToken: TestTimeout.Token());
+        var before = await connection.QueryAsync(query, cancellationToken: TestTimeout.Token());
 
         // Act
         var failure = await Should.ThrowAsync<SqlClientException>(async () =>
@@ -82,19 +80,56 @@ public sealed class SqlProgramLimitConformanceTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
         failure.Message.ShouldNotContain("CS05042: ");
-        CheckFailure(failure.Diagnostics.ShouldHaveSingleItem().Message!, failure.Diagnostics, name);
-        var after = await connection.QueryAsync(Query(name), cancellationToken: TestTimeout.Token());
+        CheckFailure(failure.Diagnostics.ShouldHaveSingleItem().Message!, failure.Diagnostics);
+        var after = await connection.QueryAsync(query, cancellationToken: TestTimeout.Token());
         after.Count.ShouldBe(before.Count);
         for (int i = 0; i < before.Count; i++) { after[i][0].ShouldBe(before[i][0]); after[i][1].ShouldBe(before[i][1]); }
-        if (name == "SetDefault")
-        { (await connection.QueryAsync("SELECT id FROM p", cancellationToken: TestTimeout.Token())).Count.ShouldBe(2); }
         await connection.ExecuteAsync("COMMIT", cancellationToken: TestTimeout.Token());
         (await connection.QueryAsync("SELECT id FROM marker", cancellationToken: TestTimeout.Token())).ShouldHaveSingleItem()[0].ShouldBe(9);
         harness.Server.Sessions.Count.ShouldBe(1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Row codec: the exact record limit succeeds and one extra byte has a SQL diagnostic (#1266)")]
-    public void Encode_AtRecordLimit_ShouldAcceptLimitAndRejectOneMoreByte()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: a row over the page limit is stored with its value outside the row (#2156)")]
+    [InlineData("Insert")]
+    [InlineData("InsertSelect")]
+    [InlineData("Update")]
+    [InlineData("Upsert")]
+    [InlineData("SetDefault")]
+    public async Task ExecuteAsync_RowOverThePageLimit_ShouldStoreItOverWire(string name)
+    {
+        // Arrange
+        await using var harness = await ServerTestHarness.StartAsync();
+        await using var client = SqlClient.Create(new SqlClientOptions
+        {
+            Settings = new DatabaseConnectionSettings { Database = ServerTestHarness.DatabaseName, Principal = "large-rows", EndPoint = harness.Listener.EndPoint },
+            ConnectionFactory = harness.Listener.CreateFactory(),
+        });
+        await using var connection = await client.ConnectAsync(TestTimeout.Token());
+        foreach (string sql in Setup(name)) { await connection.ExecuteAsync(sql, cancellationToken: TestTimeout.Token()); }
+
+        // Act
+        await connection.ExecuteAsync(Statement(name), Parameters(name), TestTimeout.Token());
+
+        // Assert
+        var rows = await connection.QueryAsync(name == "SetDefault" ? "SELECT id, pid, value FROM c" : query, cancellationToken: TestTimeout.Token());
+        string large = new('x', 9000);
+        var expected = name switch
+        {
+            "Insert" => new object?[][] { [1, "old"], [2, "ok"], [3, large] },
+            "InsertSelect" => [[1, "old"], [2, large]],
+            "Update" => [[1, large]],
+            "Upsert" => [[1, large], [2, "ok"]],
+            _ => [[1, new string('x', 900), new string('v', 7300)]],
+        };
+        rows.Count.ShouldBe(expected.Length);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            for (int column = 0; column < expected[i].Length; column++) { rows[i][column].ShouldBe(expected[i][column]); }
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Row codec: a row at the record limit stays whole, one more byte moves its value out (#1266, #2156)")]
+    public void Encode_AtRecordLimit_ShouldKeepTheRowWholeAndMoveTheValueOfALongerOne()
     {
         // Arrange
         var table = new Internal.SqlCatalogTable(1, "dbo", "t", [new Internal.SqlCatalogColumn("v", new DatabaseTypeInfo(DatabaseType.String))]);
@@ -103,13 +138,31 @@ public sealed class SqlProgramLimitConformanceTests
 
         // Act
         var record = SqlRowCodec.Encode(table, [new string('x', SlottedPage.MaxRecordSize - overhead)], writer);
-        var failure = Should.Throw<SqlEvaluationException>(() =>
-            SqlRowCodec.Encode(table, [new string('x', SlottedPage.MaxRecordSize - overhead + 1)], writer));
+        var longer = SqlRowCodec.Encode(table, [new string('x', SlottedPage.MaxRecordSize - overhead + 1)], writer);
 
         // Assert
         record.Length.ShouldBe(SlottedPage.MaxRecordSize);
+        longer.Length.ShouldBeGreaterThan(SlottedPage.MaxRecordSize);
+        // A NULL takes one byte, where the longer row has the pointer.
+        SqlStagedRow.GetRecord(longer).Length.ShouldBe(SqlRowCodec.Encode(table, [null], writer).Length - 1 + SqlLargeValuePointer.Size);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Row codec: a row whose values cannot move is refused over the record limit (#1266, #2156)")]
+    public void Encode_FixedColumnsOverTheLimit_ShouldReportTheSize()
+    {
+        // Arrange: a stored INT takes five bytes, and it never moves.
+        var writer = new TransactionSequence(1);
+        var columns = Enumerable.Range(0, 1650).Select(index => new Internal.SqlCatalogColumn("c" + index, new DatabaseTypeInfo(DatabaseType.Int32))).ToArray();
+        var table = new Internal.SqlCatalogTable(1, "dbo", "t", columns);
+        int overhead = SqlRowCodec.Encode(table, new object?[columns.Length], writer).Length - columns.Length;
+
+        // Act
+        var failure = Should.Throw<SqlEvaluationException>(() => SqlRowCodec.Encode(table, [.. Enumerable.Repeat<object?>(7, columns.Length)], writer));
+
+        // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05042");
-        failure.Message.ShouldContain((SlottedPage.MaxRecordSize + 1).ToString(CultureInfo.CurrentCulture), Case.Sensitive);
+        failure.Message.ShouldContain("dbo.t", Case.Sensitive);
+        failure.Message.ShouldContain($"size {overhead + (5 * columns.Length)} bytes, maximum size {SlottedPage.MaxRecordSize} bytes", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Index keys: the public index accepts exactly the SQL key limit (#1266)")]
@@ -159,7 +212,7 @@ public sealed class SqlProgramLimitConformanceTests
 
         // Assert
         failure.ConnectionUsable.ShouldBeTrue();
-        CheckFailure(failure.Diagnostics.ShouldHaveSingleItem().Message!, failure.Diagnostics, "KeyDdl");
+        CheckFailure(failure.Diagnostics.ShouldHaveSingleItem().Message!, failure.Diagnostics);
         // A failed build did not attach an index that could refuse this next large value.
         await connection.ExecuteAsync("INSERT INTO t VALUES (3, @value)", Parameters("KeyDdl"), TestTimeout.Token());
         (await connection.QueryAsync("SELECT id FROM t", cancellationToken: TestTimeout.Token())).Count.ShouldBe(3);
@@ -197,44 +250,26 @@ public sealed class SqlProgramLimitConformanceTests
     private static Dictionary<string, object?> Parameters(string name)
         => new() { ["value"] = new string('x', name.StartsWith("Key", StringComparison.Ordinal) ? 2000 : 9000) };
 
-    private static string Query(string name) => name == "SetDefault" ? "SELECT id, pid FROM c" : "SELECT id, value FROM t ORDER BY id";
+    private const string query = "SELECT id, value FROM t ORDER BY id";
 
-    private static async Task<string> ReadAsync(SqlDatabaseSession session, string name, CancellationToken cancellationToken)
+    private static async Task<string> ReadAsync(SqlDatabaseSession session, CancellationToken cancellationToken)
     {
-        await using var result = (DatabaseResultSet)await session.ExecuteAsync(Query(name), cancellationToken: cancellationToken);
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync(query, cancellationToken: cancellationToken);
         var rows = await SqlT1ScalarTests.ReadAsync(result);
-        if (name == "SetDefault")
-        {
-            await using var parents = (DatabaseResultSet)await session.ExecuteAsync("SELECT id FROM p ORDER BY id", cancellationToken: cancellationToken);
-            (await SqlT1ScalarTests.ReadAsync(parents)).Count.ShouldBe(2);
-        }
         return string.Join("|", rows.Select(row => string.Join(",", row)));
     }
 
-    private static void CheckFailure(string message, IReadOnlyList<Diagnostic> diagnostics, string name)
+    private static void CheckFailure(string message, IReadOnlyList<Diagnostic> diagnostics)
     {
         diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05042");
         diagnostics[0].Severity.ShouldBe(DiagnosticSeverity.Error);
         message.ShouldBe(diagnostics[0].Message);
-        message.ShouldContain(name == "SetDefault" ? "dbo.c" : "dbo.t", Case.Sensitive);
-        int limit = name.StartsWith("Key", StringComparison.Ordinal) ? 1024 : SlottedPage.MaxRecordSize;
-        message.ShouldContain($"maximum size {limit} bytes", Case.Sensitive);
+        message.ShouldContain("dbo.t", Case.Sensitive);
+        message.ShouldContain("maximum size 1024 bytes", Case.Sensitive);
         // Nonzero ASCII adds exactly one encoded byte per character.
-        int size;
-        if (limit == 1024)
-        {
-            var key = new DatabaseKeyWriter();
-            SqlRowCodec.AppendKeyValue(key, DatabaseType.String, new string('x', 2000), Collation.Binary);
-            size = IndexKey.From(key).Length;
-        }
-        else
-        {
-            var table = new Internal.SqlCatalogTable(1, "dbo", "t", name == "SetDefault"
-                ? [new("id", new(DatabaseType.Int32)), new("pid", new(DatabaseType.String)), new("value", new(DatabaseType.String))]
-                : [new("id", new(DatabaseType.Int32)), new("value", new(DatabaseType.String))]);
-            size = SqlRowCodec.Encode(table, name == "SetDefault" ? [1, "", new string('v', 7300)] : [1, ""], new(1)).Length
-                + (name == "SetDefault" ? 900 : 9000);
-        }
+        var key = new DatabaseKeyWriter();
+        SqlRowCodec.AppendKeyValue(key, DatabaseType.String, new string('x', 2000), Collation.Binary);
+        int size = IndexKey.From(key).Length;
         message.ShouldContain($"size {size} bytes", Case.Sensitive);
     }
 }

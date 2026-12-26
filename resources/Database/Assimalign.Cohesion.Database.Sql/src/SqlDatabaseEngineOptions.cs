@@ -142,6 +142,7 @@ public sealed class SqlDatabaseEngineOptions
     /// StatementMemoryBudget, saturating at Int64.MaxValue. Zero refuses growth. Must be nonnegative.
     /// Eligible root SELECT and CTAS source-root sorts, plain fixed-state hash aggregation, unordered hash DISTINCT,
     /// hash joins and retained normalized join buffers spill. Their source, partition, index and sort files share this quota.
+    /// Building a full-text or spatial index over more entries than the memory budget admits also sorts in these files.
     /// Sealing a hash join releases consumed input pages as the packed index grows. Allow up to 48 additional
     /// pages for merge inputs and rounding, plus the chunk directory and any staged inputs of the statement.
     /// </summary>

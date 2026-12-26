@@ -75,8 +75,8 @@ immediately. The 30-second test timeout names the file and last error.
 | CK06104 | Full-text negation has no positive posting operand to supply candidates |
 | CK06105 | Rank normalization unavailable from a posting index (unique-word divisors; cover density with a document-length divisor) |
 | CK06107 | Full-text key is empty, not valid UTF-8, contains a null character or exceeds 1,024 bytes |
-| CK06108 | Sorted posting build input has an invalid length, key, payload, document reference or ordering |
-| CK06109 | Sorted posting build requires a newly created, empty index reserved for this build |
+| CK06108 | Sorted index build input has an invalid length, key, payload, document reference or ordering |
+| CK06109 | Sorted index build requires a newly created, empty index reserved for this build |
 | CK07001 | Diagnostic truncation notice |
 | CK07002 | Transaction status refusal |
 | CK07101 | TCP listener host/address refusal |
@@ -428,7 +428,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
 | CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
-| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 51, checked before any file write |
+| CS06041 | Storage or index operation failure, including denied access and storage going offline during creation. Also reports a database record-space marker other than the supported format 53, checked before any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.

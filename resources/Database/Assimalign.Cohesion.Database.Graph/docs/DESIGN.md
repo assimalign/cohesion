@@ -167,8 +167,8 @@ requires a scan. Nonnumeric distance bounds retain ordinary comparison rules.
 Under the writer reservation, create the catalog rule and discover tokens.
 Read label or type postings at the build snapshot and precharge each visit
 and each qualifying insertion. Stage keys with the original creator and
-version reference. The exact-index build loop creates a registered root,
-applies at most 64 entries per checkpoint-admitted durable bracket and
+version reference. The exact-index build creates a registered root, sorts the
+entries, loads the tree in checkpoint-admitted batches of eight leaves and
 publishes the physical definition last. A registration alone supplies no
 query or maintenance access. Both definitions require logical commit for
 other transactions to see them.
@@ -187,7 +187,7 @@ allocated by an aborted bracket under their original owner.
 
 A seek reserves 16 KiB for covering and cursor workspace, charges one unit
 per visible posting and pending element examined, and charges retained identities before growing the
-sort buffer. Backfill also reserves the entry buffer and chunk workspace.
+sort buffer. Backfill also reserves the entry buffer and the pages of a batch.
 Maintenance charges each changed entry and reserves 256 bytes for key and
 undo state. CG05004 and CG05020 fail the statement atomically. Ordinary
 queries without point indexes allocate no point planning or covering state.
@@ -433,8 +433,8 @@ AnalyzeAndScrub can append to the journal. Exact and text indexes on one pair ha
 
 CREATE TEXT INDEX and DROP INDEX wait for journal admission outside catalog/directory monitors;
 metadata and data reads remain available (#1283). A backfill already admitted when J/2 is crossed
-drains its current 64-entry physical chunk. Later chunks wait outside the apply gate until
-a checkpoint completes. The admitted chunk can exceed J by its bounded work; J is not a per-bracket byte cap. No further physical bracket is admitted
+drains its current batch of at most eight leaves. Later batches wait outside the apply gate until
+a checkpoint completes. The admitted batch can exceed J by its bounded work; J is not a per-bracket byte cap. No further physical bracket is admitted
 during the pause. Ordinary posting maintenance waits and resumes once; a held-checkpoint
 reclamation pass yields through the coordinator's non-waiting IndexPrune admission.
 
@@ -454,13 +454,12 @@ plan while future readers use the replacement. Both commit and rollback are exer
 Planning considers string equality and positive conjunctive CONTAINS, ENDS WITH and STARTS
 WITH on required labels. A per-clause ordinal variable/property table collects text predicates
 once, keeping selection linear in predicates plus index definitions. Exact seeks retain their normal preference. Text seeks enumerate
-only the pattern's first trigram range and mandatorily recheck the stored string, label and
-identity. There is no posting intersection; selectivity is only that of the first trigram.
-Estimates use label cardinality alone, without counting any trigram. Text access only replaces
+one trigram's range of the pattern and mandatorily recheck the stored string, label and
+identity; "Choosing the trigram" below says which. Estimates use label cardinality alone,
+without counting any trigram. Text access only replaces
 the label scan at the node and label chosen without text indexes, after exact seeks and
 relationship anchors compete; it never takes another node's anchor or tie. Each visible anchor
-posting costs one work unit, as a visible label posting does. Extracting the single anchor
-charges no work and retains no pattern-token directory. Recheck preserves position,
+posting costs one work unit, as a visible label posting does. Recheck preserves position,
 multiplicity, order and ordinal case-sensitive semantics. Snapshot and statement-overlay
 versions use the same predicate. Parameter values bind anew for every execution; the anchor
 keeps the bound pattern and execution rechecks its eligibility before cursor open. Fewer
@@ -469,22 +468,61 @@ retain strict planning validation; in-process lone-surrogate literals retain eva
 CG02013 when a row evaluates them. As with exact seeks, a real seek can avoid evaluating a
 residual error on excluded rows; DIALECT gives the example. Supplementary pairs count once;
 combining marks remain separate. EXPLAIN exposes TextIndexSeek/LabelScan, parameter and
-execution-decision flags, the first-trigram anchor and recheck. There is no scoring or SEARCH surface.
+execution-decision flags, the anchor rule with the number of distinct trigrams it may count, and
+recheck. There is no scoring or SEARCH surface.
 
-Extraction consumes one work unit per code point. Before retaining a distinct token it
-reserves 256 bytes covering set capacity, key/change arrays and transaction undo; its set
-header reserves 128 bytes. Backfill separately charges entry capacity and owned keys, and
-text insertion work is charged during extraction, before the allocating bracket. Exact builds
-validate keys in the original label-scan order, then precharge every buffered insertion before
-allocating pages; a point or vector value of the last node therefore retains CG03003 ahead of
-insertion-work refusal. A build costs
-1+L+K per present string, where L is its code-point length and K its distinct trigram count.
+**Choosing the trigram.** The postings of a trigram are sorted by node identity, and every
+trigram of the pattern leads to every match. A seek can therefore leave one trigram and go on
+with another behind the last identity it read, with the same rows in the same order. The
+private `TextPostings` of `GraphStore` starts with the pattern's first trigram. After 16
+postings it counts what is left of a sample of the pattern's trigrams and goes on with the one
+that has the fewest left:
+
+- The sample holds the distinct trigrams at up to 16 evenly spaced positions, always with the
+  first and the last. Counting for a long pattern costs no more than for one of 18 code points.
+- A count is `BTreeIndex.CountRange` over what is left of one trigram. It stops at the fewest
+  postings found so far, at four times the postings read and at 65,536 postings. A posting that
+  the snapshot does not see uses up the limit as well, and a page bound covers empty leaves. A
+  count that stops early is not used.
+- When no other trigram has fewer left, the seek goes on with the same one. It counts again each
+  time it has read four times as many postings. A complete count is at most four times what was
+  read, so at most one more round follows it.
+- The cursor of the chosen trigram replaces the current one, so a seek holds one cursor batch at
+  a time and its reservation stays 8,192 bytes.
+
+What a seek has read pays for its counting: an entry counts in about 15 ns and a posting read
+with its node takes about 2 microseconds, so the 16 counts of a round cost less than the reads
+before it. A search with a `LIMIT` that is reached within 16 postings and one with a rare first
+trigram cost what they would without the choice. Counting charges no work. The replacement has
+fewer postings left than the trigram it replaces, so a seek never reads more postings than the
+pattern's first trigram has, and a statement fits every grant that a seek of the first trigram
+fits.
+
+Merging the postings of the two rarest trigrams before a node is read was measured and is not
+done. It needs a second cursor batch, which can refuse a statement that a label scan of the same
+memory grant answers, and it saved no time. The measurement: 20,000 English paragraphs of 408
+characters on average, one text index, 31 patterns of 3 to 47 characters, warm cache.
+
+| Access | Work units | Time |
+| --- | ---: | ---: |
+| Label scan | 620,000 | 2,012 ms |
+| Seek of the first trigram | 148,856 | 365 ms |
+| Seek with this choice | 50,605 | 188 ms |
+| This choice, merged with the second-rarest trigram | 50,617 | 194 ms |
+
+Extraction consumes one work unit per code point. Before retaining a distinct token it reserves 256
+bytes covering set capacity, key/change arrays and transaction undo; its set header reserves 128
+bytes. These are the charges of a write. A text build charges two units per node, one for the label
+scan and one for its text, whatever the length: collecting a text's trigrams is memory work, and the
+build charges that memory as it grows. Exact builds also charge two units. They validate keys in the
+original label-scan order, then precharge every buffered insertion before allocating pages; a point
+or vector value of the last node therefore retains CG03003 ahead of insertion-work refusal.
 An update pays one label visit plus L_old+L_new per text index, even for an unrelated-property
 change, because the stored version moves. With one p property and default grants, measured
 text/exact first refusals are 82,545/141,133 rows for five-code-point SET (memory),
 12,346 work / 130,817 memory for an unrelated SET over 40-code-point values, and
-25,642/500,001 rows for a 20-code-point build (work). DIALECT records the adjacent boundaries
-and row shapes. Text maintenance is therefore an exception to the 100,000-row envelope.
+500,001 rows for either build over 20-code-point values (work). DIALECT records the adjacent
+boundaries and row shapes. Text maintenance is therefore an exception to the 100,000-row envelope.
 Bounded cursor batches share the same
 statement grant. Existing defaults are 1,000,000 work units and 256 MiB; CG05004/CG05020
 failures roll back all metadata, tokens and data. Typed node creates/deletes lazily start
@@ -543,7 +581,7 @@ owned page even when the root is gone. This covers allocations from canceled or 
 logical scrub. `IndexOwnerPagesReclaimed` counts reclaimed exact and text pages separately from the
 version count in the version purge event.
 
-Crash boundaries are label discovery, kind-4 catalog publication, property discovery, durable root/registration creation, every durable 64-entry backfill chunk, final tree-definition publication, node/posting replacement or deletion,
+Crash boundaries are label discovery, kind-4 catalog publication, property discovery, durable root/registration creation, every batch of a backfill, the installation of the tree, final tree-definition publication, node/posting replacement or deletion,
 logical commit record before flush confirmation and confirmed commit; drop has catalog and
 physical-definition tombstones plus logical commit. Reclamation boundaries are the committed
 negative-root receipt, owner-page retyping before commit, confirmed page-batch commit,
@@ -570,11 +608,36 @@ added. Existing CG02009, CG05004, CG05020, CG06006 and CG06019 keep their condit
 
 Index builds charge the session’s configured work and retained-memory grants before root allocation.
 
-Exact and trigram text builds use `IndexBuildLoop` with durable chunks of 64 entries. Session builds
-preflight work and memory. The writer reservation and logical creator span the root bracket, chunks
-and final definition publication. A root or registration can outlive an abandoned build. The worker
-retires that orphan below the safe horizon. Durable build brackets use a separate apply helper, so
+Text, exact and point builds sort their entries and load the tree from the leaves up
+([Sorted B-tree build](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md#sorted-b-tree-build)).
+Vector builds use `IndexBuildLoop` with durable chunks of 64 entries. The writer reservation and
+logical creator span the root bracket, the batches and final definition publication. A root or
+registration can outlive an abandoned build. The worker retires that orphan below the safe horizon.
+The bracket of the root and the chunks of a vector build use a separate durable apply helper, so
 ordinary writes keep the signature, the state machine and the allocation guards of theirs.
+
+A text's trigrams lie all over the tree. Inserted text by text, nearly every entry would change
+another page. `GraphTextIndexEntries` therefore collects the whole index first: a table from each
+distinct trigram to its nodes. The label scan returns nodes in ascending id, so every list is in key
+order, and only the distinct trigrams need a sort. The table takes 4 to 5 bytes per entry in place
+of a key of its own, in segments of 16 KiB, so it never copies them to grow. Exact and point builds
+sort their buffered keys. Every charge of work and memory comes before the root is allocated, so a
+refused build writes no page.
+
+Each batch enters the storage gate once, for about 64 KiB of pages, and checkpoints run between
+batches. A batch is no statement of the transaction and leaves nothing to undo, because no reader or
+writer can reach its pages. It commits without waiting. The build waits for the disk while 16 MiB of
+the journal is outstanding, and the statement's commit covers the rest. The tree stays empty until
+its last step installs it, and the definition follows in its own bracket.
+
+Measured on four cores with English paragraphs of 408 characters on average, a 32 MiB buffer pool
+and the default grants, storage on disk:
+
+| Paragraphs | Text index build | Memory charged | Size on disk |
+| ---: | ---: | ---: | ---: |
+| 2,000 | 0.6 s | 4.8 MiB | 50 MB |
+| 20,000 | 3.5 s | 29.4 MiB | 497 MB |
+| 200,000 | 26 s | 255.3 MiB | 2,769 MB |
 
 The first release batch runs under the coordinator's index pruning gate. Each follow-up takes the
 same gate for reclamation alone. The shared page helper assumes the caller holds it. Graph uses
@@ -582,8 +645,10 @@ catalog format 12, record format 8 and B-tree format 3. Build events 16 and 17 i
 and physical object. Event 17 includes the outcome. Event 18 reports a committed page count. Events
 22 to 24 track the release of that object. The events contain no indexed values.
 
-With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
-backfill measured per-checkpoint journal peaks of 379,872 bytes versus 207,780 with 128 shared-loop chunks. These peaks include final publication metadata. Total journal volume can increase as chunks re-journal touched leaves.
+With 8 nodes of 1,022 distinct trigrams each (8,176 entries) and a 64 KiB checkpoint trigger, the
+journal peaked at 119,748 bytes over the six batches of a build, against 379,742 bytes for inserts
+of the same entries in one bracket. With a 256 KiB trigger the build peaked at 297,894 bytes. A peak
+is the trigger plus at most one batch.
 
 ## Journal admission backstop (#1283, EN-C2)
 
@@ -5399,7 +5464,9 @@ retries.
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 
-The journal bound is also checked with a 256 KiB trigger above the largest chunk delta, requiring a window that accumulates multiple chunks. The original 64 KiB comparison still measures the reduction from the former whole-build bracket.
+The journal bound of a text build is checked with 64 KiB and 256 KiB triggers. The second is above
+the size of a batch, so a window accumulates several batches. The first compares the peak with the
+inserts of the same entries in one bracket.
 
 Exact property keys count UTF-16BE bytes and zero escapes before encoding, and builds reserve their temporary prefix and composite buffers before allocation through a high-water mark. Ordinary INSERT, SET and DELETE do not reserve exact-key workspace, with any text index, including one on the same label and property. Text extraction already walks the original string and reserves each fixed nine-byte trigram before yielding it. Planner enum validation uses allocation-free comparisons; GC eviction of reflection enum caches must not alter ordinary-write allocation floors or ceilings.
 

@@ -2,7 +2,9 @@ using System.Runtime.CompilerServices;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>Delivers a value whose producer can retain or reuse its binary array.</summary>
+/// <summary>
+/// Delivers a value whose producer can retain or reuse its binary array.
+/// </summary>
 internal static class SqlBinaryValue
 {
     private static readonly ConditionalWeakTable<byte[], object> _applicationValues = new();
@@ -18,9 +20,11 @@ internal static class SqlBinaryValue
 
     internal static bool IsApplicationValue(byte[] value) => _applicationValues.TryGetValue(value, out _);
 
-    // Clone also gives an empty binary value its own array.
+    // Clone also gives an empty binary value its own array. A value stored outside its row is
+    // taken from its pages, which makes a new array as well.
     internal static object? CopyShared(object? value)
     {
+        if (value is SqlLargeValue large) { return large.Deliver(); }
         if (value is not byte[] bytes) { return value; }
         var copy = (byte[])bytes.Clone();
         if (IsApplicationValue(bytes)) { _applicationValues.Add(copy, _applicationValue); }

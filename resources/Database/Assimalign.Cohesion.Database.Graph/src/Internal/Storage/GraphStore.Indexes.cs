@@ -9,7 +9,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -26,6 +25,8 @@ internal sealed partial class GraphStore
 
     private const ulong adjacencyId = GraphLockNamespaces.Adjacency;
     private const string treeName = "graph";
+    // A build holds eight full leaves, the leaf it fills and one node per level.
+    private const long treeBuildBytes = 12 * 8 * 1024;
     private static readonly Guid _maximumTypeId = new("ffffffff-ffff-ffff-ffff-ffffffffffff");
     private readonly Dictionary<ulong, (PageId Page, int Slot, long Root)> _registrations = new();
     // Lock order: coordinator apply gate -> registry -> directory _sync. Failure rebuilds
@@ -44,7 +45,7 @@ internal sealed partial class GraphStore
     internal Action<int>? AfterPostingCountRefresh { get; set; }
 
     // Only backfills reserve exact-key workspace, through their high-water mark.
-    private static IEnumerable<IndexKey> BuildExactKeys(object? value, ulong node, Action<long> reserve)
+    internal static IndexKey BuildExactKey(object? value, ulong node, Action<long> reserve)
     {
         long length = GraphRecordCodec.KeyLength(value);
         // Non-text scalars need the 32-byte writer, its aligned 64-byte
@@ -52,7 +53,7 @@ internal sealed partial class GraphStore
         // writer and allocate their UTF-16 bytes before the prefix is copied.
         long workspace = value is string ? 256L + 8L * length : 176L + 2L * ((length + 7L) & ~7L);
         reserve(workspace);
-        yield return Composite(GraphRecordCodec.Key(value), node);
+        return Composite(GraphRecordCodec.Key(value), node);
     }
 
     public bool HasIndex(string label, string propertyKey, TransactionSnapshot snapshot)
@@ -75,8 +76,31 @@ internal sealed partial class GraphStore
         ulong id = ReserveIndexId();
         var record = new GraphRecord(3, id, Label: label, PropertyKey: propertyKey, Revision: text ? 1UL : 0UL);
         byte[] bytes = await EncodeAsync(record, context.Sequence).ConfigureAwait(false);
+        IEnumerable<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> entries = text
+            ? CollectTextEntries(label, propertyKey, latest, visit, reserve, cancellationToken)
+            : CollectExactEntries(label, propertyKey, latest, visit, reserve, cancellationToken);
+        await BuildTreeAsync(record, bytes, entries, context, reserve, cancellationToken).ConfigureAwait(false);
+    }
+
+    private IEnumerable<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> CollectTextEntries(string label,
+        string propertyKey, TransactionSnapshot snapshot, Action<int>? visit, Action<long>? reserve, CancellationToken cancellationToken)
+    {
+        var entries = new GraphTextIndexEntries(reserve);
+        foreach (ulong node in StreamLabelIds([label], snapshot, cancellationToken, visit is null ? null : () => visit(1), reserve))
+        {
+            var (reference, found) = Find(1, node, snapshot, property: propertyKey)!.Value;
+            if (!found.Node!.Value.Properties.TryGetValue(propertyKey, out var value) || value is not string text) { continue; }
+            visit?.Invoke(1);
+            entries.Add(text, node, reference.Location, reference.Writer, cancellationToken);
+        }
+        return entries.Read();
+    }
+
+    private List<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> CollectExactEntries(string label,
+        string propertyKey, TransactionSnapshot snapshot, Action<int>? visit, Action<long>? reserve, CancellationToken cancellationToken)
+    {
         reserve?.Invoke(32);
-        var entries = new List<(Reference Reference, IndexKey Key)>();
+        var entries = new List<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)>();
         long keyWorkspace = 0;
         void ReserveKeyWorkspace(long required)
         {
@@ -84,36 +108,44 @@ internal sealed partial class GraphStore
             reserve?.Invoke(required - keyWorkspace);
             keyWorkspace = required;
         }
-        foreach (ulong node in StreamLabelIds([label], latest, cancellationToken, visit is null ? null : () => visit(1), reserve))
+        foreach (ulong node in StreamLabelIds([label], snapshot, cancellationToken, visit is null ? null : () => visit(1), reserve))
         {
-            var (reference, found) = Find(1, node, latest, property: propertyKey)!.Value;
+            var (reference, found) = Find(1, node, snapshot, property: propertyKey)!.Value;
             if (!found.Node!.Value.Properties.TryGetValue(propertyKey, out var value)) { continue; }
-            foreach (var key in text ? PropertyKeys(record, value, node, cancellationToken, reserve, visit)
-                : BuildExactKeys(value, node, ReserveKeyWorkspace))
-            {
-                if (entries.Count == entries.Capacity)
-                {
-                    int capacity = entries.Capacity == 0 ? 4 : checked(entries.Capacity * 2);
-                    // Include owned entry slots and array headers before growing the backfill buffer.
-                    reserve?.Invoke(24 + 48L * (capacity - entries.Capacity));
-                    entries.Capacity = capacity;
-                }
-                reserve?.Invoke(32L + key.Length);
-                if (text) { visit?.Invoke(1); } // Text extraction and insertion share admission.
-                entries.Add((reference, key));
-            }
+            AddEntry(entries, BuildExactKey(value, node, ReserveKeyWorkspace), reference, reserve);
         }
         // Preserve exact-key validation in label-scan order, then admit buffered insertions
         // before the first page allocation.
-        if (!text) { foreach (var entry in entries) { cancellationToken.ThrowIfCancellationRequested(); visit?.Invoke(1); } }
-        await BuildTreeAsync(record, bytes, entries, context, reserve, cancellationToken).ConfigureAwait(false);
+        foreach (var entry in entries) { cancellationToken.ThrowIfCancellationRequested(); visit?.Invoke(1); }
+        SortEntries(entries);
+        return entries;
     }
 
-    private async ValueTask BuildTreeAsync(GraphRecord record, byte[] bytes, List<(Reference Reference, IndexKey Key)> entries,
+    private static void AddEntry(List<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> entries, IndexKey key,
+        Reference reference, Action<long>? reserve)
+    {
+        if (entries.Count == entries.Capacity)
+        {
+            int capacity = entries.Capacity == 0 ? 4 : checked(entries.Capacity * 2);
+            // Include owned entry slots and array headers before growing the backfill buffer.
+            reserve?.Invoke(24 + 32L * (capacity - entries.Capacity));
+            entries.Capacity = capacity;
+        }
+        reserve?.Invoke(32L + key.Length);
+        entries.Add((key, reference.Location, reference.Writer));
+    }
+
+    // Every key ends in its node or relationship id, so no two of them are equal.
+    private static void SortEntries(List<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> entries)
+        => entries.Sort(static (left, right) => left.Key.CompareTo(right.Key));
+
+    // The entries come in key order.
+    private async ValueTask BuildTreeAsync(GraphRecord record, byte[] bytes,
+        IEnumerable<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> entries,
         TransactionContext context, Action<long>? reserve, CancellationToken cancellationToken)
     {
         ulong id = record.Id;
-        reserve?.Invoke(80L + IndexBuildLoop.ChunkSize * 96L);
+        reserve?.Invoke(treeBuildBytes);
         bool buildSucceeded = false;
         try
         {
@@ -129,33 +161,31 @@ internal sealed partial class GraphStore
                 return created;
             }, cancellationToken).ConfigureAwait(false);
             AfterTextIndexMutation?.Invoke("build-root");
-            bool published = false;
-            await IndexBuildLoop.RunAsync(entries, async (chunk, token) =>
+
+            var admission = TransactionCheckpointInterlock.ForStorage(_storage);
+            using var build = index.BulkBuild(entries, cancellationToken).GetEnumerator();
+            while (true)
             {
                 AfterTextIndexMutation?.Invoke("build-chunk-start");
-                await ApplyIndexBuildAsync(context, async bracket =>
+                using (admission.Enter("IndexBuild", (long)id, cancellationToken))
                 {
-                    foreach (var entry in chunk)
-                    {
-                        await index.InsertVersionAsync(bracket, entry.Key, entry.Reference.Location,
-                            entry.Reference.Writer, TransactionSequence.None, token).ConfigureAwait(false);
-                        AfterTextIndexMutation?.Invoke("build-entry");
-                    }
-                    return true;
-                }, token).ConfigureAwait(false);
+                    AfterTextIndexMutation?.Invoke("build-chunk-admitted");
+                    if (!build.MoveNext()) { break; }
+                }
                 AfterTextIndexMutation?.Invoke("build-chunk");
-            }, async token =>
+            }
+            AfterTextIndexMutation?.Invoke("build-installed");
+
+            bool published = false;
+            ulong inserted = await ApplyAsync(context, bracket =>
             {
-                ulong inserted = await ApplyAsync(context, bracket =>
-                {
-                    var location = Insert(bracket, bytes, context);
-                    published = PublishMarked(record, location, context.Sequence);
-                    if (record.Revision == 4) { AfterTextIndexMutation?.Invoke("publish-definition"); }
-                    return new ValueTask<ulong>(location);
-                }, token).ConfigureAwait(false);
-                if (!published) { Add(record, inserted, context.Sequence); }
-                AfterTextIndexMutation?.Invoke("build-published");
+                var location = Insert(bracket, bytes, context);
+                published = PublishMarked(record, location, context.Sequence);
+                if (record.Revision == 4) { AfterTextIndexMutation?.Invoke("publish-definition"); }
+                return new ValueTask<ulong>(location);
             }, cancellationToken).ConfigureAwait(false);
+            if (!published) { Add(record, inserted, context.Sequence); }
+            AfterTextIndexMutation?.Invoke("build-published");
             buildSucceeded = true;
         }
         finally { IndexBuildStopped?.Invoke(id, buildSucceeded); }

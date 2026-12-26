@@ -21,6 +21,7 @@ internal sealed partial class SqlInsertBatch : List<object?[]>, IDisposable
     private SqlSelectMemory _memory;
     private SqlSelectMemory _source;
     private SqlSelectMemory _returnedMemory;
+    private long _stagedBytes;
 
     internal SqlInsertBatch(SqlInsertSelectPlan plan, bool isWhole, SqlStatementMetrics metrics, long budget)
     {
@@ -63,6 +64,22 @@ internal sealed partial class SqlInsertBatch : List<object?[]>, IDisposable
         return true;
     }
 
+    // The encoded rows of the batch go with its rows.
+    internal void ReserveStaged(long bytes)
+    {
+        _metrics.ReservePlainSelectMemory(bytes, _budget);
+        _memory.Bytes += bytes;
+        _stagedBytes += bytes;
+    }
+
+    // ON CONFLICT encodes a batch again after it waited for a row.
+    internal void ReleaseStaged()
+    {
+        _metrics.ReleasePlainSelectMemory(_stagedBytes);
+        _memory.Bytes -= _stagedBytes;
+        _stagedBytes = 0;
+    }
+
     // The RETURNING rows of every batch stay until the result is handed over.
     internal void ReserveReturned(object?[] row)
     {
@@ -78,6 +95,7 @@ internal sealed partial class SqlInsertBatch : List<object?[]>, IDisposable
         KeepMissingParents();
         Clear();
         Release(ref _memory);
+        _stagedBytes = 0;
     }
 
     public void Dispose()
