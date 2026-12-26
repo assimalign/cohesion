@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -7,6 +6,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -15,6 +15,9 @@ internal sealed partial class DocumentCatalog
 {
     // The engine supplies the analyzer. Catalog only handles encoded postings.
     internal Func<ReadOnlyMemory<byte>, DocumentIndexMetadata, CancellationToken, Action<long>?, DocumentText>? AnalyzeText { get; set; }
+
+    // Null keeps the input of a full-text index build in memory.
+    internal StorageTempSpace? TempSpace { get; set; }
 
     private static PostingIndexRegistration PostingRegistration(BTreeIndexRegistration registration)
         => new(registration.ObjectId, registration.Definition.Name, registration.RootPageId);
@@ -69,32 +72,28 @@ internal sealed partial class DocumentCatalog
         lock (_indexRegistrySync) { _registrations[owner] = (receipt.PageId, receipt.SlotIndex, -root); }
         AfterIndexRetirementMutation?.Invoke("build-root");
 
-        // Charge the sorted inputs, including list growth, and the core's slabs,
-        // copied input group and rightmost branches. Only one DOM is live at a time.
-        int count = _documents.GetNameCount(metadata.CollectionId);
-        memory.Charge(192 * 1024L + 16L * count);
-        var documents = new List<(ulong Reference, int Length)>(count);
-        var postings = new List<(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload)>();
+        // The core keeps its slabs, one copied input group and the rightmost branches.
+        memory.Charge(192 * 1024L);
+        using var input = new DocumentPostingBuildInput(memory, TempSpace, token);
         foreach (var (document, version) in EnumerateDocuments(metadata.CollectionId, context.Snapshot, cancellationToken: token))
         {
+            // Only one DOM is live at a time.
             using var extraction = memory.Reserve();
-            var text = ReadText(document, metadata, token, extraction.Charge);
-            ulong reference = version.Location;
-            documents.Add((reference, text.Length));
-            foreach (var term in text.Terms)
+            DocumentText text;
+            try { text = ReadText(document, metadata, token, extraction.Charge); }
+            catch (DocumentCatalogException refusal) when (refusal.Code == "CD05018")
             {
-                memory.Charge(192L + term.Term.Length + term.Payload.Length);
-                postings.Add((term.Term, reference, term.Payload));
+                // The entries so far may hold the memory that a large document needs.
+                extraction.Dispose();
+                if (!input.TrySpill()) { throw; }
+                text = ReadText(document, metadata, token, extraction.Charge);
             }
+            input.AddDocument(version.Location, text.Length);
+            foreach (var term in text.Terms) { input.AddPosting(term, version.Location); }
         }
-        documents.Sort(static (left, right) => left.Reference.CompareTo(right.Reference));
-        postings.Sort(static (left, right) =>
-        {
-            int order = left.Term.CompareTo(right.Term);
-            return order != 0 ? order : left.Reference.CompareTo(right.Reference);
-        });
+        input.Complete();
         var admission = TransactionCheckpointInterlock.ForStorage(_storage);
-        using var build = index.BulkBuild(context.Snapshot, documents, postings, token).GetEnumerator();
+        using var build = index.BulkBuild(context.Snapshot, input.Documents(), input.Postings(), token).GetEnumerator();
         while (true)
         {
             AfterIndexRetirementMutation?.Invoke("build-chunk-start");

@@ -23,13 +23,21 @@ internal sealed class IndexBuildBudget
         _refusal = refusal;
     }
 
+    internal long Limit => _limit;
+
+    internal long Free => _limit - _bytes;
+
+    internal bool Fits(long bytes) => bytes <= Free;
+
     internal void Charge(long bytes)
     {
         _token.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegative(bytes);
-        if (bytes > _limit - _bytes) { throw _refusal(_limit); }
+        if (!Fits(bytes)) { throw _refusal(_limit); }
         _bytes += bytes;
     }
+
+    internal void Release(long bytes) => _bytes -= bytes;
 
     internal Reservation Reserve() => new(this);
 

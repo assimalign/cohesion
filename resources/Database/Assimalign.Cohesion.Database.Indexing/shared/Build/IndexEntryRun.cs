@@ -55,6 +55,8 @@ internal sealed class IndexEntryRun : IDisposable
 
     internal int Count => _count;
 
+    internal bool HoldsMemory => _entries.Length != 0;
+
     /// <summary>
     /// Adds an entry, unless the run is full. An empty run takes every entry that the budget allows.
     /// </summary>

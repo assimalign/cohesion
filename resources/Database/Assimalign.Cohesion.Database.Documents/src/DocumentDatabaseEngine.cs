@@ -155,7 +155,7 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     internal DocumentDatabaseEngineOptions EngineOptions => _options;
 
     /// <summary>
-    /// Gets the engine's temporary files, for the undo of large transactions. Null keeps it in memory.
+    /// Gets the engine's temporary files, for the undo of large transactions and for index builds. Null keeps both in memory.
     /// </summary>
     internal StorageTempSpace? TempSpace { get; }
 
