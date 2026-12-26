@@ -223,12 +223,33 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
         return list;
     }
 
-    // Reads the lists that subqueries supply, then chooses the access again with their values.
+    // Chooses the access of a deferred path: once for the statement with the lists that subqueries supply,
+    // and for each run of a subquery with the values of the documents around it.
     internal async ValueTask<TPlan> ChooseAccessAsync<TPlan>(TPlan plan, DocumentDeferredPath deferred, CancellationToken cancellationToken)
         where TPlan : DocumentStatementPlan
     {
-        if (_choices is not null && _choices.TryGetValue(deferred, out var known)) { return (TPlan)known; }
-        var evaluator = new DocumentExpressionEvaluator(null, _parameters, cancellationToken, operation: _operation, nested: this);
+        if (_choices is null || !_choices.TryGetValue(deferred, out var known))
+        {
+            known = await ChooseWithListsAsync(plan, deferred, cancellationToken).ConfigureAwait(false);
+            (_choices ??= new(ReferenceEqualityComparer.Instance)).Add(deferred, known);
+        }
+        if (!deferred.HasOuterValues || known is not DocumentPlan select ||
+            DocumentPlanner.Expected(DocumentPlanner.WithoutOrder(select.Access)) < DocumentPlanner.FewDocuments) { return (TPlan)known; }
+        var evaluator = new DocumentExpressionEvaluator(null, _parameters, cancellationToken, functions: _database.Engine.Functions,
+            operation: _operation, nested: this);
+        return (TPlan)(DocumentStatementPlan)(Planner(cancellationToken).ChooseRunAccess(select, deferred, evaluator) ?? select);
+    }
+
+    private DocumentPlanner Planner(CancellationToken cancellationToken)
+        => new(_database.Catalog, _operation.Context.Snapshot, _parameters, cancellationToken,
+            functions: _database.Engine.Functions, inLists: _operation.InLists);
+
+    private async ValueTask<DocumentStatementPlan> ChooseWithListsAsync(DocumentStatementPlan plan, DocumentDeferredPath deferred,
+        CancellationToken cancellationToken)
+    {
+        if (deferred.Lists.Count == 0) { return (DocumentPlan)plan with { Access = deferred.Input }; }
+        var evaluator = new DocumentExpressionEvaluator(null, _parameters, cancellationToken, functions: _database.Engine.Functions,
+            operation: _operation, nested: this);
         foreach (var expression in deferred.Lists)
         {
             long work = _work;
@@ -243,10 +264,7 @@ internal sealed partial class DocumentNestedExecutionContext : IDisposable
                 _work = work;
             }
         }
-        var chosen = new DocumentPlanner(_database.Catalog, _operation.Context.Snapshot, _parameters, cancellationToken,
-            functions: _database.Engine.Functions, inLists: _operation.InLists).ChooseAccess(plan, deferred);
-        (_choices ??= new(ReferenceEqualityComparer.Instance)).Add(deferred, chosen);
-        return (TPlan)chosen;
+        return Planner(cancellationToken).ChooseAccess(plan, deferred);
     }
 
     private async ValueTask<JsonElement> MaterializeAsync(OqlSubqueryExpression expression,
