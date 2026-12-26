@@ -1,10 +1,10 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
@@ -96,49 +96,47 @@ internal static class GraphRecordCodec
         if (length > MaxLogicalSize) { throw new GraphElementTooLargeException(ErrorMessages.GraphLogicalSize); }
     }
 
-    internal static GraphRecord Decode(ReadOnlyMemory<byte> bytes, PageId? page = null, int slot = 0)
+    internal static GraphRecord Decode(ReadOnlyMemory<byte> bytes, PageId? page = null, int slot = 0, GraphRecordNames? names = null)
     {
         EnsureFormat(bytes.Span, page, slot);
         try
         {
-            // Bytes past one record were assembled by the store itself, not lent by a page.
-            using var stream = bytes.Length > SlottedPage.MaxRecordSize && MemoryMarshal.TryGetArray(bytes, out var owned)
-                ? new MemoryStream(owned.Array!, owned.Offset, owned.Count, false) : new MemoryStream(bytes.ToArray(), false);
-            using var input = new BinaryReader(stream, _utf8);
-            input.ReadUInt64(); input.ReadUInt64();
+            // The writer and deleter stamps precede the kind and the format.
+            var input = new GraphRecordReader(bytes.Span, 16, names);
             byte kind = input.ReadByte();
-            if (input.ReadByte() != FormatVersion) { throw UnsupportedFormat(page, slot); }
+            _ = input.ReadByte();
             ulong id = input.ReadUInt64();
             ulong revision = input.ReadUInt64();
             GraphRecord record;
             switch (kind)
             {
                 case 1:
-                    int count = Count(input, 17, page, slot);
-                    var labels = new string[count];
-                    var labelIds = new Guid[count];
+                    int count = Count(ref input, 17, page, slot);
+                    string[] labels = count == 0 ? [] : new string[count];
+                    Guid[] labelIds = count == 0 ? [] : new Guid[count];
                     for (int i = 0; i < count; i++)
                     {
-                        labels[i] = input.ReadString();
-                        labelIds[i] = new Guid(input.ReadBytes(16));
+                        labels[i] = input.ReadName();
+                        labelIds[i] = input.ReadGuid();
                         if (labelIds[i] == Guid.Empty) { throw Corrupt(page, slot, ErrorMessages.LabelIdInvalid); }
                     }
-                    record = new GraphRecord(kind, id, new StoredGraphNode(id, Array.AsReadOnly(labels), Properties(input, page, slot)), LabelIds: labelIds);
+                    record = new GraphRecord(kind, id, new StoredGraphNode(id, Array.AsReadOnly(labels), Properties(ref input, page, slot)),
+                        Revision: revision, LabelIds: labelIds);
                     break;
                 case 2:
                     ulong source = input.ReadUInt64(), target = input.ReadUInt64();
-                    var typeId = new Guid(input.ReadBytes(16));
+                    var typeId = input.ReadGuid();
                     if (typeId == Guid.Empty) { throw Corrupt(page, slot, ErrorMessages.RelationshipTypeIdInvalid); }
                     record = new GraphRecord(kind, id, Relationship: new StoredGraphRelationship(id,
-                        source, target, input.ReadString(), Properties(input, page, slot)), TypeId: typeId);
+                        source, target, input.ReadName(), Properties(ref input, page, slot)), Revision: revision, TypeId: typeId);
                     break;
                 case 3:
-                    record = new GraphRecord(kind, id, Label: input.ReadString(), PropertyKey: input.ReadString());
+                    record = new GraphRecord(kind, id, Label: input.ReadString(), PropertyKey: input.ReadString(), Revision: revision);
                     break;
                 default: throw Corrupt(page, slot, ErrorMessages.RecordKindInvalid);
             }
-            if (id == 0 || stream.Position != stream.Length) { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
-            return record with { Revision = revision };
+            if (id == 0 || input.Remaining != 0) { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
+            return record;
         }
         catch (Exception error) when (error is DatabaseTypeException or EndOfStreamException or DecoderFallbackException or FormatException or ArgumentException or OverflowException)
         {
@@ -151,10 +149,10 @@ internal static class GraphRecordCodec
             : new StorageCorruptionException(message);
 
     // A list is allocated by its count, so the count is held against the bytes that follow it.
-    private static int Count(BinaryReader input, int minimumSize, PageId? page, int slot)
+    private static int Count(ref GraphRecordReader input, int minimumSize, PageId? page, int slot)
     {
         int count = input.ReadInt32();
-        if (count < 0 || count > (input.BaseStream.Length - input.BaseStream.Position) / minimumSize) { throw Corrupt(page, slot, ErrorMessages.RecordCountInvalid); }
+        if (count < 0 || count > input.Remaining / minimumSize) { throw Corrupt(page, slot, ErrorMessages.RecordCountInvalid); }
         return count;
     }
 
@@ -206,7 +204,7 @@ internal static class GraphRecordCodec
         }
     }
 
-    private static GraphPoint ReadPoint(BinaryReader input, PageId? page, int slot)
+    private static GraphPoint ReadPoint(ref GraphRecordReader input, PageId? page, int slot)
     {
         int srid = input.ReadInt32();
         byte dimension = input.ReadByte();
@@ -227,29 +225,32 @@ internal static class GraphRecordCodec
                BitConverter.DoubleToInt64Bits(stored.GetValueOrDefault()) == BitConverter.DoubleToInt64Bits(actual.GetValueOrDefault());
     }
 
-    private static DatabaseVector ReadVector(BinaryReader input, PageId? page, int slot)
+    private static DatabaseVector ReadVector(ref GraphRecordReader input, PageId? page, int slot)
     {
         int length = input.ReadInt32();
-        if (length is < 9 or > MaxVectorBytes || length > input.BaseStream.Length - input.BaseStream.Position)
+        if (length is < 9 or > MaxVectorBytes || length > input.Remaining)
         { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
-        byte[] bytes = input.ReadBytes(length);
+        var bytes = input.Take(length);
         if (bytes[0] != (byte)DatabaseType.Vector) { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
         return (DatabaseVector)DatabaseValueCodec.DecodeComponent(bytes)!;
     }
 
-    private static IReadOnlyDictionary<string, object?> Properties(BinaryReader input, PageId? page, int slot)
+    private static IReadOnlyDictionary<string, object?> Properties(ref GraphRecordReader input, PageId? page, int slot)
     {
-        int count = Count(input, 2, page, slot);
-        var properties = new Dictionary<string, object?>(StringComparer.Ordinal);
+        int count = Count(ref input, 2, page, slot);
+        if (count == 0) { return ReadOnlyDictionary<string, object?>.Empty; }
+
+        // A damaged count of a large record could ask for much more memory than the record has.
+        var properties = new Dictionary<string, object?>(Math.Min(count, 256), StringComparer.Ordinal);
         for (int i = 0; i < count; i++)
         {
-            string key = input.ReadString();
+            string key = input.ReadName();
             object? value = input.ReadByte() switch
             {
-                0 => null, 1 => input.ReadBoolean(), 2 => input.ReadString(), 3 => input.ReadSByte(), 4 => input.ReadByte(),
+                0 => null, 1 => input.ReadByte() != 0, 2 => input.ReadString(), 3 => (sbyte)input.ReadByte(), 4 => input.ReadByte(),
                 5 => input.ReadInt16(), 6 => input.ReadUInt16(), 7 => input.ReadInt32(), 8 => input.ReadUInt32(),
                 9 => input.ReadInt64(), 10 => input.ReadUInt64(), 11 => input.ReadDecimal(), 12 => input.ReadDouble(), 13 => input.ReadSingle(),
-                14 => ReadVector(input, page, slot), 15 => ReadPoint(input, page, slot),
+                14 => ReadVector(ref input, page, slot), 15 => ReadPoint(ref input, page, slot),
                 _ => throw Corrupt(page, slot, ErrorMessages.RecordScalarTagInvalid)
             };
             if (value is double number && !double.IsFinite(number) || value is float single && !float.IsFinite(single))
@@ -258,7 +259,7 @@ internal static class GraphRecordCodec
             }
             properties.Add(key, value);
         }
-        return new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(properties);
+        return new ReadOnlyDictionary<string, object?>(properties);
     }
 
     // Leaves the 8-byte node identity within the 1,024-byte B+Tree key.

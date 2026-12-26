@@ -95,7 +95,7 @@ public sealed class GraphFullTextBudgetTests
     [InlineData(0, true, 80, 12)]
     [InlineData(0, false, 217088, 39)]
     [InlineData(1, true, 120, 9)]
-    [InlineData(1, false, 65536, 15)]
+    [InlineData(1, false, 65536, 16)]
     [InlineData(2, true, 32, 15)]
     [InlineData(2, false, 17408, 2)]
     public async Task Execute_BudgetBoundary_ShouldRestoreElementsAndPostings(int operation, bool work, long ceiling, int firstRefused)

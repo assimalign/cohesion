@@ -204,7 +204,7 @@ public sealed class GqlOptionalMatchTests
     [Theory(DisplayName = "Cohesion Test [Graph] - MATCH: materialization and candidate budgets remain effective across clauses")]
     [InlineData(317, "MATCH (a:N) MATCH (b:N) RETURN a", "retained execution-memory budget", "CG05020")]
     [InlineData(317, "MATCH (a:N) OPTIONAL MATCH (b:N) RETURN a", "retained execution-memory budget", "CG05020")]
-    [InlineData(1001, "MATCH (a:N) OPTIONAL MATCH (b:N) WHERE FALSE RETURN a", "1000000 candidate expansions", "CG05004")]
+    [InlineData(1001, "MATCH (a:N) OPTIONAL MATCH (b:N) WHERE b.k = 1 RETURN a", "1000000 candidate expansions", "CG05004")]
     public async Task Execute_AcrossClauseBounds_ShouldKeepLimitsAsync(int nodes, string source, string message, string code)
     {
         // Arrange

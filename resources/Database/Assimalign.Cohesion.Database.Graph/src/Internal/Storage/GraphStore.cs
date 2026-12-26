@@ -140,7 +140,7 @@ internal sealed partial class GraphStore
             node.Labels.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(), node.Properties));
         proposed = proposed with { LabelIds = ResolveLabelIds(proposed.Node!.Value.Labels, labelIds) };
         byte[] bytes = await EncodeAsync(proposed, context.Sequence).ConfigureAwait(false);
-        var record = GraphRecordCodec.Decode(bytes); // Own immutable copies, never retain caller dictionaries.
+        var record = GraphRecordCodec.Decode(bytes, names: _names); // Own immutable copies, never retain caller dictionaries.
         node = record.Node!.Value;
         var indexes = MutationDefinitions(context);
         var changes = HasTextIndexes ? TextChanges(indexes, node, cancellationToken, reserve, visit)
@@ -237,7 +237,7 @@ internal sealed partial class GraphStore
         ulong id = relationship.Id;
         EnsureNew(2, id);
         byte[] bytes = await EncodeAsync(new GraphRecord(2, id, Relationship: relationship, TypeId: typeId), context.Sequence).ConfigureAwait(false);
-        var record = GraphRecordCodec.Decode(bytes);
+        var record = GraphRecordCodec.Decode(bytes, names: _names);
         bool published = false;
         ulong inserted = await ApplyAsync(context, async bracket =>
         {

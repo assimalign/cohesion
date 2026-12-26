@@ -76,7 +76,8 @@ public sealed class GraphTextIndexReviewTests
         await using var engine = GraphDatabaseEngine.Create("text-fallback", GraphTextIndexTests.Quiet());
         var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("INSERT (:N {k:1}),(:N {k:2,p:5,q:'x'})", cancellationToken: CancellationToken.None);
+        // Half a character fails in the first operand. The other pattern accepts the row, and the second operand fails.
+        await session.ExecuteAsync("INSERT (:N {k:1}),(:N {k:2,p:'cabd',q:'x'})", cancellationToken: CancellationToken.None);
         string pattern = surrogate ? "\uD83Dxyz" : "ab";
         string query = $"MATCH (n:N) WHERE n.p CONTAINS '{pattern}' AND n.q + 1 > 0 RETURN n.k";
         var scanError = await Should.ThrowAsync<DatabaseException>(async () => await GraphTextIndexTests.RowsAsync(session, query));
@@ -89,7 +90,7 @@ public sealed class GraphTextIndexReviewTests
         if (surrogate) { plan.ShouldAllBe(row => !(row[5] == null ? "" : row[5]!.ToString()!).Contains("shorter_than_3_code_points", StringComparison.Ordinal)); }
         var indexError = await Should.ThrowAsync<DatabaseException>(async () => await GraphTextIndexTests.RowsAsync(session, query));
         indexError.Diagnostics[0].Code.ShouldBe("CG02013");
-        string overlayQuery = $"INSERT (:Overlay {{k:2,p:5,q:'x'}}) MATCH (n:Overlay) WHERE n.p CONTAINS '{pattern}' AND n.q + 1 > 0 RETURN n.k";
+        string overlayQuery = $"INSERT (:Overlay {{k:2,p:'cabd',q:'x'}}) MATCH (n:Overlay) WHERE n.p CONTAINS '{pattern}' AND n.q + 1 > 0 RETURN n.k";
         var overlayScan = await Should.ThrowAsync<DatabaseException>(async () => await GraphTextIndexTests.RowsAsync(session, overlayQuery));
         overlayScan.Diagnostics[0].Code.ShouldBe("CG02013");
         await session.ExecuteAsync("CREATE TEXT INDEX overlay_p FOR (n:Overlay) ON (n.p)", cancellationToken: CancellationToken.None);

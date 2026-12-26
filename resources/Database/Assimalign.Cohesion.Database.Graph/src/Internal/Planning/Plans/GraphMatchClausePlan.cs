@@ -7,4 +7,7 @@ internal record GraphMatchClausePlan(IReadOnlyList<GraphPathPlan> Paths, GqlStag
     bool Optional, IReadOnlyList<string> NewVariables, bool MatchesNothing)
 {
     internal GqlExpression? Predicate => (Stage as GqlMatchStage)?.Clause.Predicate;
+
+    // Null: the match tests the whole WHERE at its end.
+    internal GraphMatchConditions? Conditions { get; init; }
 }
