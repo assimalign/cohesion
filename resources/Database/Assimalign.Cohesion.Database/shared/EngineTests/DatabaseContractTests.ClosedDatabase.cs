@@ -87,6 +87,33 @@ public sealed partial class DatabaseContractTests
         }, token);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database] - A login whose database is closed or dropped before it ends hears that")]
+    [InlineData("closed")]
+    [InlineData("dropped")]
+    [InlineData("reopened")]
+    public async Task Handshake_DatabaseClosedBesideLogin_ShouldReportItAndRefuse(string change)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var listener = new InMemoryConnectionListener();
+        await using var engine = await CreateBuilder().AddServer(options => options.Listener = listener).BuildAsync(token);
+        await engine.Servers.Single().StartAsync(token);
+        var database = await engine.CreateDatabaseAsync("Sales", token);
+
+        // Act
+        var (message, diagnostics) = await TestWire.ReadRefusalAsync(listener, "Sales", ProtocolErrorCode.Unavailable, token, async () =>
+        {
+            if (change == "dropped") { await engine.DropDatabaseAsync("Sales", token); }
+            else { await database.DisposeAsync(); }
+            if (change == "reopened") { await engine.OpenDatabaseAsync("Sales", token); }
+        });
+
+        // Assert
+        message.ShouldBe("Database 'Sales' was closed or dropped. Connect again to use it.");
+        diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07006");
+    }
+
     // Each model runs this in its event source collection so another test cannot throttle the events.
     internal static async Task AssertClosedDatabaseEventsAsync(EventSource source, int sessionClosedId, int sessionFaultedId)
     {
@@ -101,13 +128,15 @@ public sealed partial class DatabaseContractTests
 
         // Act
         await CloseBesideSessionAsync(engine, listener, dropped: false, token);
+        var reopened = await engine.OpenDatabaseAsync("Sales", token);
+        await TestWire.ReadRefusalAsync(listener, "Sales", ProtocolErrorCode.Unavailable, token, reopened.DisposeAsync);
         await server.StopAsync(token);
 
         // Assert
         recorder.Events.ShouldNotContain(item => item.EventId == sessionFaultedId);
         recorder.Events.ShouldNotContain(item => item.Level <= EventLevel.Error);
-        recorder.Events.Where(item => item.EventId == sessionClosedId).ShouldHaveSingleItem()
-            .Payload![1].ShouldBe("DatabaseClosed");
+        recorder.Events.Where(item => item.EventId == sessionClosedId).Select(item => item.Payload![1])
+            .ShouldBe(["DatabaseClosed", "HandshakeRefused"]);
     }
 
     // Closes or drops the database of an idle session and returns the answer to its next request.

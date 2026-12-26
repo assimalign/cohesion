@@ -1739,6 +1739,9 @@ compiles the same file and derives its server session from the class in it.
 - **Only the admission decides about an authenticated caller:** whether its database can be used,
   which role it has there, and with which engine session it goes on. From the earlier steps a peer
   learns only whether a database exists.
+- **A database that closes during its login** is refused by the admission with `Unavailable` and
+  `CK07006`, the answer of a session that lives when its database closes. The engine no longer
+  has the instance that the login found. That tells this case apart from a fault of the server.
 - **One deadline covers the steps.** It is `AuthenticationTimeout`, and a slow open gives it once
   more ([below](#the-open-of-a-database-at-login)). A peer that is late is dropped without an error
   frame.

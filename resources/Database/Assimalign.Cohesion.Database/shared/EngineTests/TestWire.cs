@@ -45,8 +45,9 @@ internal static partial class TestWire
     }
 
     // Asks for a session of the principal "tester" and reads the refusal up to the end of the connection.
+    // The callback runs when the server has found the database and waits for the client's answer.
     internal static async Task<(string Message, ProtocolDiagnostic[] Diagnostics)> ReadRefusalAsync(
-        InMemoryConnectionListener listener, string database, ProtocolErrorCode expected, CancellationToken token)
+        InMemoryConnectionListener listener, string database, ProtocolErrorCode expected, CancellationToken token, Func<ValueTask>? challenged = null)
     {
         await using var connection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
         await using var channel = new ProtocolChannel(connection.AsStream(), Family, leaveOpen: true);
@@ -55,6 +56,8 @@ internal static partial class TestWire
         if (expected != ProtocolErrorCode.Internal)
         {
             await ReadAsync(channel, ProtocolMessageType.Authenticate, token);
+            if (challenged is not null) { await challenged(); }
+
             await SendAsync(channel, ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, token);
         }
 
