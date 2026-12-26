@@ -495,19 +495,22 @@ public sealed class BlobDatabaseEventSourceTests
         BlobDatabaseEventSource.Log.IsEnabled().ShouldBeFalse();
         WriteEveryEvent(engine, session, failure);
 
-        // Act: the fewest bytes of three rounds. A write that allocates does so in every round, while
-        // the runtime can now and then charge an allocation of its own to this thread.
+        // Act: the fewest bytes of up to 200 rounds, 20 ms apart, until a round allocates nothing.
+        // Code of the first compiler tier can leave boxes on the heap until the background compiler
+        // replaces it, and the runtime can now and then charge an allocation of its own to this
+        // thread. A write that allocates does so in every round (#2273).
         long allocated = long.MaxValue;
         long timestamp = 0;
-        for (int round = 0; round < 3; round++)
+        for (int round = 0; round < 200 && allocated != 0; round++)
         {
+            if (round > 0) { await Task.Delay(20); }
             long before = GC.GetAllocatedBytesForCurrentThread();
             timestamp |= WriteEveryEvent(engine, session, failure);
             allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
         }
 
-        // Assert: no round read a timestamp.
-        allocated.ShouldBe(0);
+        // Assert: one round allocated nothing, and no round read a timestamp.
+        allocated.ShouldBe(0, "the fewest bytes a round of 200 allocated");
         timestamp.ShouldBe(0);
     }
 
