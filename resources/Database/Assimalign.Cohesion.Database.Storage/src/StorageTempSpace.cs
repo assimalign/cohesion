@@ -8,7 +8,10 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 
 namespace Assimalign.Cohesion.Database.Storage;
 
-/// <summary>Owns an engine's disposable query files and atomically accounts physical pages.</summary>
+/// <summary>
+/// Owns an engine's disposable files, which queries and the undo of large transactions use, and
+/// atomically accounts physical pages.
+/// </summary>
 /// <remarks>No journal, recovery, transactions or shared buffer pool participates. Dispose statements
 /// after success, failure or cancellation. A directory's active files belong to one space.</remarks>
 [DebuggerDisplay("StorageTempSpace {EngineQuota}")]
@@ -79,8 +82,8 @@ public sealed class StorageTempSpace : IDisposable
     /// <exception cref="ArgumentException">The directory is empty or default.</exception>
     /// <exception cref="ArgumentNullException">The reserve callback is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The quota is negative.</exception>
-    /// <remarks>A directory belongs to one spilling engine. Choose a different TempDirectory for
-    /// another engine. The reserve callback must not acquire engine registry locks or page latches.</remarks>
+    /// <remarks>A directory belongs to one spilling engine, and another engine needs one of its
+    /// own. The reserve callback must not acquire engine registry locks or page latches.</remarks>
     public static StorageTempSpace Create(FileSystemPath directory, long? engineQuota, Func<long> freeSpaceFloor)
         => CreateCore(directory, engineQuota, freeSpaceFloor, null);
 
@@ -166,7 +169,11 @@ public sealed class StorageTempSpace : IDisposable
         if (OperatingSystem.IsWindows()) { Directory.CreateDirectory(DirectoryPath); }
         else
         {
-            Directory.CreateDirectory(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            const UnixFileMode ownerMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+            // A missing parent becomes private too. Another engine can use it as its own space.
+            if (Path.GetDirectoryName(DirectoryPath) is { } parent && !Directory.Exists(parent))
+            { Directory.CreateDirectory(parent, ownerMode); }
+            Directory.CreateDirectory(DirectoryPath, ownerMode);
             if ((File.GetUnixFileMode(DirectoryPath) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
             { throw new IOException(ErrorMessages.TempDirectoryUnsafe); }
         }

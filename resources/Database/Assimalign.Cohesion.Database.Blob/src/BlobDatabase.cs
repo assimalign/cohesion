@@ -58,9 +58,8 @@ public sealed class BlobDatabase : DatabaseInstance
     {
         _engine = engine;
         DataStorage = storage;
-        Coordinator = engine.EngineOptions.UndoLedgerLimit is int limit
-            ? new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, static (_, _) => new ValueTask<long>(0), limit)
-            : new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
+        Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, indexPruner: null,
+            engine.TempSpace, engine.EngineOptions.UndoLedgerLimit, engine.EngineOptions.UndoMemoryLimit);
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
@@ -292,7 +291,7 @@ public sealed class BlobDatabase : DatabaseInstance
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
         _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
             CodedFailure("CB05001", error, string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.UndoLedgerLimit, limit.ChargedBytes)),
+                ErrorMessages.UndoLedgerLimit, limit.Message)),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
