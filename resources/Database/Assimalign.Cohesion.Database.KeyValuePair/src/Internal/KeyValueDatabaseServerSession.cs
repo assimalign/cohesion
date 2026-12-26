@@ -409,6 +409,12 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseModelServerSession
 
     private ValueTask<DatabaseResult> ExecuteCommandTextAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
+        // Values that need more memory than a command's text may take are left encoded.
+        if (DatabaseRequestMemory.Exceeds(payload.Span, KeyValueCommandParser.DefaultParseMemoryLimit, DatabaseRequestMemory.Component))
+        {
+            throw DatabaseException.CreateKeyValuePairFailure("CV05005", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.RequestMemoryExceeded, KeyValueCommandParser.DefaultParseMemoryLimit));
+        }
         ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(payload.Span);
         Dictionary<string, object?>? parameters = null;
         bool containsArray = false;

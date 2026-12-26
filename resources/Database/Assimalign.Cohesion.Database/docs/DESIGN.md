@@ -1797,6 +1797,35 @@ The TCP address setup was compared with PostgreSQL src/backend/libpq/pqcomm.c:44
 (AI_PASSIVE and pg_getaddrinfo_all) in the local clone. Cohesion deliberately keeps its existing
 literal-only bind policy instead of copying hostname resolution. No reference-engine code is copied.
 
+## Memory of request values
+
+A frame holds at most 16 MiB, but the values in it can need far more once they are decoded: an
+array of NULL cells takes one bit for a cell on the wire and up to 24 bytes in memory. A server
+therefore estimates the decoded size from the lengths, counts and tokens of a request, and
+refuses the request over its limit before it decodes a value.
+
+| Model | What is measured | Limit | Code |
+| --- | --- | --- | --- |
+| SQL | parameters of Execute | `StatementMemoryBudget` | `CS05067` |
+| Graph | parameters of Execute and QueryPaths | `QueryMemoryBudget` | `CG05020` |
+| Documents | parameters of Execute, content of Put | `StatementMemoryBudget` | `CD05018` |
+| Key-Value | parameters of Execute | 64 MiB, as for its text | `CV05005` |
+
+- The limit is never below 1 MiB, so that a small budget still lets a statement start.
+- The connection stays usable. An explicit transaction is treated like after any other statement
+  that fails on memory: it stays active in SQL and is aborted in the other models that have one.
+- The allowance is separate from those for parsing and for execution.
+- The estimate counts the names, the decoded values and their containers. It leaves out the encoded
+  bytes, which the frame bounds, and short-lived copies of the JSON parser. With those copies, the
+  largest accepted Documents parameters take about 240 MiB for a moment under the default limit of
+  64 MiB.
+- A request smaller than 1/256 of the limit cannot exceed it and is not measured.
+- `shared/Engine/DatabaseRequestMemory` measures the framing and the scalar encoding that SQL, Graph
+  and Key-Value have in common. SQL adds the objects in which a statement holds the cells of an
+  array. Graph adds its lists, maps and points. Documents counts JSON tokens and, for a stored
+  document, the names that the check for repeated names holds at once. Blob requests carry no
+  values.
+
 ## Principals and roles
 
 The handshake gives a server session two values, set together and once: the caller, which is the

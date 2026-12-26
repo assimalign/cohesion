@@ -38,6 +38,9 @@ public sealed class DocumentDatabaseEngineOptions
     /// Exhausting the execution budget rolls back the statement's writes with <c>CD05018</c>.
     /// OQL parsing has a separate allowance of this size, with a floor of 1 MiB.
     /// Exceeding the parse limit gives <c>CD05025</c>.
+    /// The parameters of one wire request, and the content of one stored document, have a separate
+    /// allowance of this size with the same floor. A request over it is refused with
+    /// <c>CD05018</c> before its JSON is parsed.
     /// </summary>
     public long StatementMemoryBudget { get; set; } = 64L * 1024 * 1024;
 
