@@ -460,6 +460,7 @@ internal sealed class KeyValueOperationExecutor
     private ResolvedVersion? ReadVisibleVersion(ulong entryReference, TransactionSnapshot snapshot)
     {
         var (pageId, slotIndex) = KeyValueRecordLocation.Unpack(entryReference);
+        _storage.EntryReading?.Invoke();
 
         if (!_storage.TryReadRecord(pageId, slotIndex, KeySpaceObjectId, out var record))
         {

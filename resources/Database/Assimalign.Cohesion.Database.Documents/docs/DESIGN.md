@@ -504,8 +504,8 @@ latest state under that lock. Committed contexts are excluded from the in-flight
 while the coordinator still tracks them: the manager marks them committed before releasing
 the writer lock, and the coordinator untracks them afterward. A deterministic commit-event
 gate pins that handoff for both UNIQUE arbitration and stale-document conflicts (#1135).
-An intervening change raises
-`DatabaseTransactionAbortedException`. A commit or rollback the transaction kernel
+An intervening change is a
+[write conflict](#write-conflicts-1470). A commit or rollback the transaction kernel
 refuses or aborts crosses the model boundary the same way (see "Failed statements in
 explicit transactions" below for the end contract). An operation that ends up granted
 the writer lock after its transaction ended gives the grant back through the
@@ -604,6 +604,19 @@ with its own code, `CD04101`:
    before it undoes the transaction (Transactions [DESIGN.md](../../Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md#ending-a-transaction-under-a-running-statement)),
    so the running statement fails with `DatabaseTransactionAbortedException` and writes nothing
    that outlives the rollback. A statement still waiting for the writer lock fails at once.
+   A statement that only reads needs a check of its own. The rollback, and the close of the
+   database, take the documents back before the kernel transaction leaves `Active`, so the
+   statement finds fewer documents, or a part of one. The operation checks when it completes that
+   its transaction has not begun to end, and otherwise fails with `CK04002`, as it does when it
+   notices the end earlier. A closed session gives `CK07004` and a closed database
+   `ObjectDisposedException`. The same error replaces a failure of the statement itself, such as
+   `CD06104`, which may only describe what was taken back. That failure becomes the inner
+   exception of a coded error, except a storage or damage failure, which the layers above would
+   find there and report instead. Damage that is real is reported by the next statement that reads
+   it. A cancellation, a timeout, an abort by the kernel and an offline storage keep their own
+   errors, also when the close of the database has already ended the statement's transaction. `EnsureActive`, which runs for every document, still only looks at the state
+   of the kernel transaction and takes no lock.
+   `DocumentResultAfterEndTests` ends the transaction between two documents.
 4. `CommitAsync` fails with `CD04101`, commits nothing, and ends the transaction (`RolledBack`).
    It keeps that answer after the transaction has ended some other way (disposed, or rolled back
    by the caller), so a commit never reports anything but `CD04101` for a transaction a
@@ -1909,8 +1922,9 @@ for #1102. PostgreSQL's duplicate-relation refusal supplies the 42P07 precedent
 (`src/backend/catalog/heap.c:1194-1198`, `src/backend/utils/errcodes.txt:383`).
 
 Under the database writer lock, snapshot conflicts are checked before either conditional no-op.
-An autocommit statement captures its snapshot before waiting for that lock: a collection created
-or replaced by the preceding writer therefore raises CD04102 even with IF [NOT] EXISTS.
+An autocommit statement captures its snapshot before waiting for that lock. If the preceding writer
+created or replaced the collection, the statement begins again and judges IF [NOT] EXISTS on the new
+state ([A statement begins again](#a-statement-begins-again)).
 The C# collection APIs remain transactional: CREATE is visible to subsequent operations of its
 transaction; rollback removes it. DROP removes documents and indexes together with the collection;
 rollback restores all three, including physical index selection. OQL collection DDL inside any
@@ -1975,8 +1989,8 @@ the content is byte-identical or UNSET removes nothing. Each receives a strictly
 unmatched documents retain theirs. AffectedCount is the number matched, including zero.
 `WHERE META(d).version = $v` supplies the version precondition and a stale value matches zero.
 WriteAsync takes the writer lock, runs EnsureCurrent and replaces old/new index keys in the
-same logical transaction as content and metadata. An intervening committed writer takes the
-existing DatabaseTransactionAbortedException conflict path. Any failure rolls back the automatic
+same logical transaction as content and metadata. An intervening committed writer is a
+[write conflict](#write-conflicts-1470). Any failure rolls back the automatic
 statement, or aborts the whole explicit transaction under #1225. Own writes remain visible to
 later statements of that transaction and invisible to other sessions until commit.
 
@@ -2048,11 +2062,11 @@ flowchart TD
     Apply --> Result["Return the affected count and requested images"]
 ```
 
-ReadCommitted pins its horizon for the statement. Under Snapshot and ReadCommitted, a commit
-to a staged destination after the statement snapshot aborts MERGE with CD04102, including a
-concurrent insert of a key staged for INSERT. CD03012 applies only when an explicit ANSI
-insert key names a document already present in the statement snapshot. Re-executing after a retryable
-conflict opens a new operation and lookup cache. Eviction within a statement re-probes its original snapshot.
+ReadCommitted pins its horizon for the statement. A commit to a staged destination after the
+statement snapshot, including a concurrent insert of a key staged for INSERT, is a write conflict:
+MERGE aborts with CD04102 in a Snapshot transaction and otherwise begins again with new decisions.
+CD03012 applies only when an explicit ANSI insert key names a document already present in the
+statement snapshot. A second run opens a new lookup cache. Eviction within a run re-probes its snapshot.
 Only a selected INSERT can create an absent document.
 
 MERGE action WHERE predicates are residual filters after key matching. Reused UPDATE target
@@ -2766,8 +2780,8 @@ UPDATE WHERE META(d).version = $v. RETURNING follows the affected-image contract
 
 UPSERT calls the same WriteAsync primitive as INSERT, UPDATE and PutAsync, with insert-only
 checking disabled. It writes the new content first, tombstones the old content, then saves
-the catalog entry with old/new index-key maintenance, all in one logical transaction. Current-state checks reject
-an intervening committed writer with DatabaseTransactionAbortedException. Schema ownership
+the catalog entry with old/new index-key maintenance, all in one logical transaction. An intervening
+committed writer is a [write conflict](#write-conflicts-1470). Schema ownership
 permits content writes; virtual system collections are read-only and missing destinations
 are never created. EXPLAIN describes Upsert/UpsertSelect without mutation. Completion reports
 the written-document count and optional RETURNING frames. The process-exit fixture and its raw
@@ -2790,7 +2804,7 @@ prevents mutations of index entries from changing the candidate set (Halloween s
 DELETE and the public collection DeleteAsync share one internal delete primitive beside
 INSERT's write primitive: writer lock, collection/index snapshot checks, current-document
 conflict check, content tombstone and catalog/index removal. All use the statement's single
-TransactionContext. A later conflict rolls back earlier deletions, and an automatic failure
+TransactionContext. A later conflict takes back earlier deletions, and an automatic failure
 deletes nothing. Failure inside an explicit transaction aborts all its work under #1225.
 Rollback restores documents and index visibility; an older snapshot still sees committed
 deleted documents. Re-inserting a deleted id receives a strictly higher version.
@@ -2847,8 +2861,8 @@ unbound parameter or a lossy JSON number.
 Duplicate-key messages deliberately name the key because document
 identity is an explicit caller-supplied address, matching the CRUD expected-version diagnostic;
 this differs from SQL constraint diagnostics that omit key values. A same-key insert committed
-after the snapshot instead raises DatabaseTransactionAbortedException: current-state conflict
-checks precede duplicate detection. Successful inserts allocate strictly increasing versions;
+after the snapshot is a write conflict first, because current-state conflict checks precede
+duplicate detection. A statement that begins again then reports the duplicate. Successful inserts allocate strictly increasing versions;
 rollback may leave sequence gaps. A successful command reports its inserted-document count.
 Without RETURNING, the existing wire Complete carries that affected count with zero Document frames; duplicates
 are ExecutionFailure and preserve the wire session. No protocol or catalog format changes occur.
@@ -4959,9 +4973,10 @@ standard .NET argument guards retain their own contracts.
 
 ## Write conflicts (#1470)
 
-A write that finds a change another transaction committed after the write's own snapshot is refused
-with `DatabaseTransactionAbortedException` and `CD04102`. The message names what changed, so a
-caller that retries knows what it competes for:
+A write that finds a change another transaction committed after the write's own snapshot is a write
+conflict. A statement outside an explicit transaction, or in one at READ COMMITTED, begins again
+(below). In a transaction at SNAPSHOT it is refused with `DatabaseTransactionAbortedException` and
+`CD04102`. The message names what changed, so a caller that retries knows what it competes for:
 
 | Changed after the snapshot | Refused with `CD04102` |
 | --- | --- |
@@ -4974,6 +4989,50 @@ The four throws are internal static extension members of the exception, whose de
 Database. Documents owns the messages and the failure conditions; a separate public
 exception/helper is unnecessary. The database, the collection and the plan executor share the
 members. Local validation predicates remain with the objects whose validity they check.
+
+### A statement begins again
+
+One transaction writes at a time in a database, so a statement often waits for the writer lock with
+a snapshot that is older than what the writer before it commits. It used to be refused then, and
+its caller had to send it again. The engine does that itself now, and the caller sees what the
+statement would have done a moment later.
+
+```mermaid
+sequenceDiagram
+    participant S as Statement
+    participant L as Writer lock
+    S->>S: Take a snapshot, read, choose the documents
+    S->>L: Wait
+    L-->>S: Granted
+    S->>S: The snapshot misses the last writer: mark the start
+    S->>S: Write, find a changed document
+    S->>S: Take the writes back to the mark
+    S->>S: Take a new snapshot and run again under the lock
+```
+
+- **Once is enough.** The statement keeps the lock, so nothing it reads the second time can
+  change. The lock is older than the mark, and a rollback to a savepoint only returns locks taken
+  after it.
+- **Which statements.** An autocommit statement or API call, `CREATE` and `DROP` of a collection or
+  an index included, and a statement at READ COMMITTED, where each statement reads a new state
+  anyway. A transaction at SNAPSHOT has shown its caller the old state, so there the conflict stays
+  an error.
+- **Nothing has left the statement.** `DocumentOperation.CompleteAsync` runs before a result reaches
+  the session, and no row or count goes out before that. Every other failure ends the statement as
+  before, an abort by the kernel (`CD04101`) included.
+- **What it costs.** `DocumentDatabase` remembers the last writer. A statement whose snapshot sees it
+  sees every writer before it too, and pays one comparison. Only one that misses it makes the mark,
+  a savepoint of the kernel in memory, before its first write.
+- **Limits.** One cancellation and one timeout cover both runs. The memory budget starts again. A
+  function of the application can run twice for a document. Versions can have gaps, because the first
+  run took one for each document that it wrote.
+- **Other errors can take the place of the conflict**, because the second run judges the new state: a key
+  that another transaction inserted is a duplicate (`CD03012`), an expected version no longer matches
+  (`CD04103`), a collection exists (`CD03010`), and a handle of a replaced collection is stale
+  (`CD09001`).
+
+`DocumentBeginAgainTests` commits the change of another session from a function that the statement
+calls before it writes, and lets 8 clients add 1 to one counter without a lost update.
 
 
 ## Shared validation message completion (#1470)
@@ -5014,13 +5073,13 @@ retains the original abort cause.
 | --- | --- |
 | `CD01002` | Absent collection, including direct GetCollectionAsync |
 | `CD01009` | Duplicate wire parameter names; the existing normalized-key collision identity |
-| `CD04102` | Write conflict: the message names the document, the collection, its indexes or its documents ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
+| `CD04102` | Write conflict in a transaction at SNAPSHOT: the message names the document, the collection, its indexes or its documents ([Write conflicts](#write-conflicts-1470)); DatabaseTransactionAbortedException |
 | `CD04103` | Expected document version does not match |
 | `CD05016` | Document result exceeds the committed frame or bounded JSON scratch limit |
 | `CD07001` | Collection and session are not bound to the same database and session |
 | `CD09001` | Collection handle no longer identifies the snapshot-visible collection |
 | `CK04001` | Unsupported transaction isolation |
-| `CK04002` | Statement/operation transaction is no longer active |
+| `CK04002` | The transaction of the statement or operation has ended, or its rollback has begun |
 | `CK07003` | Another statement/operation already holds the session |
 | `CK02001` | Result field does not support the requested byte accessor |
 | `CK02002` | Required result field is NULL |

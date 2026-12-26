@@ -265,7 +265,14 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
                 // is at or below the command's (#1363). It runs under the transaction's own context,
                 // as the Sql session's statements do.
                 var scope = new KeyValueStatementContext(transaction.Context, _coordinator, transaction.StatisticsDelta);
-                return await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                var result = await _executor.ExecuteAsync(request, scope, cancellationToken).ConfigureAwait(false);
+                // The transaction or the database can end on another thread while the command runs. Its
+                // entries and counts are complete only if neither has begun to end.
+                return transaction.CanPublishResult ? result : throw transaction.CreateCommandRefusal();
+            }
+            catch (Exception exception) when (transaction.EndedBefore(exception))
+            {
+                throw DatabaseFailure.ReportEnd(transaction.CreateCommandRefusal(), exception);
             }
             catch (TransactionDeadlockException exception)
             {
@@ -311,29 +318,17 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
         }
         catch (TransactionDeadlockException exception)
         {
-            if (context.State == TransactionState.Active)
-            {
-                await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
             throw DatabaseTransactionDeadlockException.CreateEngineDeadlock(exception);
         }
         catch (TransactionAbortedException exception)
         {
-            if (context.State == TransactionState.Active)
-            {
-                await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
             throw DatabaseTransactionAbortedException.CreateEngineAbort("CV04101", exception);
         }
         catch
         {
-            if (context.State == TransactionState.Active)
-            {
-                await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
-            }
-
+            await RollbackAutoCommitAsync(context).ConfigureAwait(false);
             throw;
         }
     }
@@ -372,7 +367,20 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
     {
         if (snapshotPin?.State == TransactionState.Active && !_database.IsOffline)
         {
-            await _coordinator.RollbackAsync(snapshotPin, CancellationToken.None).ConfigureAwait(false);
+            try { await _coordinator.RollbackAsync(snapshotPin, CancellationToken.None).ConfigureAwait(false); }
+            // The close of the database ends the pin itself. It must not replace the command's outcome.
+            catch (ObjectDisposedException) when (_database.IsClosed) { }
+        }
+    }
+
+    // Rolls a failed auto-commit command's transaction back while it is still active.
+    private async ValueTask RollbackAutoCommitAsync(TransactionContext context)
+    {
+        if (context.State == TransactionState.Active)
+        {
+            try { await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false); }
+            // The close of the database ends the transaction itself. It must not replace the command's outcome.
+            catch (ObjectDisposedException) when (_database.IsClosed) { }
         }
     }
 

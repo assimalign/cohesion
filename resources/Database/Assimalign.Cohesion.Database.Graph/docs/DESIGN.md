@@ -1816,6 +1816,20 @@ continues to follow the existing Neo4j-style failure contract:
    ended the context, and a `CommitAsync` commits nothing the caller rolled back: it fails with
    `ObjectDisposedException` while the database closes, or reports the `Faulted` state once
    disposal's abort ended the context.
+8. A statement whose transaction ends on another thread returns no result. The rollback, and the
+   close of the database, take the nodes and edges back before the kernel transaction leaves
+   `Active`, so a statement that only reads finds fewer of them, or a part of one. The operation
+   checks when it completes that its transaction has not begun to end, and otherwise fails with
+   `CK04002`, as it does when it notices the end earlier. A closed session gives `CK07004` and a
+   closed database `CG09019`. The same error replaces a failure of the statement itself, such as
+   `CG06006`, which would report the content that was taken back as damage. That failure becomes
+   the inner exception, except a storage or damage failure, which the layers above would find there
+   and report instead, and except for `CG09019`, which names the close as its cause. Damage that is
+   real is reported by the next statement that reads it. A cancellation, a timeout, an abort by the
+   kernel and an offline storage keep their own errors, also when the close of the database has
+   already ended the statement's transaction. `EnsureActive`, which runs for every node, still only looks at the state of the
+   kernel transaction and takes no lock. `GraphResultAfterEndTests` ends the transaction between two
+   nodes.
 
 The session's explicit-transaction lifecycle, where Faulted is the new state:
 
@@ -5160,7 +5174,7 @@ retains the original abort cause.
 | Code | Failure |
 | --- | --- |
 | `CK04001` | Unsupported transaction isolation |
-| `CK04002` | Statement/operation transaction is no longer active |
+| `CK04002` | The transaction of the statement or operation has ended, or its rollback has begun |
 | `CK07003` | Another statement/operation already holds the session |
 | `CK02001` | Result field does not support the requested byte accessor |
 | `CK02002` | Required result field is NULL |

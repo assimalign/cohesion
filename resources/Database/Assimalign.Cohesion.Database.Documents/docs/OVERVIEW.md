@@ -295,10 +295,13 @@ standard .NET argument guards retain their own contracts.
 
 ## Write conflicts (#1470)
 
-A write that finds a change another transaction committed after the write's own snapshot is refused
-with `DatabaseTransactionAbortedException` and `CD04102`. The message names what changed: the
-document, the collection, its indexes or its documents. Run the transaction again, after a rollback
-when it is explicit: the new attempt reads the new state.
+A statement outside an explicit transaction, or in one at READ COMMITTED, that finds a change another
+transaction committed after its snapshot begins again by itself and works on the new state. A
+function of the application that it calls can run twice then.
+
+In a transaction at SNAPSHOT the write is refused with `DatabaseTransactionAbortedException` and
+`CD04102`. The message names what changed: the document, the collection, its indexes or its
+documents. Roll back and run the transaction again: the new attempt reads the new state.
 [DESIGN.md](DESIGN.md#write-conflicts-1470) lists which change refuses which write.
 
 

@@ -1083,7 +1083,7 @@ ordinary property segment after a dot); `COLLECTION` remains reserved outside it
 Both statements return Success with affected count zero. Creation defaults to Adhoc ownership;
 conditional creation preserves any existing collection, including a schema-owned one. Conditional
 removal ignores an absent collection but still refuses a schema-owned collection. Snapshot
-conflicts are checked before either no-op. OQL collection and index DDL runs only in autocommit;
+conflicts are checked before either no-op, and the statement begins again after one. OQL collection and index DDL runs only in autocommit;
 an explicit transaction refuses it with CD04105 and aborts, including conditional no-ops.
 
 An OQL statement cannot name a server or switch databases. `FROM other.collection` is invalid
@@ -1300,7 +1300,8 @@ corpus verifies the code, catalog cause and session reuse after refusal.
 Immediate per-row checks and the existing failed-transaction contract apply to every mutation.
 COHESION_SCHEMA.INDEXES exposes PATH, ordered PATHS and the real IS_UNIQUE. Conditional creation
 preserves an existing name even if the requested definition differs. Conditional absent DROP is
-a no-op; an existing schema-owned index still refuses removal. All snapshot conflicts precede no-ops.
+a no-op; an existing schema-owned index still refuses removal. All snapshot conflicts precede no-ops,
+and the statement begins again after one.
 The dialect page and execution conformance corpus carry the same executable contract.
 
 Array-index catalog DDL rendering quotes individual source, projection and WHEN path segments
