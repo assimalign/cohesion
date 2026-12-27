@@ -852,10 +852,11 @@ one whose construction fired the area's recorded server-core extraction trigger
 `KeyValueDatabaseServer` is a sealed leaf of the area root's
 `DatabaseServer` base fronting exactly one `KeyValueDatabaseEngine`
 (`Create(engine, options)`, options in `KeyValueDatabaseServerOptions`), and
-this package carries its **own copy of the server machinery** — accept
-loop, session state machine and frame pump (`Internal/`), auth/idle/session
-guardrails, two-phase drain. The login is
-[shared source](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session)
+this package carries its **own copy of the session machinery** — session state
+machine and frame pump (`Internal/`), auth/idle/session guardrails.
+[The login](../../Assimalign.Cohesion.Database/docs/DESIGN.md#the-login-of-a-server-session),
+[the accept loop and the two-phase drain](../../Assimalign.Cohesion.Database/docs/DESIGN.md#a-listener-that-fails-under-a-running-server-2316)
+are shared source
 of the root. **Per-model duplication is the owner's decision
 (2026-07-14), made with this model's extraction evidence in hand:** the
 extraction into a shared `Database.Server` was executed and then reversed on

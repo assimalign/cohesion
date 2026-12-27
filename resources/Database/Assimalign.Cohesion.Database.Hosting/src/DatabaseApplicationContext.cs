@@ -201,12 +201,38 @@ public sealed class DatabaseApplicationContext : HostContext, IDatabaseApplicati
     }
 
     // Both the HTTP readiness check and transport-neutral observations use this outer-host gate.
+    // A started host stays ready only while every server's listener accepts.
     internal HealthCheckResult CheckReadiness()
     {
         var state = State;
-        return state == HostState.Started
+        if (state != HostState.Started)
+        {
+            return HealthCheckResult.Unhealthy($"The database application is '{state}' and is not accepting connections.");
+        }
+
+        List<string>? failed = null;
+        Dictionary<string, object>? data = null;
+        for (int index = 0; index < _servers.Count; index++)
+        {
+            DatabaseServer server = _servers[index];
+            if (server.Fault is not { } fault)
+            {
+                continue;
+            }
+
+            // The endpoint is served without authentication: the failure's types only.
+            string kind = DescribeFault(fault);
+            string engine = server.Engine.Name;
+            data ??= new Dictionary<string, object>(StringComparer.Ordinal);
+            data[$"server.{index}.engine"] = engine;
+            data[$"server.{index}.fault"] = kind;
+            (failed ??= []).Add($"server {index} of engine '{engine}' ({kind})");
+        }
+
+        return failed is null
             ? HealthCheckResult.Healthy("All database servers are accepting connections.")
-            : HealthCheckResult.Unhealthy($"The database application is '{state}' and is not accepting connections.");
+            : HealthCheckResult.Unhealthy($"Listeners that failed: {string.Join(", ", failed)}. " +
+                "Each accepts no further connection until the application is restarted.", data: data);
     }
 
     /// <summary>

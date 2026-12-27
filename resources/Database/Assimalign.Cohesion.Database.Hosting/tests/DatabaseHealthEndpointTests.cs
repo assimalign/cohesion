@@ -137,6 +137,70 @@ public sealed class DatabaseHealthEndpointTests
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Health: a listener that failed under a running host ends readiness, not liveness, and shows only the failure's type (#2316)")]
+    public async Task Readiness_WithFailedListener_ShouldBeUnhealthyAndNameTheServer()
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var engine = new RecordingEngine("orders");
+        var servers = new List<RecordingServer>();
+        foreach (string name in new[] { "first", "second" })
+        {
+            engine.AddServer(owner =>
+            {
+                var server = new RecordingServer([], name, owner);
+                servers.Add(server);
+                return server;
+            });
+        }
+
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddEngine(engine);
+        await using var application = builder.Build(guard.Token);
+        IHost host = application;
+        await host.StartAsync(guard.Token);
+        var failure = new IOException("Cannot accept on /private/orders.sock", new SocketException((int)SocketError.NetworkDown));
+
+        for (int attempt = 1; ; attempt++)
+        {
+            Uri endpoint = TestHealthEndpoint.Create();
+            await using var listener = new DatabaseAdminEndpointService(endpoint, application.Context);
+            if (!await TestHealthEndpoint.TryBindAsync(listener.StartAsync(guard.Token), endpoint, attempt)) { continue; }
+            using var client = new HttpClient { BaseAddress = endpoint };
+            await TestHealthEndpoint.ReadEntriesAsync(client, "/readyz", "Healthy", guard.Token);
+
+            // Act
+            servers[1].EndListener(failure);
+
+            // Assert
+            const string description = "Listeners that failed: server 1 of engine 'orders' (IOException (SocketException)). "
+                + "Each accepts no further connection until the application is restarted.";
+            foreach (string path in new[] { "/healthz", "/readyz" })
+            {
+                var entries = await TestHealthEndpoint.ReadEntriesAsync(client, path, "Unhealthy", guard.Token);
+                entries.GetRawText().ShouldNotContain("/private/", Case.Sensitive);
+                entries.GetProperty("database").GetProperty("status").GetString().ShouldBe("Healthy");
+                var accepting = entries.GetProperty("database.accepting");
+                accepting.GetProperty("status").GetString().ShouldBe("Unhealthy");
+                accepting.GetProperty("description").GetString().ShouldBe(description);
+                accepting.GetProperty("data").EnumerateObject().Select(item => (item.Name, item.Value.GetString()))
+                    .ShouldBe([("server.1.engine", "orders"), ("server.1.fault", "IOException (SocketException)")]);
+            }
+
+            await TestHealthEndpoint.AssertLivenessAsync(client, "Healthy", guard.Token);
+            var observation = await application.Context.GetHealthAsync("database.accepting", guard.Token);
+            observation.Status.ShouldBe(DatabaseHealthStatus.Unhealthy);
+            observation.Description.ShouldBe(description);
+            observation.Data["server.1.fault"].ShouldBe("IOException (SocketException)");
+
+            // The stop reports the failure after it stopped both servers.
+            var thrown = await Record.ExceptionAsync(() => host.StopAsync(guard.Token));
+            (thrown is AggregateException aggregate ? aggregate.InnerExceptions.ShouldHaveSingleItem() : thrown).ShouldBeSameAs(failure);
+            servers.Select(server => server.Stops).ShouldBe([1, 1]);
+            return;
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Health: explicit endpoint answers probes with and without a control plane")]
     [InlineData(false)]
     [InlineData(true)]

@@ -17,12 +17,13 @@ using static KeyValueTestHarness;
 /// <summary>
 /// End-to-end tests for the key-value model's wire-protocol server (the machinery
 /// is KeyValuePair-internal — servers are per-model and each model package carries
-/// its own copy, owner decision 2026-07-14): the session state machine, version
-/// negotiation, the DoS guardrails, the two-phase drain, and the model's wire
+/// its own copy of the session machinery, owner decision 2026-07-14): the session
+/// state machine, version negotiation, the DoS guardrails, and the model's wire
 /// behavior — command text + named tuple-codec parameters in, generic result
 /// framing out — all over the in-memory Connections driver, through
 /// <see cref="KeyValueDatabaseServer"/> directly. This suite is this copy's
-/// machinery coverage; the SQL suite covers its own copy equivalently.
+/// machinery coverage; the SQL suite covers its own copy equivalently. The accept
+/// loop and the drain are shared source, covered for every model by the contract tests.
 /// </summary>
 public class KeyValueServerTests
 {

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Security;
 
@@ -158,6 +159,51 @@ public class DatabaseServerTests
         // Assert
         server.Starts.ShouldBe(1);
         server.Running.ShouldBeTrue();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Server: the first listener failure is kept, and the stop throws it once after the stop core ran (#2316)")]
+    public async Task ReportListenerFailure_WhileRunning_ShouldBeThrownByTheStop()
+    {
+        // Arrange
+        var failure = new TimeoutException("The socket can no longer accept.");
+        var server = new TestServer(new TestEngine());
+        await server.StartAsync();
+        var before = server.Fault;
+
+        // Act
+        server.EndListener(failure);
+        server.EndListener(new InvalidOperationException("A later failure."));
+        bool runningAfterFailure = server.Running;
+        var thrown = await Record.ExceptionAsync(() => server.StopAsync());
+        await server.StopAsync();
+        await server.DisposeAsync();
+
+        // Assert
+        before.ShouldBeNull();
+        runningAfterFailure.ShouldBeTrue();
+        thrown.ShouldBeSameAs(failure);
+        server.Fault.ShouldBeSameAs(failure);
+        server.Stops.ShouldBe(1);
+        Should.Throw<ArgumentNullException>(() => server.EndListener(null!)).ParamName.ShouldBe("exception");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Server: a cancellation nobody asked for is no canceled stop (#2316)")]
+    public async Task ReportListenerFailure_Cancellation_ShouldBecomeAnAbortedConnection()
+    {
+        // Arrange
+        var released = new OperationCanceledException();
+        var server = new TestServer(new TestEngine());
+        await server.StartAsync();
+
+        // Act
+        server.EndListener(released);
+        var thrown = await Record.ExceptionAsync(() => server.StopAsync());
+
+        // Assert
+        var fault = server.Fault.ShouldBeOfType<ConnectionAbortedException>();
+        fault.Message.ShouldBe("The listener was released while its server was running.");
+        fault.InnerException.ShouldBeSameAs(released);
+        thrown.ShouldBeSameAs(fault);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Server session: the id is fixed and the handshake values are set once")]

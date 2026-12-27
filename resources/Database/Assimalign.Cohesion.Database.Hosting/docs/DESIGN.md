@@ -76,19 +76,23 @@ trigger a restart loop. Configure the orchestrator to restart on `/livez` and ro
 | Route | Checks | Result |
 | --- | --- | --- |
 | `/healthz` | All three | The full report, including the aggregate's descriptions and data |
-| `/readyz` | `database` and `database.accepting` (Ready only) | The minimum over all engine and database contributions and the outer host's accept gate |
+| `/readyz` | `database` and `database.accepting` (Ready only) | The minimum over all engine and database contributions and the accept gate |
 | `/livez` | `database.process` (Live only) | Healthy unless the outer Database host has failed or finished disposal while the listener still answers |
 
 The accept gate is Healthy only in `HostState.Started`, after every server has confirmed
-acceptance. A host with no servers follows the same gate. During startup and orderly drain,
+acceptance, and only while no server has a
+[failed listener](../../Assimalign.Cohesion.Database/docs/DESIGN.md#a-listener-that-fails-under-a-running-server-2316).
+For each one, the description and the data name the server's index, its engine and the failure's
+exception types. The event source has the message. A host with no servers follows the same gate. During startup and orderly drain,
 liveness stays Healthy while readiness is Unhealthy. After startup, readiness can be Degraded
 during a physical table rewrite or after a maintenance failure. An offline database or
 failed open makes readiness Unhealthy. Web.Health returns HTTP 200 for Healthy and Degraded,
 and 503 for Unhealthy. Other paths return 404.
 
 `database.process` reads only `HostState.Failed` and completion of the application's disposal
-task. It evaluates no engines and adds no component to `GetHealthAsync`. Model servers expose
-no signal that distinguishes an accept-loop fault from an orderly stop. Detecting a stalled
+task. It evaluates no engines and adds no component to `GetHealthAsync`. A failed listener does not
+affect it, although a restart would bind again: the restart would also end the open sessions and
+stop the servers that still accept. Detecting a stalled
 worker would require a progress signal and a deadline, neither of which liveness tracks.
 
 ## Transport-neutral health observations (#1790)
@@ -143,7 +147,7 @@ Diagnostic values are
 invariant strings and provisioning detail retains the existing 4,096 UTF-16-unit bound.
 
 The all-component GetHealthAsync evaluates engines independently. Its single-component overload
-evaluates only the named engine; database.accepting evaluates only the host gate, with no
+evaluates only the named engine; database.accepting evaluates only the accept gate, with no
 inventory. Both public forms propagate cancellation of the caller's token, including with zero
 engines. Other evaluation exceptions except OutOfMemoryException become Unhealthy for that engine's components, naming
 exception types only; other engines and database.accepting remain independent. The single form
