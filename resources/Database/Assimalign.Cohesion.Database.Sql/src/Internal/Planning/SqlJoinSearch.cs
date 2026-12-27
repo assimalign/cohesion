@@ -113,4 +113,15 @@ internal record SqlSearchedJoinPlan : SqlJoinPlan
     internal string ChosenOrder { get; }
     internal bool Reordered { get; }
     internal bool SourceOnly { get; }
+
+    /// <summary>
+    /// Gets the plan that runs when the rows that this plan keeps do not fit.
+    /// </summary>
+    internal SqlJoinPlan? Fallback { get; init; }
+
+    /// <summary>
+    /// Gets the rows of each table that the search worked with, or <see langword="null"/> when it used only
+    /// <see cref="SqlJoinPlan.InputEstimates"/>.
+    /// </summary>
+    internal double[]? InputSizes { get; init; }
 }

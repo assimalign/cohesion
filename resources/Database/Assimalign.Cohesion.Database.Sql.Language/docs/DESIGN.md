@@ -974,7 +974,7 @@ and ON scopes without recovering grouping from flattened text. SqlJoinClause ret
 UsingColumns separately from ON. The capability pre-scan skips advertised clauses and reports
 the first unadvertised construct, including deferred window forms after USING or LATERAL.
 The renderer and nesting measure traverse every item and condition; catalog-aware correlation binding belongs to the engine.
-The engine implements written-order steps; DIALECT.md defines LEFT null extension and the
+The engine decides in which order the steps run; DIALECT.md defines LEFT null extension and the
 common-typed merged expressions and modifier clearing for USING. Qualified SELECT wildcards expand each input's own visible columns; row-valued and qualified RETURNING uses keep CK00001. ORDER BY aliases and ordinals count visible wildcard output after USING merges.
 
 

@@ -12,12 +12,12 @@ internal sealed partial class SqlPlanner
     /// <summary>Attaches proven non-throwing singleton restrictions without changing ON/WHERE residuals.</summary>
     private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan, bool pinFirst = false)
     {
+        plan = AddWhereConditions(plan.Tree is null ? SimplifyNullRejectingOuterJoin(plan) : plan, pinFirst);
         if (plan.Tree is not null)
         {
             // Restrictions retain their written level across grouped and swapped boundaries.
             return PlanPartialJoinAccess(plan with { Inputs = plan.Bindings.MapToArray(_ => new SqlJoinInput(SqlScanPath.Instance, null)) });
         }
-        plan = SimplifyNullRejectingOuterJoin(plan);
         var filters = plan.Bindings.MapToArray(_ => new List<SqlBoundExpression>());
         var predicates = plan.Bindings.MapToArray(_ => new Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>());
         var nullable = new bool[plan.Bindings.Count];
@@ -32,7 +32,8 @@ internal sealed partial class SqlPlanner
         }
         foreach (var step in plan.Steps)
         {
-            foreach (var term in SqlPredicateImplication.Conjuncts(step.Condition))
+            // The conditions that a step has from the WHERE have been read there.
+            foreach (var term in SqlPredicateImplication.Conjuncts(step is SqlWhereJoinStep joined ? joined.Written.Condition : step.Condition))
             {
                 // An ON restriction on a LEFT input is safe only on the added (nullable) side.
                 // Later INNER conditions never filter an earlier nullable input below its LEFT.

@@ -22,6 +22,7 @@ internal sealed class SqlKeptRows : IDisposable
     private readonly long _budget;
     private readonly Dictionary<SqlKeyedRowsPath, SqlKeptScan> _scans = new(ReferenceEqualityComparer.Instance);
     private Dictionary<SqlJoinStep, SqlKeptJoin>? _joins;
+    private Dictionary<SqlJoinStep, SqlJoinStep>? _loops;
     private long _bytes;
     private bool _isClosed;
 
@@ -82,6 +83,23 @@ internal sealed class SqlKeptRows : IDisposable
     {
         (_joins ??= new(ReferenceEqualityComparer.Instance)).Add(step, join);
         return join;
+    }
+
+    /// <summary>
+    /// Gets the nested loop that takes the place of a step with a hash. It is the same one in every run, because
+    /// what a step keeps is found by the step itself.
+    /// </summary>
+    /// <param name="step">The step.</param>
+    /// <returns>The nested loop.</returns>
+    internal SqlJoinStep GetLoop(SqlJoinStep step)
+    {
+        _loops ??= new(ReferenceEqualityComparer.Instance);
+        if (!_loops.TryGetValue(step, out var loop))
+        {
+            loop = step with { Hash = null };
+            _loops.Add(step, loop);
+        }
+        return loop;
     }
 
     /// <summary>

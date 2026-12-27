@@ -52,20 +52,36 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlSelectPlan { Access: SqlScanPath } ||
             plan is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } unique } &&
                 unique.EqualityValues.Count == unique.Index.ColumnNames.Count) { return plan; }
-        if (!plan.ContainsRecursion) { return CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan)); }
+        bool canSpill = CanSpillValues && _definitions is { StatementMemoryBudget: >= 262144, Engine.TempSpace: not null } &&
+            StatementInput(plan) is SqlRelationPlan or SqlInsertSelectPlan;
+        if (!plan.ContainsRecursion)
+        { return CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan), canSpill); }
         var relations = new RecursiveRelations();
-        var costed = CostCore(plan, statement, cancellationToken, relations, JoinedDml(plan));
+        var costed = CostCore(plan, statement, cancellationToken, relations, JoinedDml(plan), canSpill);
         // A query that kept its plan names the relations it was bound to, and the rest of the
         // statement names costed ones. A recursive query must not run under two names.
         return relations.DefinitionChanged ? plan : costed;
     }
 
+    // A join below a window or below grouping sets keeps its rows in memory, and so does one beside a query that waits for a row.
+    private static bool InputCanSpill(SqlPlan plan) => plan switch
+    {
+        SqlWindowAggregatePlan or SqlGroupingSetsPlan or SqlCorrelatedSubqueryPlan => false,
+        SqlSubqueryPlan query => !query.Queries.Exists(static query => query.IsCorrelated || query.IsDeferred),
+        _ => true,
+    };
+
+    // EXISTS and a single value read the rows of a join directly, and the join has no temporary files then.
+    private static bool RunsWithFiles(SqlSubqueryBinding query)
+        => query is { Kind: SqlSubqueryKind.Scalar or SqlSubqueryKind.Exists, Query: not SqlJoinPlan };
+
     private SqlPlan CostCore(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
-        Dictionary<SqlDerivedRelation, SqlDerivedRelation> relations, bool retainedFrames)
+        Dictionary<SqlDerivedRelation, SqlDerivedRelation> relations, bool retainedFrames, bool canSpill)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         cancellationToken.ThrowIfCancellationRequested();
         bool definitionChanged = false;
+        bool inputCanSpill = canSpill && InputCanSpill(plan);
         var costed = plan switch
         {
             SqlDistinctOnPlan p => p.Input is SqlSelectPlan { Access: SqlOrderedIndexPath } scan
@@ -85,7 +101,7 @@ internal sealed partial class SqlPlanExecutor
             SqlRowScanPlan p when p.Body is not null || p.Queries.Count != 0 => p with
             {
                 Queries = RewriteQueries(p.Queries),
-                Body = p.Body is { } body ? body with { Query = Rewrite(body.Query) } : null,
+                Body = p.Body is { } body ? body with { Query = RewriteQuery(body.Query, canSpill) } : null,
             },
             SqlWindowAggregatePlan p => p with { Input = Rewrite(p.Input) },
             SqlGroupPlan p => p with { Input = Rewrite(p.Input) },
@@ -102,18 +118,24 @@ internal sealed partial class SqlPlanExecutor
         if (definitionChanged && relations is RecursiveRelations recursive) { recursive.DefinitionChanged = true; }
         return definitionChanged ? plan : costed;
 
-        SqlPlan Rewrite(SqlPlan child)
+        SqlPlan Rewrite(SqlPlan child) => RewriteQuery(child, inputCanSpill);
+
+        SqlPlan RewriteQuery(SqlPlan child, bool childCanSpill)
         {
             var rewritten = child is SqlSelectPlan { Access: SqlScanPath and not SqlOuterSeekPath { Fallback: SqlIndexSeekPath } } scan &&
                     !MayUseSpatial(scan.Where) ||
                 child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
                     seek.EqualityValues.Count == seek.Index.ColumnNames.Count
-                    ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
+                    ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames, childCanSpill);
             return rewritten is SqlNearestSelectPlan nearest ? ChooseNearest(nearest, statement, cancellationToken) : rewritten;
         }
 
         IReadOnlyList<SqlSubqueryBinding> RewriteQueries(IReadOnlyList<SqlSubqueryBinding> queries)
-            => queries.Count == 0 ? queries : queries.MapToArray(query => query with { Query = Rewrite(query.Query) });
+            => queries.Count == 0 ? queries : queries.MapToArray(query => query with
+            {
+                // IN (SELECT ...) has the files of its statement, also when it runs for each row.
+                Query = RewriteQuery(query.Query, query.Kind == SqlSubqueryKind.Set ? canSpill : inputCanSpill && RunsWithFiles(query)),
+            });
 
         SqlDerivedRelation RewriteRelation(SqlDerivedRelation relation)
         {
@@ -318,9 +340,13 @@ internal sealed partial class SqlPlanExecutor
         SqlJoinPlan CostRoutedJoin(SqlRoutedJoinPlan join)
         {
             // An INNER JOIN of three tables and more can start at any table. When it starts at another one and finds the rows of
-            // the target by an index, it stays as it is.
-            var bound = join.Steps.Count > 1 && join.Steps[0].Kind == SqlJoinType.Inner ? CostJoin(join) : null;
-            if (bound is not null && bound.FirstBinding != join.Target && bound.Steps[0].Access is not null) { return bound; }
+            // the target by an index, it stays as it is. The search for the order of tables that the WHERE joins has compared a
+            // start at each of them.
+            var kind = join.Steps[0].Kind;
+            var bound = kind == SqlJoinType.Inner && join.Steps.Count > 1 || kind != SqlJoinType.LeftOuter && HasWhereConditions(join)
+                ? CostJoin(join) : null;
+            if (bound is SqlSearchedJoinPlan { InputSizes: not null } ||
+                bound is not null && bound.FirstBinding != join.Target && bound.Steps[0].Access is not null) { return bound; }
             var own = bound?.Inputs[join.Target].Access ?? Choose(join.Bindings[join.Target].Source.Table!, join.Inputs[join.Target].Access);
             var limited = FollowRoutes(join, own, Choose, (table, seek, most) =>
                 ProbeRange(table, seek, statement, cancellationToken, ref definitionChanged, most), statement, cancellationToken);
@@ -329,9 +355,13 @@ internal sealed partial class SqlPlanExecutor
 
         // Keep the search callback's capture out of the ordinary one/two-input path.
         SqlJoinPlan? TrySearchJoin(SqlJoinPlan join, bool pinFirst)
-            => SearchJoinOrder(join, pinFirst, Choose, Probe,
-                (inputs, estimates) => CostJoin(join with { Inputs = inputs, InputEstimates = estimates }, pinFirst),
-                retainedFrames, cancellationToken);
+        {
+            Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> cost = (inputs, estimates) =>
+                CostJoin(join with { Inputs = inputs, InputEstimates = estimates }, pinFirst);
+            return !pinFirst && !retainedFrames && HasWhereConditions(join)
+                ? SearchWhereOrder(join, Choose, Probe, cost, canSpill, cancellationToken)
+                : SearchJoinOrder(join, pinFirst, Choose, Probe, cost, retainedFrames, cancellationToken);
+        }
 
         SqlJoinPlan CostJoin(SqlJoinPlan join, bool pinFirst = false)
         {
@@ -356,8 +386,9 @@ internal sealed partial class SqlPlanExecutor
             }
             // The join starts at the rows that a result can contain. It has the place where a route has put it.
             bool startsAtKeys = join.Inputs.Count != 0 && join.Inputs[join.FirstBinding].Access is SqlJoinKeysPath;
-            // Preserve the allocation/probe contract of one- and two-relation queries.
-            if (join.InputEstimates is null && join.Bindings.Count >= 3 && !startsAtKeys &&
+            // Preserve the allocation/probe contract of one- and two-relation queries. Two tables that only
+            // the WHERE joins have no order yet.
+            if (join.InputEstimates is null && join.Bindings.Count >= (!pinFirst && HasWhereConditions(join) ? 2 : 3) && !startsAtKeys &&
                 TrySearchJoin(join, pinFirst) is { } searched)
             {
                 if (searched is SqlSearchedJoinPlan search) { JoinSearchCompleted?.Invoke(search); }
@@ -429,10 +460,10 @@ internal sealed partial class SqlPlanExecutor
                 {
                     // Keep the flat probe stream and its WHERE timing. A
                     // computed build uses a frame with the original bound ordinals.
-                    if (!pinFirst && step.Access is null &&
+                    if (!pinFirst && step.Access is null && (step is SqlWhereJoinStep ||
                         step.Condition is SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality &&
-                        (equality.Left is not SqlBoundColumn || equality.Right is not SqlBoundColumn) &&
-                        SqlPlanner.HashKeys(equality, join.Bindings, join.Columns, inner, fullFrame: true,
+                        (equality.Left is not SqlBoundColumn || equality.Right is not SqlBoundColumn)) &&
+                        SqlPlanner.HashKeys(step.Condition, join.Bindings, join.Columns, inner, fullFrame: true,
                             allowFallibleKeys: true) is { Computed: true } computed)
                     {
                         steps[i] = step with { Hash = computed };
@@ -563,6 +594,12 @@ internal sealed partial class SqlPlanExecutor
                 var count = tree.CountRange(statement.Snapshot, IndexKeyRange.All, cancellationToken: token);
                 CostProbeCompleted?.Invoke(count);
                 if (!_indexManager.TryGetIndex(owner, name, out var current) || !ReferenceEquals(tree, current)) { return false; }
+                // A count that ends early is the same for every larger table.
+                if (!count.IsComplete && plan.InputSizes is { } sizes)
+                {
+                    double size = tree.EstimateRange(IndexKeyRange.All);
+                    if (size > 2 * sizes[i] || 2 * size < sizes[i]) { return false; }
+                }
                 observed = count;
             }
             if (observed != plan.InputEstimates![i]) { return false; }

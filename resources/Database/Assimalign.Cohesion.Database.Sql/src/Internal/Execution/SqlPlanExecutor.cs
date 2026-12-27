@@ -2388,7 +2388,7 @@ internal sealed partial class SqlPlanExecutor
             return SeekRows(table, seek, index, statement, cancellationToken);
         }
 
-        if (access is SqlKeyedRowsPath keyed) { return ReadKeyedRows(table, keyed, frame, statement, cancellationToken); }
+        if (access is SqlKeyedRowsPath keyed) { return ReadKeyedRows(table, keyed, false, frame, statement, cancellationToken); }
         statement.Metrics.AccessPath = "scan";
         return Scan(table, statement, cancellationToken);
     }

@@ -266,6 +266,12 @@ public sealed class SqlOuterSeekTests
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.ord = o.id) FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.id = o.id) FROM ord o WHERE o.id < 4", 9, "1,1;2,1;3,1")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = o.id AND p.kind = o.kind)" +
+        " FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM ord p JOIN item i ON p.id = i.n WHERE i.ord = o.id AND p.kind = o.kind)" +
+        " FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
+    [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i, ord p WHERE p.id = i.n AND i.ord = o.id AND p.kind = o.kind)" +
+        " FROM ord o WHERE o.id < 4", 63, "1,10;2,10;3,10")]
     [InlineData("SELECT o.id, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE p.id = o.id) FROM ord o WHERE o.id < 4", 906, "1,10;2,10;3,10")]
     [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i WHERE i.ord = r.n) FROM r", 40, "1,10;2,10;3,10")]
     [InlineData(recursion + "SELECT r.n, (SELECT COUNT(*) FROM item i JOIN ord p ON p.id = i.n WHERE i.ord = r.n) FROM r", 70, "1,10;2,10;3,10")]

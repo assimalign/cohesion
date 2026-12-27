@@ -385,6 +385,37 @@ public sealed class MaintenanceCapacityTests
             MaintenanceInterval = TimeSpan.FromHours(1), TimeProvider = clock,
             WorkerFailureMinimumPasses = 1, WorkerFailureWindow = TimeSpan.FromSeconds(1),
         });
+        using var held = new ManualResetEventSlim();
+        var worker = engine.Workers.Single(current => current.Kind == kind);
+        var checkpoint = engine.Workers.OfType<SqlCheckpointWorker>().Single();
+        var write = engine.Workers.OfType<SqlPageWriteBackWorker>().Single();
+        var purge = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
+        var completed = new ConcurrentDictionary<string, bool>();
+        var hung = new ConcurrentDictionary<SqlDatabase, bool>();
+        int reached = 0;
+        // A pass begins behind the database that was served last, which differs from run to run. The first seventy
+        // databases that it reaches hang, so they take all lanes before a healthy one has its turn.
+        void Hold(SqlDatabase database)
+        {
+            if (hung.GetOrAdd(database, _ => Interlocked.Increment(ref reached) <= 70))
+            {
+                if (kind == DatabaseEngineWorkerKind.Checkpoint) { engine.CheckpointNeededSignal.Set(); }
+                held.Wait();
+            }
+        }
+        // The write-back begins the next work in the visit that collects a slow one. The reason of the visit belongs
+        // to that next work, and only the units show that pages were written.
+        void Observe(DatabaseWorkerPass pass)
+        {
+            foreach (var visit in pass.Visits.Where(visit => kind == DatabaseEngineWorkerKind.Checkpoint
+                ? visit.Reason == DatabaseWorkerPass.VisitReason.Completed : visit.WorkUnits > 0))
+            {
+                completed.TryAdd(visit.Database, true);
+            }
+        }
+        // The version purge has passes of its own while the databases are created, and a pass takes its observer when
+        // it begins. So the observer comes first, or a full pass could serve healthy databases unseen.
+        if (kind == DatabaseEngineWorkerKind.VersionPurge) { purge.PassCompleted = Observe; }
         var databases = new SqlDatabase[100];
         for (int index = 0; index < databases.Length; index++)
         {
@@ -394,33 +425,8 @@ public sealed class MaintenanceCapacityTests
             await session.ExecuteAsync("INSERT INTO t VALUES (1)");
             database.DataStorage.OnCheckpointNeeded = null;
         }
-        using var held = new ManualResetEventSlim();
-        var worker = engine.Workers.Single(current => current.Kind == kind);
-        var checkpoint = engine.Workers.OfType<SqlCheckpointWorker>().Single();
-        var write = engine.Workers.OfType<SqlPageWriteBackWorker>().Single();
-        var purge = engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
         using var events = new EventSourceRecorder(EventSource.GetSources().Single(source =>
             source.Name == "Assimalign.Cohesion.Database"), EventLevel.Warning);
-        var completed = new int[100];
-        int hung = 0;
-        void Hold(SqlDatabase database)
-        {
-            if (Array.IndexOf(databases, database) < 70)
-            {
-                Interlocked.Increment(ref hung);
-                if (kind == DatabaseEngineWorkerKind.Checkpoint) { engine.CheckpointNeededSignal.Set(); }
-                held.Wait();
-            }
-        }
-        void Observe(DatabaseWorkerPass pass)
-        {
-            foreach (var visit in pass.Visits.Where(visit => visit.Reason == DatabaseWorkerPass.VisitReason.Completed
-                && (kind == DatabaseEngineWorkerKind.Checkpoint || visit.WorkUnits > 0)))
-            {
-                int index = Array.FindIndex(databases, database => database.Name.ToString() == visit.Database);
-                if (index >= 0) { Interlocked.Increment(ref completed[index]); }
-            }
-        }
         if (kind == DatabaseEngineWorkerKind.Checkpoint)
         {
             checkpoint.BeforeCheckpoint = Hold;
@@ -432,7 +438,7 @@ public sealed class MaintenanceCapacityTests
         else
         {
             if (kind == DatabaseEngineWorkerKind.PageWriteBack) { write.BeforeDatabase = Hold; write.PassCompleted = Observe; }
-            if (kind == DatabaseEngineWorkerKind.VersionPurge) { purge.BeforeDatabase = Hold; purge.PassCompleted = Observe; }
+            if (kind == DatabaseEngineWorkerKind.VersionPurge) { purge.BeforeDatabase = Hold; }
             clock.Advance(TimeSpan.FromHours(1));
         }
         var duration = Stopwatch.StartNew();
@@ -440,11 +446,11 @@ public sealed class MaintenanceCapacityTests
         {
             // Act: capacity must be reclaimed without releasing any of the hung lanes.
             do { worker.RunIteration(CancellationToken.None); await Task.Delay(10); }
-            while (completed.Skip(70).Any(count => count == 0) && duration.Elapsed < TimeSpan.FromMinutes(1));
+            while (completed.Count < 30 && duration.Elapsed < TimeSpan.FromMinutes(1));
 
             // Assert: every healthy database makes real worker progress and stays available.
-            completed.Skip(70).Count(count => count > 0).ShouldBe(30);
-            hung.ShouldBeGreaterThanOrEqualTo(64);
+            completed.Count.ShouldBe(30);
+            hung.Values.Count(isHung => isHung).ShouldBeGreaterThanOrEqualTo(64);
             worker.FailureCount.ShouldBeGreaterThan(0);
             worker.Fault.ShouldNotBeNull();
             engine.State.ShouldBe(EngineState.Faulted);

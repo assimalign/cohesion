@@ -24,7 +24,7 @@ public sealed class SqlJoinSearchDifferentialTests
 
     public SqlJoinSearchDifferentialTests(ITestOutputHelper output) { _output = output; }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: exact corpus preserves b6224ec66 order, cost and counters (#1629)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: exact corpus preserves f7a6f3da1 order, cost and counters (#1629)")]
     public async Task Cost_ExactGeneratedCorpus_ShouldPreservePlans()
     {
         // Arrange: powers-of-two minus one make index work exact on every platform.
@@ -66,10 +66,12 @@ public sealed class SqlJoinSearchDifferentialTests
                             { for (int left = 0; left < right; left++) { crossing.Add($"t{left}.{key}=t{right}.{key}"); } }
                             else if (shape != "disconnected" || right != count / 2)
                             { crossing.Add($"t{(shape == "star" ? 0 : right - 1)}.{key}=t{right}.{key}"); }
+                            terms.AddRange(physical == "loop" ? crossing : []);
+                            bool isLast = right == count - 1 && terms.Count != 0;
                             if (physical != "loop" && crossing.Count != 0) { from += $" JOIN {Table(right)} ON " + string.Join(" AND ", crossing); }
-                            else { from += $" CROSS JOIN {Table(right)}"; terms.AddRange(crossing); }
+                            else { from += isLast ? $" JOIN {Table(right)} ON " + string.Join(" AND ", terms) : $" CROSS JOIN {Table(right)}"; }
                         }
-                        string query = "SELECT t0.id FROM " + from + (terms.Count == 0 ? "" : " WHERE " + string.Join(" AND ", terms));
+                        string query = "SELECT t0.id FROM " + from;
                         var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(query).Statement.SqlExpression);
                         var selected = executor.Cost(written, context, CancellationToken.None).ShouldBeAssignableTo<SqlJoinPlan>();
                         string record = $"{count}/{shape}/{physical}|";
@@ -88,9 +90,9 @@ public sealed class SqlJoinSearchDifferentialTests
             string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprints.ToString())));
             _output.WriteLine($"cases={cases}; fingerprint={digest}");
 
-            // Assert: recorded against unmodified b6224ec66, before the allocation refactor.
+            // Assert: recorded against unmodified f7a6f3da1. The conditions stand in ON, because those of a WHERE have a search of their own.
             cases.ShouldBe(84);
-            digest.ShouldBe("ABE0F8BC91739278A0C7AF0A3D8D1CF97CB9862464AB38266F2B38DF5EBD2B1D");
+            digest.ShouldBe("FAD6E63D8D35EA11872F4A54EAA297D00DD252148CA61C0493C7F9B7CF84373D");
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }

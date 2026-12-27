@@ -129,8 +129,10 @@ public sealed class SqlLanguageConformanceTests
                 detail.Contains("reordered=false", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Conformance: heuristic join search preserves output columns, ordering and EXPLAIN (#1629)")]
-    public async Task ExecuteAsync_LargeJoinSearchCorpus_ShouldPreserveColumns()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: heuristic join search preserves output columns, ordering and EXPLAIN (#1629)")]
+    [InlineData(false, "join_search=greedy_connected")]
+    [InlineData(true, "search_method=greedy_connected")]
+    public async Task ExecuteAsync_LargeJoinSearchCorpus_ShouldPreserveColumns(bool inWhere, string method)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("large-search-conformance", new());
@@ -140,14 +142,13 @@ public sealed class SqlLanguageConformanceTests
         await ExecuteAsync(session, "CREATE TABLE s(id INT PRIMARY KEY,k INT)");
         await ExecuteAsync(session, "INSERT INTO t VALUES(2,2),(1,1)");
         await ExecuteAsync(session, "INSERT INTO s VALUES(1,1)");
-        string from = "t r0,t r1," + string.Join(',', Enumerable.Range(2, 10).Select(i => $"s r{i}"));
-        string query = "SELECT r11.id,r1.id,r0.id FROM " + from + " WHERE " +
-            string.Join(" AND ", Enumerable.Range(1, 11).Select(i => $"r{i - 1}.k=r{i}.k"));
+        string query = "SELECT r11.id,r1.id,r0.id FROM " + SqlGreedyJoinSearchTests.Join(
+            Enumerable.Range(0, 12).Select(i => i < 2 ? $"t r{i}" : $"s r{i}"), Enumerable.Range(1, 11).Select(i => $"r{i - 1}.k=r{i}.k"), inWhere);
 
         // Act / Assert
         await ExpectRowsAsync(session, query + " ORDER BY r0.id", [[1, 1, 1]]);
         (await RowsAsync(session, "EXPLAIN " + query)).SelectMany(row => row).OfType<string>()
-            .ShouldContain(detail => detail.Contains("join_search=greedy_connected", StringComparison.Ordinal) &&
+            .ShouldContain(detail => detail.Contains(method, StringComparison.Ordinal) &&
                 detail.Contains("collapse_limit=8", StringComparison.Ordinal));
     }
 

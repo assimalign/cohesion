@@ -22,7 +22,11 @@ internal sealed partial class SqlPlanExecutor
         if (derivedRows is null || plan.Steps.Count == 0 || !HasDerivedText(plan)) { return plan; }
         var read = new HashSet<int>();
         foreach (var step in plan.Steps)
-        { if (LeavesOutPairs(step)) { SqlPlanner.AddHashColumns(step.Condition!, read, plan.Columns); } }
+        {
+            if (LeavesOutPairs(step)) { SqlPlanner.AddHashColumns(step.Condition!, read, plan.Columns); }
+            // The WHERE may reach such a value for fewer pairs than the step, or for none.
+            else if (step is SqlWhereJoinStep added) { read.UnionWith(added.Text); }
+        }
         foreach (var input in plan.Inputs)
         { if (input is SqlDerivedTextInput { TextFilter: var filter }) { SqlPlanner.AddHashColumns(filter, read, plan.Columns); } }
         bool found = false;
@@ -46,27 +50,50 @@ internal sealed partial class SqlPlanExecutor
     // A nested loop spools its inner rows, or reads a function again, where a hash cannot spill:
     // below DISTINCT and in a tree with a function. Every hash is complete before the first row
     // of the join, so a join on derived text or CHAR whose hash does not fit starts again as a loop.
-    private async IAsyncEnumerable<object?[]> EnumerateTextJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
+    // So does a join with conditions of the WHERE: the loop needs no memory that the hash asked for.
+    // Such a join first turns to the order in which the statement names its tables, where it left that.
+    private async IAsyncEnumerable<object?[]> EnumerateJoinRowsWithRestartAsync(SqlJoinPlan plan, SqlStatementContext statement,
         bool[] sharedColumns, [EnumeratorCancellation] CancellationToken cancellationToken,
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows,
         (int Binding, IReadOnlyList<object?[]> Rows)? dmlTarget, bool streamRoot, SqlDatabaseSession? spillOwner)
     {
         var rows = Start(plan);
+        SqlBoundExpression? moved = null;
+        SqlExpressionEvaluator? evaluator = null;
         try
         {
             bool found;
-            try { found = await rows.MoveNextAsync().ConfigureAwait(false); }
-            catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
+            while (true)
             {
-                var pairs = ComparePairs(plan, statement.Metrics, fixedText: true);
-                if (ReferenceEquals(pairs, plan)) { throw; }
+                try
+                {
+                    found = await rows.MoveNextAsync().ConfigureAwait(false);
+                    break;
+                }
+                catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
+                {
+                    var smaller = (plan as SqlSearchedJoinPlan)?.Fallback;
+                    if (smaller is null)
+                    {
+                        smaller = KeepsFirstInput(plan) ? StartAtFirstInput(plan, statement.Metrics)
+                            : ComparePairs(plan, statement.Metrics, fixedText: true);
+                    }
+                    else
+                    {
+                        // The caller checks the WHERE of the plan that it started, which leaves these conditions to its steps.
+                        moved = smaller.Where;
+                        evaluator = ExecutionEvaluator(null, cancellationToken);
+                        if (statement.Metrics.Analysis(plan) is { } work) { work.WrittenOrderRuns++; }
+                    }
+                    if (ReferenceEquals(smaller, plan)) { throw; }
+                    plan = smaller;
+                }
                 await rows.DisposeAsync().ConfigureAwait(false);
-                rows = Start(pairs);
-                found = await rows.MoveNextAsync().ConfigureAwait(false);
+                rows = Start(plan);
             }
             while (found)
             {
-                yield return rows.Current;
+                if (evaluator is null || evaluator.Matches(moved, rows.Current)) { yield return rows.Current; }
                 found = await rows.MoveNextAsync().ConfigureAwait(false);
             }
         }
@@ -77,13 +104,34 @@ internal sealed partial class SqlPlanExecutor
                 .GetAsyncEnumerator(cancellationToken);
     }
 
-    private static bool HasTextHash(SqlJoinPlan plan)
+    private static bool CanStartAgain(SqlJoinPlan plan)
     {
+        if (plan is SqlSearchedJoinPlan { Fallback: not null } || KeepsFirstInput(plan)) { return true; }
         bool found = false;
         for (int i = 0; i < plan.Steps.Count; i++) { found |= LeavesOutPairs(plan.Steps[i]); }
-        if (!found) { return false; }
+        if (!found || HasWhereConditions(plan)) { return found; }
         for (int i = 0; i < plan.Columns.Count; i++) { if (IsFixedText(plan.Columns[i].Type)) { return true; } }
         return HasDerivedText(plan);
+    }
+
+    // A join with conditions of the WHERE may start at its second table and keep the rows of the first one. Started
+    // at the first table it keeps only rows of the others.
+    private static bool KeepsFirstInput(SqlJoinPlan plan)
+        => plan is { Tree: null, FirstBinding: 1 } and not SqlSearchedJoinPlan && plan.Steps[0].Access is null && HasWhereConditions(plan);
+
+    // The hash of the first step holds the rows of the first table, so that step compares pairs. Later steps keep theirs.
+    private static SqlJoinPlan StartAtFirstInput(SqlJoinPlan plan, SqlStatementMetrics? metrics)
+    {
+        var steps = new SqlJoinStep[plan.Steps.Count];
+        for (int i = 0; i < steps.Length; i++) { steps[i] = plan.Steps[i]; }
+        if (steps[0].Hash is not null) { steps[0] = metrics?.CompareInsteadOfHash(steps[0]) ?? steps[0] with { Hash = null }; }
+        return plan with { FirstBinding = 0, Steps = steps };
+    }
+
+    private static bool HasWhereConditions(SqlJoinPlan plan)
+    {
+        for (int i = 0; i < plan.Steps.Count; i++) { if (plan.Steps[i] is SqlWhereJoinStep) { return true; } }
+        return false;
     }
 
     private static bool IsFixedText(DatabaseTypeInfo type) => (type.ElementType ?? type).Type == DatabaseType.Character;
@@ -137,8 +185,10 @@ internal sealed partial class SqlPlanExecutor
                 : input),
         };
 
-    // Runs the hash steps that read derived text, and with fixedText those that read a CHAR column,
-    // as nested loops. Returns the plan itself when it has none.
+    // Runs the hash steps that read derived text as nested loops, and the steps that got a condition on such
+    // text from the WHERE as they are written. A hash that does not fit starts again with fixedText: then the
+    // text is valid, and the steps that read a CHAR column are loops as well, or every step when conditions of
+    // the WHERE are among them. Returns the plan itself when no step changes.
     private static SqlJoinPlan ComparePairs(SqlJoinPlan plan, SqlStatementMetrics metrics, bool fixedText = false)
     {
         bool changed = false;
@@ -146,14 +196,22 @@ internal sealed partial class SqlPlanExecutor
         foreach (var step in plan.Steps)
         {
             var kept = step;
-            if (LeavesOutPairs(step) && ReadsDerivedText(plan, step.Condition!, fixedText))
-            {
-                kept = metrics.CompareInsteadOfHash(step);
-                changed = true;
-            }
+            if (!fixedText && step is SqlWhereJoinStep { Text.Count: > 0 } added) { kept = metrics.CompareAsWritten(step, added.Written); }
+            else if (LeavesOutPairs(step) && (fixedText && HasWhereConditions(plan) || ReadsDerivedText(plan, step.Condition!, fixedText)))
+            { kept = metrics.CompareInsteadOfHash(step); }
+            changed |= !ReferenceEquals(kept, step);
             compared.Add(step, kept);
         }
         return !changed ? plan : plan with { Steps = plan.Steps.MapToArray(step => compared[step]), Tree = plan.Tree?.ReplaceSteps(compared) };
+    }
+
+    // The rows of a pulled input come one at a time, so nothing looks at their text before the join starts. A pair
+    // with text that no comparison accepts is joined as the statement writes it, and only the WHERE can fail for it.
+    private static SqlJoinStep PairStep(SqlJoinStep step, object?[] row, CancellationToken token)
+    {
+        if (step is not SqlWhereJoinStep added) { return step; }
+        foreach (int ordinal in added.Text) { if (!IsValidText(row[ordinal], token)) { return added.Written; } }
+        return step;
     }
 
     private static bool ReadsDerivedText(SqlJoinPlan plan, SqlBoundExpression condition, bool fixedText)
