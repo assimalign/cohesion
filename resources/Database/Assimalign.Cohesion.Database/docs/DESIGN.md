@@ -1532,7 +1532,7 @@ forwards, so keywords scope out-of-process tools only.
 | 34 | `EngineDisposeFailed` | Error | — | `engineName`, `model`, `failureCount`, `exceptionType`, `exceptionMessage` (the first failure collected) | `DatabaseEngine.DisposeAsync`, before event 7 |
 | 35 | `WorkerLaneDelayed` | Warning | — | `workerName`, `workerKind`, `database`, `reason`, `elapsedSeconds` | Stuck admission slot or capacity deferral; at most once per second per database |
 | 36 | `WorkerLaneDisposalWaiting` | Warning | — | `workerName`, `workerKind`, `database`, `elapsedSeconds` | Once per second for each running lane while disposal joins it |
-| 37 | `PrincipalUndeclared` | Warning | — | `engineName`, `model`, `database`, `principal`, `role` | The build of an engine, for each stored principal of a declared database that the program does not declare. It keeps its role |
+| 37 | `PrincipalUndeclared` | Warning | — | `engineName`, `model`, `database`, `principal`, `role` | A stored principal of a declared database has neither a current declaration nor the runtime management mark. It keeps its role |
 | 38 | `ServerListenerFailed` | Error | — | `engineName`, `model`, `serverType`, `exceptionType`, `exceptionMessage` | `DatabaseServer.ReportListenerFailure`, once: the listener of a running server failed, or was released under it |
 
 `consecutiveFailures` counts failed passes of that database since owner decision 25: a pass that
@@ -1916,33 +1916,28 @@ refuses the request over its limit before it decodes a value.
 
 ## Principals and roles
 
-The handshake gives a server session two values, set together and once: the caller, which is the
-`ClaimsPrincipal` that the authenticator returned, and the caller's `DatabaseRole` in the session's
-database. Until then the role is `None`.
+The handshake sets the authenticated caller (`ClaimsPrincipal`) and its `DatabaseRole` together.
+Until login the role is `None`. A role claim says what the issuer thinks about the caller, so
+nothing here asks `ClaimsPrincipal.IsInRole`. The database assigns the role from its own
+principals. The session keeps that role for its lifetime.
 
-- **One check before every request.** The server session of each model calls `ThrowIfNotPermitted`
-  with the role that the request needs before it executes anything. A lower role is refused with
-  `CK07106`, which names both roles and the principal. On the wire this is an ordinary failed
-  request: an `ExecutionFailure` with that diagnostic. The session can send the next request, except
-  a Blob session, which ends after every failed request. A ping and the end of a session need no
-  role.
-- **The role comes from the database, never from the claims.** A role claim is what the issuer says
-  about the caller, so nothing here asks `ClaimsPrincipal.IsInRole`. The role is decided once, at
-  the login, from the principals that the database stores
-  ([below](#principals-stored-in-a-database)).
-- **Every model admits owners only.** No model says yet which of its requests a reader or a writer
-  may send, so each request needs `Owner`. A request whose role nobody has decided is refused too
-  much, never too little.
-- **Only `DatabaseAuthenticator.AllowAll` makes every caller an owner.** It proves nobody, so an
-  application that uses it trusts everyone who can connect. A server without an authenticator on
-  loopback uses it and keeps full access for every caller. The server recognizes this
-  authenticator, not the caller that it returns: an authenticator that wraps it returns the same
-  caller, who then needs a principal like everybody else.
-- **A session in the engine's own process has no principal and no check.** Code that runs there can
-  already reach the engine's memory and files.
-
-These parts are not there: a way to add, change or remove a principal while the program runs; the
-role that each request of a model needs; rights on single objects; an event for a refused request.
+- **Each request needs a minimum role.** SQL checks the parsed statement and protects sequence
+  writes and reads of user metadata at execution. The other models require `Owner` for every
+  request. An unclassified statement requires `Owner` so a missing rule can refuse too much,
+  never too little. Pings and termination need no role. The server's `ThrowIfNotPermitted` reports
+  `CK07106` with the principal and both roles. This is an ordinary `ExecutionFailure`. A SQL
+  session and its open transaction can continue. Blob ends its session after any failed request.
+- **A change can end a SQL login.** Before Execute or CopyTo the server compares the principal
+  image with the one it checked. If the reference differs, it finds the highest external role
+  again. For a password login it checks the stored name, role and verifier identity against the
+  principal that supplied the challenge. Recreating a name makes a fresh verifier. A missing or
+  changed grant ends the session with `NotAuthorized` and `CK07110`. The session rolls back
+  any open transaction. The client must connect again.
+- **`DatabaseAuthenticator.AllowAll` grants ownership.** An application using it trusts everyone
+  who can connect. The server recognizes the authenticator instance itself. A wrapper returning
+  the very same caller still needs a matching principal.
+- **A session the program creates directly has full rights.** Code in the engine's own process
+  can already reach its memory and files.
 
 ### Principals stored in a database
 
@@ -1969,19 +1964,22 @@ and they do not hold for any other. The five engines compile the same source for
   A second declaration with the same name or the same origin is refused. A declared principal also
   takes the place of a stored one that has another name and the same origin. Otherwise a principal
   that got a new name and a lower role would keep the higher role through its old name.
-- **Removing a declaration removes no principal.** The stored one keeps its role, and every build
-  that finds it writes event 37. Until there is a command for it, a program can only lower the role,
-  or declare the name or the origin for another principal.
-- **A database that a program creates while it runs has no principals.** Until a build declares
-  some, only the program itself and a server with `AllowAll` reach it.
-- **A principal is a record in the storage of its database.** The records belong to the owner
-  `ulong.MaxValue - 255` in every engine, which no engine gives to other data. So the journal covers
-  them, and a copy of the database's files carries them. A record starts with the 16 bytes that hold
-  a version stamp elsewhere, all zero, because no transaction of a session writes it. The name, the
-  role, the kind of the origin, the issuer and the subject or group follow in the form of an index
-  key. A principal with a password has the salt, the number of rounds and two keys in place of the
-  last two. One storage transaction writes the changes of a build, so a crash leaves all of them or
-  none. A build that changes nothing writes nothing.
+- **A declaration protects a name.** SQL owners can create, alter and drop users. Both Apply and
+  Verify protect the program's declarations from ALTER and DROP. Removing a declaration leaves
+  the stored principal and its role in place. Event 37 identifies these entries on each build of
+  the declared database. `DROP USER` removes one and `ALTER USER` marks it as managed at runtime.
+  A database created at runtime starts empty. The program or an `AllowAll` connection can create
+  its first SQL user.
+- **One record holds each principal.** The owner is `ulong.MaxValue - 255` in every model. A zero
+  version stamp occupies the first 16 bytes. The name, role and origin kind follow in index key
+  encoding, then either issuer and subject or group, or salt, rounds and two keys. Only a record
+  managed at runtime ends with an extra Int8 of 1. The mark participates in equality. An identical
+  declaration in Apply therefore replaces the record and clears the mark. Event 37 skips marked
+  users. The journal and backups cover these records.
+- **Publication is atomic.** One physical transaction writes a build's changes or a single SQL
+  change. A writer constructs a frozen image of the records, origin roles and declared names
+  before commit and publishes it with one volatile assignment after confirmation. A login reads
+  one image. A build that changes nothing writes nothing.
 - **An open reads all principals, and a login reads memory only.** A record that cannot be decoded
   fails the open with `CK06003`, as a damaged catalog does. So do two records with one name or one
   origin. A database never opens with a part of its principals.
@@ -1999,8 +1997,9 @@ The two sides run SCRAM-SHA-256 (RFC 5802 and RFC 7677), as PostgreSQL does. The
 [Protocol design](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#login-methods) has the
 messages.
 
-- **The password never leaves the client, and no database stores it.** The principal's record has a
-  random salt, the number of rounds and two keys that are calculated from the password. They can
+- **During login the password never leaves the client, and no database stores it.** Setting a
+  password with `CREATE USER` or `ALTER USER` sends its text to the server. The principal's record
+  holds a verifier with a random salt, the number of rounds and two derived keys. The keys can
   check a login. They cannot log in. Somebody who has the files can try passwords against the keys,
   and each try costs 600,000 rounds of PBKDF2 with HMAC-SHA-256, the number that OWASP recommends.
 - **The client does the slow calculation.** The server needs a few hashes for a login, so nobody can
@@ -2027,9 +2026,8 @@ messages.
   text in messages, logs and the debugger. No exception, event or debugger view of the database
   shows a password, a salt or a key.
 
-These parts are not there: a delay or a lock after failed tries; the variant of the method that ties
-a login to its TLS connection (`SCRAM-SHA-256-PLUS`); a way to change a password while the program
-runs.
+The SQL engine uses the same builder validation as a declaration and derives the verifier before
+acquiring DDL or storage locks. Login throttling and SCRAM-SHA-256-PLUS are outside this contract.
 
 ## Error and construction conventions (#1470)
 

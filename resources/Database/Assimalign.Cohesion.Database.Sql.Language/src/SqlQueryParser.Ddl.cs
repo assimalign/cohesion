@@ -59,6 +59,7 @@ public sealed partial class SqlQueryParser
         {
             return ParseCreateDomain(ref lexer, pos);
         }
+        if (IsWord(ref lexer, "USER")) { return ParseUser(ref lexer, pos, SqlQueryCommandType.Create); }
         if (IsWord(ref lexer, "SEQUENCE"))
         {
             return ParseSequence(ref lexer, pos, alter: false);
@@ -624,6 +625,7 @@ public sealed partial class SqlQueryParser
     {
         var pos = lexer.Current.Position;
         Advance(ref lexer); // consume ALTER
+        if (IsWord(ref lexer, "USER")) { return ParseUser(ref lexer, pos, SqlQueryCommandType.Alter); }
         if (IsWord(ref lexer, "SEQUENCE")) { return ParseSequence(ref lexer, pos, alter: true); }
         if (IsWord(ref lexer, "TYPE")) { return ParseAlterType(ref lexer, pos); }
 
@@ -960,6 +962,7 @@ public sealed partial class SqlQueryParser
     {
         var pos = lexer.Current.Position;
         Advance(ref lexer); // consume DROP
+        if (IsWord(ref lexer, "USER")) { return ParseUser(ref lexer, pos, SqlQueryCommandType.Drop); }
         if (IsWord(ref lexer, "SEQUENCE")) { return ParseDropSequence(ref lexer, pos); }
 
         if (IsKeyword(ref lexer, "VIEW")) { return ParseDropView(ref lexer, pos); }

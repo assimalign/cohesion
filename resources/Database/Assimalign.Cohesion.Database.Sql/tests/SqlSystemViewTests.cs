@@ -62,6 +62,7 @@ public sealed class SqlSystemViewTests
         await session.ExecuteAsync("CREATE SEQUENCE item_ids", cancellationToken: token);
         await session.ExecuteAsync("CREATE TYPE mood AS ENUM ('blue', 'red')", cancellationToken: token);
         await session.ExecuteAsync("CREATE DOMAIN positive AS INT CHECK (VALUE > 0)", cancellationToken: token);
+        await session.ExecuteAsync("CREATE USER app FROM EXTERNAL PROVIDER ISSUER 'org' SUBJECT 'app' ROLE reader", cancellationToken: token);
 
         foreach (var view in SqlSystemViews.Relations)
         {

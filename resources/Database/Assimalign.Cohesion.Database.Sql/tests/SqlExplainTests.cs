@@ -185,7 +185,12 @@ public sealed class SqlExplainTests
         // Assert
         types.ShouldNotBeEmpty();
         foreach (var type in types)
-        { SqlPlanner.DescribeOperator((SqlPlan)RuntimeHelpers.GetUninitializedObject(type)).ShouldNotBeNullOrEmpty(type.Name); }
+        {
+            // User DDL carries its operator on the plan itself. Supply the required name.
+            var plan = type == typeof(SqlUserPlan) ? new SqlUserPlan("CreateUser", "app")
+                : (SqlPlan)RuntimeHelpers.GetUninitializedObject(type);
+            SqlPlanner.DescribeOperator(plan).ShouldNotBeNullOrEmpty(type.Name);
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - EXPLAIN: DDL records retain mappings while DDL prefixes remain refused")]

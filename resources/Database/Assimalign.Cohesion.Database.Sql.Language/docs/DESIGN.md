@@ -256,6 +256,19 @@ names remain usable. The dialect records one identity per table, root constant s
 defaults, repeated-option limits and all owner choices. Catalog linkage and crash recovery
 belong to Sql; no compiled typed-schema declaration changed.
 
+## User statements
+
+CREATE, ALTER and DROP each dispatch on the contextual word USER before any implicit table
+form. Each has its own profile clause and sealed statement node. `SqlUserRole` represents the
+three role words. The parser requires a role on CREATE, and a password, role or both on ALTER.
+External login syntax chooses exactly one issuer and either a subject or a group. User names
+follow identifier quoting. The engine applies the database principal builder's value rules.
+
+The parser reads a password as a string or an @parameter, without parsing a scalar expression.
+The debugger hides both fields. User statements, including EXPLAIN and syntax recovery, omit
+raw root text. Diagnostics keep source positions and suppress token text, including malformed
+numeric literals.
+
 ## Sequence grammar (#1717, SQ-S2)
 
 NEXT VALUE FOR is selected only after lookahead recognizes all three words. Unquoted
@@ -732,8 +745,9 @@ combinations and keeps direct mutation sources excluded. Qualified stars parse o
 standalone SELECT targets; generic expression parsing and RETURNING retain CK00001.
 The renderer round-trips both forms for binding, while CREATE VIEW stores only their
 expanded forms. The natural/lateral identifier corpus confirms unchanged canonical quoting.
-NATURAL and LATERAL each have a measured clause. Foreign-key timing and SET CONSTRAINTS (#1794) add two more. The profile covers
-all 98 declared clauses, including SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE. Zero-name LEFT/RIGHT retain ON TRUE; FULL retains its executable-subset refusal.
+NATURAL, LATERAL, foreign-key timing and SET CONSTRAINTS (#1794) each have a measured clause.
+The profile covers all 101 declared clauses, including SELECT ALL, SIMILAR TO and CREATE INDEX
+INCLUDE. Zero-name LEFT/RIGHT retain ON TRUE. FULL retains its executable-subset refusal.
 Star aliases are discarded as in PostgreSQL parse_target.c:148-152. A star followed by
 a row-expression operator keeps the QualifiedStarContext CK00001 refusal. NATURAL never
 consumes ON, allowing INSERT SELECT ON CONFLICT and retaining syntax errors elsewhere.
@@ -1125,7 +1139,7 @@ rename happened before external consumers existed.
 
 The scalar query grammar supplies the existing expression node in each position. Its depth
 contributes to both the 32-level subquery bound and the statement expression limit. The live
-profile remains 98/98. The language adds no public syntax node or vocabulary entry.
+profile covers 101/101 clauses. These positions share the scalar query node and vocabulary.
 
 CHECK and DEFAULT grammar productions identify the declaration while their expression parses.
 Encountering a query there reports CS01075 or CS01076 at the child before relation binding.
@@ -1483,7 +1497,7 @@ A CHECK or DEFAULT still rejects a subquery at its original SELECT token.
 LANGUAGE, SQL, SETOF, ORDINALITY and ATOMIC remain contextual to preserve identifier
 spelling. SQL is the only language, so an explicit LANGUAGE SQL clause needs no stored flag. The two scalar body spellings
 reuse scalar expression parsing, depth measurement and canonical rendering. The profile
-remains at 98/98 clauses. The engine binds dependencies, checks ownership and enforces
+covers 101/101 clauses. The engine binds dependencies, checks ownership and enforces
 volatility and recursion rules. [DIALECT.md](DIALECT.md#sql-definitions-and-declared-scripts-e4)
 specifies the accepted forms and diagnostics.
 Function parameter and return type text retains identifier delimiters until the engine resolves
@@ -1612,8 +1626,8 @@ values and keyword reservations do not change. SqlIsJsonExpression carries one o
 SqlJsonKind (default VALUE) and WithUniqueKeys. The parser consumes WITH or WITHOUT
 when followed by UNIQUE, with optional KEYS. It leaves keyword reservations and the
 IS precedence and nesting rules in place. Omission and WITHOUT share the same false
-flag. Rendering emits WITH UNIQUE KEYS for the true flag. The modifier adds no profile
-clause to the existing 98 declared clauses.
+flag. Rendering emits WITH UNIQUE KEYS for the true flag. The modifier shares its enclosing
+expression clause in the profile of 101 declared clauses.
 
 The engine binds dedicated JSON leaves, retaining JSON/JSONB identity without widening
 ordinary bound-node layouts. All scalar walkers traverse the new predicate operand,
@@ -1679,7 +1693,7 @@ The function catalog supplies their 21 overloads. Keeping the names out of the
 lexical function table lets columns, aliases and migration identifiers with
 these spellings retain their canonical SQL. Including `generate_series`, there are
 121 measured executable function names, 115 lexical function tokens, 115 keywords
-and 98 declared clauses.
+and 101 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and
 compiled-schema v13 continue to read these representations.

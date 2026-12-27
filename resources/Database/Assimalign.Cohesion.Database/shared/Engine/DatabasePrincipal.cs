@@ -18,11 +18,13 @@ internal sealed record DatabasePrincipal(
     DatabasePrincipalName Name,
     DatabaseRole Role,
     DatabasePrincipalOrigin? Origin = null,
-    DatabasePasswordVerifier? Password = null)
+    DatabasePasswordVerifier? Password = null,
+    bool ManagedAtRuntime = false)
 {
     public bool Equals(DatabasePrincipal? other)
         => other is not null
             && Role == other.Role
+            && ManagedAtRuntime == other.ManagedAtRuntime
             && Origin == other.Origin
             && ReferenceEquals(Password, other.Password)
             && string.Equals(Name.Value, other.Name.Value, StringComparison.Ordinal);

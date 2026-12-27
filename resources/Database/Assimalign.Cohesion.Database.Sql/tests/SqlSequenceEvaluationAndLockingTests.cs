@@ -403,6 +403,7 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         var db = await engine.CreateDatabaseAsync("db", timeout.Token);
         await db.Catalog.CreateSequenceAsync("dbo", "a", new());
         var second = await db.Catalog.CreateSequenceAsync("dbo", "b", new());
+        await using var session = await db.CreateSessionAsync(timeout.Token);
         var transaction = await db.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
         int grants = 0;
         SqlSequenceExecution.AfterSequenceGrant = context =>
@@ -413,7 +414,7 @@ public sealed class SqlSequenceEvaluationAndLockingTests
         {
             // Act / Assert
             await Should.ThrowAsync<TransactionAbortedException>(() => SqlSequenceExecution.OpenAsync(db.Catalog,
-                new SqlStatementContext(transaction, db.Coordinator), new SqlSequenceSessionState(), timeout.Token).AsTask());
+                new SqlStatementContext(transaction, db.Coordinator), session, timeout.Token).AsTask());
             grants.ShouldBeGreaterThan(0);
             var observer = await db.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, timeout.Token);
             try { db.Coordinator.LockManager.TryAcquire(observer.Sequence, LockResource.Object(second.ObjectId), LockMode.Exclusive).ShouldBeTrue(); }

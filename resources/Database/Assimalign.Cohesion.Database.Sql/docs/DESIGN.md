@@ -6615,6 +6615,42 @@ owners before publishing any replacement. Independent child values are cached by
 use. A correlated child takes the selected row’s expression frame. Constraint validation, index
 maintenance and RETURNING consume the coerced replacement values.
 
+## Database users and statement roles
+
+The wire session supplies its `ThrowIfNotPermitted` method to the engine session. This callback
+is absent for sessions the program creates itself. Text, typed requests, COPY and declared
+scripts enter `ExecuteRequestAsync` with a parsed root. The text path rejects a parse error when
+it builds the request. A typed request can carry that error, which takes precedence over the
+role check. For a valid request `SqlStatementRole.Of` assigns the minimum role before execution.
+The default is Owner, including DDL, TRUNCATE and unknown roots.
+Reader covers queries, values, set operations, COPY TO and all transaction and session controls.
+Writer covers INSERT, UPDATE, DELETE, MERGE and locking SELECT. Both EXPLAIN forms use the
+inner statement's role. EXPLAIN ANALYZE executes queries only.
+
+`SqlQueryExecutor` passes the calling session to `SqlSequenceExecution`. Evaluation requires
+Writer for nextval, setval and NEXT VALUE FOR. A reader can resolve REGCLASS and inspect
+currval and lastval. At the point of reading `COHESION_SCHEMA.USERS`, the executor requires
+Owner through the statement's authorization session. Every context copy carries that session,
+including nested reads. The root dispatcher decides separately whether to attach an execution
+session for temporary files. A missing authorization session is an internal error for either
+protected operation. Each user scan takes one immutable principal image and sorts names using
+`StringComparer.OrdinalIgnoreCase`. Its seven columns give the name, role, login kind, issuer,
+subject, group identifier and declaration status. A refusal uses `CK07106` and leaves earlier
+work in an open transaction usable.
+
+CREATE, ALTER and DROP USER use the session's self-committing DDL path. An explicit transaction
+receives `CS04003`. A declared script receives `CS03204`. Each execution binds its own
+`SqlUserChange`. The principal builder validates input and the engine computes any password
+verifier before DDL admission. EXPLAIN carries just the operator and user name. A client
+observer receives the statement text. A bound password parameter keeps its value out of it.
+
+The store checks names and origins under one writer lock. An ALTER keeps unspecified fields
+from the record found under that lock. Physical writes take independent admission on the same
+checkpoint interlock as the coordinator. A checkpoint pause releases the writer before the
+wait and forces a fresh check. The storage transaction closes before confirmation so another
+session can write during a flush. The principal writer stays held until the confirmed image
+is visible. A successful change records a self-commit for offline error translation.
+
 ## Virtual system relations (C1)
 
 `INFORMATION_SCHEMA` exposes a subset of the views and columns defined by ISO 9075-11.
@@ -9058,10 +9094,9 @@ An unset `options.Authenticator` selects `DatabaseAuthenticator.AllowAll` on loo
 or listeners without a network address (in-memory, named pipe, Unix domain socket).
 A non-loopback TCP listener requires an
 explicit authenticator, or `AcceptPasswords` and TLS, at server creation (`CK07103`,
-`CK07109`). With either of them a program also declares the principals of each database,
-because the login refuses every other caller (`CK07107` for one of the authenticator). The
-engine is likewise owned by the composition root: engines are data machines (create → use →
-dispose), and the server never disposes its engine.
+`CK07109`). A login needs a database principal supplied by the program or created through SQL.
+An authenticated external caller without a matching principal receives `CK07107`. The
+composition root owns the engine and disposes it after the server stops.
 
 ### The text-execute path
 
@@ -9100,14 +9135,11 @@ record moves with the machinery):
   Unexpected exceptions take the internal-error path. (The pre-per-model
   server probed a *list* of engines in registration order; one engine per server
   removed that ambiguity.)
-- **Authenticate exchange (MVP):** the challenge frame carries no payload (the
-  trust method); the client's response bytes pass to `DatabaseAuthenticator`
-  as opaque evidence. Method-specific payload schemas arrive with real
-  authenticators.
-- **Every request needs the owner's role**, a statement and a `COPY` alike
-  ([Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles)).
-  The role comes from the principals that the database stores. The server checks it before it
-  parses the text.
+- **Authentication and authorization.** The server accepts application evidence or a password
+  proof according to its login policy. The session keeps the role obtained at login. Execute
+  and CopyTo check that grant against the current principal image before decoding a request.
+  A changed login ends the session with `CK07110`. See
+  [Principals and roles](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-and-roles).
 - **`MaxSessions` counts handshaking sessions too** — an unauthenticated
   connection holds a slot, otherwise the cap would not bound resource use at
   all. Over-limit connections get the `Unavailable` error frame immediately at
@@ -11109,7 +11141,8 @@ Index registrations publish with the index DDL that event 12 reports.
 
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
-`ProtocolViolation`, `Cancelled` (the server stopped or aborted the session mid-frame),
+`LoginExpired` (the grant or password changed after login), `ProtocolViolation`, `Cancelled`
+(the server stopped or aborted the session mid-frame),
 `ConnectionAborted`, `TransportFailed`, `DatabaseClosed` (the session's database was closed or
 dropped beside it), `Faulted`, or `Unknown` (an out-of-memory failure, which the pump does not
 catch). The handshake refuses with `ProtocolViolation` a first frame that is
@@ -11117,8 +11150,8 @@ not Startup, an answer that is not AuthenticateResponse and a malformed login me
 `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, with `Unavailable` a database that cannot open, is
 still being opened or is offline (#1243), and with `NotAuthorized` a caller that no principal of the
-database stands for. `SessionFaulted` is the catch-all that used to leave only an
-internal-error frame; the handshake timeout and the session-close failure were silent before.
+database stands for. An expired login gets `NotAuthorized` with `CK07110` on the next Execute or
+CopyTo. `SessionFaulted` reports unexpected internal errors.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`

@@ -7,6 +7,7 @@ using Shouldly;
 
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Sql.Internal;
@@ -69,11 +70,14 @@ public sealed partial class DatabaseContractTests
     // Only Documents has a frame of its own for a failed request.
     private static (ProtocolErrorCode Code, string? Diagnostic, string Message)? DecodeFailure(ProtocolFrame frame) => null;
 
+    static partial void RequiredRole(ProtocolFrame request, ref DatabaseRole required)
+        => required = request.Type == (ProtocolMessageType)SqlProtocolMessageType.CopyTo ? DatabaseRole.Reader : DatabaseRole.Writer;
+
     // Every kind of request that a client can send, in an order in which all of them succeed.
     private static ProtocolFrame[][] Requests =>
     [
         [new((ProtocolMessageType)SqlProtocolMessageType.CopyTo, new ProtocolCopyToMessage("COPY items TO STDOUT").Encode())],
-        [new((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE FROM items").Encode())],
+        [new((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE FROM items WHERE id = 8").Encode())],
     ];
 
     private sealed partial class HeaderReadStrategy : SqlStorageStrategy

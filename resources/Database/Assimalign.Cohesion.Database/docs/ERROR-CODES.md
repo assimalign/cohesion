@@ -89,6 +89,7 @@ immediately. The 30-second test timeout names the file and last error.
 | CK07107 | The database has no principal for the caller. The server refuses the login |
 | CK07108 | The server accepts passwords and has `DatabaseAuthenticator.AllowAll`, which makes every caller an owner without one |
 | CK07109 | The server accepts passwords on a non-loopback IP address or a DNS name, and its listener does not encrypt connections |
+| CK07110 | The SQL login is no longer valid. The server ends the connection with NotAuthorized. Connect again. |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
@@ -335,6 +336,12 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03088 | An explicit write targets a generated column. Use DEFAULT or omit the target. |
 | CS03089 | DROP EXPRESSION targets an ordinary column without IF EXISTS. |
 | CS03090 | A virtual generated column uses a user-defined function, conversion or type, appears in an index key, predicate, INCLUDE, primary key, UNIQUE or foreign key, or is the target of DROP EXPRESSION. |
+| CS03091 | The user name, password, issuer, subject or group fails principal validation. |
+| CS03092 | The user name is taken. |
+| CS03093 | Another user has this subject or group of this issuer. |
+| CS03094 | The named user does not exist. |
+| CS03095 | A program declaration protects this user from ALTER and DROP. |
+| CS03096 | An external user cannot take a password. |
 | CS03101 | Typed schema validation or declared database configuration failed |
 | CS03102 | The stored and declared default collations differ |
 | CS03103 | Verification found a missing database, an unfinished creation or other files preventing open, or the add-on found a missing or different recorded schema. |

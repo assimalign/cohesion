@@ -44,6 +44,7 @@ public sealed partial class SqlQueryParser : QueryParser
     private QueryStatement ParseStatement(TokenLexer lexer, ReadOnlySpan<char> query)
     {
         _sourceText = query.ToString();
+        _userStatement = false;
         _sawSemicolon = false;
         _sawUnrecognizedCharacter = false;
         _lastTokenEnd = 0;
@@ -236,7 +237,7 @@ public sealed partial class SqlQueryParser : QueryParser
             int omittedErrors = RejectLexicalErrors(preflightLexer);
             int lexicalCount = _parseDiagnostics.Count;
             bool copyQuery = expression is SqlCopyToExpression && PositionCopyQueryScan(ref preflightLexer);
-            hasUnsupportedClause = !cursorLock && TryFindUnsupportedClause(preflightLexer,
+            hasUnsupportedClause = !_userStatement && !cursorLock && TryFindUnsupportedClause(preflightLexer,
                 expression is SqlCreateFunctionExpression { Body: SqlSubqueryExpression }, copyQuery,
                 out unsupportedClause, out unsupportedLocation);
             int preflightClauseStart = hasUnsupportedClause ? unsupportedLocation.Start : -1;
@@ -360,9 +361,9 @@ public sealed partial class SqlQueryParser : QueryParser
             });
         }
 
-        // Retain source for analyzers and downstream consumers on every statement kind,
-        // including recovery expressions that keep only the inferred command type.
-        expression.SetStatementText(_sourceText);
+        // USER syntax can contain a password even in a recovery tree or under EXPLAIN.
+        if (!_userStatement) { expression.SetStatementText(_sourceText); }
+        else { _sourceText = string.Empty; }
         return statement;
     }
 
@@ -585,6 +586,11 @@ public sealed partial class SqlQueryParser : QueryParser
                 continue;
             }
 
+            if (_userStatement)
+            {
+                AddSyntaxDiagnostic(position, position + value.Length, ErrorMessages.UserTokenInvalid);
+                continue;
+            }
             switch (lexer.Current.Type)
             {
                 case TokenType.String:
@@ -788,8 +794,9 @@ public sealed partial class SqlQueryParser : QueryParser
             ? string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorImplicitTableAliasHint, alias.Alias, alias.Table)
             : string.Empty;
 
-    private static string DescribeToken(ref TokenLexer lexer)
+    private string DescribeToken(ref TokenLexer lexer)
     {
+        if (_userStatement) { return ErrorMessages.UserTokenHidden; }
         if (IsAtEnd(ref lexer))
         {
             return _errorEndOfStatement;
@@ -1046,7 +1053,8 @@ public sealed partial class SqlQueryParser : QueryParser
         else if (IsWord(ref lexer, "MERGE")) { statement = ParseMerge(ref lexer); }
         else if (IsWord(ref lexer, "UPDATE")) { statement = ParseUpdate(ref lexer); }
         else if (IsWord(ref lexer, "DELETE")) { statement = ParseDelete(ref lexer); }
-        else if (IsSequenceDdlHeader(lexer))
+        else if (IsSequenceDdlHeader(lexer) ||
+            (IsWord(ref lexer, "CREATE") || IsWord(ref lexer, "ALTER") || IsWord(ref lexer, "DROP")) && NextWord(lexer, "USER"))
         { statement = IsWord(ref lexer, "CREATE") ? ParseCreate(ref lexer) : IsWord(ref lexer, "ALTER") ? ParseAlterTable(ref lexer) : ParseDrop(ref lexer); }
         else
         {

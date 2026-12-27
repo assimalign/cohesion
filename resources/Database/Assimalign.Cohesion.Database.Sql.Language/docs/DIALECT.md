@@ -1533,7 +1533,8 @@ NEXT VALUE FOR ([CREATE SEQUENCE compatibility](https://www.postgresql.org/docs/
 the per-row standard rule is corroborated by [HyperSQL's sequence documentation](https://www.hsqldb.org/doc/guide/databaseobjects-chapt.html)
 and [Microsoft's NEXT VALUE FOR contract](https://learn.microsoft.com/en-us/sql/t-sql/functions/next-value-for-transact-sql).
 Session/setval behavior follows local PostgreSQL src/backend/commands/sequence.c:867-1044;
-option defaults and restart follow :1415-1587. Privileges remain out of scope (#177).
+option defaults and restart follow :1415-1587. Database roles govern sequence access.
+Per-object privileges are outside the dialect (#177).
 
 Sequence calls and REGCLASS remain refused in persisted CHECK, domain, view and SQL
 function expressions with CS03074 (0A000). This includes CREATE DOMAIN DEFAULT nextval,
@@ -2122,15 +2123,56 @@ Grammar/defaults and duplicate handling follow PostgreSQL src/backend/parser/gra
 and src/backend/commands/tablecmds.c:1915-1917; closure/refusal follows
 src/backend/commands/tablecmds.c:2033-2090 and src/backend/catalog/heap.c:3701-3782.
 
+## Users and roles
+
+A user belongs to the current database. An owner can issue these statements.
+
+```sql
+CREATE USER [IF NOT EXISTS] name WITH PASSWORD { 'text' | @parameter }
+    ROLE { reader | writer | owner }
+CREATE USER [IF NOT EXISTS] name FROM EXTERNAL PROVIDER ISSUER 'issuer'
+    { SUBJECT 'id' | GROUP 'id' } ROLE { reader | writer | owner }
+ALTER USER name [WITH PASSWORD { 'text' | @parameter }] [ROLE { reader | writer | owner }]
+DROP USER [IF EXISTS] name
+```
+
+Names ignore case. Double quotes allow spaces. The words in these clauses are contextual.
+Write `CREATE TABLE user (...)` to create a table called `user`. An external subject or group
+belongs to one issuer. Both parts compare exactly. A password has 15 to 1,024 Unicode
+characters. Bind the password as a text parameter to keep it out of the statement text and
+the logs that the program's observer writes from that text. Protect the connection when
+setting a password, whether the value is a parameter or a literal.
+
+`CREATE USER` requires `ROLE`. `IF NOT EXISTS` accepts a taken name without changing the user.
+`ALTER USER` needs `WITH PASSWORD`, `ROLE` or both. It preserves omitted values. An external
+user accepts only a role change. `DROP USER IF EXISTS` accepts a missing name. A program
+declaration protects its user from `ALTER USER` and `DROP USER`. Each change commits
+independently. An explicit transaction refuses it with `CS04003`, and a declared script
+refuses it with `CS03204`. `EXPLAIN` identifies the operation and the name.
+
+| Minimum role | Statements and operations |
+|---|---|
+| Reader | `SELECT`, `VALUES`, set operations, `COPY TO`, transaction and savepoint control, `SET TRANSACTION`, `SET CONSTRAINTS`, `DISCARD ALL`, `currval`, `lastval` and `REGCLASS` |
+| Writer | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, locking `SELECT`, `nextval`, `setval` and `NEXT VALUE FOR` |
+| Owner | `CREATE` (including `CREATE TABLE AS`), `ALTER`, `DROP`, `TRUNCATE` and reading `COHESION_SCHEMA.USERS` |
+
+Each role includes the preceding rights. `EXPLAIN` and `EXPLAIN ANALYZE` require the role of the
+inner statement. `ANALYZE` executes queries only. A refusal (`CK07106`) leaves the session and
+any open transaction usable. A changed login ends the connection with `CK07110` on the next
+request. Connect again to use the current role.
+
 ## Statement matrix
 
-With INSERT ... ON CONFLICT (#1118), DML RETURNING (#1117), persisted CREATE/DROP VIEW (#1124), CREATE/DROP SCHEMA (#1030), set operations (#1114), quantified comparisons (#1718), UPDATE ... FROM / DELETE ... USING (#1714), TRUNCATE and CREATE TABLE AS (#1716), table COPY TO STDOUT (#1724, +1 clause), SQL/JSON path functions JSON_VALUE, JSON_QUERY and JSON_EXISTS (#1722, +3 clauses), MERGE (#1715), aggregate FILTER (#1720), grouping sets (#1720), and sequence DDL, NEXT VALUE FOR and DISCARD ALL (#1717), window functions, frame modes, exclusion and NULL treatment (#1526) and identity, SERIAL and OVERRIDING forms (#1717), and foreign-key ON UPDATE declarations (#1723, SQ-F1), plus isolation options and SET TRANSACTION (#1012) and named savepoints (+3 clauses, #1726), and partial index predicates (#1630, SQ-P1), plus per-column index ordering (#1631, SQ-K1), NATURAL joins and LATERAL subqueries (#1792, one clause each), and two clauses for foreign-key timing and SET CONSTRAINTS (#1794), explicit SELECT ALL, SIMILAR TO and CREATE INDEX INCLUDE bring the profile to **98 of 98 declared clauses** measured against the live SQL engine, including MERGE actions and RETURNING. WITH RECURSIVE (#1719, SQ-R1/SQ-R2) includes one measured clause with demand-driven recursive fixpoints.
+The SQL profile covers **101 of 101 declared clauses** in the live engine. `CREATE USER`,
+`ALTER USER` and `DROP USER` each have a clause. The profile also covers aggregate FILTER (#1720),
+MERGE actions and RETURNING. WITH RECURSIVE (#1719) includes one measured clause with
+demand-driven recursive fixpoints.
 Scalar subqueries in assignments, VALUES rows, row counts and SQL function bodies reuse the
 measured SUBQUERY clause. CREATE OR REPLACE FUNCTION, LANGUAGE SQL and BEGIN ATOMIC add
 no named clause or reserved word.
 Table and query exports share the COPY TO STDOUT clause. Table functions and VALUES
-sources use the existing FROM, JOIN, VALUES and LATERAL clauses. The profile remains
-**98/98**. Including `generate_series`, 121 built-in names have execution coverage.
+sources use the FROM, JOIN, VALUES and LATERAL clauses. Profile coverage is
+**101/101**. Including `generate_series`, 121 built-in names have execution coverage.
 The lexer keeps 115 function tokens and 115 keywords.
 The UNIQUE KEYS modifier of IS JSON uses existing expression syntax (+0 declared clauses).
 Phase 22 measured 33 of 49.
@@ -2165,6 +2207,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 |---|---|---|
 | `DISCARD ALL` | Supported, measured | Clear sequence state and restore the timeout values set before the session's first statement, outside an explicit transaction; pool return uses the existing Execute exchange. |
 | `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations, aliased derived queries, table functions and parenthesized VALUES lists, with N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds. SELECT supports `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
+| CREATE / ALTER / DROP USER | Supported, measured | One owner-only statement per change. See [Users and roles](#users-and-roles). |
 | CREATE / ALTER / DROP SEQUENCE | Supported, measured | Standalone integer sequences, guarded DDL, all documented options, restart and list drops; see the sequence contract above. |
 | NEXT VALUE FOR | Supported, measured | Per-row sequence value sharing in SELECT, VALUES and SET; refused in RETURNING with CS03076, following Microsoft's OUTPUT exclusion. nextval/currval/setval/lastval remain volatile BIGINT functions. |
 | `EXPLAIN` | Supported extension, measured | SELECT, INSERT (including query sources), UPDATE, DELETE or MERGE returns the chosen plan as ordinary rows without executing it. Plain EXPLAIN remains nonexecuting. SELECT-only `EXPLAIN ANALYZE` executes the query and reports actual candidate work (#1522); data changes, including WITH data changes, normally fail `CS05057` (0A000), retaining the earlier `CS04021` read-only catalog refusal where applicable. Sequence DDL is also describable (#1717); other DDL, transaction control and nested EXPLAIN report `CK00001`. Standalone ANALYZE remains unsupported. |
@@ -4898,7 +4941,7 @@ follow PostgreSQL `src/backend/parser/gram.y:13803-13840`.
 WITH RECURSIVE before MERGE is refused with CK00001 at RECURSIVE, even for acyclic
 definitions (PostgreSQL `src/backend/parser/parse_merge.c:124-129`). Plain WITH
 before MERGE remains supported and shares SELECT's CTE binding and materialization.
-These contextual exclusions do not change the 98/98 declared-clause count.
+These contextual exclusions do not change the 101/101 declared-clause count.
 
 References re-derived from the local PostgreSQL clone: src/backend/parser/parse_cte.c:
 345-400 (output checks and hints), 580-632 (unknown anchor output), 648-725 and 863-906
@@ -5153,10 +5196,13 @@ A transactional `CREATE OR REPLACE FUNCTION` appears in that transaction's catal
 Derived tables, CTE bodies, UPDATE/DELETE subqueries, set operands and view bodies
 use the same catalog image.
 
-The every-relation conformance theory seeds a domain and an enum. Its self-join
+A scan of `USERS` checks ownership and reads one complete image of the current principals,
+independent of the transaction's catalog snapshot. It returns rows in case-insensitive name order.
+
+The every-relation conformance theory seeds a domain, an enum and a user. Its self-join
 key is the first column of each relation except FUNCTIONS, TYPES and DOMAINS,
 which use IS_SQL_DEFINED. For ENUM_LABELS the first column is TYPE_NAME.
-For the other relations the first column names the catalog.
+For `USERS` it is `USER_NAME`. For the other relations the first column names the catalog.
 Equality preserves each key's multiplicity:
 for key groups of size k the self join yields the sum of k squared rows. Catalog-name keys
 are constant within the database and therefore yield n squared rows. Function/type/domain
@@ -5184,6 +5230,7 @@ Columns below are listed in `SELECT *` order.
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
 | `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains and enums in the catalog image |
 | `COHESION_SCHEMA.ENUM_LABELS` | `TYPE_NAME`, `LABEL`, `POSITION`, `OWNER`, `OWNING_SCHEMA` | Enum labels in current sort order with one-based positions. |
+| `COHESION_SCHEMA.USERS` | `USER_NAME`, `ROLE`, `LOGIN_KIND`, `ISSUER`, `SUBJECT`, `GROUP_ID`, `IS_DECLARED` | Owners see one row per user. Roles and login kinds use upper case. PASSWORD has no issuer, SUBJECT and GROUP have one identifier each. Absent fields are NULL. IS_DECLARED is YES or NO for the running program. |
 | `COHESION_SCHEMA.DOMAINS` | `DOMAIN_NAME`, `BASE_TYPE`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | Native domains and SQL domains in the catalog image |
 
 Identifier, descriptive, expression, and `YES`/`NO` columns have shared type
@@ -5630,7 +5677,7 @@ they also charge for input a previous match could have inspected beyond the next
 start. For each processed nonterminal replacement escape they charge one extra
 unit. Cancellation is checked between matches. The lexical profile lists
 115 function names, including all four array and set regex forms, 115 keywords
-and 98 clauses. The five scalar regex functions and `generate_series` use
+and 101 clauses. The five scalar regex functions and `generate_series` use
 ordinary identifier-call syntax, bringing execution coverage to 121 names.
 
 ## Distinct predicates, Boolean tests and LIKE ESCAPE (#1111)

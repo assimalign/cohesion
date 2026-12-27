@@ -42,6 +42,11 @@ internal sealed class SqlDeclaredScript
             {
                 throw new SqlScriptException("CS03203", ErrorMessages.SqlDeclaredScriptDatabase, transaction.Location);
             }
+            if (request.Statement.SqlExpression is SqlCreateUserExpression or SqlAlterUserExpression or SqlDropUserExpression
+                or SqlExplainExpression { Statement: SqlCreateUserExpression or SqlAlterUserExpression or SqlDropUserExpression })
+            {
+                throw new SqlScriptException("CS03204", ErrorMessages.UserScript, request.Statement.SqlExpression.Location);
+            }
             statements.Add(request);
         }
     }

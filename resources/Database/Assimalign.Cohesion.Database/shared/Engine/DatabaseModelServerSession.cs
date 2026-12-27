@@ -29,6 +29,8 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
     private readonly DatabaseServerOpens<TDatabase> _opens;
     private readonly DatabaseLoginPolicy _policy;
     private readonly TimeSpan _authenticationTimeout;
+    private DatabasePrincipalStore.Snapshot? _checked;
+    private DatabasePrincipal? _passwordPrincipal;
 
     protected DatabaseModelServerSession(
         DatabaseEngine engine,
@@ -261,7 +263,10 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
                 string.Format(CultureInfo.CurrentCulture, EngineErrorMessages.PasswordsUnavailable, login.Startup.Database), diagnostics: null).ConfigureAwait(false);
         }
 
-        var password = GetPrincipals(database).BeginPasswordLogin(login.Startup.Principal);
+        // Keep the image that supplied the challenge, even if a change commits during the proof.
+        var store = GetPrincipals(database);
+        _checked = store.Current;
+        var password = store.BeginPasswordLogin(login.Startup.Principal, _checked);
         if (!password.TryBegin(clientFirst.Span, out byte[] serverFirst))
         {
             return await RefuseAsync(login, ProtocolErrorCode.ProtocolViolation, EngineErrorMessages.LoginMessageMalformed).ConfigureAwait(false);
@@ -274,7 +279,7 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
         }
 
         await WriteFrameAsync(ProtocolMessageType.Authenticate, password.ServerFinal, login.Deadline).ConfigureAwait(false);
-        login.Role = password.Principal!.Role;
+        _passwordPrincipal = password.Principal!;
         return true;
     }
 
@@ -301,7 +306,8 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
             return await RefuseAsync(login, login.OpenFailure!).ConfigureAwait(false);
         }
 
-        DatabaseRole role = login.Role ?? GetPrincipals(database).FindRole(_policy.Authenticator!, caller);
+        _checked ??= GetPrincipals(database).Current;
+        DatabaseRole role = _passwordPrincipal?.Role ?? _checked.FindRole(_policy.Authenticator!, caller);
         if (role == DatabaseRole.None)
         {
             string message = DatabaseWire.PrepareRefusal(caller, login.Startup.Database, login.Startup.Principal, out string detail, out byte[] diagnostics);
@@ -333,6 +339,28 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
         SetAuthenticatedPrincipal(login.Startup.Principal, caller, role);
         var agreement = channel.Negotiate(login.Version, login.Startup.Capabilities);
         await WriteFrameAsync(ProtocolMessageType.Ready, agreement.Encode(), login.Deadline).ConfigureAwait(false);
+        return true;
+    }
+
+    // Only models that can change principals while serving requests need to ask again.
+    // A new user of the same name has a different verifier even with the same password.
+    protected bool LoginIsCurrent(DatabasePrincipalStore store)
+    {
+        var current = store.Current;
+        if (ReferenceEquals(current, _checked)) { return true; }
+
+        if (_passwordPrincipal is { } proven)
+        {
+            var principal = current.Find(proven.Name);
+            if (principal is null || principal.Role != Role || !ReferenceEquals(principal.Password, proven.Password))
+            { return false; }
+        }
+        else if (current.FindRole(_policy.Authenticator!, Principal!) != Role)
+        {
+            return false;
+        }
+
+        _checked = current;
         return true;
     }
 
@@ -429,12 +457,6 @@ internal abstract class DatabaseModelServerSession<TDatabase> : DatabaseServerSe
         /// Gets or sets who the client is, as the authenticator proved it.
         /// </summary>
         internal ClaimsPrincipal? Caller { get; set; }
-
-        /// <summary>
-        /// Gets or sets the role of the principal whose password the client has proven, or null for
-        /// any other caller, whose claims say which principals stand for it.
-        /// </summary>
-        internal DatabaseRole? Role { get; set; }
 
         /// <summary>
         /// Gives a late login the timeout once more.

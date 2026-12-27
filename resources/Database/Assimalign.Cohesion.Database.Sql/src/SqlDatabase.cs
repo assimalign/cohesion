@@ -81,7 +81,8 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _catalog = (SqlCatalog?)storage.CheckedCatalog ?? (recover
             ? throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageNotChecked, name))
             : SqlCatalog.Open(storage));
-        Principals = DatabasePrincipalStore.Load(storage, storage.InsertRow, storage.DeleteRow);
+        Principals = DatabasePrincipalStore.Load(storage, storage.InsertRow, storage.DeleteRow,
+            engine.FindDeclaration(name)?.PrincipalNames);
 
         // Bind canonical CHECK and DEFAULT definitions once at open so a broken
         // definition fails here with the table name. Writes reuse these bindings.

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,6 +19,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlDeclaredDatabase
 {
     private IReadOnlyList<DatabasePrincipalBuilder> _principals = [];
+
+    internal IEnumerable<DatabasePrincipalName> PrincipalNames => _principals.Select(principal => principal.Name);
 
     private SqlDeclaredDatabase(DatabaseName name, Collation collation, SqlProvisioningMode mode)
     {

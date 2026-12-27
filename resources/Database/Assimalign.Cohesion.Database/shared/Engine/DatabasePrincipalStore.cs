@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Security;
@@ -27,8 +29,8 @@ namespace Assimalign.Cohesion.Database;
 /// covers it and a backup carries it, as every other record, and no statement can reach it.
 /// </para>
 /// <para>
-/// The records change only while the program builds the engine, one database after the other. A
-/// login at the same time reads them as the last complete change left them.
+/// A build reconciles declarations before serving requests. A running service can change one principal at a
+/// time. A login reads the last complete, confirmed image without taking the writer lock.
 /// </para>
 /// <para>
 /// A program declares the text of a password, and its record holds only a verifier of it. So
@@ -46,11 +48,10 @@ internal sealed class DatabasePrincipalStore
     private readonly PhysicalStorage _storage;
     private readonly Func<StorageTransaction, ulong, ReadOnlySpan<byte>, (PageId PageId, int SlotIndex)> _insert;
     private readonly Action<StorageTransaction, PageId, int> _delete;
-    private List<StoredPrincipal> _stored = [];
+    private readonly object _writer = new();
+    private volatile Snapshot _current = null!;
 
-    // A login reads one of the two: the first for an outside identity, the second for a password.
-    private volatile Dictionary<DatabasePrincipalOrigin, DatabaseRole> _roles = [];
-    private volatile Dictionary<DatabasePrincipalName, DatabasePrincipal> _principals = [];
+    internal Snapshot Current => _current;
 
     private DatabasePrincipalStore(
         PhysicalStorage storage,
@@ -68,11 +69,13 @@ internal sealed class DatabasePrincipalStore
     /// <param name="storage">The storage of the database.</param>
     /// <param name="insert">Adds a record of an owner to that storage.</param>
     /// <param name="delete">Removes a record from that storage.</param>
+    /// <param name="declared">Names protected by this program, including on a reopen.</param>
     /// <exception cref="StorageCorruptionException">A record is damaged, or two of them have one name or one origin.</exception>
     internal static DatabasePrincipalStore Load(
         PhysicalStorage storage,
         Func<StorageTransaction, ulong, ReadOnlySpan<byte>, (PageId PageId, int SlotIndex)> insert,
-        Action<StorageTransaction, PageId, int> delete)
+        Action<StorageTransaction, PageId, int> delete,
+        IEnumerable<DatabasePrincipalName>? declared = null)
     {
         var store = new DatabasePrincipalStore(storage, insert, delete);
         var stored = new List<StoredPrincipal>();
@@ -101,40 +104,65 @@ internal sealed class DatabasePrincipalStore
             stored.Add(new StoredPrincipal(principal, record.PageId, record.SlotIndex));
         }
 
-        store.Publish(stored);
+        store._current = new Snapshot(stored, declared?.ToFrozenSet() ?? FrozenSet<DatabasePrincipalName>.Empty);
         return store;
     }
 
     /// <summary>
-    /// Finds the role of a caller that an authenticator has accepted: the highest one of the
-    /// principals that stand for it or for one of its groups, or none.
+    /// One complete, immutable image of the stored principals, their grants and the names
+    /// the running program declares. Readers can keep the image across later publications.
     /// </summary>
-    internal DatabaseRole FindRole(DatabaseAuthenticator authenticator, ClaimsPrincipal caller)
+    internal sealed class Snapshot
     {
-        // This authenticator proves nobody. A program that uses it trusts every caller.
-        if (ReferenceEquals(authenticator, DatabaseAuthenticator.AllowAll))
+        internal Snapshot(IEnumerable<StoredPrincipal> entries, FrozenSet<DatabasePrincipalName> declared)
         {
-            return DatabaseRole.Owner;
+            Entries = entries.ToFrozenDictionary(entry => entry.Principal.Name);
+            Roles = Entries.Values.Where(entry => entry.Principal.Origin is not null)
+                .ToFrozenDictionary(entry => entry.Principal.Origin!.Value, entry => entry.Principal.Role);
+            Declared = declared;
         }
 
-        var roles = _roles;
-        var highest = DatabaseRole.None;
-        if (CallerClaims.FindSubject(caller) is { } subject)
-        {
-            highest = roles.GetValueOrDefault(new(DatabasePrincipalOriginKind.ExternalSubject, subject.Issuer, subject.Value));
-        }
+        internal FrozenDictionary<DatabasePrincipalName, StoredPrincipal> Entries { get; }
+        internal FrozenDictionary<DatabasePrincipalOrigin, DatabaseRole> Roles { get; }
+        internal FrozenSet<DatabasePrincipalName> Declared { get; }
 
-        foreach (Claim group in CallerClaims.FindGroups(caller))
+        internal DatabasePrincipal? Find(DatabasePrincipalName name)
+            => Entries.TryGetValue(name, out var entry) ? entry.Principal : null;
+
+        /// <summary>
+        /// Finds the role of a caller that an authenticator has accepted: the highest one of the
+        /// principals that stand for it or for one of its groups, or none.
+        /// </summary>
+        internal DatabaseRole FindRole(DatabaseAuthenticator authenticator, ClaimsPrincipal caller)
         {
-            var role = roles.GetValueOrDefault(new(DatabasePrincipalOriginKind.ExternalGroup, group.Issuer, group.Value));
-            if (role > highest)
+            // This authenticator proves nobody. A program that uses it trusts every caller.
+            if (ReferenceEquals(authenticator, DatabaseAuthenticator.AllowAll))
             {
-                highest = role;
+                return DatabaseRole.Owner;
             }
-        }
 
-        return highest;
+            var roles = Roles;
+            var highest = DatabaseRole.None;
+            if (CallerClaims.FindSubject(caller) is { } subject)
+            {
+                highest = roles.GetValueOrDefault(new(DatabasePrincipalOriginKind.ExternalSubject, subject.Issuer, subject.Value));
+            }
+
+            foreach (Claim group in CallerClaims.FindGroups(caller))
+            {
+                var role = roles.GetValueOrDefault(new(DatabasePrincipalOriginKind.ExternalGroup, group.Issuer, group.Value));
+                if (role > highest)
+                {
+                    highest = role;
+                }
+            }
+
+            return highest;
+        }
     }
+
+    internal DatabaseRole FindRole(DatabaseAuthenticator authenticator, ClaimsPrincipal caller)
+        => Current.FindRole(authenticator, caller);
 
     /// <summary>
     /// Begins the login of a client that wants to prove the password of a principal.
@@ -144,9 +172,11 @@ internal sealed class DatabasePrincipalStore
     /// A name without a password gets a login too. It never succeeds, but its salt stays the same
     /// at every try, as that of a stored password does, so a client cannot find out which names exist.
     /// </remarks>
-    internal DatabasePasswordLogin BeginPasswordLogin(string name)
+    internal DatabasePasswordLogin BeginPasswordLogin(string name) => BeginPasswordLogin(name, Current);
+
+    internal DatabasePasswordLogin BeginPasswordLogin(string name, Snapshot snapshot)
     {
-        var principal = DatabasePrincipalName.IsValid(name, out _) ? _principals.GetValueOrDefault(name) : null;
+        var principal = DatabasePrincipalName.IsValid(name, out _) ? snapshot.Find(name) : null;
 
         // The identity of the storage is random and no client learns it. Names ignore case, so the
         // salt does. A verifier is made up for every name, because the time would tell too.
@@ -161,7 +191,7 @@ internal sealed class DatabasePrincipalStore
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     internal DatabasePrincipalBuilder? FindMissing(IReadOnlyList<DatabasePrincipalBuilder> declared, CancellationToken cancellationToken)
     {
-        var stored = _stored.Select(entry => entry.Principal).ToHashSet();
+        var stored = Current.Entries.Values.Select(entry => entry.Principal).ToHashSet();
         foreach (var principal in declared)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -202,11 +232,11 @@ internal sealed class DatabasePrincipalStore
         }
 
         var missing = declared.ToHashSet();
-        var names = declared.Select(principal => principal.Name).ToHashSet();
+        var names = declared.Select(principal => principal.Name).ToFrozenSet();
         var origins = declared.Select(principal => principal.Origin).OfType<DatabasePrincipalOrigin>().ToHashSet();
         var kept = new List<StoredPrincipal>();
         var replaced = new List<StoredPrincipal>();
-        foreach (var entry in _stored)
+        foreach (var entry in Current.Entries.Values)
         {
             var principal = entry.Principal;
             if (missing.Remove(principal))
@@ -220,43 +250,166 @@ internal sealed class DatabasePrincipalStore
             else
             {
                 kept.Add(entry);
-                reportUndeclared(principal.Name, principal.Role);
+                if (!principal.ManagedAtRuntime) { reportUndeclared(principal.Name, principal.Role); }
             }
         }
 
         // Names and origins are unique on both sides, so without a missing one nothing is replaced.
         if (missing.Count == 0)
         {
+            if (!Current.Declared.SetEquals(names)) { _current = new Snapshot(kept, names); }
             return;
         }
 
-        const string operation = "DatabasePrincipals";
-        using (TransactionCheckpointInterlock.ForStorage(_storage).Enter(operation, cancellationToken: cancellationToken))
-        {
-            using var transaction = _storage.BeginTransaction(operation);
-            foreach (var entry in replaced)
-            {
-                _delete(transaction, entry.PageId, entry.SlotIndex);
-            }
-
-            foreach (var principal in declared.Where(missing.Contains))
-            {
-                var (pageId, slotIndex) = _insert(transaction, Owner, Encode(principal));
-                kept.Add(new StoredPrincipal(principal, pageId, slotIndex));
-            }
-
-            transaction.Commit();
-        }
-
-        Publish(kept);
+        Write(kept, replaced, declared.Where(missing.Contains), names, cancellationToken, waitForAdmission: true);
     }
 
-    private void Publish(List<StoredPrincipal> stored)
+    /// <summary>
+    /// The outcome of a runtime change. Only <see cref="Result.Changed"/> changes storage or publishes an image.
+    /// </summary>
+    internal enum Result
     {
-        _stored = stored;
-        _principals = stored.ToDictionary(entry => entry.Principal.Name, entry => entry.Principal);
-        _roles = stored.Where(entry => entry.Principal.Origin is not null)
-            .ToDictionary(entry => entry.Principal.Origin!.Value, entry => entry.Principal.Role);
+        /// <summary>
+        /// The change committed and its complete image is visible.
+        /// </summary>
+        Changed,
+
+        /// <summary>
+        /// A principal already has this name, ignoring case.
+        /// </summary>
+        NameTaken,
+
+        /// <summary>
+        /// Another principal has the same issuer and subject or group.
+        /// </summary>
+        OriginTaken,
+
+        /// <summary>
+        /// No principal has this name.
+        /// </summary>
+        Missing,
+
+        /// <summary>
+        /// The running program declares this principal and protects it from change.
+        /// </summary>
+        Declared,
+
+        /// <summary>
+        /// An external principal cannot take a password.
+        /// </summary>
+        NoPassword,
+    }
+
+    /// <summary>
+    /// Creates a runtime principal with a unique name and origin in one storage transaction.
+    /// </summary>
+    internal ValueTask<Result> Create(DatabasePrincipal principal, CancellationToken cancellationToken)
+        => Change(principal.Name, principal, null, null, drop: false, cancellationToken);
+
+    /// <summary>
+    /// Changes an undeclared principal in one storage transaction, keeping omitted values.
+    /// The running service takes over management of the principal.
+    /// </summary>
+    internal ValueTask<Result> Alter(DatabasePrincipalName name, DatabaseRole? role,
+        DatabasePasswordVerifier? password, CancellationToken cancellationToken)
+        => Change(name, null, role, password, drop: false, cancellationToken);
+
+    /// <summary>
+    /// Removes an undeclared principal in one storage transaction.
+    /// </summary>
+    internal ValueTask<Result> Drop(DatabasePrincipalName name, CancellationToken cancellationToken)
+        => Change(name, null, null, null, drop: true, cancellationToken);
+
+    private async ValueTask<Result> Change(DatabasePrincipalName name, DatabasePrincipal? create,
+        DatabaseRole? role, DatabasePasswordVerifier? password, bool drop, CancellationToken cancellationToken)
+    {
+        var interlock = TransactionCheckpointInterlock.ForStorage(_storage);
+        interlock.ThrowIfWriteNested();
+        while (true)
+        {
+            try
+            {
+                lock (_writer)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var image = Current;
+                    bool exists = image.Entries.TryGetValue(name, out var entry);
+                    DatabasePrincipal? replacement = null;
+                    if (create is not null)
+                    {
+                        if (exists) { return Result.NameTaken; }
+                        if (create.Origin is { } origin && image.Roles.ContainsKey(origin)) { return Result.OriginTaken; }
+                        replacement = create with { ManagedAtRuntime = true };
+                    }
+                    else
+                    {
+                        if (!exists) { return Result.Missing; }
+                        if (image.Declared.Contains(name)) { return Result.Declared; }
+                        if (!drop)
+                        {
+                            var previous = entry.Principal;
+                            if (password is not null && previous.Password is null) { return Result.NoPassword; }
+                            replacement = previous with
+                            {
+                                Role = role ?? previous.Role,
+                                Password = password ?? previous.Password,
+                                ManagedAtRuntime = true,
+                            };
+                        }
+                    }
+
+                    var kept = image.Entries.Values.Where(item => item.Principal.Name != name).ToList();
+                    Write(kept, exists ? [entry] : [], replacement is null ? [] : [replacement],
+                        image.Declared, cancellationToken, waitForAdmission: false);
+                    return Result.Changed;
+                }
+            }
+            catch (TransactionAdmissionCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A checkpoint pause raced the statement's admission. Release the writer before
+                // waiting, then decide again against the image that wins the race.
+                await interlock.WaitForAdmissionAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private void Write(List<StoredPrincipal> kept, IEnumerable<StoredPrincipal> replaced,
+        IEnumerable<DatabasePrincipal> additions, FrozenSet<DatabasePrincipalName> names,
+        CancellationToken cancellationToken, bool waitForAdmission)
+    {
+        const string operation = "DatabasePrincipals";
+        StorageTransaction written;
+        Snapshot next;
+        bool appended = false;
+        try
+        {
+            using (TransactionCheckpointInterlock.ForStorage(_storage).EnterIndependent(operation,
+                cancellationToken: cancellationToken, waitForAdmission: waitForAdmission))
+            using (var transaction = _storage.BeginTransaction(operation))
+            {
+                foreach (var entry in replaced) { _delete(transaction, entry.PageId, entry.SlotIndex); }
+                foreach (var principal in additions)
+                {
+                    var (pageId, slotIndex) = _insert(transaction, Owner, Encode(principal));
+                    kept.Add(new StoredPrincipal(principal, pageId, slotIndex));
+                }
+                // Construct everything before commit. Leave the physical gate before waiting
+                // for durability, retaining the principal writer through publication.
+                next = new Snapshot(kept, names);
+                transaction.Commit(awaitDurability: _storage.CommitDurability != StorageCommitDurability.None
+                    && !_storage.Journal.SupportsDurableFlush);
+                appended = true;
+                written = transaction;
+            }
+            written.ConfirmCommit();
+            _current = next;
+        }
+        catch (StorageOfflineException offline) when (offline.CommitRecordWritten) { throw; }
+        catch (Exception failure) when (appended)
+        {
+            _storage.TakeOffline(StorageOfflineCause.ProvisioningFailure, operation, failure);
+            throw StorageOfflineException.CommitUnconfirmed(_storage.OfflineError!);
+        }
     }
 
     // The principal as it has to be stored, with the stored verifier when it is one of the declared
@@ -268,7 +421,7 @@ internal sealed class DatabasePrincipalStore
             return new DatabasePrincipal(declared.Name, declared.Role, origin);
         }
 
-        return _principals.GetValueOrDefault(declared.Name)?.Password is { } verifier && verifier.Matches(declared.Password!)
+        return Current.Find(declared.Name)?.Password is { } verifier && verifier.Matches(declared.Password!)
             ? new DatabasePrincipal(declared.Name, declared.Role, Password: verifier)
             : null;
     }
@@ -295,6 +448,7 @@ internal sealed class DatabasePrincipalStore
                 .AppendBinary(password.ServerKey);
         }
 
+        if (principal.ManagedAtRuntime) { writer.AppendInt8(1); }
         var fields = writer.WrittenSpan;
         byte[] record = new byte[RecordVersionStamp.HeaderSize + fields.Length];
         fields.CopyTo(record.AsSpan(RecordVersionStamp.HeaderSize));
@@ -313,33 +467,27 @@ internal sealed class DatabasePrincipalStore
         var reader = new DatabaseKeyReader(record[RecordVersionStamp.HeaderSize..]);
         var builder = new DatabasePrincipalBuilder(reader.ReadString(out _), (DatabaseRole)reader.ReadInt8());
         var kind = (DatabasePrincipalOriginKind)reader.ReadInt8();
-        if (kind == DatabasePrincipalOriginKind.Password)
-        {
-            var password = new DatabasePasswordVerifier(reader.ReadBinary(), reader.ReadInt32(), reader.ReadBinary(), reader.ReadBinary());
-            return reader.IsAtEnd && password.IsValid ? new DatabasePrincipal(builder.Name, builder.Role, Password: password) : null;
-        }
-
-        string issuer = reader.ReadString(out _);
-        string value = reader.ReadString(out _);
-        if (!reader.IsAtEnd)
-        {
-            return null;
-        }
-
+        DatabasePasswordVerifier? password = null;
         switch (kind)
         {
+            case DatabasePrincipalOriginKind.Password:
+                password = new DatabasePasswordVerifier(reader.ReadBinary(), reader.ReadInt32(), reader.ReadBinary(), reader.ReadBinary());
+                if (!password.IsValid) { return null; }
+                break;
             case DatabasePrincipalOriginKind.ExternalSubject:
-                builder.FromExternal(issuer, value);
+                builder.FromExternal(reader.ReadString(out _), reader.ReadString(out _));
                 break;
             case DatabasePrincipalOriginKind.ExternalGroup:
-                builder.FromExternalGroup(issuer, value);
+                builder.FromExternalGroup(reader.ReadString(out _), reader.ReadString(out _));
                 break;
             default:
                 return null;
         }
 
-        return DatabasePrincipalOrigin.Find(builder) is { } origin ? new DatabasePrincipal(builder.Name, builder.Role, origin) : null;
+        bool managedAtRuntime = !reader.IsAtEnd;
+        if (managedAtRuntime && (reader.PeekType() != DatabaseType.Int8 || reader.ReadInt8() != 1 || !reader.IsAtEnd)) { return null; }
+        return new DatabasePrincipal(builder.Name, builder.Role, DatabasePrincipalOrigin.Find(builder), password, managedAtRuntime);
     }
 
-    private readonly record struct StoredPrincipal(DatabasePrincipal Principal, PageId PageId, int SlotIndex);
+    internal readonly record struct StoredPrincipal(DatabasePrincipal Principal, PageId PageId, int SlotIndex);
 }

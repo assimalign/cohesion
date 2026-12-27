@@ -75,7 +75,10 @@ implementation's core runs.
   also changes it, and `Owner` has all rights in the database. Each includes the
   rights of the ones before it, so a check is one comparison. `None` is the default
   value and is refused everything, so a role that nobody assigned admits nobody. Which
-  role a request needs is up to its model.
+  role a request needs is up to its model. SQL assigns roles to parsed statements, checks
+  sequence writes and reads of user metadata during execution, and ends a stale login with
+  `CK07110`. Its server checks the effective role and, for a password login, the verifier
+  identity on a change of the principal image. The other models require Owner for requests.
 
 ## Error model
 

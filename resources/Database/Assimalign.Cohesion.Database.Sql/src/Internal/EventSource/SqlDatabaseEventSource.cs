@@ -139,6 +139,11 @@ internal sealed class SqlDatabaseEventSource : EventSource
         /// <summary>The handshake was refused with a coded error frame.</summary>
         public const string HandshakeRefused = "HandshakeRefused";
 
+        /// <summary>
+        /// The database no longer grants this login.
+        /// </summary>
+        public const string LoginExpired = "LoginExpired";
+
         /// <summary>A framing or message-order violation terminated the session.</summary>
         public const string ProtocolViolation = "ProtocolViolation";
 

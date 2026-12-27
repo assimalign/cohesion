@@ -433,7 +433,7 @@ public sealed class SqlLanguageConformanceTests
         // Named savepoint controls (#1726, XT-4) add exactly three measured clauses.
         // SQL/JSON query functions (#1722, SQ-N2) add three measured expression clauses.
         // Table COPY TO STDOUT (#1724, SQ-C1) adds one measured streaming clause.
-        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(98);
+        SqlLanguageProfile.Instance.Clauses.Count().ShouldBe(101);
         RequireExecutionCases(SqlLanguageProfile.Instance.Clauses, cases);
         cases.Keys.Except(SqlLanguageProfile.Instance.Clauses).ShouldBeEmpty("Cases must describe the current profile.");
 
@@ -1493,6 +1493,17 @@ public sealed class SqlLanguageConformanceTests
                 CheckRows(await ReadRowsAsync(result), [[2, "Grace"]]);
                 await ExpectRowsAsync(session, "SELECT id FROM t ORDER BY id;", [[1], [3]]);
             }),
+        [SqlClauses.CreateUser] = new("CREATE USER app FROM EXTERNAL PROVIDER ISSUER 'org' GROUP 'g' ROLE reader;", [],
+            expression => expression is SqlCreateUserExpression,
+            async (session, _) => await ExpectRowsAsync(session, "SELECT USER_NAME FROM COHESION_SCHEMA.USERS;", [["app"]])),
+        [SqlClauses.AlterUser] = new("ALTER USER app ROLE writer;",
+            ["CREATE USER app FROM EXTERNAL PROVIDER ISSUER 'org' GROUP 'g' ROLE reader;"],
+            expression => expression is SqlAlterUserExpression,
+            async (session, _) => await ExpectRowsAsync(session, "SELECT ROLE FROM COHESION_SCHEMA.USERS;", [["WRITER"]])),
+        [SqlClauses.DropUser] = new("DROP USER app;",
+            ["CREATE USER app FROM EXTERNAL PROVIDER ISSUER 'org' GROUP 'g' ROLE reader;"],
+            expression => expression is SqlDropUserExpression,
+            async (session, _) => await ExpectRowsAsync(session, "SELECT USER_NAME FROM COHESION_SCHEMA.USERS;", [])),
         [SqlClauses.CreateSequence] = new("CREATE SEQUENCE seq START 7;", [],
             expression => expression is SqlCreateSequenceExpression,
             async (session, _) => await ExpectRowsAsync(session, "SELECT nextval('seq');", [[7L]])),
