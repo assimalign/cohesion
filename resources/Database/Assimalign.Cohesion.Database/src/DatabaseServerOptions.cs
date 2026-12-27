@@ -24,9 +24,10 @@ public abstract class DatabaseServerOptions
     /// <summary>
     /// Gets or sets the authenticator for incoming sessions. On IP loopback and listeners
     /// without a network address (in-memory, named pipe, Unix domain socket),
-    /// <see langword="null"/> selects <see cref="DatabaseAuthenticator.AllowAll"/>.
+    /// <see langword="null"/> selects <see cref="DatabaseAuthenticator.AllowAll"/>, unless
+    /// <see cref="AcceptPasswords"/> is set.
     /// A non-loopback IP address or a <see cref="DnsEndPoint"/> requires an explicit
-    /// authenticator. The server checks an inherited socket once the listener adopts it.
+    /// authenticator or passwords. The server checks an inherited socket once the listener adopts it.
     /// Set <see cref="DatabaseAuthenticator.AllowAll"/> explicitly to accept every caller
     /// under the principal name they supply.
     /// </summary>
@@ -37,6 +38,23 @@ public abstract class DatabaseServerOptions
     /// the database.
     /// </remarks>
     public DatabaseAuthenticator? Authenticator { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether a client may log in with the name and the password of a principal of the
+    /// database that it opens. Defaults to <see langword="false"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Declare such a principal with <see cref="DatabasePrincipalBuilder.FromPassword"/>. A login
+    /// proves the password and never sends it. With an <see cref="Authenticator"/> beside it the
+    /// client chooses how it logs in. Without one, passwords are the only way.
+    /// </para>
+    /// <para>
+    /// Outside loopback the listener must encrypt its connections. Otherwise somebody who reads a
+    /// login can try passwords against it without asking the server.
+    /// </para>
+    /// </remarks>
+    public bool AcceptPasswords { get; set; }
 
     /// <summary>Gets or sets the maximum accepted concurrent sessions; defaults to 100.</summary>
     public int MaxSessions { get; set; } = 100;
@@ -59,19 +77,40 @@ public abstract class DatabaseServerOptions
     /// <param name="model">The model's diagnostic name.</param>
     /// <param name="engineName">The engine the server fronts.</param>
     /// <exception cref="ArgumentException">Listener is missing or MaxSessions is not positive.</exception>
-    /// <exception cref="DatabaseException">A non-loopback IP address or DNS name has no authenticator (CK07103).</exception>
+    /// <exception cref="DatabaseException">
+    /// A non-loopback IP address or DNS name has no authenticator and no passwords (CK07103), or it
+    /// has passwords without TLS (CK07109). Or the server accepts passwords beside
+    /// <see cref="DatabaseAuthenticator.AllowAll"/> (CK07108).
+    /// </exception>
     protected void ValidateCommon(string model, DatabaseName engineName)
     {
         if (MaxSessions <= 0)
         { throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerSessionLimitInvalid, model, engineName), nameof(MaxSessions)); }
         if (Listener is null)
         { throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerListenerRequired, model, engineName), nameof(Listener)); }
+        if (AcceptPasswords && ReferenceEquals(Authenticator, DatabaseAuthenticator.AllowAll))
+        {
+            throw DatabaseException.CreateRootFailure("CK07108",
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerPasswordsWithAllowAll, model, engineName));
+        }
+
         // A FileHandleEndPoint can pass here because we check the adopted address again after bind.
-        if (Authenticator is null && Listener.EndPoint is { } endpoint &&
-            (endpoint is DnsEndPoint || endpoint is IPEndPoint ip && !IPAddress.IsLoopback(ip.Address)))
+        if (Listener.EndPoint is not { } endpoint ||
+            endpoint is not DnsEndPoint && (endpoint is not IPEndPoint ip || IPAddress.IsLoopback(ip.Address)))
+        {
+            return;
+        }
+
+        if (Authenticator is null && !AcceptPasswords)
         {
             throw DatabaseException.CreateRootFailure("CK07103",
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerAuthenticatorRequired, model, engineName, endpoint));
+        }
+
+        if (AcceptPasswords && Listener.Capabilities.Security != ConnectionSecurity.Tls)
+        {
+            throw DatabaseException.CreateRootFailure("CK07109",
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ServerPasswordsWithoutTls, model, engineName, endpoint));
         }
     }
 

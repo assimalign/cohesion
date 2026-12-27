@@ -25,6 +25,10 @@ namespace Assimalign.Cohesion.Database.Security;
 /// constructor is protected. The built-in <see cref="AllowAll"/> accepts every principal and is
 /// intended for development and trusted-transport deployments only.
 /// </para>
+/// <para>
+/// A server needs none for the passwords that its databases store. For those, set
+/// <c>AcceptPasswords</c> in the server options.
+/// </para>
 /// </remarks>
 // Deviates from the repo interface-first rule per design decision: Database engines are concrete-first — abstract bases with protected cores and sealed model leaves (owner, 2026-10-04; database-area.md).
 public abstract class DatabaseAuthenticator

@@ -1752,9 +1752,15 @@ the listener adopts it. The TLS layer forwards that address.
 
 An unset authenticator selects `DatabaseAuthenticator.AllowAll` on IP loopback
 (`IPAddress.IsLoopback`) and on listeners without a network address (in-memory, named
-pipe, Unix domain socket). A non-loopback `IPEndPoint` or any `DnsEndPoint` requires
-an explicit authenticator. Otherwise the server refuses it with
-[CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish loopback.
+pipe, Unix domain socket), unless the server accepts passwords. A non-loopback `IPEndPoint`
+or any `DnsEndPoint` requires an explicit authenticator or `AcceptPasswords`. Otherwise the
+server refuses it with [CK07103](ERROR-CODES.md#kernel). A DNS name alone cannot establish
+loopback.
+
+`AcceptPasswords` brings two checks of its own. On such an address the listener has to report
+TLS in its capabilities, or the server refuses it with `CK07109`
+([why](#passwords-of-principals)). `AllowAll` cannot stand beside passwords (`CK07108`),
+because it would make every caller an owner without one.
 
 After binding, `DatabaseServer.SetEndPoint` refuses a remaining `FileHandleEndPoint`
 with [CK07105](ERROR-CODES.md#kernel), even with an authenticator. Hand over a listening
@@ -1776,7 +1782,10 @@ compiles the same file and derives its server session from the class in it.
   the later ones do not run.
 - **Only the admission decides about an authenticated caller:** whether its database can be used,
   which role it has there, and with which engine session it goes on. From the earlier steps a peer
-  learns only whether a database exists.
+  learns only whether a database exists and, on a server with passwords, whether it is open.
+- **A server that accepts passwords names its login methods** in the first challenge, and the client
+  answers with one of them. The challenge of any other server is empty. Its authenticator gets the
+  whole answer, because it alone knows what the bytes mean.
 - **A database that closes during its login** is refused by the admission with `Unavailable` and
   `CK07006`, the answer of a session that lives when its database closes. The engine no longer
   has the instance that the login found. That tells this case apart from a fault of the server.
@@ -1791,7 +1800,8 @@ compiles the same file and derives its server session from the class in it.
   in the models.
 
 The contract test `DatabaseContractTests.HandshakeRecord.cs` holds every byte and every event of
-nineteen logins and compares the five servers with it.
+twenty-five logins and compares the five servers with it. A login with a password has random bytes,
+so `DatabaseContractTests.Passwords.cs` checks those with a calculation of its own.
 
 ## The open of a database at login
 
@@ -1813,6 +1823,9 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
 - **The role comes after the open.** The principals are in the database, so the server cannot look
   up the caller before that. A caller that no principal stands for hears `CK06009` as well, and
   `CK07107` at the next login.
+- **A password needs the open database**, because it is stored there. When the open has failed or
+  still runs at the deadline, a client with a password gets `Unavailable` without a reason. It has
+  proven nothing, so only the server's log says why the database is not open.
 - **A failed open is not kept.** Every login that waits hears the same failure. The next login
   starts a new open.
 - **The end of the server.** The stop cancels the running opens and waits for their tasks after the
@@ -1824,7 +1837,8 @@ belongs to the server, not to the login (`shared/Engine/DatabaseServerOpens.cs`)
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
-Listener, Authenticator, MaxSessions, AuthenticationTimeout, IdleTimeout and ShutdownDrainTimeout.
+Listener, Authenticator, AcceptPasswords (off by default), MaxSessions, AuthenticationTimeout,
+IdleTimeout and ShutdownDrainTimeout.
 Defaults stay 100 sessions, ten seconds for authentication, thirty minutes idle and thirty seconds
 for shutdown. TerminalDrainLinger remains on the model leaves, default two seconds. Each model
 still snapshots every value before validation and owns the transferred listener through stop.
@@ -1902,24 +1916,24 @@ database. Until then the role is `None`.
 - **A session in the engine's own process has no principal and no check.** Code that runs there can
   already reach the engine's memory and files.
 
-These parts are not there: a way to add, change or remove a principal while the program runs;
-passwords; the role that each request of a model needs; rights on single objects; an event for a
-refused request.
+These parts are not there: a way to add, change or remove a principal while the program runs; the
+role that each request of a model needs; rights on single objects; an event for a refused request.
 
 ### Principals stored in a database
 
-Each database stores its own principals. A principal has a name, one role and one origin, which is a
-subject or a group of an outside issuer. An authenticator proves who a caller is. The principals say
-what that caller may do in this database, and they do not hold for any other. The five engines
-compile the same source for it (`shared/Engine/DatabasePrincipal*.cs`).
+Each database stores its own principals. A principal has a name, one role, and either an origin or a
+[password](#passwords-of-principals). An origin is a subject or a group of an outside issuer, and an
+authenticator proves that a caller has it. The principals say what a caller may do in this database,
+and they do not hold for any other. The five engines compile the same source for it
+(`shared/Engine/DatabasePrincipal*.cs`).
 
-- **Three facts about a caller count:** its subject, its groups and the issuer of each. The subject
-  is the claim `sub`, or `ClaimTypes.NameIdentifier` without one. A group is a claim `groups` or
-  `ClaimTypes.GroupSid`, one claim for each group. The issuer is the one that the claim names
-  (`Claim.Issuer`). A claim that was made without an issuer has the runtime's `LOCAL AUTHORITY`.
-  Only the claims of the caller's primary identity are read, because that is the one that an
-  authenticator has to authenticate. The name of the caller gives no role, because the client
-  chooses it.
+- **Three facts about an outside caller count:** its subject, its groups and the issuer of each. The
+  subject is the claim `sub`, or `ClaimTypes.NameIdentifier` without one. A group is a claim
+  `groups` or `ClaimTypes.GroupSid`, one claim for each group. The issuer is the one that the claim
+  names (`Claim.Issuer`). A claim that was made without an issuer has the runtime's
+  `LOCAL AUTHORITY`. Only the claims of the caller's primary identity are read, because that is the
+  one that an authenticator has to authenticate. The name of the caller gives no role, because the
+  client chooses it.
 - **The highest role wins.** A caller has the highest role of the principals that stand for its
   subject or for one of its groups. Issuer, subject and group must be equal in every character.
 - **A caller that no principal stands for is refused at the login**, with `CK07107` and the wire
@@ -1940,16 +1954,57 @@ compile the same source for it (`shared/Engine/DatabasePrincipal*.cs`).
   them, and a copy of the database's files carries them. A record starts with the 16 bytes that hold
   a version stamp elsewhere, all zero, because no transaction of a session writes it. The name, the
   role, the kind of the origin, the issuer and the subject or group follow in the form of an index
-  key. One storage transaction writes the changes of a build, so a crash leaves all of them or none.
-  A build that changes nothing writes nothing.
+  key. A principal with a password has the salt, the number of rounds and two keys in place of the
+  last two. One storage transaction writes the changes of a build, so a crash leaves all of them or
+  none. A build that changes nothing writes nothing.
 - **An open reads all principals, and a login reads memory only.** A record that cannot be decoded
   fails the open with `CK06003`, as a damaged catalog does. So do two records with one name or one
   origin. A database never opens with a part of its principals.
 
 The names and the split between database and login follow Azure SQL, where
 `CREATE USER ... FROM EXTERNAL PROVIDER` maps an outside identity or group to a principal of one
-database. Two things differ. The issuer is part of the origin here, because a server can accept
-callers of several issuers. And a principal has exactly one role.
+database, and `CREATE USER ... WITH PASSWORD` makes one that exists in this database only. Two
+things differ. The issuer is part of the origin here, because a server can accept callers of several
+issuers. And a principal has exactly one role.
+
+### Passwords of principals
+
+A server with `AcceptPasswords` lets a client log in with the name and the password of a principal.
+The two sides run SCRAM-SHA-256 (RFC 5802 and RFC 7677), as PostgreSQL does. The
+[Protocol design](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#login-methods) has the
+messages.
+
+- **The password never leaves the client, and no database stores it.** The principal's record has a
+  random salt, the number of rounds and two keys that are calculated from the password. They can
+  check a login. They cannot log in. Somebody who has the files can try passwords against the keys,
+  and each try costs 600,000 rounds of PBKDF2 with HMAC-SHA-256, the number that OWASP recommends.
+- **The client does the slow calculation.** The server needs a few hashes for a login, so nobody can
+  keep it busy with false passwords.
+- **Outside loopback a server with passwords needs TLS.** Somebody who reads a login can try
+  passwords against it in the same way, without asking the server.
+- **An unknown name gets the same answers as a known one.** The server makes up a salt from the name
+  and the random identity of the storage, so the salt is the same at every try. It makes up keys
+  that no password has. It does both for every name, because the time would tell too. The client
+  only hears that the authentication failed. The server's log says whether the name is unknown, has
+  no password or was not proven.
+- **The role is that of the principal whose password was proven.** Claims take no part in it. The
+  caller of the session is a `ClaimsPrincipal` with one claim `sub`. Its value is the stored
+  spelling of the name, and its issuer is the name of the database.
+- **A password has 15 to 1,024 Unicode characters, and there is no other rule.** NIST SP 800-63B-4
+  asks for 15 where a password is the only proof. Its UTF-8 bytes count as they are typed. RFC 5802
+  normalizes the text first. The runtime does not normalize in invariant globalization mode, so a
+  client and a server could disagree about one password.
+- **A build compares each declared password with the stored one.** It writes nothing for the same
+  password and replaces another one. In Verify mode SQL and Graph refuse a password that is not the
+  stored one. The comparison is the slow calculation, so it costs some hundred milliseconds for each
+  password at every start.
+- **A password is a `string` in the API and no value object.** A generated value object prints its
+  text in messages, logs and the debugger. No exception, event or debugger view of the database
+  shows a password, a salt or a key.
+
+These parts are not there: a delay or a lock after failed tries; the variant of the method that ties
+a login to its TLS connection (`SCRAM-SHA-256-PLUS`); a way to change a password while the program
+runs.
 
 ## Error and construction conventions (#1470)
 

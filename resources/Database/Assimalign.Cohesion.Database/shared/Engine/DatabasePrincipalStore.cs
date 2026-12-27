@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -25,7 +28,11 @@ namespace Assimalign.Cohesion.Database;
 /// </para>
 /// <para>
 /// The records change only while the program builds the engine, one database after the other. A
-/// login at the same time reads the roles as the last complete change left them.
+/// login at the same time reads them as the last complete change left them.
+/// </para>
+/// <para>
+/// A program declares the text of a password, and its record holds only a verifier of it. So
+/// whether the two are the same takes a slow calculation for each declared password.
 /// </para>
 /// </remarks>
 internal sealed class DatabasePrincipalStore
@@ -40,7 +47,10 @@ internal sealed class DatabasePrincipalStore
     private readonly Func<StorageTransaction, ulong, ReadOnlySpan<byte>, (PageId PageId, int SlotIndex)> _insert;
     private readonly Action<StorageTransaction, PageId, int> _delete;
     private List<StoredPrincipal> _stored = [];
+
+    // A login reads one of the two: the first for an outside identity, the second for a password.
     private volatile Dictionary<DatabasePrincipalOrigin, DatabaseRole> _roles = [];
+    private volatile Dictionary<DatabasePrincipalName, DatabasePrincipal> _principals = [];
 
     private DatabasePrincipalStore(
         PhysicalStorage storage,
@@ -83,7 +93,7 @@ internal sealed class DatabasePrincipalStore
                 failure = error;
             }
 
-            if (principal is null || !names.Add(principal.Name) || !origins.Add(principal.Origin))
+            if (principal is null || !names.Add(principal.Name) || principal.Origin is { } origin && !origins.Add(origin))
             {
                 throw new StorageCorruptionException(record.PageId, record.SlotIndex, EngineErrorMessages.PrincipalRecordInvalid, failure);
             }
@@ -127,19 +137,48 @@ internal sealed class DatabasePrincipalStore
     }
 
     /// <summary>
+    /// Begins the login of a client that wants to prove the password of a principal.
+    /// </summary>
+    /// <param name="name">The name that the client gives itself.</param>
+    /// <remarks>
+    /// A name without a password gets a login too. It never succeeds, but its salt stays the same
+    /// at every try, as that of a stored password does, so a client cannot find out which names exist.
+    /// </remarks>
+    internal DatabasePasswordLogin BeginPasswordLogin(string name)
+    {
+        var principal = DatabasePrincipalName.IsValid(name, out _) ? _principals.GetValueOrDefault(name) : null;
+
+        // The identity of the storage is random and no client learns it. Names ignore case, so the
+        // salt does. A verifier is made up for every name, because the time would tell too.
+        byte[] salt = HMACSHA256.HashData(_storage.Id.Value.ToByteArray(), Encoding.UTF8.GetBytes(name.ToUpperInvariant()))[..ScramSha256.SaltLength];
+        var madeUp = DatabasePasswordVerifier.MakeUp(salt);
+        return new DatabasePasswordLogin(principal, principal?.Password ?? madeUp);
+    }
+
+    /// <summary>
     /// Finds the first declared principal that is not stored as it is declared, or null.
     /// </summary>
-    internal DatabasePrincipal? FindMissing(IReadOnlyList<DatabasePrincipal> declared)
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
+    internal DatabasePrincipalBuilder? FindMissing(IReadOnlyList<DatabasePrincipalBuilder> declared, CancellationToken cancellationToken)
     {
         var stored = _stored.Select(entry => entry.Principal).ToHashSet();
-        return declared.FirstOrDefault(principal => !stored.Contains(principal));
+        foreach (var principal in declared)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Resolve(principal) is not { } resolved || !stored.Contains(resolved))
+            {
+                return principal;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
     /// Stores the declared principals in one transaction, and writes nothing when all of them are
     /// stored already.
     /// </summary>
-    /// <param name="declared">The principals that the program declares, each name and each origin once.</param>
+    /// <param name="declaration">The principals that the program declares, each name and each origin once.</param>
     /// <param name="reportUndeclared">Takes each stored principal that the program does not declare. It stays.</param>
     /// <param name="cancellationToken">Observed before anything is written.</param>
     /// <remarks>
@@ -150,13 +189,21 @@ internal sealed class DatabasePrincipalStore
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled; nothing was written.</exception>
     /// <exception cref="StorageException">The principals could not be written.</exception>
     internal void Apply(
-        IReadOnlyList<DatabasePrincipal> declared,
+        IReadOnlyList<DatabasePrincipalBuilder> declaration,
         Action<DatabasePrincipalName, DatabaseRole> reportUndeclared,
         CancellationToken cancellationToken)
     {
+        var declared = new List<DatabasePrincipal>();
+        foreach (var principal in declaration)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            declared.Add(Resolve(principal)
+                ?? new DatabasePrincipal(principal.Name, principal.Role, Password: DatabasePasswordVerifier.Create(principal.Password!)));
+        }
+
         var missing = declared.ToHashSet();
         var names = declared.Select(principal => principal.Name).ToHashSet();
-        var origins = declared.Select(principal => principal.Origin).ToHashSet();
+        var origins = declared.Select(principal => principal.Origin).OfType<DatabasePrincipalOrigin>().ToHashSet();
         var kept = new List<StoredPrincipal>();
         var replaced = new List<StoredPrincipal>();
         foreach (var entry in _stored)
@@ -166,7 +213,7 @@ internal sealed class DatabasePrincipalStore
             {
                 kept.Add(entry);
             }
-            else if (names.Contains(principal.Name) || origins.Contains(principal.Origin))
+            else if (names.Contains(principal.Name) || principal.Origin is { } origin && origins.Contains(origin))
             {
                 replaced.Add(entry);
             }
@@ -207,19 +254,48 @@ internal sealed class DatabasePrincipalStore
     private void Publish(List<StoredPrincipal> stored)
     {
         _stored = stored;
-        _roles = stored.ToDictionary(entry => entry.Principal.Origin, entry => entry.Principal.Role);
+        _principals = stored.ToDictionary(entry => entry.Principal.Name, entry => entry.Principal);
+        _roles = stored.Where(entry => entry.Principal.Origin is not null)
+            .ToDictionary(entry => entry.Principal.Origin!.Value, entry => entry.Principal.Role);
+    }
+
+    // The principal as it has to be stored, with the stored verifier when it is one of the declared
+    // password. Null when no verifier of that password is stored under the name.
+    private DatabasePrincipal? Resolve(DatabasePrincipalBuilder declared)
+    {
+        if (DatabasePrincipalOrigin.Find(declared) is { } origin)
+        {
+            return new DatabasePrincipal(declared.Name, declared.Role, origin);
+        }
+
+        return _principals.GetValueOrDefault(declared.Name)?.Password is { } verifier && verifier.Matches(declared.Password!)
+            ? new DatabasePrincipal(declared.Name, declared.Role, Password: verifier)
+            : null;
     }
 
     // The zero prefix tells recovery and the version store that no transaction wrote the record.
     private static byte[] Encode(DatabasePrincipal principal)
     {
-        var fields = new DatabaseKeyWriter()
+        var writer = new DatabaseKeyWriter()
             .AppendString(principal.Name, Collation.Binary)
-            .AppendInt8((sbyte)principal.Role)
-            .AppendInt8((sbyte)principal.Origin.Kind)
-            .AppendString(principal.Origin.Issuer, Collation.Binary)
-            .AppendString(principal.Origin.Value, Collation.Binary)
-            .WrittenSpan;
+            .AppendInt8((sbyte)principal.Role);
+        if (principal.Origin is { } origin)
+        {
+            writer.AppendInt8((sbyte)origin.Kind)
+                .AppendString(origin.Issuer, Collation.Binary)
+                .AppendString(origin.Value, Collation.Binary);
+        }
+        else
+        {
+            var password = principal.Password!;
+            writer.AppendInt8((sbyte)DatabasePrincipalOriginKind.Password)
+                .AppendBinary(password.Salt)
+                .AppendInt32(password.Rounds)
+                .AppendBinary(password.StoredKey)
+                .AppendBinary(password.ServerKey);
+        }
+
+        var fields = writer.WrittenSpan;
         byte[] record = new byte[RecordVersionStamp.HeaderSize + fields.Length];
         fields.CopyTo(record.AsSpan(RecordVersionStamp.HeaderSize));
         return record;
@@ -237,6 +313,12 @@ internal sealed class DatabasePrincipalStore
         var reader = new DatabaseKeyReader(record[RecordVersionStamp.HeaderSize..]);
         var builder = new DatabasePrincipalBuilder(reader.ReadString(out _), (DatabaseRole)reader.ReadInt8());
         var kind = (DatabasePrincipalOriginKind)reader.ReadInt8();
+        if (kind == DatabasePrincipalOriginKind.Password)
+        {
+            var password = new DatabasePasswordVerifier(reader.ReadBinary(), reader.ReadInt32(), reader.ReadBinary(), reader.ReadBinary());
+            return reader.IsAtEnd && password.IsValid ? new DatabasePrincipal(builder.Name, builder.Role, Password: password) : null;
+        }
+
         string issuer = reader.ReadString(out _);
         string value = reader.ReadString(out _);
         if (!reader.IsAtEnd)

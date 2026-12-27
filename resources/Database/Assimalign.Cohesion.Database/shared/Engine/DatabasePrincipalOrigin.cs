@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database;
 internal readonly record struct DatabasePrincipalOrigin(DatabasePrincipalOriginKind Kind, string Issuer, string Value)
 {
     /// <summary>
-    /// Reads the origin that a declaration chose, or null when it chose none.
+    /// Reads the outside identity that a declaration chose, or null when it chose none.
     /// </summary>
     internal static DatabasePrincipalOrigin? Find(DatabasePrincipalBuilder principal) => principal switch
     {

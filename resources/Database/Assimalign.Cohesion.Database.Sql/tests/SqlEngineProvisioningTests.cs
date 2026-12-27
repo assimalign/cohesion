@@ -127,6 +127,31 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         verified.State.ShouldBe(EngineState.Running);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Verify requires the stored password of a declared principal and does not replace it")]
+    public async Task BuildAsync_ChangedPassword_ShouldBeRefusedInVerifyMode()
+    {
+        // Arrange
+        SqlDatabaseEngineBuilder Declare(SqlProvisioningMode mode, string password) => CreateBuilder("verify")
+            .AddDatabase("sales", database =>
+            {
+                database.Provisioning = mode;
+                database.AddPrincipal("app", DatabaseRole.Owner, principal => principal.FromPassword(password));
+            });
+        await using (await Declare(SqlProvisioningMode.Apply, "the first password").BuildAsync())
+        {
+        }
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await Declare(SqlProvisioningMode.Verify, "another password").BuildAsync());
+
+        // Assert: the first password is still the stored one.
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03202");
+        failure.Message.ShouldBe("SQL engine 'verify' cannot verify database 'sales'. The declared principal 'app' is not stored as it is declared. "
+            + "Verify mode does not store it. Declare the database in Apply mode first.");
+        await using var verified = await Declare(SqlProvisioningMode.Verify, "the first password").BuildAsync();
+        verified.State.ShouldBe(EngineState.Running);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Provisioning: a failed provisioning disposes the engine and leaves no worker thread running")]
     public async Task BuildAsync_ProvisioningFails_ShouldDisposeTheEngineAndJoinItsWorkers()
     {

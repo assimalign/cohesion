@@ -68,8 +68,8 @@ internal sealed class DocumentDatabaseServerSession : DatabaseModelServerSession
         IDuplexConnection connection,
         DocumentDatabaseServerOptions options,
         DocumentDatabaseEngine engine,
-        DatabaseAuthenticator authenticator)
-        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
+        DatabaseLoginPolicy loginPolicy)
+        : base(engine, server.Opens, loginPolicy, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;

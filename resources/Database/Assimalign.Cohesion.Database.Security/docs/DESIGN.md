@@ -29,19 +29,22 @@ implementation's core runs.
   authenticate exchange carries method-specific payloads; typing them here would
   force every method (password, token, mTLS-derived proof) into one shape.
   Implementations parse the bytes they expect; the contract stays stable as
-  methods are added. Structured challenge/response methods (SCRAM-style) will
-  extend the seam rather than replace it — a multi-round contract is a
-  deliberate later addition once a real method demands it.
+  methods are added. An implementation gets one answer of the client and no more rounds.
+- **The login with a password uses the same base.** It has several rounds. The model servers
+  exchange them and hand the client's last message to an authenticator of their own, so such a login
+  has the events of every other one. That authenticator needs the keys that a database stores, so it
+  lies with the engines ([Passwords of
+  principals](../../Assimalign.Cohesion.Database/docs/DESIGN.md#passwords-of-principals)).
 - **`AllowAll` accepts every claimed principal without checking evidence.**
   For local development, an unset `Authenticator` selects `DatabaseAuthenticator.AllowAll`
   on TCP loopback (`localhost`, `127.0.0.0/8`, `::1`) and on listeners without a
-  network address (in-memory, named pipe, Unix domain socket).
+  network address (in-memory, named pipe, Unix domain socket), unless the server accepts passwords.
   Changing the bind address to a wildcard
   or another non-loopback IP requires an explicit choice. Server creation fails
   with [CK07103](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md#kernel)
-  unless the application supplies an authenticator. Setting
+  unless the application supplies an authenticator or accepts passwords. Setting
   `options.Authenticator = DatabaseAuthenticator.AllowAll` explicitly accepts
-  every caller on that address.
+  every caller on that address. It cannot stand beside passwords (`CK07108`).
 - **An authenticator returns who the caller is, not a yes or no.** The principal in
   the startup frame is only a name that the client claims. The authenticator answers
   with the caller that the evidence proved. A null result refuses the attempt.
@@ -95,6 +98,8 @@ authenticator and every application's.
 | 2 | `AuthenticationRejected` | Verbose | `authenticator`, `database`, `principal` |
 | 3 | `AuthenticationFailed` | Error | `authenticator`, `database`, `principal`, `exceptionType` (full name), `exceptionMessage` |
 
+The `authenticator` of a login with a password is `DatabasePasswordLogin`.
+
 A verdict is Verbose: the model server's own refused-handshake warning is the operator-facing
 record of a rejection. A core that throws is an infrastructure failure, so an Error. Cancellation
 during authentication writes no Security event. The model server reports its own handshake timeout.
@@ -136,8 +141,8 @@ needs no reflection.
 - No model-specific rules. Which role a statement needs, and grants on single objects,
   belong to each model's engine project (`Database.{Model}`), not to separate security
   satellites, which were removed in the model consolidation.
-- No credential storage or key material (see `Security.DataProtection` at the
-  platform level for that machinery).
+- No credential storage or key material. The keys of a password lie with its principal in the
+  database, and `Security.DataProtection` has the machinery of the platform.
 - No transport security. TLS belongs to the server's listener, whose options also request
   and validate client certificates. The authenticator receives no certificate and still
   decides whether to accept the principal.

@@ -97,8 +97,9 @@ The package also supplies `BlobDatabaseServer`, created with the engine and a
 `StartAsync` to bind and accept, then `StopAsync` to drain and terminally release the
 listener. The composition root retains engine ownership. Startup binds each authenticated
 session to one database; requests identify only containers and objects in that database.
-The default authenticator trusts every principal; configure `Authenticator` for authenticated
-access. Session limits, authentication deadlines, idle eviction, and bounded two-phase shutdown
+The default authenticator trusts every principal; configure `Authenticator` or
+`AcceptPasswords` for authenticated access.
+Session limits, authentication deadlines, idle eviction, and bounded two-phase shutdown
 are configurable. While a background worker fails on one database, the server refuses only that
 database's handshakes and exchanges (`Unavailable`, `CB06003`) and serves the others; an
 offline database is refused as offline (`CB06002`). Only a disposed engine, or one that has

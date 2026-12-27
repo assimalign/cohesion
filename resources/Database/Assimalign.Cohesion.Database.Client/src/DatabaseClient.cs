@@ -33,6 +33,7 @@ public sealed class DatabaseClient : IAsyncDisposable
 {
     private readonly IDuplexConnectionFactory _connectionFactory;
     private readonly ProtocolMessageFamily _family;
+    private readonly PasswordKeyCache _passwordKey = new();
     private readonly ConcurrentStack<DatabaseConnector> _idle = new();
     private readonly SemaphoreSlim _slots;
     // Serializes semaphore entry/release/disposal and idle-stack admission/removal. Never held
@@ -183,7 +184,7 @@ public sealed class DatabaseClient : IAsyncDisposable
                 await idle.CloseAsync().ConfigureAwait(false);
             }
 
-            var connection = new DatabaseConnector(_connectionFactory, Settings, _family, database);
+            var connection = new DatabaseConnector(_connectionFactory, Settings, _family, database, _passwordKey);
 
             try
             {

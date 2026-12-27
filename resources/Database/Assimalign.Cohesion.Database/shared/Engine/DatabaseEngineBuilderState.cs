@@ -169,7 +169,7 @@ internal sealed class DatabaseEngineBuilderState<TEngine>
     public async ValueTask ProvisionDatabasesAsync(
         TEngine engine,
         Action<DatabaseName[]> declare,
-        Action<DatabaseInstance, IReadOnlyList<DatabasePrincipal>, CancellationToken>? applyPrincipals,
+        Action<DatabaseInstance, IReadOnlyList<DatabasePrincipalBuilder>, CancellationToken>? applyPrincipals,
         CancellationToken cancellationToken)
     {
         try

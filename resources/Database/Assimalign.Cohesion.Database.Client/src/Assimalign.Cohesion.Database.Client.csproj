@@ -10,5 +10,6 @@
 	<ItemGroup>
         <CohesionSharedSource Include="Assimalign.Cohesion.Database.Types" Module="DatabaseNames" />
         <CohesionSharedSource Include="Assimalign.Cohesion.Database.Client" Module="Diagnostics" />
+        <CohesionSharedSource Include="Assimalign.Cohesion.Database.Protocol" Module="Login" />
 	</ItemGroup>
 </Project>

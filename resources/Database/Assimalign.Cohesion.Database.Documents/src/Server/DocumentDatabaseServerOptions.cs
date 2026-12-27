@@ -43,6 +43,7 @@ public sealed class DocumentDatabaseServerOptions : DatabaseServerOptions
     {
         Listener = Listener,
         Authenticator = Authenticator,
+        AcceptPasswords = AcceptPasswords,
         MaxSessions = MaxSessions,
         AuthenticationTimeout = AuthenticationTimeout,
         IdleTimeout = IdleTimeout,

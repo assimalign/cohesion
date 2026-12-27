@@ -11,10 +11,13 @@ namespace Assimalign.Cohesion.Database;
 /// <summary>
 /// The principals that a model's database builder declares for its database.
 /// </summary>
+/// <remarks>
+/// A builder that has chosen refuses every further choice, so it is the declaration itself.
+/// </remarks>
 internal sealed class DatabasePrincipalDeclarations
 {
     private readonly Action _ensureMutable;
-    private readonly List<DatabasePrincipal> _principals = [];
+    private readonly List<DatabasePrincipalBuilder> _principals = [];
 
     internal DatabasePrincipalDeclarations(DatabaseName database, Action ensureMutable)
     {
@@ -24,7 +27,7 @@ internal sealed class DatabasePrincipalDeclarations
 
     internal DatabaseName Database { get; }
 
-    internal IReadOnlyList<DatabasePrincipal> Principals => _principals;
+    internal IReadOnlyList<DatabasePrincipalBuilder> Principals => _principals;
 
     /// <summary>
     /// Declares one principal. A callback that throws declares nothing.
@@ -33,8 +36,8 @@ internal sealed class DatabasePrincipalDeclarations
     /// <exception cref="ArgumentNullException">The callback is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The role is none or not defined.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The builder is frozen, the callback chose no origin, or another principal of the database has
-    /// the name or the origin.
+    /// The builder is frozen, the callback chose neither an origin nor a password, or another
+    /// principal of the database has the name or the origin.
     /// </exception>
     internal void Add(DatabasePrincipalName name, DatabaseRole role, Action<DatabasePrincipalBuilder> configure)
     {
@@ -42,7 +45,8 @@ internal sealed class DatabasePrincipalDeclarations
         ArgumentNullException.ThrowIfNull(configure);
         var builder = new DatabasePrincipalBuilder(name, role);
         configure(builder);
-        if (DatabasePrincipalOrigin.Find(builder) is not { } origin)
+        var origin = DatabasePrincipalOrigin.Find(builder);
+        if (origin is null && builder.Password is null)
         {
             throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                 EngineErrorMessages.PrincipalWithoutOrigin, Database, name));
@@ -58,13 +62,13 @@ internal sealed class DatabasePrincipalDeclarations
             }
 
             // A role belongs to an origin. Two principals of one origin could give it two roles.
-            if (declared.Origin == origin)
+            if (origin is not null && DatabasePrincipalOrigin.Find(declared) == origin)
             {
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture,
                     EngineErrorMessages.PrincipalOriginAlreadyDeclared, Database, declared.Name, name));
             }
         }
 
-        _principals.Add(new DatabasePrincipal(name, role, origin));
+        _principals.Add(builder);
     }
 }

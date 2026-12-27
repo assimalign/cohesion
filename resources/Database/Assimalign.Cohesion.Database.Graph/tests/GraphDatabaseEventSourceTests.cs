@@ -56,6 +56,20 @@ public sealed class GraphDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(GraphDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - The log says why a password was refused, which the client does not hear")]
+    public Task HandshakeRefused_Password_ShouldNameTheReason()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordRefusalEventAsync(GraphDatabaseEventSource.Log, GraphDatabaseEventSource.Log.ResetThrottlesForTest, 3);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - No event and no file has a password or what logs in instead of it")]
+    public Task Password_EventsAndFiles_ShouldNotHaveIt()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordStaysSecretAsync();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each way a handshake ends sends its bytes and writes its events")]
     public Task Handshake_EachEnd_ShouldHaveItsRecord()
     {

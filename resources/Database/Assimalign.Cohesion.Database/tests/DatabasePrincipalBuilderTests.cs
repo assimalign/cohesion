@@ -1,4 +1,7 @@
 using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
 
 using Shouldly;
 using Xunit;
@@ -8,7 +11,7 @@ using Assimalign.Cohesion.Database.Security;
 namespace Assimalign.Cohesion.Database.Tests;
 
 /// <summary>
-/// The declaration of one principal: its name, its role and exactly one outside origin.
+/// The declaration of one principal: its name, its role and exactly one outside origin or a password.
 /// </summary>
 public sealed class DatabasePrincipalBuilderTests
 {
@@ -27,7 +30,35 @@ public sealed class DatabasePrincipalBuilderTests
         "\uDC00ada",
     };
 
-    [Theory(DisplayName = "Cohesion Test [Database] - Principal declaration: it starts with a name, a role and no origin")]
+    /// <summary>
+    /// Gets the shortest and the longest passwords, and characters that other rules often refuse.
+    /// </summary>
+    public static TheoryData<string> Passwords => new()
+    {
+        new string('a', 15),
+        new string('a', 1024),
+        new string(' ', 15),
+        "\0 a\tb\r\nc \u0301 the end",
+        string.Concat(Enumerable.Repeat("😀", 15)),
+        string.Concat(Enumerable.Repeat("😀", 1024)),
+    };
+
+    /// <summary>
+    /// Gets passwords of a wrong length, counted in characters, and invalid UTF-16.
+    /// </summary>
+    public static TheoryData<string> InvalidPasswords => new()
+    {
+        "",
+        new string('a', 14),
+        new string('a', 1025),
+        string.Concat(Enumerable.Repeat("😀", 14)),
+        string.Concat(Enumerable.Repeat("😀", 1025)),
+        new string('a', 20) + "\uD83D",
+        "\uDE00" + new string('a', 20),
+        new string('a', 20) + "\uDE00\uD83D",
+    };
+
+    [Theory(DisplayName = "Cohesion Test [Database] - Principal declaration: it starts with a name, a role, no origin and no password")]
     [InlineData(DatabaseRole.Reader)]
     [InlineData(DatabaseRole.Writer)]
     [InlineData(DatabaseRole.Owner)]
@@ -42,6 +73,7 @@ public sealed class DatabasePrincipalBuilderTests
         principal.Issuer.ShouldBeNull();
         principal.Subject.ShouldBeNull();
         principal.Group.ShouldBeNull();
+        principal.Password.ShouldBeNull();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Principal declaration: the default name is refused")]
@@ -149,29 +181,101 @@ public sealed class DatabasePrincipalBuilderTests
         failure.Message.ShouldStartWith("The subject of principal 'ada' must be valid UTF-16 with at most", Case.Sensitive);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database] - Principal declaration: a second origin is refused and the first one stays")]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void FromExternal_SecondOrigin_ShouldKeepFirst(bool firstIsGroup, bool secondIsGroup)
+    [Theory(DisplayName = "Cohesion Test [Database] - Principal declaration: a password is kept exactly as written")]
+    [MemberData(nameof(Passwords), DisableDiscoveryEnumeration = true)]
+    public void FromPassword_AllowedText_ShouldKeepIt(string password)
+    {
+        // Arrange
+        var principal = new DatabasePrincipalBuilder("ada", DatabaseRole.Owner);
+
+        // Act
+        var returned = principal.FromPassword(password);
+
+        // Assert
+        returned.ShouldBeSameAs(principal);
+        principal.Password.ShouldBe(password);
+        (principal.Issuer, principal.Subject, principal.Group).ShouldBe((null, null, null));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database] - Principal declaration: a password of a wrong length or with invalid UTF-16 is refused without showing it")]
+    [MemberData(nameof(InvalidPasswords), DisableDiscoveryEnumeration = true)]
+    public void FromPassword_InvalidText_ShouldRefuseAndKeepNone(string password)
+    {
+        // Arrange
+        var principal = new DatabasePrincipalBuilder("ada", DatabaseRole.Owner);
+
+        // Act
+        var failure = Should.Throw<ArgumentException>(() => principal.FromPassword(password));
+
+        // Assert
+        failure.ParamName.ShouldBe("password");
+        failure.Message.ShouldBe("The password of principal 'ada' must be valid UTF-16 with 15 to 1024 characters. (Parameter 'password')");
+        principal.Password.ShouldBeNull();
+        principal.FromPassword("another password").Password.ShouldBe("another password");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Principal declaration: a null password is refused")]
+    public void FromPassword_Null_ShouldRefuse()
+    {
+        // Arrange
+        var principal = new DatabasePrincipalBuilder("ada", DatabaseRole.Owner);
+
+        // Act
+        var failure = Should.Throw<ArgumentNullException>(() => principal.FromPassword(null!));
+
+        // Assert
+        failure.ParamName.ShouldBe("password");
+        principal.Password.ShouldBeNull();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Principal declaration: a debugger does not show the password")]
+    public void Password_Debugger_ShouldHideIt()
+    {
+        // Act
+        var password = typeof(DatabasePrincipalBuilder).GetProperty(nameof(DatabasePrincipalBuilder.Password))!;
+
+        // Assert
+        password.GetCustomAttribute<DebuggerBrowsableAttribute>()!.State.ShouldBe(DebuggerBrowsableState.Never);
+        typeof(DatabasePrincipalBuilder).GetCustomAttribute<DebuggerDisplayAttribute>()!.Value.ShouldNotContain("Password");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database] - Principal declaration: a second origin or password is refused and the first one stays")]
+    [InlineData("subject", "subject")]
+    [InlineData("subject", "group")]
+    [InlineData("subject", "password")]
+    [InlineData("group", "subject")]
+    [InlineData("group", "group")]
+    [InlineData("group", "password")]
+    [InlineData("password", "subject")]
+    [InlineData("password", "group")]
+    [InlineData("password", "password")]
+    public void FromExternal_SecondChoice_ShouldKeepFirst(string first, string second)
     {
         // Arrange
         var principal = new DatabasePrincipalBuilder("ada", DatabaseRole.Reader);
-        Choose(firstIsGroup, "first");
+        Choose(first, "first");
 
         // Act
-        var failure = Should.Throw<InvalidOperationException>(() => Choose(secondIsGroup, "second"));
+        var failure = Should.Throw<InvalidOperationException>(() => Choose(second, "second"));
 
         // Assert
-        failure.Message.ShouldBe("Principal 'ada' already has an origin. A principal has exactly one.");
-        principal.Issuer.ShouldBe("https://first.example");
-        (principal.Subject, principal.Group).ShouldBe(firstIsGroup ? (null, "first") : ("first", null));
+        failure.Message.ShouldBe("Principal 'ada' already has an origin or a password. A principal has exactly one of them.");
+        (principal.Issuer, principal.Subject, principal.Group, principal.Password).ShouldBe(first switch
+        {
+            "subject" => ("https://first.example", "first", null, null),
+            "group" => ("https://first.example", null, "first", null),
+            _ => (null, null, null, "the first password"),
+        });
 
-        void Choose(bool isGroup, string value)
+        void Choose(string kind, string value)
         {
             string from = $"https://{value}.example";
-            _ = isGroup ? principal.FromExternalGroup(from, value) : principal.FromExternal(from, value);
+            _ = kind switch
+            {
+                "subject" => principal.FromExternal(from, value),
+                "group" => principal.FromExternalGroup(from, value),
+                _ => principal.FromPassword($"the {value} password"),
+            };
         }
     }
 }

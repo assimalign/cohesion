@@ -59,6 +59,20 @@ public sealed partial class SqlDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(SqlDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - The log says why a password was refused, which the client does not hear")]
+    public Task HandshakeRefused_Password_ShouldNameTheReason()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordRefusalEventAsync(SqlDatabaseEventSource.Log, SqlDatabaseEventSource.Log.ResetThrottlesForTest, 3);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - No event and no file has a password or what logs in instead of it")]
+    public Task Password_EventsAndFiles_ShouldNotHaveIt()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordStaysSecretAsync();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Each way a handshake ends sends its bytes and writes its events")]
     public Task Handshake_EachEnd_ShouldHaveItsRecord()
     {

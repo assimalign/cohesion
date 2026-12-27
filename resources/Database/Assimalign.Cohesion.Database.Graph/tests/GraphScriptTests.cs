@@ -149,6 +149,28 @@ public sealed class GraphScriptTests : IDisposable
         verified.State.ShouldBe(EngineState.Running);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Graph] - Verify requires the stored password of a declared principal and does not replace it")]
+    public async Task BuildAsync_ChangedPassword_ShouldBeRefusedInVerifyMode()
+    {
+        // Arrange
+        ValueTask<GraphDatabaseEngine> DeclareAsync(GraphProvisioningMode mode, string password) => StartAsync(database =>
+        {
+            database.Provisioning = mode;
+            database.AddPrincipal("app", DatabaseRole.Owner, principal => principal.FromPassword(password));
+        });
+        await using (await DeclareAsync(GraphProvisioningMode.Apply, "the first password")) { }
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(async () => await DeclareAsync(GraphProvisioningMode.Verify, "another password"));
+
+        // Assert: the first password is still the stored one.
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03017");
+        failure.Message.ShouldBe("Graph engine 'inventory' cannot verify database 'shop'. The declared principal 'app' is not stored as it is declared. "
+            + "Verify mode does not store it. Declare the database in Apply mode first.");
+        await using var verified = await DeclareAsync(GraphProvisioningMode.Verify, "the first password");
+        verified.State.ShouldBe(EngineState.Running);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph] - A read-only script has a record and no SHOW surface lists it")]
     public async Task BuildAsync_ReadOnly_ShouldHideRecordFromCatalogStatements()
     {

@@ -3,10 +3,11 @@
 namespace Assimalign.Cohesion.Database;
 
 /// <summary>
-/// Says what a principal stands for. The numbers are stored.
+/// Says who proves that a caller is the principal. The numbers are stored.
 /// </summary>
 internal enum DatabasePrincipalOriginKind : byte
 {
     ExternalSubject = 1,
     ExternalGroup = 2,
+    Password = 3,
 }

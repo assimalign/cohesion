@@ -134,6 +134,26 @@ public sealed class DatabaseTcpTlsTests
         failure.Message.ShouldContain(TcpServerSmoke.Models[model], Case.Sensitive);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Tcp] - A wildcard TLS listener accepts passwords with and without an authenticator")]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
+    public async Task Create_WildcardTlsWithPasswords_ShouldAccept(int model)
+    {
+        // Arrange
+        await using var engine = DatabaseTcpTests.NewEngine(model);
+        using var certificate = TcpTestCertificate.Create();
+        foreach (var authentication in new[] { DatabaseTcpTests.Authentication.Passwords, DatabaseTcpTests.Authentication.CustomAndPasswords })
+        {
+            var listener = DatabaseTcpTests.NewListener(IPAddress.Any, certificate);
+
+            // Act
+            await using var server = DatabaseTcpTests.NewServer(model, engine, listener, 100, authentication: authentication);
+
+            // Assert
+            listener.Capabilities.Security.ShouldBe(ConnectionSecurity.Tls);
+            server.EndPoint.ShouldBeNull();
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Tcp] - Silent and plaintext peers leave the only session for a TLS client")]
     public async Task Listen_StalledAndFailedHandshakes_ShouldLeaveSessionAvailable()
     {

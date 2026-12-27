@@ -1,5 +1,9 @@
 using System;
+using System.Buffers;
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
+using System.Text;
 
 using Assimalign.Cohesion.Database.Protocol;
 
@@ -7,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Client;
 
 /// <summary>
 /// Connection settings for a database client: the database to bind to, the
-/// principal to claim, the server endpoint, and the pool size.
+/// principal to claim and its password, the server endpoint, and the pool size.
 /// </summary>
 /// <remarks>
 /// Settings parse from a <c>key=value;</c> connection string
@@ -35,6 +39,30 @@ public sealed class DatabaseConnectionSettings
     /// Gets or sets the principal name the client claims during authentication.
     /// </summary>
     public string Principal { get; set; } = "anonymous";
+
+    /// <summary>
+    /// Gets or sets the password of the principal, or null to log in without one.
+    /// </summary>
+    /// <remarks>
+    /// The client proves the password and never sends it, and the server proves that it knows it
+    /// too. With a password a login fails when the server does not ask for one. Without a password
+    /// it fails when the server takes nothing else.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The password is empty or invalid UTF-16. The message does not show it.</exception>
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    public string? Password
+    {
+        get;
+        set
+        {
+            if (value is not null && !IsPassword(value))
+            {
+                throw new ArgumentException(ErrorMessages.PasswordInvalid, nameof(value));
+            }
+
+            field = value;
+        }
+    }
 
     /// <summary>
     /// Gets or sets the server endpoint handed to the connection factory. Parsed
@@ -92,11 +120,16 @@ public sealed class DatabaseConnectionSettings
 
     /// <summary>
     /// Parses a <c>key=value;</c> connection string. Supported keys
-    /// (case-insensitive): <c>Database</c>, <c>Principal</c>,
+    /// (case-insensitive): <c>Database</c>, <c>Principal</c>, <c>Password</c>,
     /// <c>Endpoint</c> (<c>host</c> or <c>host:port</c>), <c>MaxPoolSize</c>.
     /// </summary>
     /// <param name="connectionString">The connection string to parse.</param>
     /// <returns>The parsed settings.</returns>
+    /// <remarks>
+    /// A value ends at the next semicolon, without the space around it. A value in single or double
+    /// quotes may have any character, and its own quote twice for each one: <c>Password="a;""b"</c>.
+    /// No error shows a password, or an unknown key behind one, because that can be the rest of it.
+    /// </remarks>
     /// <exception cref="ArgumentException">Thrown when <paramref name="connectionString"/> is null or whitespace.</exception>
     /// <exception cref="DatabaseClientException">Thrown when the string carries a malformed pair, an unknown key, or an invalid value.</exception>
     public static DatabaseConnectionSettings Parse(string connectionString)
@@ -104,21 +137,12 @@ public sealed class DatabaseConnectionSettings
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var settings = new DatabaseConnectionSettings();
-
-        foreach (string segment in connectionString.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        var rest = connectionString.AsSpan();
+        for (int part = 1; TryReadPart(ref rest, part, out string key, out string value); part++)
         {
-            if (string.IsNullOrWhiteSpace(segment)) { continue; }
-            int separator = segment.IndexOf('=');
-            if (separator <= 0)
-            {
-                throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient, segment));
-            }
-
-            string key = segment[..separator].Trim();
-            string value = segment[(separator + 1)..].Trim();
             if (value.Length == 0 && !key.Equals("Database", StringComparison.OrdinalIgnoreCase))
             {
-                throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient, segment));
+                throw Malformed(part);
             }
 
             switch (key.ToLowerInvariant())
@@ -135,6 +159,14 @@ public sealed class DatabaseConnectionSettings
                     settings.Principal = value;
                     break;
 
+                case "password":
+                    if (!IsPassword(value))
+                    {
+                        throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.PasswordInvalid);
+                    }
+                    settings.Password = value;
+                    break;
+
                 case "endpoint":
                     settings.EndPoint = ParseEndPoint(value);
                     break;
@@ -149,12 +181,77 @@ public sealed class DatabaseConnectionSettings
                     break;
 
                 default:
-                    throw new DatabaseClientException(ProtocolErrorCode.Internal, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient3, key));
+                    // Behind a password the key may be the end of it, after a semicolon without quotes.
+                    throw new DatabaseClientException(ProtocolErrorCode.Internal, settings.Password is null
+                        ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient3, key)
+                        : string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConnectionStringKeyUnknown, part));
             }
         }
 
         return settings;
     }
+
+    // The rules for a new password belong to the server. This asks only for a text that has bytes.
+    private static bool IsPassword(string text)
+    {
+        var rest = text.AsSpan();
+        while (!rest.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(rest, out _, out int length) != OperationStatus.Done) { return false; }
+            rest = rest[length..];
+        }
+
+        return text.Length > 0;
+    }
+
+    // Reads the next key and its value. False means that only semicolons and space are left.
+    private static bool TryReadPart(ref ReadOnlySpan<char> rest, int part, out string key, out string value)
+    {
+        key = value = string.Empty;
+        rest = rest.TrimStart("; \t\r\n");
+        if (rest.IsEmpty) { return false; }
+
+        int separator = rest.IndexOfAny('=', ';');
+        if (separator <= 0 || rest[separator] == ';') { throw Malformed(part); }
+
+        key = rest[..separator].Trim().ToString();
+        rest = rest[(separator + 1)..].TrimStart();
+        if (!rest.IsEmpty && rest[0] is '"' or '\'')
+        {
+            value = ReadQuoted(ref rest, part);
+            return true;
+        }
+
+        int end = rest.IndexOf(';');
+        value = (end < 0 ? rest : rest[..end]).Trim().ToString();
+        rest = end < 0 ? default : rest[end..];
+        return true;
+    }
+
+    private static string ReadQuoted(ref ReadOnlySpan<char> rest, int part)
+    {
+        char quote = rest[0];
+        var value = new StringBuilder();
+        rest = rest[1..];
+        while (true)
+        {
+            int end = rest.IndexOf(quote);
+            if (end < 0) { throw Malformed(part); }
+
+            value.Append(rest[..end]);
+            rest = rest[(end + 1)..];
+            if (rest.IsEmpty || rest[0] != quote) { break; }
+
+            value.Append(quote);
+            rest = rest[1..];
+        }
+
+        rest = rest.TrimStart();
+        return rest.IsEmpty || rest[0] == ';' ? value.ToString() : throw Malformed(part);
+    }
+
+    private static DatabaseClientException Malformed(int part)
+        => new(ProtocolErrorCode.Internal, string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConnectionSettingsParseDatabaseClient, part));
 
     private static DnsEndPoint ParseEndPoint(string value)
     {

@@ -39,6 +39,7 @@ public sealed class SqlDatabaseServerOptions : DatabaseServerOptions
     {
         Listener = Listener,
         Authenticator = Authenticator,
+        AcceptPasswords = AcceptPasswords,
         MaxSessions = MaxSessions,
         AuthenticationTimeout = AuthenticationTimeout,
         IdleTimeout = IdleTimeout,

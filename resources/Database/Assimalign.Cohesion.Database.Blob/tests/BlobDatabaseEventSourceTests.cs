@@ -54,6 +54,20 @@ public sealed class BlobDatabaseEventSourceTests
         return DatabaseContractTests.AssertCallerRefusalEventAsync(BlobDatabaseEventSource.Log, 3);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - The log says why a password was refused, which the client does not hear")]
+    public Task HandshakeRefused_Password_ShouldNameTheReason()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordRefusalEventAsync(BlobDatabaseEventSource.Log, BlobDatabaseEventSource.Log.ResetThrottlesForTest, 3);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - No event and no file has a password or what logs in instead of it")]
+    public Task Password_EventsAndFiles_ShouldNotHaveIt()
+    {
+        // Arrange / Act / Assert
+        return DatabaseContractTests.AssertPasswordStaysSecretAsync();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each way a handshake ends sends its bytes and writes its events")]
     public Task Handshake_EachEnd_ShouldHaveItsRecord()
     {

@@ -177,7 +177,7 @@ A script must fit in `Options.QueryMemoryBudget` (256 MiB by default). Parsing i
 a separate allowance of one quarter of that budget, with a floor of 1 MiB. For a large repair
 that fails during parsing (CG05034) or execution (CG05020), raise this option for that start.
 
-`AddPrincipal` declares who may use the database through a server with an authenticator. The
+`AddPrincipal` declares who may use the database through a server that checks its callers. The
 [overview of Database.Security](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
 shows it.
 

@@ -62,8 +62,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseModelServerSession<Blo
         IDuplexConnection connection,
         BlobDatabaseServerOptions options,
         BlobDatabaseEngine engine,
-        DatabaseAuthenticator authenticator)
-        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
+        DatabaseLoginPolicy loginPolicy)
+        : base(engine, server.Opens, loginPolicy, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;

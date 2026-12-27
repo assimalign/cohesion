@@ -73,8 +73,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseModelServerSession<Gr
         IDuplexConnection connection,
         GraphDatabaseServerOptions options,
         GraphDatabaseEngine engine,
-        DatabaseAuthenticator authenticator)
-        : base(engine, server.Opens, authenticator, options.AuthenticationTimeout)
+        DatabaseLoginPolicy loginPolicy)
+        : base(engine, server.Opens, loginPolicy, options.AuthenticationTimeout)
     {
         _server = server;
         _connection = connection;

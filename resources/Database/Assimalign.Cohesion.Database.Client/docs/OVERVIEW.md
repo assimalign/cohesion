@@ -25,8 +25,8 @@ work and require Idle before reuse.
 - **`DatabaseClientOptions.Family`** — the model family fixed for every connection
   in the pool. The exchange must use the exact same family instance.
 - **`DatabaseConnectionSettings`** — typed settings with a minimal `key=value;`
-  connection-string parser (`Database`, `Principal`, `Endpoint=host[:port]`,
-  `MaxPoolSize`), plus `For(Uri)` for configured Database wire
+  connection-string parser (`Database`, `Principal`, `Password`,
+  `Endpoint=host[:port]`, `MaxPoolSize`), plus `For(Uri)` for configured Database wire
   endpoints.
 - **`DatabaseClientException`** — the client error root, carrying the wire's
   stable `ProtocolErrorCode`. A failed dial carries `ConnectionFailure`, names the
@@ -58,6 +58,12 @@ var result = await connection.ExecuteAsync(
     "SELECT id, name FROM users WHERE id = @id",
     new Dictionary<string, object?> { ["id"] = 42 });
 ```
+
+A server that [accepts
+passwords](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)
+needs one in the settings: add `Password=...` to the connection string, or set
+`DatabaseConnectionSettings.Password`. A client with a password refuses a server that does not ask
+for it ([why](DESIGN.md#login-with-a-password)).
 
 Read the Database wire address from configuration and keep it typed:
 

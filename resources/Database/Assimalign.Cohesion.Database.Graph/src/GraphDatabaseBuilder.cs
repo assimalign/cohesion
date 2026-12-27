@@ -150,7 +150,7 @@ public sealed class GraphDatabaseBuilder
         return this;
     }
 
-    internal IReadOnlyList<DatabasePrincipal> Principals => _principals.Principals;
+    internal IReadOnlyList<DatabasePrincipalBuilder> Principals => _principals.Principals;
     internal IReadOnlyList<GraphDeclaredScript> Scripts => _scripts;
 
     private sealed class DebugView

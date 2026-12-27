@@ -82,11 +82,13 @@ immediately. The 30-second test timeout names the file and last error.
 | CK07002 | Transaction status refusal |
 | CK07101 | TCP listener host/address refusal |
 | CK07102 | HTTP health listener bind failure; structured diagnostic retains the socket cause |
-| CK07103 | A listener reports a non-loopback IP address or a DNS name without an explicit authenticator |
+| CK07103 | A listener reports a non-loopback IP address or a DNS name, and the server has no explicit authenticator and accepts no passwords |
 | CK07104 | A TCP listener requires TLS but its options supply no server certificate |
 | CK07105 | The bound listener still reports a file handle. Hand over a listening TCP or Unix domain socket |
 | CK07106 | The request needs a higher role than the session's principal has |
 | CK07107 | The database has no principal for the caller. The server refuses the login |
+| CK07108 | The server accepts passwords and has `DatabaseAuthenticator.AllowAll`, which makes every caller an owner without one |
+| CK07109 | The server accepts passwords on a non-loopback IP address or a DNS name, and its listener does not encrypt connections |
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |

@@ -58,7 +58,8 @@ public static partial class DatabaseServerOptionsExtensions
         /// <see cref="DatabaseServerOptions.AuthenticationTimeout"/> and
         /// <see cref="DatabaseServerOptions.MaxSessions"/> apply only after it succeeds.
         /// TLS does not establish a database principal. Outside loopback, set
-        /// <see cref="DatabaseServerOptions.Authenticator"/> explicitly. The TLS options
+        /// <see cref="DatabaseServerOptions.Authenticator"/> or
+        /// <see cref="DatabaseServerOptions.AcceptPasswords"/> explicitly. The TLS options
         /// validate any requested client certificate. The authenticator does not receive it.
         /// </remarks>
         public TOptions Listen(Uri endpoint, TlsServerOptions tlsOptions)

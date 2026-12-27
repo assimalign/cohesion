@@ -91,7 +91,7 @@ public sealed class BlobDatabaseBuilder
 
     internal IReadOnlySet<string> Containers => _containers;
 
-    internal IReadOnlyList<DatabasePrincipal> Principals => _principals.Principals;
+    internal IReadOnlyList<DatabasePrincipalBuilder> Principals => _principals.Principals;
 
     internal void Configure()
     {

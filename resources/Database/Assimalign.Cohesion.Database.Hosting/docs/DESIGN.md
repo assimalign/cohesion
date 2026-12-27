@@ -234,8 +234,9 @@ also runs for direct server creation. An unset `Authenticator` permits TCP loopb
 and listeners without a network address (in-memory, named pipe, Unix domain socket).
 For a wildcard or another non-loopback IP,
 `Build` propagates `DatabaseException` with diagnostic `CK07103` before any server binds.
-Supply an authenticator or explicitly choose `DatabaseAuthenticator.AllowAll` to
-accept every caller as an owner. With another authenticator a caller also needs a
+Supply an authenticator, accept passwords over TLS, or explicitly choose
+`DatabaseAuthenticator.AllowAll` to accept every caller as an owner. Without `AllowAll` a
+caller also needs a
 [principal](../../Assimalign.Cohesion.Database/docs/DESIGN.md#principals-stored-in-a-database) of the
 database. The HTTP health listener has its own configuration.
 

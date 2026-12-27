@@ -281,10 +281,10 @@ await using SqlDatabaseEngine engine = await sql.BuildAsync(cancellationToken);
 SqlDatabase sales = await engine.OpenDatabaseAsync("sales", cancellationToken);
 ```
 
-The `Listen` helper ships in `Database.Tcp`. Omit `AddServer` for embedded
-SQL. `SqlDatabaseEngine.Create(name, options)` also remains available for standalone use.
-A server on loopback without an authenticator gives every caller full access. A server with an
-authenticator also needs the principals of the database, declared with `database.AddPrincipal`
+The `Listen` helper ships in `Database.Tcp`. Omit `AddServer` for embedded SQL.
+`SqlDatabaseEngine.Create(name, options)` also remains available for standalone use. A server on
+loopback without an authenticator gives every caller full access. A server with an authenticator or
+passwords also needs the principals of the database, declared with `database.AddPrincipal`
 ([example](../../Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md#principals-of-a-database)).
 See [DESIGN.md](DESIGN.md) for the execution model and its decisions.
 

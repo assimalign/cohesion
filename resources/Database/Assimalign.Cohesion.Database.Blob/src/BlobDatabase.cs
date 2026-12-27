@@ -92,7 +92,7 @@ public sealed class BlobDatabase : DatabaseInstance
     internal DatabasePrincipalStore Principals { get; }
 
     // Stores the principals that the program declares, before a server starts.
-    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipal> declared, CancellationToken cancellationToken)
+    internal void ApplyPrincipals(IReadOnlyList<DatabasePrincipalBuilder> declared, CancellationToken cancellationToken)
     {
         try
         {
