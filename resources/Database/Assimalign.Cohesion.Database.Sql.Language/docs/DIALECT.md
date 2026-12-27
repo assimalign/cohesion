@@ -5722,8 +5722,10 @@ NULLIF uses equality and returns its first operand or NULL. PostgreSQL can promo
 the first operand to match an equality operator. For example, NULLIF(1::INT, 2.5)
 returns INTEGER here and NUMERIC in PostgreSQL. A bare integer in a standalone
 NULLIF keeps the engine's BIGINT literal representation. An untyped first NULL
-can retain Null metadata. A string literal paired with a number or Boolean can
-fail the comparability check with CS01006.
+can retain Null metadata. An array keeps the element type of the first operand,
+and an untyped NULL there takes that of the second. The comparability check
+refuses two arrays of different element types with CS01006, and it can refuse a
+string literal paired with a number or Boolean.
 
 Parameters take their type from their value. A NULL-valued parameter is untyped,
 like PostgreSQL's unknown. A typed ANYELEMENT argument determines an application

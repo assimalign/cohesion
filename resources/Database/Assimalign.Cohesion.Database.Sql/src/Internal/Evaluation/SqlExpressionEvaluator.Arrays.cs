@@ -118,6 +118,11 @@ internal sealed partial class SqlExpressionEvaluator
     // Unknown literals adopt the resolved array type.
     private DatabaseTypeInfo? AlternativeArrayElement(SqlExpression syntax)
     {
+        // NULLIF returns its first argument or NULL. Its equality gives an untyped NULL there the type of the second.
+        if (syntax is SqlFunctionCallExpression { Arguments: [var first, var second] } nullIf
+            && nullIf.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase))
+        { return ElementOf(first) ?? ElementOf(second); }
+
         DatabaseTypeInfo? common = null;
         if (syntax is SqlCaseExpression conditional)
         {
