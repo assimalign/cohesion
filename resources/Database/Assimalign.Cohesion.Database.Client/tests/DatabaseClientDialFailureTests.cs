@@ -190,7 +190,7 @@ public sealed class DatabaseClientDialFailureTests
 
         // Assert
         exception.Code.ShouldBe(ProtocolErrorCode.ConnectionFailure);
-        exception.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+        exception.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         exception.Message.ShouldContain("timed out", Case.Sensitive);
         exception.Message.ShouldContain(listener.EndPoint.ToString()!, Case.Sensitive);
     }

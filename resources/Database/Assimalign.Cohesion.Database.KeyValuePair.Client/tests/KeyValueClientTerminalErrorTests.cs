@@ -32,9 +32,12 @@ public sealed class KeyValueClientTerminalErrorTests
         var elapsed = Stopwatch.StartNew();
         int refusals = 0;
 
-        // Act: exercise the send/dispose race for at least one second and 200 completions.
+        // Act: exercise the send/dispose race for at least one second and 200 completions. The
+        // limit ends only a hung connect: it starts again at each refusal, so how fast the machine
+        // refuses does not decide the outcome (#2273).
         do
         {
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
             var error = await Should.ThrowAsync<KeyValueClientException>(async () =>
             {
                 await using var connection = await client.ConnectAsync(timeout.Token);
@@ -43,7 +46,7 @@ public sealed class KeyValueClientTerminalErrorTests
             error.Kind.ShouldBe(KeyValueClientErrorKind.ConnectionFailure);
             refusals++;
         }
-        while ((elapsed.Elapsed < TimeSpan.FromSeconds(1) || refusals < 200) && elapsed.Elapsed < TimeSpan.FromSeconds(45));
+        while (elapsed.Elapsed < TimeSpan.FromSeconds(1) || refusals < 200);
 
         // Assert
         refusals.ShouldBeGreaterThanOrEqualTo(200);

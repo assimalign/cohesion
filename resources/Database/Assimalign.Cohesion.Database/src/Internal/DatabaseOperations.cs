@@ -350,15 +350,12 @@ internal sealed class DatabaseOperations
     {
         var open = caller.Open;
         TaskCompletionSource? idle = null;
+        bool again;
         bool runs;
         lock (_sync)
         {
-            if (caller.WasLast is { } wasLast)
-            {
-                return wasLast;
-            }
-
-            caller.WasLast = --open.Callers == 0 && !open.IsAbandoned && !open.Result.IsCompleted;
+            again = caller.WasLast is not null;
+            caller.WasLast ??= --open.Callers == 0 && !open.IsAbandoned && !open.Result.IsCompleted;
             if (caller.WasLast is false)
             {
                 return false;
@@ -366,7 +363,7 @@ internal sealed class DatabaseOperations
 
             open.IsAbandoned = true;
             runs = open.HasTurn;
-            if (!runs)
+            if (!runs && !again)
             {
                 // It never got its turn. The queue skips it.
                 _running.Remove(open.Name);
@@ -376,9 +373,11 @@ internal sealed class DatabaseOperations
 
         if (runs)
         {
+            // The cancellation and the wait that it ends come here on two threads. Whichever is
+            // second may be the first to cancel the open, so both do.
             open.Cancel();
         }
-        else
+        else if (!again)
         {
             open.End();
             open.Fail(new OperationCanceledException());

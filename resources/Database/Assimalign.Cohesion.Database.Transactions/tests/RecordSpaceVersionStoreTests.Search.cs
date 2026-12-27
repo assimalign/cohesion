@@ -325,22 +325,31 @@ public partial class RecordSpaceVersionStoreTests
     public async Task ContinueVersionPurge_WaitingWriter_ShouldEnterBetweenHolds()
     {
         // Arrange
-        var (image, pages) = await CaptureAsync(40);
+        var (image, pages) = await CaptureAsync(200);
 
         // Act: the last rounds have compiled code and pages in memory, so the pages end a hold and not the clock.
         var entered = new List<int>();
-        for (int round = 0; round < 20; round++) { entered.Add(await EnterDuringSearchAsync()); }
+        for (int round = 0; round < 20; round++) { entered.Add(await EnterDuringSearchAsync(round % 2 == 0)); }
 
-        // Assert
-        entered.ShouldAllBe(found => found >= 1 && found <= 16);
+        // Assert: the gate lets a client that runs pass the first waiter six times, so its turn comes after
+        // seven holds of 16 pages at the latest.
+        entered.ShouldAllBe(found => found >= 1 && found <= 7 * 16);
 
-        async Task<int> EnterDuringSearchAsync()
+        async Task<int> EnterDuringSearchAsync(bool afterLongHold)
         {
             using var storage = new UndoTestStorage(image: image);
             await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records);
             Recover(coordinator);
             foreach (var page in pages) { using var warm = storage.PageManager.GetPage(page); }
             var gate = TransactionCheckpointInterlock.ForStorage(storage);
+            if (afterLongHold)
+            {
+                // The writer then sleeps at once instead of watching the gate, and the search passes it.
+                await gate.WaitAsync();
+                Thread.Sleep(1);
+                gate.Release();
+            }
+
             int found = 0;
             Task<int>? writer = null;
             storage.LocationPacked = () =>
@@ -348,7 +357,7 @@ public partial class RecordSpaceVersionStoreTests
                 Interlocked.Increment(ref found);
                 writer ??= WaitForGateAsync();
             };
-            coordinator.RunVersionPurgePass(default).ShouldBe(40);
+            coordinator.RunVersionPurgePass(default).ShouldBe(200);
             return await writer!;
 
             async Task<int> WaitForGateAsync()

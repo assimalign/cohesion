@@ -160,7 +160,7 @@ public sealed class SqlFunctionCancellationTests
         calls.ShouldBe(1);
         if (cancel)
         {
-            failure.ShouldBeAssignableTo<OperationCanceledException>();
+            failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
             statement.IsCancellationRequested.ShouldBeTrue();
         }
         else

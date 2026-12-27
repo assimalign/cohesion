@@ -128,7 +128,7 @@ public sealed partial class DatabaseContractTests
 
             // Assert
             AssertBusy(failure);
-            failure.InnerException.ShouldBeAssignableTo<IOException>();
+            failure.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<IOException>();
             engine.TryGetDatabase("sales", out _).ShouldBeFalse();
             AssertSnapshot(directory, before);
             var database = await engine.OpenDatabaseAsync("sales", CancellationToken.None);

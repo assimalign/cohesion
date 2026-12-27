@@ -115,7 +115,7 @@ public sealed class KeyValueOpenRecoveryTests
             var canceled = Record.Exception(() => strategy.OpenStorage("kv", cancellationToken: new CancellationToken(canceled: true)));
 
             // Assert
-            canceled.ShouldBeAssignableTo<OperationCanceledException>();
+            canceled.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
             (await engine.OpenDatabaseAsync("kv", token)).Name.ToString().ShouldBe("kv");
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }

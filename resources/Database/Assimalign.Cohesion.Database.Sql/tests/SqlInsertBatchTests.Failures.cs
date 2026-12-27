@@ -80,7 +80,7 @@ public sealed partial class SqlInsertBatchTests
                 }
 
                 // Assert
-                if (code is null) { error.ShouldBeAssignableTo<OperationCanceledException>(); }
+                if (code is null) { error.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
                 else { error.ShouldBeAssignableTo<DatabaseException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code); }
                 applied.ShouldBe(position / 3);
                 session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);

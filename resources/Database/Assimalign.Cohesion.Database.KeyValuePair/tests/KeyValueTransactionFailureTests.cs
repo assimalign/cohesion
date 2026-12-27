@@ -324,7 +324,7 @@ public sealed class KeyValueTransactionFailureTests
             await transaction.RollbackAsync(TestTimeout.Token());
             unspentAfterTheRollback = failures.Remaining;
             lost = await Should.ThrowAsync<DatabaseTransactionCommitUnconfirmedException>(async () =>
-                await database.PutAsync(other, Bytes("rolled"), Bytes("other"), cancellationToken: TestTimeout.Token(5)));
+                await database.PutAsync(other, Bytes("rolled"), Bytes("other"), cancellationToken: TestTimeout.Token()));
             unspent = failures.Remaining;
         }
 
@@ -564,7 +564,7 @@ public sealed class KeyValueTransactionFailureTests
                 error.ShouldBeOfType<DatabaseParseException>();
                 break;
             case "canceled":
-                error.ShouldBeAssignableTo<OperationCanceledException>();
+                error.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(failure));

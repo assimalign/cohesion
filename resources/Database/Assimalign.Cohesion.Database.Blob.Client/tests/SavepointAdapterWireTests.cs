@@ -124,6 +124,9 @@ public sealed class SavepointAdapterWireTests
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         do
         {
+            // The limit ends only a hung round: it starts again at each round, so how fast the
+            // machine runs a round does not decide the outcome (#2273).
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
             await using var harness = await BlobClientTestHarness.StartAsync(token, tcp: tcp);
             await using var connection = await harness.Client.ConnectAsync(token);
             using (var original = new MemoryStream(new byte[20_000]))
@@ -177,8 +180,7 @@ public sealed class SavepointAdapterWireTests
             completed++;
             rounds++;
         }
-        while ((elapsed.Elapsed < TimeSpan.FromMilliseconds(250) || rounds < 8 || overlapped < 8)
-            && elapsed.Elapsed < TimeSpan.FromSeconds(45));
+        while (elapsed.Elapsed < TimeSpan.FromMilliseconds(250) || rounds < 8 || overlapped < 8);
         rounds.ShouldBeGreaterThanOrEqualTo(8);
         admitted.ShouldBe(rounds);
         completed.ShouldBe(rounds);

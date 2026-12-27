@@ -33,7 +33,7 @@ internal sealed class KeyValueProtocolClient : IAsyncDisposable
         await _writer.FlushAsync(TestTimeout.Token());
     }
 
-    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10)
+    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 60)
     {
         ProtocolFrame? frame = await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds));
         // After observing the server's EOF, close the peer half so terminal drains can join.

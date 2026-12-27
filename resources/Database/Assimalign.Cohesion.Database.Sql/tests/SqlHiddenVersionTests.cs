@@ -321,7 +321,7 @@ public sealed class SqlHiddenVersionTests
         finally { SqlPlanExecutor.RowDecoded = null; }
 
         // Assert
-        failure.ShouldBeAssignableTo<OperationCanceledException>();
+        failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         session.LastStatementMetrics.ShouldNotBeNull().RecordsExamined.ShouldBe(1);
     }
 

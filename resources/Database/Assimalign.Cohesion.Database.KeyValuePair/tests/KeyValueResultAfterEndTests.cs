@@ -127,7 +127,7 @@ public sealed class KeyValueResultAfterEndTests
         var failure = await Record.ExceptionAsync(async () => await session.ExecuteAsync(new KeyValueFunctionRequest("stop", [1L]), caller.Token));
 
         // Assert
-        failure.ShouldBeAssignableTo<OperationCanceledException>();
+        failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
     }
 
     private static ReadOnlyMemory<byte> Key(int index) => Bytes($"k{index:D4}");

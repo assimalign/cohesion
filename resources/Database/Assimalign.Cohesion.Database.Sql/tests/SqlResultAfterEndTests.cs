@@ -209,7 +209,7 @@ public sealed class SqlResultAfterEndTests
         finally { SqlPlanExecutor.BetweenInsertBatches = null; }
 
         // Assert
-        failure.ShouldBeAssignableTo<OperationCanceledException>();
+        failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
     }
 
     /// <summary>

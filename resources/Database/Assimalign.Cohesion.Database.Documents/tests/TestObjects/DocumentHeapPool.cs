@@ -19,8 +19,28 @@ internal static class DocumentHeapPool
         // from directly, LINQ materialization and the runtime rent from ArrayPool<T>.Shared for many T; a trim
         // in a pool missing here is unsized and forces a remeasure.
         private static readonly Dictionary<int, int> _widths = Widths();
+        // The ledgers of the open windows. An event changes them, and a window reads its own, under
+        // this lock, so no trim on another thread falls between a change and a reading.
+        private readonly List<PoolTrimLedger> _ledgers = [];
         internal long TrimEvents, Trimmed, UnsizedTrims;
         internal long Allocated;
+
+        internal PoolTrimLedger OpenLedger()
+        {
+            var ledger = new PoolTrimLedger();
+            lock (_ledgers) { _ledgers.Add(ledger); }
+            return ledger;
+        }
+
+        internal long ReadLedger(PoolTrimLedger ledger)
+        {
+            lock (_ledgers) { return ledger.Read(); }
+        }
+
+        internal void CloseLedger(PoolTrimLedger ledger)
+        {
+            lock (_ledgers) { _ledgers.Remove(ledger); }
+        }
 
         protected override void OnEventSourceCreated(EventSource source)
         {
@@ -45,6 +65,14 @@ internal static class DocumentHeapPool
                 return;
             }
             long size = (24L + (long)length * width + 7) & ~7L;
+            lock (_ledgers)
+            {
+                foreach (PoolTrimLedger ledger in _ledgers)
+                {
+                    if (args.EventId == 4) { ledger.Trim(pool, length, size); }
+                    else { ledger.Allocate(pool, length, size); }
+                }
+            }
             if (args.EventId == 2)
             {
                 if (pool == _bytes) { Interlocked.Add(ref Allocated, size); }

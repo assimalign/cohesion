@@ -417,10 +417,11 @@ public class DatabaseEngineTests
         var close = database.DisposeAsync().AsTask();
         await database.Closing.WaitAsync(_timeout);
 
-        // Act
+        // Act: the lookup of a closing database needs no other thread, so when the call returns, the
+        // open waits for the close or has ended (#2273).
         var open = engine.OpenDatabaseAsync("appdb").AsTask();
+        bool openWaited = !open.IsCompleted;
         bool foundWhileClosing = engine.TryGetDatabase("appdb", out _);
-        bool openWaited = !await CompletesWithin(open, TimeSpan.FromMilliseconds(200));
         bool trackedWhileClosing = engine.Tracks(database);
         gate.SetResult();
         await close.WaitAsync(_timeout);
@@ -482,9 +483,16 @@ public class DatabaseEngineTests
         var close = database.DisposeAsync().AsTask();
         await database.Closing.WaitAsync(_timeout);
 
-        // Act: the leaf's drop core waits for the close, so it runs off the test's thread.
-        var drop = DedicatedTestTask.Run(async () => await engine.DropDatabaseAsync("appdb"));
-        bool dropWaited = !await CompletesWithin(drop, TimeSpan.FromMilliseconds(200));
+        // Act: the leaf's drop core waits for the close, so it runs off the test's thread. The check
+        // waits until the drop has reached the core and its thread blocks, or until it ends (#2273).
+        int calls = engine.CoreCalls;
+        Thread? dropThread = null;
+        var drop = DedicatedTestTask.Run(async () =>
+        {
+            Volatile.Write(ref dropThread, Thread.CurrentThread);
+            await engine.DropDatabaseAsync("appdb");
+        });
+        bool dropWaited = !await EndsOrBlocks(drop, () => Volatile.Read(ref dropThread), () => engine.CoreCalls > calls);
         gate.SetResult();
         await drop.WaitAsync(_timeout);
         await close.WaitAsync(_timeout);
@@ -511,9 +519,10 @@ public class DatabaseEngineTests
         var close = database.DisposeAsync().AsTask();
         await database.Closing.WaitAsync(_timeout);
 
-        // Act
+        // Act: nothing before the databases makes this disposal wait, so when the call returns, it
+        // waits for the close or has ended (#2273).
         var disposal = engine.DisposeAsync().AsTask();
-        bool disposalWaited = !await CompletesWithin(disposal, TimeSpan.FromMilliseconds(200));
+        bool disposalWaited = !disposal.IsCompleted;
         gate.SetResult();
         await disposal.WaitAsync(_timeout);
         await close.WaitAsync(_timeout);
@@ -542,6 +551,7 @@ public class DatabaseEngineTests
         using var released = new Release(() => { letGo.Set(); closes.Set(); });
         var isSecond = new AsyncLocal<bool>();
         int lookups = 0;
+        bool looksAgain = false;
         engine.OfflineError = _ => engine.Tracks(offline) ? CreateOfflineError("offline", StorageOfflineCause.CheckpointFailures, new IOException("disk")) : null;
         engine.BeforeLookup = () =>
         {
@@ -549,6 +559,7 @@ public class DatabaseEngineTests
             {
                 looked.SetResult();
                 letGo.Wait(_timeout);
+                Volatile.Write(ref looksAgain, true);
             }
         };
         engine.OpenOperation = (name, _) =>
@@ -560,11 +571,18 @@ public class DatabaseEngineTests
             return new ValueTask<DatabaseInstance>(engine.OpenCoreDirectly(name));
         };
 
-        // Act
-        var second = DedicatedTestTask.Run(async () => { isSecond.Value = true; return await engine.OpenDatabaseAsync("appdb"); });
+        // Act: the offline instance closes only once the second caller has looked it up and waits,
+        // which is when its thread blocks (#2273).
+        Thread? secondThread = null;
+        var second = DedicatedTestTask.Run(async () =>
+        {
+            isSecond.Value = true;
+            Volatile.Write(ref secondThread, Thread.CurrentThread);
+            return await engine.OpenDatabaseAsync("appdb");
+        });
         await looked.Task.WaitAsync(_timeout);
         var first = engine.OpenDatabaseAsync("appdb").AsTask();
-        bool secondWaited = !await CompletesWithin(second, TimeSpan.FromMilliseconds(200));
+        bool secondWaited = !await EndsOrBlocks(second, () => Volatile.Read(ref secondThread), () => Volatile.Read(ref looksAgain));
         closes.Set();
         var replacement = await first.WaitAsync(_timeout);
 
@@ -642,6 +660,19 @@ public class DatabaseEngineTests
 
     private static async Task<bool> CompletesWithin(Task task, TimeSpan wait)
         => await Task.WhenAny(task, Task.Delay(wait)) == task;
+
+    // Waits until a call that another thread runs ends, or until it has reached the point that the
+    // condition names and its thread blocks, which is the call waiting. Returns whether it ended.
+    private static async Task<bool> EndsOrBlocks(Task call, Func<Thread?> thread, Func<bool> reached)
+    {
+        using var timeout = new CancellationTokenSource(_timeout);
+        while (!call.IsCompleted && !(reached() && thread() is { } running && (running.ThreadState & ThreadState.WaitSleepJoin) != 0))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1), timeout.Token);
+        }
+
+        return call.IsCompleted;
+    }
 
     // Lets a held close end when a test leaves its scope, a failed assertion included. Declared
     // after the engine, it runs before the engine's disposal, which waits for that close.

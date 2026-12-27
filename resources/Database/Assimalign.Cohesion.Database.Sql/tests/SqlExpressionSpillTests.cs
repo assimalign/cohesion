@@ -309,7 +309,7 @@ public sealed class SqlExpressionSpillTests : IDisposable
         finally { SqlRowCollector.ObserveSpill = null; }
 
         // Assert
-        if (canceled) { failure.ShouldBeAssignableTo<OperationCanceledException>(); }
+        if (canceled) { failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
         else { failure.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics[0].Code.ShouldBe("CK05002"); }
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
         FileCount().ShouldBe(0);

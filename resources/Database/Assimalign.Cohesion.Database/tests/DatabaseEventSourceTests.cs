@@ -1022,7 +1022,7 @@ public sealed class DatabaseEventSourceTests
         var parseFailure = await Record.ExceptionAsync(async () => await graphSession.ExecuteAsync("THIS IS NOT GQL"));
 
         // Assert
-        parseFailure.ShouldBeAssignableTo<DatabaseParseException>();
+        parseFailure.ShouldNotBeNull().ShouldBeAssignableTo<DatabaseParseException>();
         recorder.Events.ShouldNotContain(e => e.EventId == 0, "EventSource reported an instrumentation error.");
         StatementEvents(recorder, graphSession.SessionNumber).ShouldBe(
             ["StatementStart", "StatementStop", "StatementStart", "StatementFailed", "StatementStop"]);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -14,6 +15,8 @@ namespace Assimalign.Cohesion.Database;
 
 internal static class HeapProcess
 {
+    private const int maximumThrown = 16;
+
     internal static bool IsChild { get; private set; }
 
     // Send the selected method and its actual arguments. This keeps normal xUnit discovery
@@ -79,6 +82,10 @@ internal static class HeapProcess
         if (args.Length == 0) { return 0; }
         if (args is not ["--heap-case", var request, var result]) { return 1; }
         IsChild = true;
+        // The last exceptions of the child, also those that the code under test handled. A row can fail
+        // far from the cause: a server without memory only ends the connection.
+        var thrown = new List<Exception>(maximumThrown);
+        AppDomain.CurrentDomain.FirstChanceException += (_, first) => Remember(thrown, first.Exception);
         using var row = SerializationHelper.Deserialize<XunitTestCase>(File.ReadAllText(request));
         var diagnostics = new NullMessageSink();
         using var cancellation = new CancellationTokenSource();
@@ -86,9 +93,27 @@ internal static class HeapProcess
         var runner = new XunitTestCollectionRunner(row.TestMethod.TestClass.TestCollection, [row], diagnostics,
             results, new DefaultTestCaseOrderer(diagnostics), new ExceptionAggregator(), cancellation);
         var summary = await runner.RunAsync();
-        if (summary.Total != 1 || summary.Failed != 0 || summary.Skipped != 0 || results.Failed || results.Passed is null) { return 1; }
+        if (summary.Total != 1 || summary.Failed != 0 || summary.Skipped != 0 || results.Failed || results.Passed is null)
+        {
+            Exception[] last;
+            lock (thrown) { last = [.. thrown]; }
+            Array.ForEach(last, exception => Console.Error.WriteLine($"Thrown before: {exception}"));
+            return 1;
+        }
         new XElement("Passed", new XAttribute("id", results.Passed.Test.TestCase.UniqueID), results.Passed.Output).Save(result);
         return 0;
+    }
+
+    // Allocates nothing, because the exception may say that no memory is left.
+    private static void Remember(List<Exception> thrown, Exception exception)
+    {
+        lock (thrown)
+        {
+            // Every await throws its exception once more.
+            if (thrown.Contains(exception)) { return; }
+            if (thrown.Count == maximumThrown) { thrown.RemoveAt(0); }
+            thrown.Add(exception);
+        }
     }
 
     private sealed class RowResult : IMessageBus

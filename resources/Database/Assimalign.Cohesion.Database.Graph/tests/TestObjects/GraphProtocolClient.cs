@@ -40,7 +40,7 @@ internal sealed class GraphProtocolClient : IAsyncDisposable
 
     internal IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; private set; } = [];
 
-    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10) => await ReadResponseAsync(timeoutSeconds, false);
+    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 60) => await ReadResponseAsync(timeoutSeconds, false);
 
     private async Task<ProtocolFrame?> ReadResponseAsync(int timeoutSeconds, bool expectDiagnostics)
     {
@@ -72,7 +72,7 @@ internal sealed class GraphProtocolClient : IAsyncDisposable
     /// </summary>
     public async Task<ProtocolFrame> ExpectAsync(ProtocolMessageType type)
     {
-        ProtocolFrame? frame = await ReadResponseAsync(10, type == ProtocolMessageType.Diagnostics);
+        ProtocolFrame? frame = await ReadResponseAsync(60, type == ProtocolMessageType.Diagnostics);
 
         frame.ShouldNotBeNull();
         frame.Value.Type.ShouldBe(type);

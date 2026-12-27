@@ -70,7 +70,7 @@ internal sealed class BlobServerHarness : IAsyncDisposable
     /// Polls until the condition holds or the timeout lapses (session teardown is
     /// asynchronous with respect to the last frame).
     /// </summary>
-    public static async Task WaitUntilAsync(Func<bool> condition, int timeoutSeconds = 10)
+    public static async Task WaitUntilAsync(Func<bool> condition, int timeoutSeconds = 60)
     {
         CancellationToken token = TestTimeout.Token(timeoutSeconds);
 

@@ -195,7 +195,7 @@ public sealed class JournalAdmissionPauseTests
             Exception? failure = null;
             try { await executing; } catch (Exception exception) { failure = exception; }
             // Assert
-            if (callerCancellation) { failure.ShouldBeAssignableTo<OperationCanceledException>(); }
+            if (callerCancellation) { failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
             else
             {
                 var timeout = failure.ShouldNotBeNull().ShouldBeOfType<SqlTimeoutException>();

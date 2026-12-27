@@ -445,8 +445,19 @@ public sealed class SqlStorageOperationsTests
         await using var other = await database.CreateSessionAsync();
         _ = await writer.BeginTransactionAsync();
         await writer.ExecuteAsync("INSERT INTO t (id) VALUES (3)");
+        // The check waits until the drop queues for a lock, or ends (#2273): a drop that queued
+        // cannot end while the writer holds the table.
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var waits = new LockWaitListener(name)
+        {
+            Observed = written =>
+            {
+                if (written.EventName == "LockWaitStart") { queued.TrySetResult(); }
+            },
+        };
         var drop = ddl.ExecuteAsync("DROP TABLE t").AsTask();
-        bool dropWaited = !await CompletesWithin(drop, TimeSpan.FromMilliseconds(200));
+        await Task.WhenAny(drop, queued.Task).WaitAsync(_timeout);
+        bool dropWaited = !drop.IsCompleted;
 
         // Act: another statement's commit fsync fails, which takes the database offline.
         using (var failures = FaultInjectingJournalSqlStorageStrategy.FailJournalFlushes(1, databaseName: name))
@@ -922,9 +933,6 @@ public sealed class SqlStorageOperationsTests
         PageWriteBackInterval = TimeSpan.FromHours(1),
         MaintenanceInterval = TimeSpan.FromHours(1),
     };
-
-    private static async Task<bool> CompletesWithin(Task task, TimeSpan wait)
-        => await Task.WhenAny(task, Task.Delay(wait)) == task;
 
     // Polls a condition the engine's workers make true, for at most the test timeout.
     private static async Task<bool> Eventually(Func<bool> condition)

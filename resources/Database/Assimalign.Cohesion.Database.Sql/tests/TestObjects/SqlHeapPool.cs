@@ -22,8 +22,29 @@ internal static class SqlHeapPool
         // from directly, LINQ materialization and the runtime rent from ArrayPool<T>.Shared for many T; a trim
         // in a pool missing here is unsized and forces a remeasure.
         private static readonly Dictionary<int, int> _widths = Widths();
+        // The ledgers of the open windows. An event changes them, and a window reads its own, under
+        // this lock, so no trim on another thread falls between a change and a reading.
+        private readonly List<PoolTrimLedger> _ledgers = [];
         internal long TrimEvents, UnsizedTrims;
         internal long Trimmed, Rented, Allocated, Dropped, Unknown;
+
+        internal PoolTrimLedger OpenLedger()
+        {
+            var ledger = new PoolTrimLedger();
+            lock (_ledgers) { _ledgers.Add(ledger); }
+            return ledger;
+        }
+
+        internal long ReadLedger(PoolTrimLedger ledger)
+        {
+            lock (_ledgers) { return ledger.Read(); }
+        }
+
+        internal void CloseLedger(PoolTrimLedger ledger)
+        {
+            lock (_ledgers) { _ledgers.Remove(ledger); }
+        }
+
         protected override void OnEventSourceCreated(EventSource source)
         {
             if (source.Name == "System.Buffers.ArrayPoolEventSource") { EnableEvents(source, EventLevel.Informational); }
@@ -47,6 +68,17 @@ internal static class SqlHeapPool
                 return;
             }
             long size = (24L + (long)length * width + 7) & ~7L;
+            if (args.EventId is 2 or 4)
+            {
+                lock (_ledgers)
+                {
+                    foreach (PoolTrimLedger ledger in _ledgers)
+                    {
+                        if (args.EventId == 4) { ledger.Trim(pool, length, size); }
+                        else { ledger.Allocate(pool, length, size); }
+                    }
+                }
+            }
             if (args.EventId == 4) { Interlocked.Add(ref Trimmed, size); return; }
             // Rent, allocation and drop counters keep following only their original five pools.
             if (pool != _bytes && pool != _chars && pool != _objects && pool != _ints && pool != _values) { return; }
@@ -64,6 +96,9 @@ internal static class SqlHeapPool
             Add<Guid>(); Add<DateTime>(); Add<DateTimeOffset>(); Add<TimeSpan>(); Add<DateOnly>(); Add<TimeOnly>();
             Add<object>(); Add<string>(); Add<Type>(); Add<MemberInfo>(); Add<object[]>(); Add<string[]>(); Add<byte[]>();
             Add<SqlValue>(); Add<SqlValue[]>();
+            // A Shouldly string assertion inside a measured window runs Regex.Replace, which rents
+            // its segment list from this pool (#2273).
+            Add<ReadOnlyMemory<char>>();
             // Engine and test types, which LINQ materialization also pools: every non-generic type of the
             // loaded Cohesion assemblies. Reflection is fine here; test hosts are not trimmed or AOT-compiled.
             MethodInfo sizeOf = typeof(Unsafe).GetMethod(nameof(Unsafe.SizeOf))!;

@@ -221,7 +221,7 @@ public sealed class SqlReadCommittedSnapshotPinTests
                 failure.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS02001");
                 break;
             default:
-                failure.ShouldBeAssignableTo<OperationCanceledException>();
+                failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
                 break;
         }
 

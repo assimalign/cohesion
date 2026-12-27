@@ -87,7 +87,7 @@ public sealed partial class SqlDmlBatchTests
                 }
 
                 // Assert
-                if (code is null) { error.ShouldBeAssignableTo<OperationCanceledException>(); }
+                if (code is null) { error.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
                 else { error.ShouldBeAssignableTo<DatabaseException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code); }
                 // The new unique keys come after the rows, so a duplicate shows after the eight batches of rows.
                 batches.ShouldBe((failure == "unique" ? 8 : 0) + failing);

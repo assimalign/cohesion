@@ -67,7 +67,7 @@ public sealed partial class SqlPhysicalMaintenanceTests
             var failure = await publishing.JoinAsync();
 
             // Assert.
-            if (cancelAdmission) { failure.ShouldBeAssignableTo<OperationCanceledException>(); }
+            if (cancelAdmission) { failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
             else { failure.ShouldBeOfType<KeyNotFoundException>(); }
         }
         finally

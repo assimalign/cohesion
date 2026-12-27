@@ -4,6 +4,9 @@
     <RootNamespace>Assimalign.Cohesion.Database.Blob.Tests</RootNamespace>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
+    <!-- The guard that a write without a listener allocates nothing must use one JIT tier: the first
+         tier leaves boxes on the heap, and its code is replaced at a time of its own. -->
+    <TieredCompilation>false</TieredCompilation>
   </PropertyGroup>
   <ItemGroup>
     <CohesionSharedSource Include="Assimalign.Cohesion.Database" Module="DatabaseNameTests" />

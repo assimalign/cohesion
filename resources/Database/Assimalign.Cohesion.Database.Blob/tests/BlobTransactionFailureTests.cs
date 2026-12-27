@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -12,6 +13,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Testing;
 
 namespace Assimalign.Cohesion.Database.Blob.Tests;
 
@@ -71,7 +73,7 @@ public sealed class BlobTransactionFailureTests
         if (error is OperationCanceledException)
         {
             // A canceled task rethrows a fresh cancellation exception, so the cause matches by kind.
-            refused.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+            refused.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         }
         else
         {
@@ -310,7 +312,7 @@ public sealed class BlobTransactionFailureTests
 
         // Assert: a canceled task rethrows a fresh cancellation exception, so the cause matches by kind.
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04001");
-        refused.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+        refused.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         faultedState.ShouldBe(TransactionState.Faulted);
         (await NamesAsync(container)).ShouldBe(["blocker"]);
     }
@@ -374,7 +376,7 @@ public sealed class BlobTransactionFailureTests
         refusedRead.Message.ShouldNotStartWith("CB04001", Case.Sensitive);
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04001");
         // A canceled task rethrows a fresh cancellation exception, so the cause matches by kind.
-        refused.InnerException.ShouldBeAssignableTo<OperationCanceledException>();
+        refused.InnerException.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
         transaction.State.ShouldBe(TransactionState.RolledBack);
         (await NamesAsync(container)).ShouldBe(["keep"]);
     }
@@ -1048,7 +1050,7 @@ public sealed class BlobTransactionFailureTests
     {
         // Arrange
         await using var engine = BlobDatabaseEngine.Create("blob-engine", QuietOptions(new FaultInjectingJournalStorageStrategy()));
-        var database = await engine.CreateDatabaseAsync("test");
+        var database = await engine.CreateDatabaseAsync("undo-deferred");
         var container = await AutocommitContainer.CreateAsync(database, "files");
         await WriteAsync(container, "keep", "original");
         await using var session = await database.CreateSessionAsync();
@@ -1069,8 +1071,14 @@ public sealed class BlobTransactionFailureTests
         }
         int deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
         await WriteAsync(otherFiles, "other", "other").WaitAsync(TimeSpan.FromSeconds(10));
+        // The check waits until the writer queues for the lock of the blob, or ends (#2273): a writer
+        // that queued cannot end before the purge pass.
+        using var waits = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Transactions"), EventLevel.Verbose);
+        using var queuedOrEnded = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var waiting = WriteAsync(otherFiles, "rolled", "after");
-        await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromMilliseconds(250)));
+        var queued = waits.WaitForAsync(written => written.EventName == "LockWaitStart" && Equals(written.Payload?[0], "undo-deferred"), queuedOrEnded.Token);
+        await Task.WhenAny(waiting, queued);
+        await queuedOrEnded.CancelAsync();
         bool otherProceededBeforeTheUndo = waiting.IsCompleted;
         database.Coordinator.RunVersionPurgePass(CancellationToken.None);
         await waiting.WaitAsync(TimeSpan.FromSeconds(10));
@@ -1080,6 +1088,7 @@ public sealed class BlobTransactionFailureTests
         deferred.ShouldBe(1);
         transaction.State.ShouldBe(TransactionState.RolledBack);
         session.CurrentTransaction.ShouldBeNull();
+        queued.IsCompletedSuccessfully.ShouldBeTrue();
         otherProceededBeforeTheUndo.ShouldBeFalse();
         database.Coordinator.VersionStore.PendingAbortedPurges.ShouldBeEmpty();
         (await NamesAsync(container)).ShouldBe(["keep", "other", "rolled"]);
@@ -1274,7 +1283,7 @@ public sealed class BlobTransactionFailureTests
                 error.ShouldBeOfType<DatabaseException>();
                 break;
             case "upload":
-                error.ShouldBeAssignableTo<OperationCanceledException>();
+                error.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>();
                 break;
             case "conflict":
                 error.ShouldBeOfType<DatabaseTransactionAbortedException>();

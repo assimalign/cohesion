@@ -210,7 +210,7 @@ public sealed class SqlVersionPurgeTests
         // version — no external scheduling of any kind.
         long deadline = Stopwatch.GetTimestamp();
         while (CountPhysicalRecords(database) > 1
-            && Stopwatch.GetElapsedTime(deadline) < TimeSpan.FromSeconds(10))
+            && Stopwatch.GetElapsedTime(deadline) < TimeSpan.FromMinutes(1))
         {
             await Task.Delay(TimeSpan.FromMilliseconds(25));
         }

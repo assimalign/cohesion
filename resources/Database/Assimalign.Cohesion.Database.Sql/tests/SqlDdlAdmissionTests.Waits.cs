@@ -69,7 +69,7 @@ public sealed partial class SqlDdlAdmissionTests
 
             // Assert
             token.IsCancellationRequested.ShouldBeFalse();
-            if (caller) { failure.ShouldBeAssignableTo<OperationCanceledException>(); }
+            if (caller) { failure.ShouldNotBeNull().ShouldBeAssignableTo<OperationCanceledException>(); }
             else
             {
                 var timeout = failure.ShouldBeOfType<SqlTimeoutException>();

@@ -175,7 +175,7 @@ public sealed class SavepointMergeLockTests
                     else { await transaction.RollbackAsync(); }
                 }
             }
-            failure.ShouldBeAssignableTo<DatabaseException>();
+            failure.ShouldNotBeNull().ShouldBeAssignableTo<DatabaseException>();
             transaction.State.ShouldBe(TransactionState.RolledBack);
             database.Coordinator.VersionStore.TrackedVersionCount.ShouldBe(0);
             rounds++;
