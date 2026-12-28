@@ -33,7 +33,7 @@ internal sealed class SqlBoundCast : SqlBoundExpression
         SqlExpression? syntax = null, SqlExpressionEvaluator? scope = null)
         : this(operand, targetText, target, casts, database, collation, sourceType, assignment, location)
     {
-        SqlWindowBinding.Cast(target, casts, sourceType, syntax, scope);
+        SqlStatementBinding.Cast(target, casts, sourceType, syntax, scope);
     }
 
     // Array conversion uses the binding already recorded for its element slots.

@@ -24,7 +24,7 @@ internal class SqlBoundConstant : SqlBoundExpression
     internal object? Value { get; }
 
     // An immutable DEFAULT can be folded when the table is declared.
-    internal SqlWindowUsage DefaultWindowUsage { get; init; }
+    internal SqlStatementUsage DefaultStatementUsage { get; init; }
 
     private sealed class DebugView
     {

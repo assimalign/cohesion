@@ -46,7 +46,7 @@ public sealed partial class SqlSequenceProjectionTests
         var ordinary = await Rows(session, "SELECT t.k" + clauses);
         ordinary.Length.ShouldBe(count);
         long ordinaryPeak = session.LastStatementMetrics!.PeakHashMemoryBytes;
-        ordinaryPeak.ShouldBe(new long[,] { { 40960, 49152 }, { 12384, 20480 }, { 53248, 78848 } }[shape, ordered ? 1 : 0]);
+        ordinaryPeak.ShouldBe(new long[,] { { 40960, 49152 }, { 12384, 20480 }, { 40960, 66560 } }[shape, ordered ? 1 : 0]);
         session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
         session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
         int retained = 0;
@@ -71,7 +71,7 @@ public sealed partial class SqlSequenceProjectionTests
             rows.Length.ShouldBe(count);
             rows.Select(row => row[0]).ShouldBe(Enumerable.Range(1, count).Select(i => (object?)(long)i));
             rows.Select(row => row[1]).ShouldBe(ordinary.Select(row => row[0]));
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(new long[,] { { 25600, 25600 }, { 17504, 31744 }, { 58368, 84992 } }[shape, ordered ? 1 : 0]);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(new long[,] { { 25600, 25600 }, { 17504, 31744 }, { 46080, 72704 } }[shape, ordered ? 1 : 0]);
             session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
             retained.ShouldBe(ordered ? count : 0);

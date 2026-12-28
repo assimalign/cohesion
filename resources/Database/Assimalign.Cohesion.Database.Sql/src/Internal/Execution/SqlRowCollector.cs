@@ -19,10 +19,10 @@ internal sealed partial class SqlRowCollector : IDisposable
     private readonly SqlSubqueryValues? _subqueries;
     private readonly bool _canBound;
     private readonly CancellationToken _cancellationToken;
-    private readonly SqlStatementMetrics? _metrics;
+    // A collector has exactly one owner. Keep a single reference on ordinary SELECTs.
+    private readonly object? _owner;
     private readonly long _limit; // -1 means unbounded; SQL row counts are nonnegative.
     private readonly long _offset;
-    private long Bound => _limit >= 0 && _limit <= long.MaxValue - _offset ? _limit + _offset : long.MaxValue;
     private readonly List<Entry> _ordered = [];
     private readonly List<object?[]> _rows = [];
     private readonly long _budget;
@@ -34,12 +34,13 @@ internal sealed partial class SqlRowCollector : IDisposable
     private bool _hasHeap;
 
     internal SqlRowCollector(IReadOnlyList<SqlBoundOrdering> orderBy, SqlSubqueryValues? subqueries,
-        SqlRowCount? limit, SqlRowCount? offset, CancellationToken cancellationToken, SqlStatementMetrics? metrics, long budget, bool publishPeak = true)
+        SqlRowCount? limit, SqlRowCount? offset, CancellationToken cancellationToken, SqlStatementMetrics? metrics, long budget, bool publishPeak = true,
+        SqlWindowMemory? output = null)
     {
         _orderBy = orderBy;
         _subqueries = subqueries;
         _cancellationToken = cancellationToken;
-        _metrics = metrics;
+        _owner = output ?? SqlWindowMemory.RecursiveFor(metrics) ?? (object?)metrics;
         _budget = budget;
         _publishPeak = publishPeak;
         _limit = limit?.Count ?? -1;
@@ -52,6 +53,10 @@ internal sealed partial class SqlRowCollector : IDisposable
         for (int i = 0; i < orderBy.Count; i++) { _canBound &= orderBy[i].Collation.IsFixed; }
         cancellationToken.ThrowIfCancellationRequested();
     }
+
+    internal SqlWindowMemory? WindowMemory => _owner as SqlWindowMemory;
+    private SqlStatementMetrics? Metrics => WindowMemory?.Metrics ?? (SqlStatementMetrics?)_owner;
+    private long Bound => _limit >= 0 && _limit <= long.MaxValue - _offset ? _limit + _offset : long.MaxValue;
 
     internal bool HasOrderBy => _orderBy.Count != 0;
     internal bool IsComplete => _limit == 0 || _orderBy.Count == 0 && (_limit >= 0) && _visited >= Bound;
@@ -72,14 +77,14 @@ internal sealed partial class SqlRowCollector : IDisposable
         _cancellationToken.ThrowIfCancellationRequested();
         if (_orderBy is SqlDistinctOnOrdering distinct)
         { distinct.CaptureKeys(output, keys); }
-        var windowMemory = SqlWindowMemory.For(_metrics);
+        var windowMemory = WindowMemory;
         if (_memory.Spool is Spill spill)
         { AppendSpilled(spill, output, keys); _visited++; return output; }
-        bool chargesPlainMemory = _budget != 0 && _metrics is not null && windowMemory is null;
+        bool chargesPlainMemory = _budget != 0 && Metrics is not null && windowMemory is null;
         if (_orderBy.Count == 0 && windowMemory is not null)
         {
             var input = _memory.Spool as SqlWindowInputSpool;
-            if (SqlWindowInputSpool.Retain(_rows, output, windowMemory, _metrics, _budget, spillOwner, _cancellationToken, ref input))
+            if (SqlWindowInputSpool.Retain(_rows, output, windowMemory, Metrics, _budget, spillOwner, _cancellationToken, ref input))
             { _memory.Spool = input; _visited++; return output; }
         }
         if (_orderBy.Count > 0) { windowMemory?.Retain(output); }
@@ -95,8 +100,8 @@ internal sealed partial class SqlRowCollector : IDisposable
                 catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                     && spillOwner?.Database.Engine.TempSpace is not null)
                 {
-                    SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, failure);
-                    SqlOutputSpool.Add(_rows, output, ref _memory, _metrics!, _budget, spillOwner, _cancellationToken); return output;
+                    SqlOperatorSpillRefusal.RecordOutputHandoff(Metrics!, failure);
+                    SqlOutputSpool.Add(_rows, output, ref _memory, Metrics!, _budget, spillOwner, _cancellationToken); return output;
                 }
                 _rows.Add(output); return null;
             }
@@ -183,7 +188,7 @@ internal sealed partial class SqlRowCollector : IDisposable
             _cancellationToken.ThrowIfCancellationRequested();
             _rows.Add(_ordered[i].Output);
         }
-        if (SqlWindowMemory.For(_metrics) is { } windowMemory)
+        if (WindowMemory is { } windowMemory)
         {
             for (int i = 0; i < _ordered.Count; i++)
             {
@@ -192,7 +197,7 @@ internal sealed partial class SqlRowCollector : IDisposable
             }
         }
         if (_orderBy is SqlDistinctOnOrdering distinctOn && _rows.Count > 0)
-        { SqlPlanExecutor.CaptureDistinctOnCollations(_metrics, distinctOn, _collations); }
+        { SqlPlanExecutor.CaptureDistinctOnCollations(Metrics, distinctOn, _collations); }
         _ordered.Clear();
         Dispose();
         return _rows;
@@ -222,15 +227,15 @@ internal sealed partial class SqlRowCollector : IDisposable
 
     private void Reserve(long bytes)
     {
-        if (_budget == 0 || _metrics is null || SqlWindowMemory.For(_metrics) is not null) { return; }
-        _metrics.ReservePlainSelectMemory(bytes, _budget);
+        if (_budget == 0 || Metrics is null || WindowMemory is not null) { return; }
+        Metrics.ReservePlainSelectMemory(bytes, _budget);
         _memory.Bytes += bytes;
     }
 
     private void Release(long bytes)
     {
         if (_memory.Bytes == 0) { return; }
-        _metrics!.ReleasePlainSelectMemory(bytes);
+        Metrics!.ReleasePlainSelectMemory(bytes);
         _memory.Bytes -= bytes;
     }
 
@@ -245,12 +250,12 @@ internal sealed partial class SqlRowCollector : IDisposable
             try { spool.Dispose(); }
             catch (SqlExecutionException) { /* Storage counted cleanup. Preserve the initiating failure. */ }
         }
-        finally { _metrics?.ReleasePlainSelectMemory(_memory.Bytes); _memory.Clear(); }
+        finally { Metrics?.ReleasePlainSelectMemory(_memory.Bytes); _memory.Clear(); }
     }
 
     private void RecordRetainedCount()
     {
-        if (_publishPeak && _metrics is not null) { _metrics.PeakOrderedRows = Math.Max(_metrics.PeakOrderedRows, _ordered.Count); }
+        if (_publishPeak && Metrics is not null) { Metrics.PeakOrderedRows = Math.Max(Metrics.PeakOrderedRows, _ordered.Count); }
     }
 
     private void SiftDown(int parent, Entry entry)

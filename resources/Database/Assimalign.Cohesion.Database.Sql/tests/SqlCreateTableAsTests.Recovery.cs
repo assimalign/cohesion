@@ -32,7 +32,8 @@ public sealed partial class SqlCreateTableAsTests
             "SELECT CASE WHEN id=65 THEN 'bad' ELSE '1' END AS n FROM src ORDER BY id").Statement.SqlExpression);
         // Inject the assignment mismatch at the destination plan, after a valid TEXT
         // source has fully materialized. No source expression performs this conversion.
-        var plan = new SqlCreateTableAsPlan("dbo", "copy", [new SqlCatalogColumn("n", new DatabaseTypeInfo(DatabaseType.Int32))], source, true, false);
+        var plan = new SqlCreateTableAsPlan("dbo", "copy", [new SqlCatalogColumn("n", new DatabaseTypeInfo(DatabaseType.Int32))], source, true, false)
+        { StatementUsage = source.StatementUsage };
         var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
         CrashCaptureSqlStorageStrategy? crash = null;
         ulong owner = 0;

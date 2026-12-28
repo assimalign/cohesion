@@ -54,12 +54,24 @@ public sealed partial class SqlSortSpillConformanceTests
         var left = await Should.ThrowAsync<DatabaseException>(async () => await a.ExecuteAsync(sql));
         var right = await Should.ThrowAsync<DatabaseException>(async () => await b.ExecuteAsync(sql));
 
-        // Assert: unsupported spilling retains the ORIGINAL refusal at the SAME budget.
+        // Assert: groups without spilling retain the ORIGINAL refusal at the SAME budget.
         right.Diagnostics[0].Code.ShouldBe(left.Diagnostics[0].Code);
-        right.Message.ShouldBe(left.Message); logs[1].ShouldBe(logs[0]);
+        right.Message.ShouldBe(left.Message);
         right.Diagnostics[0].Code.ShouldBe(budget == 67108864 ? "CS02002" : "CS05067");
         if (!pipeline && budget == 67108864) { logs[1].Count.ShouldBe(4318); }
-        b.LastStatementMetrics!.RecordsExamined.ShouldBe(a.LastStatementMetrics!.RecordsExamined);
+        if (!pipeline && budget == 262144)
+        {
+            // The collected input waits in a file. So the groups themselves exceed the budget.
+            logs[0].ShouldBeEmpty();
+            logs[1].ShouldBe(Enumerable.Range(0, logs[1].Count).Select(value => (long)value));
+            logs[1].ShouldNotBeEmpty();
+            b.LastStatementMetrics!.RecordsExamined.ShouldBe(8000);
+        }
+        else
+        {
+            logs[1].ShouldBe(logs[0]);
+            b.LastStatementMetrics!.RecordsExamined.ShouldBe(a.LastStatementMetrics!.RecordsExamined);
+        }
         SqlHashSpillMetrics.For(b.LastStatementMetrics).ShouldBeNull();
         TempBytes(spilling.TempSpace!).ShouldBe(0);
         _output.WriteLine($"PROOF|pipeline={pipeline}|budget={budget}|code={right.Diagnostics[0].Code}|calls={logs[1].Count}|examined={b.LastStatementMetrics.RecordsExamined}");
@@ -383,7 +395,9 @@ public sealed partial class SqlSortSpillConformanceTests
 
         // Assert
         right.Diagnostics[0].Code.ShouldBe(left.Diagnostics[0].Code); right.Diagnostics[0].Code.ShouldBe("CS05067");
-        logs[1].ShouldBe(logs[0]); SqlHashSpillMetrics.For(b.LastStatementMetrics!).ShouldBeNull();
+        // The input waits in a file, so more groups fit before the same refusal. The groups themselves have no file.
+        logs[1].Take(logs[0].Count).ShouldBe(logs[0]); logs[1].Count.ShouldBeGreaterThan(logs[0].Count);
+        SqlHashSpillMetrics.For(b.LastStatementMetrics!).ShouldBeNull();
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
     }
 

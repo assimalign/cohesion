@@ -72,48 +72,46 @@ internal sealed partial class SqlPlanExecutor
         return refusal;
     }
 
-    // Called at the existing window-to-statement transfer, after the window has
-    // released its grant. Window identity accounting can share one parameter
-    // across many slots; the independent statement vectors each charge its value.
-    private void AdmitWindowSubqueryMemory(long previousPending, SqlStatementContext statement, CancellationToken token)
-    {
-        var frame = _subqueryValues;
-        if (frame is null) { return; }
-        try { frame.AdmitPendingStatementMemory(previousPending); return; }
-        catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure))
-        {
-            for (var scope = frame; scope is not null; scope = scope.Parent)
-            {
-                foreach (var entry in scope.Queries)
-                {
-                    var query = entry.Value;
-                    if (query.IsCorrelated || !CanSpillMembership(query, statement) ||
-                        !frame.StatementValues.TryGetValue(query.Slot, out var values) ||
-                        values.Length == 0 || SqlMembershipVector.For(values) is not null) { continue; }
-                    long bytes = SqlSelectMemory.VectorBytes(values);
-                    if (!frame.ReleaseCachedVector(bytes, previousPending)) { continue; }
-                    var handle = SpillCachedVector(query, values, statement, failure, token);
-                    frame.StatementValues[query.Slot] = handle;
-                    for (var reader = frame; reader is not null; reader = reader.Parent)
-                    {
-                        if (reader.TryGet(query.Slot, out var prior) && ReferenceEquals(prior, values)) { reader.Set(query.Slot, handle); }
-                    }
-                    try { frame.AdmitPendingStatementMemory(previousPending); return; }
-                    catch (SqlExecutionException next) when (SqlWindowInputSpool.IsMemoryRefusal(next))
-                    { failure.Data[nameof(SqlSubqueryValues)] = next; }
-                }
-            }
-            throw;
-        }
-    }
-
     private object?[] AdmitSubqueryValues(SqlSubqueryValues frame, SqlSubqueryBinding query, object?[] values,
         SqlStatementContext statement, CancellationToken token)
     {
         if (SqlMembershipVector.For(values) is not null) { return values; }
-        try { frame.Admit(values, query.IsCorrelated, query.IsRowCount); return values; }
+        try
+        {
+            if (frame.Window is { } owner) { owner.RetainSubquery(query, values); }
+            else { frame.Admit(values, query.IsCorrelated, query.IsRowCount); }
+            return values;
+        }
         catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
         { return SpillCachedVector(query, values, statement, failure, token); }
+    }
+
+    // Independent values can share a wide parameter in the ledger. Once the
+    // stage is done each statement slot needs its own reservation or index.
+    private void TransferWindowValues(SqlWindowMemory.Stage memory, SqlStatementContext statement, CancellationToken token)
+    {
+        if (memory.DeferredValues is not { } queries) { return; }
+        var frame = _subqueryValues!;
+        long bytes = 0;
+        foreach (var query in queries) { bytes += SqlSelectMemory.VectorBytes(frame.StatementValues[query.Slot]); }
+        memory.Dispose();
+        try { frame.AdmitIndependent(bytes); }
+        catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure))
+        {
+            foreach (var query in queries)
+            {
+                if (!CanSpillMembership(query, statement)) { continue; }
+                var values = frame.StatementValues[query.Slot];
+                bytes -= SqlSelectMemory.VectorBytes(values);
+                var handle = SpillCachedVector(query, values, statement, failure, token);
+                frame.StatementValues[query.Slot] = handle;
+                frame.Set(query.Slot, handle);
+                try { frame.AdmitIndependent(bytes); return; }
+                catch (SqlExecutionException next) when (SqlWindowInputSpool.IsMemoryRefusal(next))
+                { failure.Data[nameof(SqlSubqueryValues)] = next; }
+            }
+            throw;
+        }
     }
 
     private object?[] SpillCachedVector(SqlSubqueryBinding query, object?[] values, SqlStatementContext statement,
@@ -130,10 +128,17 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private void AppendMembership(DatabaseResultSet result, List<object?> rows, object? value, ref SqlSelectMemory retained, SqlSubqueryBinding query,
-        SqlStatementContext statement, CancellationToken token)
+        SqlStatementContext statement, CancellationToken token, SqlWindowMemory? destination)
     {
         if (rows is [SqlMembershipVector vector]) { vector.Append(value); vector.ClearConsumed(result); return; }
-        try { RetainSelectValue(ref retained, value, 8); rows.Add(value); }
+        // A reference already held by the receiving window needs only a list
+        // slot. The child's own result stays charged until the copy completes.
+        try
+        {
+            if (destination?.OwnsPayload(value) == true) { ReserveSelectMemory(ref retained, 8); }
+            else { RetainSelectValue(ref retained, value, 8); }
+            rows.Add(value);
+        }
         catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
         {
             ValidateMembershipInput(result, failure, token);
@@ -181,12 +186,13 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool AdmitMembershipCopy(List<object?> rows, object? value, long arrayBytes, ref SqlSelectMemory retained,
-        ref SqlSelectMemory copy, SqlSubqueryBinding query, SqlStatementContext statement, CancellationToken token)
+        ref SqlSelectMemory copy, SqlSubqueryBinding query, SqlStatementContext statement, CancellationToken token,
+        SqlWindowMemory? destination)
     {
         try
         {
             if (arrayBytes != 0) { ReserveSelectMemory(ref copy, arrayBytes); }
-            else { RetainSelectValue(ref copy, value); }
+            else if (destination?.OwnsPayload(value) != true) { RetainSelectValue(ref copy, value); }
             return true;
         }
         catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))

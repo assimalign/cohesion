@@ -24,6 +24,8 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
     private readonly StorageTempStatement _statement;
     private byte[]? _scratch;
     private long _maximumDecoded;
+    // What the rows need at least when a window reads them back into memory, or null.
+    private long? _returningBytes;
     private bool _sealed;
     private IReadOnlyList<DatabaseColumn> _columns = [];
     internal long Count { get; private set; }
@@ -67,11 +69,14 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         try { memory.Retain(row); return false; }
         catch (SqlExecutionException failure) when (owner is not null && IsMemoryRefusal(failure))
         {
-            memory.RecordSpillRefusal(failure);
+            // Rows that come back fit only when the operators below the window give memory back until then.
+            bool returns = memory is SqlWindowMemory.Stage { ReadsInputBack: true };
+            if (returns && memory.OtherBytes == 0) { throw; }
+            if (memory is SqlWindowMemory.Stage stage) { stage.RecordSpillRefusal(failure); }
             SqlWindowInputSpool? spool = null;
             try
             {
-                spool = new SqlWindowInputSpool(metrics!, budget, owner, token) { Refusal = memory.SpillRefusal };
+                spool = new SqlWindowInputSpool(metrics!, budget, owner, token) { Refusal = failure, _returningBytes = returns ? 0 : null };
                 // Transfer each row out of the retiring list before charging
                 // any growth of the single writer buffer.
                 for (int i = 0; i < rows.Count; i++)
@@ -112,6 +117,10 @@ internal sealed class SqlWindowInputSpool : DatabaseResultSet, IDisposable
         int size = SqlTempRowCodec.WriteSpillRow(row, ref _scratch, _metrics, _budget, out long decoded, reserveGrowth: true);
         _run!.Append(_scratch.AsSpan(0, size), token);
         _maximumDecoded = Math.Max(_maximumDecoded, decoded); Count++;
+        if (_returningBytes is not { } returning) { return; }
+        // The window will not have room for these rows. The rest of the input changes nothing.
+        _returningBytes = returning += SqlWindowMemory.LeastRowBytes(row);
+        if (returning > _budget) { ExceptionDispatchInfo.Throw(Refusal!); }
     }
 
     internal void Seal(CancellationToken token, bool releaseWriter = false)

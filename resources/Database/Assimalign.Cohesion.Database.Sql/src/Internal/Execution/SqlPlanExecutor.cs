@@ -58,7 +58,10 @@ internal sealed partial class SqlPlanExecutor
     private byte _expressionFlags;
     private bool ContainsLike { get => (_expressionFlags & 1) != 0; set { if (value) { _expressionFlags |= 1; } } }
     private SqlValueSpillMode ValueSpillMode => (SqlValueSpillMode)((_expressionFlags >> 1) & 3);
-    private bool CanSpillValues => ValueSpillMode != SqlValueSpillMode.None;
+    private bool CanSpillValues => ValueSpillMode is SqlValueSpillMode.ValueRuns or SqlValueSpillMode.ValueRunsAndIndexedPartitions;
+
+    private SqlPlanExecutor CreateQueryChild()
+        => new(_storage, _catalog, _indexManager, _definitions) { _expressionFlags = (byte)(_expressionFlags & 6) };
     private bool _isDml;
     private SqlStatementMetrics? _metrics;
 
@@ -75,19 +78,15 @@ internal sealed partial class SqlPlanExecutor
     /// into the plan's expressions (<see cref="SqlBoundParameter"/>), so nothing looks one up by
     /// name while the statement runs.
     /// </remarks>
-    internal SqlPlanExecutor(SqlStorage storage, SqlCatalog catalog, SqlIndexManager indexManager, SqlBoundTableCache definitions)
-        : this(storage, catalog, indexManager, definitions, definitions.ValueSpillMode)
-    {
-    }
-
+    /// <param name="usesSqlFunctions">Whether the statement needs a SQL function execution context.</param>
     internal SqlPlanExecutor(SqlStorage storage, SqlCatalog catalog, SqlIndexManager indexManager, SqlBoundTableCache definitions,
-        SqlValueSpillMode valueSpillMode, bool usesSqlFunctions = false)
+        bool usesSqlFunctions = false)
     {
         _storage = storage;
         _catalog = catalog;
         _indexManager = indexManager;
         _definitions = definitions;
-        _expressionFlags = (byte)(((byte)valueSpillMode << 1) | (usesSqlFunctions ? functionStatement : 0));
+        if (usesSqlFunctions) { _expressionFlags = functionStatement; }
     }
 
     /// <summary>
@@ -103,6 +102,8 @@ internal sealed partial class SqlPlanExecutor
 
     internal Task<DatabaseResult> ExecuteAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
+        // Internal callers can execute a prepared plan without a session root.
+        InstallStatementUsage(plan);
         if (plan is SqlRowScanPlan scan)
         {
             return !SqlJsonPathExecution.IsStatement(statement.Metrics) && PlanUsesJson(scan, cancellationToken)
@@ -364,23 +365,24 @@ internal sealed partial class SqlPlanExecutor
     {
         if (isDistinct && incrementalDistinct)
         { return ProjectUnorderedDistinct(matches, projections, limit, offset, evaluator, cancellationToken, spillOwner); }
-        var projected = ProjectAndSortRows(matches, projections, orderBy, evaluator, orderByProjections, cancellationToken,
+        var memory = SqlWindowMemory.TakeOutput(_metrics, projections) ?? RecursiveScratch;
+        var projected = ProjectAndSortRows(memory, matches, projections, orderBy, evaluator, orderByProjections, cancellationToken,
             out var spilled, isDistinct ? null : limit, isDistinct ? null : offset, retainRows, spillOwner, isDistinct, limit, offset, hashInput);
         if (spilled is not null) { return spilled; }
 
-        return FinishSelect(projected, projections, limit, offset, isDistinct, evaluator, cancellationToken);
+        return FinishSelect(projected, projections, limit, offset, isDistinct, evaluator, cancellationToken, memory: memory);
     }
 
     private DatabaseResult FinishSelect(List<object?[]> projected, IReadOnlyList<SqlProjection> projections,
         SqlRowCount? limit, SqlRowCount? offset, bool isDistinct, SqlExpressionEvaluator evaluator, CancellationToken cancellationToken,
-        Collation[]? projectionCollations = null)
+        Collation[]? projectionCollations = null, SqlWindowMemory? memory = null)
     {
-        long retainedBytes = isDistinct ? AdmitSelectRows(projected, cancellationToken) : 0;
+        long retainedBytes = isDistinct && memory is null ? AdmitSelectRows(projected, cancellationToken) : 0;
         try
         {
             if (isDistinct)
             {
-                projected = Deduplicate(projected, projections, evaluator, cancellationToken, projectionCollations);
+                projected = Deduplicate(projected, projections, evaluator, cancellationToken, projectionCollations, memory);
             }
 
             return MaterializeProjected(projections, isDistinct ? ApplyRowWindow(projected, limit, offset) : projected);
@@ -424,7 +426,7 @@ internal sealed partial class SqlPlanExecutor
     /// Keeps source columns available for scalar keys and materializes output values
     /// once for aliases and ordinals, matching grouped-query ordering semantics.
     /// </summary>
-    private List<object?[]> ProjectAndSortRows(IEnumerable<object?[]> matches,
+    private List<object?[]> ProjectAndSortRows(SqlWindowMemory? memory, IEnumerable<object?[]> matches,
         IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> orderBy,
         SqlExpressionEvaluator evaluator, IReadOnlyDictionary<SqlExpression, int>? outputSlots, CancellationToken cancellationToken,
         out DatabaseResult? spilled, SqlRowCount? limit = null, SqlRowCount? offset = null, int? retainRows = null,
@@ -456,7 +458,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var output = ProjectRow(inputs.Current, projections, evaluator, cancellationToken);
                     if (skip > 0) { skip--; continue; }
-                    if (SqlWindowInputSpool.Retain(projected, output, SqlWindowMemory.For(_metrics), _metrics,
+                    if (memory is not { ProjectingResult: true } && SqlWindowInputSpool.Retain(projected, output, memory, _metrics,
                         _definitions.StatementMemoryBudget, spillOwner, cancellationToken, ref windowSpool))
                     { if (--remaining == 0) { break; } continue; }
                     if (retainRows is null || projected.Count < retainRows)
@@ -465,7 +467,21 @@ internal sealed partial class SqlPlanExecutor
                         { outputSpool.Append(output, cancellationToken); }
                         else
                         {
-                            try { RetainSelectRow(ref outputBytes, output); projected.Add(output); }
+                            try
+                            {
+                                if (memory is null) { RetainSelectRow(ref outputBytes, output); }
+                                else if (memory.ProjectingResult) { memory.Retain(output); }
+                                projected.Add(output);
+                            }
+                            catch (SqlExecutionException failure) when (memory is SqlWindowMemory.Stage { ProjectingResult: true, RunsOnce: true } window &&
+                                spillOwner is not null && SqlWindowInputSpool.IsMemoryRefusal(failure))
+                            {
+                                // The window cannot start again. Drain the already evaluated
+                                // prefix once, then continue with the next input row.
+                                window.RecordSpillRefusal(failure);
+                                outputSpool = SqlOutputSpool.Add(projected, output, ref outputBytes, _metrics!,
+                                    _definitions.StatementMemoryBudget, spillOwner, cancellationToken, memory);
+                            }
                             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                                 && hashInput is not null && CanSpillHashGroup(hashInput, spillOwner))
                             {
@@ -474,7 +490,7 @@ internal sealed partial class SqlPlanExecutor
                                 return [];
                             }
                             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
-                                && hashInput is null && spillOwner?.Database.Engine.TempSpace is not null && retainRows is null)
+                                && memory is null && hashInput is null && spillOwner?.Database.Engine.TempSpace is not null && retainRows is null)
                             {
                                 SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, failure);
                                 outputSpool = SqlOutputSpool.Add(projected, output, ref outputBytes, _metrics!, _definitions.StatementMemoryBudget, spillOwner, cancellationToken);
@@ -509,7 +525,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 // PostgreSQL planner.c:6703-6763 postpones volatile outputs independent of
                 // sorting. Alias/ordinal keys need only their referenced, non-sequence outputs.
-                using var sources = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget);
+                using var sources = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget, output: memory);
                 if (sources.IsComplete) { return []; }
                 var completed = OutputSlots(outputSlots);
                 foreach (var source in matches)
@@ -520,14 +536,14 @@ internal sealed partial class SqlPlanExecutor
                     sources.Add(orderedRow, keys);
                 }
                 var selected = sources.Finish(resolveEmptyCollations: false, includeOffset: true);
-                sourceBytes.Bytes = AdmitSelectRows(selected, cancellationToken);
+                if (memory is null) { sourceBytes.Bytes = AdmitSelectRows(selected, cancellationToken); }
                 var projected = new List<object?[]>(selected.Count);
                 foreach (var source in selected)
                 {
                     var output = ProjectRow(source, projections, evaluator, cancellationToken, completed,
                         completed is { Count: > 0 } ? source.Length - projections.Count : 0);
-                    SqlWindowMemory.For(_metrics)?.Retain(output);
-                    RetainSelectRow(ref outputBytes, output);
+                    if (memory is null) { RetainSelectRow(ref outputBytes, output); }
+                    else { memory.Retain(output); }
                     projected.Add(output);
                 }
                 return ApplyRowWindow(projected, limit, offset);
@@ -555,15 +571,15 @@ internal sealed partial class SqlPlanExecutor
                             resultLimit, resultOffset, isDistinct, evaluator, cancellationToken, spillOwner!);
                         return [];
                     }
-                    foreach (var source in sorted) { RetainSelectRow(ref sortedBytes, source, includeWindow: true); }
+                    foreach (var source in sorted) { RetainSelectRow(ref sortedBytes, source); }
                     var projected = new List<object?[]>(sorted.Count);
                     try
                     {
                         foreach (var source in sorted)
                         {
                             var output = ProjectRow(source, projections, evaluator, cancellationToken);
-                            SqlWindowMemory.For(_metrics)?.Retain(output);
-                            if (RetainStagedSortSource(projected, output, ref outputBytes, orderBy, spillOwner, cancellationToken, includeWindow: false)) { projected.Add(output); }
+                            memory?.Retain(output);
+                            if (memory is not null || RetainStagedSortSource(projected, output, ref outputBytes, orderBy, spillOwner, cancellationToken)) { projected.Add(output); }
                         }
                         cancellationToken.ThrowIfCancellationRequested();
                         if (outputBytes.Spool is SqlStagedSortSource outputSpool)
@@ -581,7 +597,7 @@ internal sealed partial class SqlPlanExecutor
                 catch (Exception exception) { SqlStagedSortSource.Release(ref sourceBytes, exception); throw; }
                 finally { SqlStagedSortSource.Release(ref sourceBytes); }
             }
-            using var rows = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget);
+            using var rows = new SqlRowCollector(orderBy, evaluator.SubqueryValues, limit, offset, cancellationToken, _metrics, SelectBufferBudget, output: memory);
             if (rows.IsComplete) { return []; }
             foreach (var source in matches)
             {
@@ -746,9 +762,9 @@ internal sealed partial class SqlPlanExecutor
                 keyed[i] = (rows[i], keys);
                 try
                 {
-                    RetainSelectRow(ref keyBytes, keys, includeWindow: true, overhead: 64);
+                    RetainSelectRow(ref keyBytes, keys, overhead: 64);
                     // Admit the fixed sorted-output slot with its input, before the result retains it.
-                    RetainSelectRow(ref sortedBytes, rows[i], includeWindow: true);
+                    RetainSelectRow(ref sortedBytes, rows[i]);
                 }
                 catch (SqlExecutionException exception) when (captureBudgetRefusal &&
                     exception.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
@@ -838,13 +854,12 @@ internal sealed partial class SqlPlanExecutor
 
     /// <summary>Hashes each projected string with exactly the collation used for its equality.</summary>
     private List<object?[]> Deduplicate(List<object?[]> rows, IReadOnlyList<SqlProjection> projections,
-        SqlExpressionEvaluator evaluator, CancellationToken cancellationToken, Collation[]? collations = null)
+        SqlExpressionEvaluator evaluator, CancellationToken cancellationToken, Collation[]? collations, SqlWindowMemory? windowMemory)
     {
         SqlSelectMemory seenBytes = default;
         try
         {
             _definitions.ObserveSelectRetention?.Invoke("distinct", false, rows.Count);
-            var windowMemory = SqlWindowMemory.For(_metrics);
             long scratch = windowMemory is null ? 0 : 128L + 32L * projections.Count + 64L * rows.Count;
             windowMemory?.Reserve(scratch);
             try
@@ -858,7 +873,7 @@ internal sealed partial class SqlPlanExecutor
                     var row = rows[i];
                     if (!seen.Contains(row))
                     {
-                        RetainSelectRow(ref seenBytes, row, overhead: 64);
+                        if (windowMemory is null) { RetainSelectRow(ref seenBytes, row, overhead: 64); }
                         seen.Add(row); rows[count++] = row;
                     }
                 }

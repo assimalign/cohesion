@@ -410,7 +410,7 @@ internal static class SqlDefinitionBinder
 
         SqlExpressionFunction.BoundBody BindBody(Collation inputCollation, CancellationToken bindingToken)
         {
-            using var window = new SqlWindowBinding(environment, collectTables: true);
+            using var binding = new SqlStatementBinding(environment, collectTables: true);
             var evaluator = CreateScope(inputCollation, bindingToken);
             PinCalls(expression, evaluator, function.BodyFunctionCalls);
             try
@@ -418,11 +418,11 @@ internal static class SqlDefinitionBinder
                 var body = bindingContext == SqlBindingContext.Domain
                     ? evaluator.BindPredicate(expression)
                     : BindResult(function.Name, result, expression, evaluator, environment, inputCollation);
-                return new(body, window.Usage, window.Tables);
+                return new(body, binding.Usage, binding.Tables);
             }
             catch (DatabaseException failure) when (!revalidate && !SqlPlanningException.IsCollationMismatch(failure))
             {
-                return new(Defer(evaluator, failure), SqlWindowUsage.KeepBase);
+                return new(Defer(evaluator, failure), SqlStatementUsage.WholeCatalog);
             }
         }
 

@@ -68,7 +68,7 @@ internal sealed partial class SqlPlanExecutor
         => CanPipelineGroupInput(retentionPlan ?? plan) ? ExecutePipelinedGroupAsync(plan, statement, cancellationToken, spillOwner)
             : ExecuteMaterializedPlainGroupAsync(plan, statement, cancellationToken, spillOwner);
 
-    // The staged body remains the reference path for DML, recursive/window owners and differential tests.
+    // The staged body remains the reference path for DML, recursion and differential tests.
     private async Task<DatabaseResult> ExecuteMaterializedPlainGroupAsync(SqlGroupPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
     {
@@ -77,23 +77,31 @@ internal sealed partial class SqlPlanExecutor
         Exception? hashFailure = null;
         HashGroupInput? hashInput = null;
         DatabaseResultSet? input = null;
+        SqlCollectedInput? collectedInput = null;
         SqlSelectMemory keyBytes = default, matchBytes = default;
         SqlSelectMemory[]? aggregateMemory = null;
         try
         {
-            input = (DatabaseResultSet)await (RecursiveState is null
-                ? spillOwner?.Database.Engine.TempSpace is not null && IsPlainRetentionInput(plan.Input)
-                    && (CanPipelineSelectRetention() || SqlWindowMemory.For(_metrics) is not null)
-                    ? ExecuteSpillRootAsync(plan.Input, statement, cancellationToken, spillOwner, null,
-                        SqlWindowMemory.For(_metrics) is null ? plan : null)
-                    : ExecuteAsync(plan.Input, statement, cancellationToken)
-                : RecursiveGroupInputAsync(plan, statement, cancellationToken)).ConfigureAwait(false);
+            // Groups go to files with their input. States that must stay in memory leave the
+            // file to the input alone.
+            var fileOwner = RecursiveState is null && spillOwner?.Database.Engine.TempSpace is not null && IsPlainRetentionInput(plan.Input)
+                && CanPipelineSelectRetention() ? spillOwner : null;
+            bool canSpillGroups = fileOwner is not null && CanSpillHashGroup(plan, fileOwner);
+            input = (DatabaseResultSet)await (RecursiveState is not null ? RecursiveGroupInputAsync(plan, statement, cancellationToken)
+                : fileOwner is null ? ExecuteAsync(plan.Input, statement, cancellationToken)
+                : canSpillGroups ? ExecuteSpillRootAsync(plan.Input, statement, cancellationToken, fileOwner, null, plan)
+                : ExecuteCollectedInputAsync(plan.Input, statement, cancellationToken, fileOwner)).ConfigureAwait(false);
             hashInput = input as HashGroupInput;
             _definitions.ObserveSelectRetention?.Invoke("group-input", false,
                 input is SqlMaterializedResultSet retainedInput ? retainedInput.Rows.Count : 0);
             inputBytes = AdmitSelectResult(input, cancellationToken);
             if (input is SqlSpilledResultSet spilledInput)
             { inputBytes = spilledInput.ReserveReader(statement.Metrics, _definitions.StatementMemoryBudget, converting: true); }
+            if (input is SqlMaterializedResultSet large && inputBytes > _definitions.StatementMemoryBudget / 4)
+            {
+                collectedInput = new SqlCollectedInput(large, ref inputBytes, _metrics!, _definitions.StatementMemoryBudget,
+                    canSpillGroups ? null : fileOwner, cancellationToken);
+            }
             var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
             var keys = plan.Keys;
             var aggregates = plan.Aggregates;
@@ -117,7 +125,7 @@ internal sealed partial class SqlPlanExecutor
                 groups.Add([], CreateStates());
             }
             bool observedAdmission = false;
-            await foreach (var source in input.GetRowsAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var source in (collectedInput?.GetRowsAsync(cancellationToken) ?? input.GetRowsAsync(cancellationToken)).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!observedAdmission && groups.Count == 0)
@@ -144,13 +152,12 @@ internal sealed partial class SqlPlanExecutor
                         try
                         {
                             RecursiveScratch?.Retain(key);
-                            RetainSelectRow(ref keyBytes, key, includeWindow: true);
+                            RetainSelectRow(ref keyBytes, key);
                             states = CreateStates();
                             groups.Add(key, states);
                         }
                         catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode && CanSpillHashGroup(plan, spillOwner))
                         {
-                            if (SqlWindowMemory.For(_metrics) is { } window) { window.RecordSpillRefusal(failure); }
                             if (keyBytes.Bytes != previousBytes)
                             {
                                 long bytes = keyBytes.RemoveRow(key); keyBytes.Bytes -= bytes;
@@ -190,22 +197,22 @@ internal sealed partial class SqlPlanExecutor
                     }
                     else
                     {
-                        if (ChargesAdditionalSelectBuffers) { aggregateMemory ??= new SqlSelectMemory[3 * aggregates.Count]; }
+                        if (ChargesSelectBuffers) { aggregateMemory ??= new SqlSelectMemory[3 * aggregates.Count]; }
                         AddAggregateInput(state, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken,
-                            statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesAdditionalSelectBuffers ? _metrics : null,
+                            statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesSelectBuffers ? _metrics : null,
                             _definitions.StatementMemoryBudget, aggregateMemory, i, _isDml ? SkipDmlSourceReservation : null);
                     }
                 }
             }
 
-            if (input is SqlSpilledResultSet) { ReleaseSelectMemory(ref inputBytes); }
+            collectedInput?.Dispose();
+            ReleaseGroupInput(input, ref inputBytes);
             if (input is HashGroupInput stagedInput) { stagedInput.Consumed(); }
             ObserveHashSpill?.Invoke("groups-live", groups.Count);
             if (hashSpill is not null)
             {
                 hashSpill!.EmitGroups(groups, cancellationToken);
                 groups.Clear(); groups.TrimExcess();
-                if (input is SqlMaterializedResultSet materializedInput) { materializedInput.ClearRows(); ReleaseSelectMemory(ref inputBytes); }
                 ReleaseSelectMemory(ref keyBytes); ReleaseGroupMemory(aggregateMemory, ref retainedBytes); aggregateMemory = null;
                 return await FinishHashGroupAsync(hashSpill!, plan, evaluator, statement, cancellationToken).ConfigureAwait(false);
             }
@@ -218,7 +225,7 @@ internal sealed partial class SqlPlanExecutor
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
                 plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
-                cancellationToken, statement.Metrics, SelectBufferBudget);
+                cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections));
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -233,7 +240,7 @@ internal sealed partial class SqlPlanExecutor
                     if (states[i].Buffer is { Inputs: not null } state)
                     {
                         var ordered = SortRows(state.Inputs, state.Ordering, evaluator, cancellationToken);
-                        long orderedBytes = AdmitSelectRows(ordered, cancellationToken, includeWindow: true);
+                        long orderedBytes = AdmitSelectRows(ordered, cancellationToken);
                         try
                         {
                             foreach (var values in ordered)
@@ -251,7 +258,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     continue;
                 }
-                if (deferredSequence) { var retained = row[..projectionStart]; RecursiveScratch?.Retain(retained); RetainSelectRow(ref matchBytes, retained, includeWindow: true); matches.Add(retained); continue; }
+                if (deferredSequence) { var retained = row[..projectionStart]; RecursiveScratch?.Retain(retained); RetainSelectRow(ref matchBytes, retained); matches.Add(retained); continue; }
                 for (int i = 0; i < plan.Projections.Count; i++)
                 {
                     await PrepareSubqueriesAsync(plan.Projections[i].Value, row, statement, cancellationToken).ConfigureAwait(false);
@@ -259,7 +266,7 @@ internal sealed partial class SqlPlanExecutor
                         evaluator.Evaluate(plan.Projections[i].Value!, row, copySharedBinary: true), plan.Projections[i].Type);
                 }
                 if (sequenceOrdering is not null && collected.SkipSequenceOffset()) { continue; }
-                if (correlatedOrdering) { RecursiveScratch?.Retain(row); RetainSelectRow(ref matchBytes, row, includeWindow: true); matches.Add(row); }
+                if (correlatedOrdering) { RecursiveScratch?.Retain(row); RetainSelectRow(ref matchBytes, row); matches.Add(row); }
                 else
                 {
                     if (plan.IsDistinct)
@@ -289,7 +296,6 @@ internal sealed partial class SqlPlanExecutor
             if (collected.HasSpilled)
             {
                 groups.Clear(); groups.TrimExcess();
-                if (input is SqlMaterializedResultSet consumed) { consumed.ClearRows(); ReleaseSelectMemory(ref inputBytes); }
                 ReleaseSelectMemory(ref keyBytes); ReleaseGroupMemory(aggregateMemory, ref retainedBytes); aggregateMemory = null;
             }
             return FinishCollected(collected, plan.Projections, plan.Limit, plan.Offset,
@@ -299,20 +305,49 @@ internal sealed partial class SqlPlanExecutor
             GroupAggregateSlot[] CreateStates()
             {
                 RecursiveScratch?.Reserve(GroupStateBytes(aggregates, recursive: true));
-                if (ChargesAdditionalSelectBuffers) { ReserveSelectMemory(ref retainedBytes, GroupStateBytes(aggregates), includeWindow: true); }
+                if (ChargesSelectBuffers) { ReserveSelectMemory(ref retainedBytes, GroupStateBytes(aggregates)); }
                 return CreateGroupStates(aggregates, aggregateCollations, _subqueryValues, cancellationToken, statement.TransactionStart);
             }
         }
         catch (Exception failure) { hashFailure = failure; if (hashInput is not null) { hashInput.Failure = failure; } throw; }
         finally
         {
-            try { if (input is not null) { await input.DisposeAsync().ConfigureAwait(false); } }
+            try
+            {
+                collectedInput?.Dispose(hashFailure);
+                if (input is not null) { await input.DisposeAsync().ConfigureAwait(false); }
+            }
             finally
             {
                 ReleaseSelectMemory(ref inputBytes); ReleaseSelectMemory(ref keyBytes); ReleaseSelectMemory(ref matchBytes); ReleaseGroupMemory(aggregateMemory, ref retainedBytes);
                 hashSpill?.Dispose(hashFailure);
             }
         }
+    }
+
+    // Every row is read. The groups have counted what they keep of it.
+    private void ReleaseGroupInput(DatabaseResultSet input, ref long inputBytes)
+    {
+        if (input is SqlMaterializedResultSet collected)
+        {
+            if (RecursiveScratch is { } memory)
+            {
+                foreach (var row in collected.Rows) { memory.ReleaseRow(row); }
+                memory.Release(collected.RowBufferBytes);
+            }
+            collected.ClearRows();
+        }
+        ReleaseSelectMemory(ref inputBytes);
+    }
+
+    // The states of such a group stay in memory, but the rows it collects first can wait in a
+    // file. They are no result of the session.
+    private async Task<DatabaseResult> ExecuteCollectedInputAsync(SqlPlan input, SqlStatementContext statement,
+        CancellationToken cancellationToken, SqlDatabaseSession spillOwner)
+    {
+        statement.Metrics.BeginInternalResult();
+        try { return await ExecuteSpillRootAsync(input, statement, cancellationToken, spillOwner, null).ConfigureAwait(false); }
+        finally { statement.Metrics.EndInternalResult(); }
     }
 
     private async Task<DatabaseResult> ExecutePipelinedGroupAsync(SqlGroupPlan plan, SqlStatementContext statement,
@@ -369,7 +404,7 @@ internal sealed partial class SqlPlanExecutor
                             try
                             {
                                 RecursiveScratch?.Retain(key);
-                                RetainSelectRow(ref keyBytes, key, includeWindow: true);
+                                RetainSelectRow(ref keyBytes, key);
                                 states = CreateStates();
                                 groups.Add(key, states);
                             }
@@ -413,9 +448,9 @@ internal sealed partial class SqlPlanExecutor
                         }
                         else
                         {
-                            if (ChargesAdditionalSelectBuffers) { aggregateMemory ??= new SqlSelectMemory[3 * aggregates.Count]; }
+                            if (ChargesSelectBuffers) { aggregateMemory ??= new SqlSelectMemory[3 * aggregates.Count]; }
                             AddAggregateInput(state, aggregates[i], aggregateCollations[i], evaluator, row, cancellationToken,
-                            statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesAdditionalSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, aggregateMemory, i);
+                            statement.TransactionStart, RecursiveScratch, RecursiveScratch is not null, ref retainedBytes, ChargesSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, aggregateMemory, i);
                         }
                     }
                 }
@@ -437,7 +472,7 @@ internal sealed partial class SqlPlanExecutor
                 bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
                 using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
                     plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
-                    cancellationToken, statement.Metrics, SelectBufferBudget);
+                    cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections));
                 Collation[]? projectionCollations = null;
                 foreach (var (key, states) in groups)
                 {
@@ -452,7 +487,7 @@ internal sealed partial class SqlPlanExecutor
                         if (states[i].Buffer is { Inputs: not null } state)
                         {
                             var ordered = SortRows(state.Inputs, state.Ordering, evaluator, cancellationToken);
-                            long orderedBytes = AdmitSelectRows(ordered, cancellationToken, includeWindow: true);
+                            long orderedBytes = AdmitSelectRows(ordered, cancellationToken);
                             try
                             {
                                 foreach (var values in ordered)
@@ -470,7 +505,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         continue;
                     }
-                    if (deferredSequence) { var retained = row[..projectionStart]; RecursiveScratch?.Retain(retained); RetainSelectRow(ref matchBytes, retained, includeWindow: true); matches.Add(retained); continue; }
+                    if (deferredSequence) { var retained = row[..projectionStart]; RecursiveScratch?.Retain(retained); RetainSelectRow(ref matchBytes, retained); matches.Add(retained); continue; }
                     for (int i = 0; i < plan.Projections.Count; i++)
                     {
                         await PrepareSubqueriesAsync(plan.Projections[i].Value, row, statement, cancellationToken).ConfigureAwait(false);
@@ -478,7 +513,7 @@ internal sealed partial class SqlPlanExecutor
                             evaluator.Evaluate(plan.Projections[i].Value!, row, copySharedBinary: true), plan.Projections[i].Type);
                     }
                     if (sequenceOrdering is not null && collected.SkipSequenceOffset()) { continue; }
-                    if (correlatedOrdering) { RecursiveScratch?.Retain(row); RetainSelectRow(ref matchBytes, row, includeWindow: true); matches.Add(row); }
+                    if (correlatedOrdering) { RecursiveScratch?.Retain(row); RetainSelectRow(ref matchBytes, row); matches.Add(row); }
                     else
                     {
                         if (plan.IsDistinct)
@@ -517,7 +552,7 @@ internal sealed partial class SqlPlanExecutor
                 GroupAggregateSlot[] CreateStates()
                 {
                     RecursiveScratch?.Reserve(GroupStateBytes(aggregates, recursive: true));
-                    if (ChargesAdditionalSelectBuffers) { ReserveSelectMemory(ref retainedBytes, GroupStateBytes(aggregates), includeWindow: true); }
+                    if (ChargesSelectBuffers) { ReserveSelectMemory(ref retainedBytes, GroupStateBytes(aggregates)); }
                     return CreateGroupStates(aggregates, aggregateCollations, _subqueryValues, cancellationToken, statement.TransactionStart);
                 }
             }
@@ -745,7 +780,7 @@ internal sealed partial class SqlPlanExecutor
         SqlExpressionEvaluator evaluator, object?[] row, CancellationToken cancellationToken, DateTimeOffset timestamp, ref long reserved,
         ref SqlSelectMemory[]? aggregateMemory, IReadOnlyList<SqlGroupAggregate>? aggregates, int aggregateIndex)
     {
-        if (!ChargesAdditionalSelectBuffers || aggregate.Function is not (SqlExtremumFunction or SqlStringAggregateFunction))
+        if (!ChargesSelectBuffers || aggregate.Function is not (SqlExtremumFunction or SqlStringAggregateFunction))
         { AddRow(accumulator, aggregate, collation, evaluator, row, cancellationToken, timestamp); return; }
         SqlValueBuffer buffer = default;
         Span<SqlValue> values = buffer[..aggregate.Arguments.Length];
@@ -818,7 +853,7 @@ internal sealed partial class SqlPlanExecutor
         var values = new SqlValue[aggregate.Arguments.Length];
         for (int i = 0; i < values.Length; i++) { values[i] = SqlValue.FromObject(row[i]); }
         long credit = AdmitNativeAggregateState(accumulator, values, ref reserved,
-            ChargesAdditionalSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, ref aggregateMemory, aggregates, aggregateIndex,
+            ChargesSelectBuffers ? _metrics : null, _definitions.StatementMemoryBudget, ref aggregateMemory, aggregates, aggregateIndex,
             _isDml ? SkipDmlSourceReservation : null);
         accumulator.AddResolved(new SqlArguments(values, aggregate.Database, collation, cancellationToken, timestamp));
         if (credit != 0) { _metrics!.ReleasePlainSelectMemory(credit); reserved -= credit; }

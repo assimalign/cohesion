@@ -13,11 +13,13 @@ internal sealed class SqlStatementSpill
     internal SqlHashSpillMetrics? Hash;
     internal SqlSortSpillMetrics? Sort;
     internal Dictionary<SqlWindowGroup, SqlWindowSpillMetrics>? Windows;
-    internal Dictionary<SqlWindowMemory, SqlExecutionException>? WindowRefusals;
+    internal SqlWindowMemory.Stage? PendingWindowOutput;
+    internal SqlWindowMemory? ReusableLedger;
     internal Dictionary<object, (long Bytes, long Partitions, int Passes)>? Indexed;
     internal HashSet<SqlMembershipVector>? Membership;
     internal Dictionary<SqlSetOperationPlan, SqlPlanExecutor.SetStages>? Sets;
     internal SqlKeptRows? Kept;
+    internal SqlCollectedInput? CollectedInput;
     internal SqlExecutionException? FirstRefusal;
     internal SqlExecutionException? LastRefusal;
     internal bool Chained;

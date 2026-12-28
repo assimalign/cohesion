@@ -51,15 +51,21 @@ internal sealed partial class SqlPlanExecutor
         }
         var frame = new SqlSubqueryValues(scope: binding.ScopeId);
         frame.BeginRow(arguments);
-        var child = new SqlPlanExecutor(owner._storage, owner._catalog, owner._indexManager, owner._definitions, owner.ValueSpillMode)
-        {
-            _subqueryValues = frame,
-            _metrics = execution.Statement.Metrics,
-            ContainsLike = true,
-        };
+        var child = owner.CreateQueryChild();
+        child._subqueryValues = frame;
+        child.ContainsLike = true;
+        child._metrics = execution.Statement.Metrics;
         // MaterializeSubqueryAsync owns the cursors, scalar cardinality check and
         // memory reservations. Do not allow cleanup to outlive this invocation.
-        var values = child.MaterializeSubqueryAsync(binding, execution.Statement, token).GetAwaiter().GetResult();
-        return query.ArrayResult is { } cast ? SqlCastConverter.Convert(values[0], cast, token) : values[0];
+        try
+        {
+            var values = child.MaterializeSubqueryAsync(binding, execution.Statement, token).GetAwaiter().GetResult();
+            return query.ArrayResult is { } cast ? SqlCastConverter.Convert(values[0], cast, token) : values[0];
+        }
+        finally
+        {
+            if (child._materializedRelations is { } relations) { child.ReleaseRelations(relations); }
+            frame.ReleaseMemory();
+        }
     }
 }

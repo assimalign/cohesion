@@ -72,7 +72,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const string definition = "CREATE FUNCTION gate_marker(s TEXT) RETURNS TEXT IMMUTABLE RETURN s";
         if (toTrue) { await ddl.ExecuteAsync(definition); }
         string operation = all ? "UNION ALL" : "UNION";
-        string sql = toTrue ? $"SELECT id FROM t WHERE id<2 {operation} SELECT id FROM t"
+        string sql = toTrue ? $"SELECT id FROM t WHERE id<2 {operation} SELECT id FROM t WHERE gate_marker(note) IS NOT NULL"
             : $"SELECT id FROM t {operation} SELECT 999999";
         RowValues[]? expected = null;
         if (!toTrue)
@@ -93,7 +93,7 @@ public sealed partial class SqlSortSpillConformanceTests
             else { stageAppends.ShouldBe(0); }
             flipped = true;
             ddl.ExecuteAsync(toTrue ? "DROP FUNCTION gate_marker(TEXT)" : definition).GetAwaiter().GetResult();
-            database.Definitions.CanSpillValues.ShouldBe(toTrue);
+            database.Definitions.Functions.Catalog.Any(f => f.Name == "gate_marker").ShouldBe(!toTrue);
         };
         try
         {

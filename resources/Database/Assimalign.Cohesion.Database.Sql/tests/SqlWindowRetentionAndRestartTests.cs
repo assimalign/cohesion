@@ -84,7 +84,7 @@ public sealed class SqlWindowRetentionAndRestartTests
 
         // Assert
         _output.WriteLine($"Eager child refusal: {string.Join(",",failure.Diagnostics.Select(d=>d.Code))}; peak={session.LastStatementMetrics!.PeakHashMemoryBytes}.");
-        failure.Diagnostics.ShouldContain(d=>d.Code==(sql.Contains("FILTER",StringComparison.Ordinal) ? "CS05079" : "CS05067"));
+        failure.Diagnostics.ShouldContain(d=>d.Code=="CS05067");
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
         SqlWindowMemory.Current.ShouldBeNull();
     }

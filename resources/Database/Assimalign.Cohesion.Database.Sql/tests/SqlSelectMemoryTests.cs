@@ -64,24 +64,26 @@ public sealed partial class SqlSelectMemoryTests
             "SELECT t.k,COUNT(*),(SELECT a.note FROM a WHERE a.id=t.k) FROM t GROUP BY ROLLUP(t.k) ORDER BY (SELECT a.id FROM a WHERE a.id=t.k)",
             "SELECT nextval('s'),k FROM t GROUP BY ROLLUP(k) ORDER BY k",
         ];
+        // Streaming path: least budget, peak of the refusal. Base path: the same two, then the peak with ample memory
+        // where it is higher. A large input gives each row back when it is read, a small one waits for the groups.
         long[][] charges =
         [
             [288, 192, 288, 192],
             [480, 320, 480, 320],
             [160, 0, 160, 0],
             [448, 352, 544, 416],
-            [352, 256, 760, 664],
-            [976, 840, 1384, 1248],
-            [960, 864, 1368, 1272],
-            [2016, 1840, 2424, 2248],
+            [352, 256, 664, 408],
+            [976, 840, 976, 840, 1112],
+            [960, 864, 1080, 888, 1272],
+            [2016, 1840, 2016, 1840],
             [768, 672, 1632, 1536],
             [600, 536, 944, 832],
             [1392, 1296, 1632, 1456],
-            [640, 576, 928, 864],
-            [832, 736, 928, 864],
-            [832, 736, 928, 864],
-            [352, 256, 760, 664],
-            [488, 392, 624, 528],
+            [640, 576, 864, 768],
+            [832, 736, 864, 768],
+            [832, 736, 864, 768],
+            [352, 256, 664, 408],
+            [488, 392, 528, 272],
             [424, 328, 424, 328],
             [384, 328, 384, 328],
             [960, 864, 960, 864],
@@ -89,38 +91,39 @@ public sealed partial class SqlSelectMemoryTests
             [1376, 1280, 1376, 1280],
             [928, 832, 928, 832],
             [1224, 1200, 1224, 1200],
-            [368, 264, 648, 544],
-            [352, 264, 632, 544],
-            [370, 266, 778, 674],
+            [368, 264, 544, 536],
+            [352, 264, 544, 536],
+            [370, 266, 666, 664, 674],
             [640, 544, 1888, 1760],
             [1152, 992, 2016, 1856],
-            [1432, 1256, 1736, 1560],
+            [1432, 1256, 1432, 1256],
             [368, 272, 368, 272],
             [17328, 17192, 17328, 17192],
             [4272, 4248, 4272, 4248],
-            [4676, 4652, 4676, 4652],
+            [4508, 4484, 4508, 4484],
             [4176, 4152, 4176, 4152],
             [1480, 1376, 1656, 1440],
-            [5332, 5132, 5332, 5132],
-            [3868, 3732, 3868, 3732],
+            [4924, 4724, 4924, 4724],
+            [3460, 3324, 3460, 3324],
         ];
         for (int i = 0; i < queries.Length; i++)
         {
-            yield return [queries[i], false, charges[i][0], charges[i][1]];
-            yield return [queries[i], true, charges[i][2], charges[i][3]];
+            yield return [queries[i], false, charges[i][0], charges[i][1], charges[i][0]];
+            yield return [queries[i], true, charges[i][2], charges[i][3], charges[i].Length > 4 ? charges[i][4] : charges[i][2]];
         }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: each retained buffer refuses at its exact boundary and releases (#1776)")]
     [MemberData(nameof(Buffers))]
-    public async Task ExecuteAsync_RetainedBuffer_ShouldReserveAndRelease(string sql, bool forceBase, long expectedPeak, long expectedRefusal)
+    public async Task ExecuteAsync_RetainedBuffer_ShouldReserveAndRelease(string sql, bool forceBase, long leastBudget, long expectedRefusal, long amplePeak)
     {
-        // Arrange / Act: measure a deterministic charge, then test both sides of that boundary.
-        long peak = await Run(1_048_576, false);
-        long refusedPeak = await Run(peak - 1, true);
-        _output.WriteLine($"BUFFER|{forceBase}|{sql}|{peak}|{refusedPeak}");
-        await Run(peak, false);
-        peak.ShouldBe(expectedPeak);
+        // Arrange / Act: measure a deterministic charge, then test both sides of the boundary.
+        long ample = await Run(1_048_576, false);
+        long peak = await Run(leastBudget, false);
+        long refusedPeak = await Run(leastBudget - 1, true);
+        _output.WriteLine($"BUFFER|{forceBase}|{sql}|{ample}|{peak}|{refusedPeak}");
+        ample.ShouldBe(amplePeak);
+        peak.ShouldBe(leastBudget);
         refusedPeak.ShouldBe(expectedRefusal);
 
         // Assert: every admission site also unwinds cancellation and another failure.
@@ -246,7 +249,7 @@ public sealed partial class SqlSelectMemoryTests
 
             // Assert
             metrics.HashMemoryBytes.ShouldBe(0);
-            metrics.PeakHashMemoryBytes.ShouldBe(grouped ? sequence ? forceBase ? 664664 : 568568 : forceBase ? 520520 : 424424 : 743);
+            metrics.PeakHashMemoryBytes.ShouldBe(grouped ? sequence ? 568568 : 424424 : 743);
             admitted.ShouldBe([136L]);
             await using var kept = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,k FROM p", cancellationToken: CancellationToken.None);
             int count = 0;

@@ -50,7 +50,7 @@ internal sealed class SqlPlanCache
     internal sealed record Binding(SqlCatalogTable? First, IReadOnlyList<SqlCatalogColumn> Columns,
         IReadOnlyList<SqlRelationBinding>? Relations, IReadOnlyList<SqlProjection>? Projections, SqlBoundExpression? Comparisons)
     {
-        internal SqlWindowUsage WindowUsage { get; init; }
+        internal SqlStatementUsage StatementUsage { get; init; }
     }
 
     internal sealed record Entry(Key Key, SqlRelationPlan? Plan, Binding? Source, string?[]? Probes, int Weight, SqlWindowTemplate? Window = null)
@@ -254,7 +254,7 @@ internal sealed class SqlPlanCache
             weight = (int)size;
             if (specialize)
             {
-                source = new(windowScan.Table, windowScan.Table.Columns, null, null, null) { WindowUsage = plan.WindowUsage };
+                source = new(windowScan.Table, windowScan.Table.Columns, null, null, null) { StatementUsage = plan.StatementUsage };
             }
             return true;
         }
@@ -330,7 +330,8 @@ internal sealed class SqlPlanCache
                 if (outputs[i].ColumnOrdinal is null) { outputs = null; break; }
             }
             var where = plan switch { SqlSelectPlan scan => scan.Where, SqlJoinPlan joined => joined.Where, _ => null };
-            source = new(first, plan.OutputColumns, plan.OutputBindings, outputs, BindComparisons(select.Where, where, null));
+            source = new(first, plan.OutputColumns, plan.OutputBindings, outputs, BindComparisons(select.Where, where, null))
+            { StatementUsage = plan.StatementUsage };
         }
         return true;
     }

@@ -34,19 +34,22 @@ public sealed partial class SqlSelectWideMemoryTests
             (shape == 4 ? "'z' WHEN v=3 THEN @b ELSE NULL" : "@b ELSE NULL") + " END) FROM t GROUP BY k";
         if (shape == 5) { sql = "SELECT k,MIN(CASE WHEN v=1 THEN 'z' WHEN v=2 THEN @b WHEN v=3 THEN @a ELSE NULL END) FROM t GROUP BY k"; }
 
-        // Act
+        // Act. A collected input that takes much of a small grant leaves it row by row, so the
+        // statement can need less there than under a large grant.
         var success = await RunWide(setup, sql, parameters, forceBase, 1_048_576);
         var exact = await RunWide(setup, sql, parameters, forceBase, success.Peak);
-        var refused = await RunWide(setup, sql, parameters, forceBase, success.Peak - 1);
+        var refused = await RunWide(setup, sql, parameters, forceBase, exact.Peak - 1);
+        _output.WriteLine($"EXTREMA_REVIEW|base={forceBase}|shape={shape}|peak={success.Peak}|exact={exact.Peak}|refused={refused.Peak}");
 
         // Assert
         success.Code.ShouldBeNull(); exact.Code.ShouldBeNull(); refused.Code.ShouldBe("CS05067");
         success.Values.Count.ShouldBe(shape < 3 ? 1 : 2);
         foreach (var row in success.Values) { row[^1].ShouldBe(shape < 3 ? values.Max(StringComparer.Ordinal) : shape == 4 ? "z" : parameters[shape == 5 ? "a" : "b"]); }
-        _output.WriteLine($"EXTREMA_REVIEW|base={forceBase}|shape={shape}|peak={success.Peak}|refused={refused.Peak}");
-        long[] peaks = forceBase ? [21040, 21040, 22848, 2400, 2184, 2880] : [8464, 8464, 12464, 1856, 1160, 1856];
-        long[] refusals = forceBase ? [16888, 16888, 16696, 2296, 1832, 2776] : [4312, 4312, 6312, 1752, 808, 1752];
+        long[] peaks = forceBase ? [16888, 16888, 16696, 2160, 2184, 2640] : [8464, 8464, 12464, 1856, 1160, 1856];
+        long[] least = forceBase ? [16888, 16888, 14696, 1888, 1912, 2096] : [8464, 8464, 12464, 1856, 1160, 1856];
+        long[] refusals = forceBase ? [12832, 12832, 10640, 1432, 1832, 1912] : [4312, 4312, 6312, 1752, 808, 1752];
         success.Peak.ShouldBe(peaks[shape]);
+        exact.Peak.ShouldBe(least[shape]);
         refused.Peak.ShouldBe(refusals[shape]);
     }
 
@@ -65,10 +68,10 @@ public sealed partial class SqlSelectWideMemoryTests
         var refused = await Run(success.Peak - 1);
 
         // Assert
+        _output.WriteLine($"WIDE_REPRESENTATIVE|base={forceBase}|peak={success.Peak}|refused={refused.Peak}");
         success.Code.ShouldBeNull(); exact.Code.ShouldBeNull(); refused.Code.ShouldBe("CS05067");
         success.Values.Single().Single().ShouldBe(new string('a', 200));
-        success.Peak.ShouldBe(7184); refused.Peak.ShouldBe(5896);
-        _output.WriteLine($"WIDE_REPRESENTATIVE|base={forceBase}|peak={success.Peak}|refused={refused.Peak}");
+        success.Peak.ShouldBe(5880); refused.Peak.ShouldBe(5112);
 
         Task<(long Peak, string? Code, List<object?[]> Values)> Run(long budget)
         {

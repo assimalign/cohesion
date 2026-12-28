@@ -79,7 +79,7 @@ public sealed class SqlWindowAggregateMemoryTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Window memory: an inherited execution context cannot charge an independent statement")]
     public async Task Execute_IndependentStatement_ShouldKeepItsOwnMemoryOwnerAsync()
     {
-        // Arrange: Task.Run inherits the active window's AsyncLocal, but the child
+        // Arrange: No window ledger flows to Task.Run. The child
         // statement has its own metrics. Its ordinary DISTINCT/string buffers must
         // not acquire or mutate the enclosing window's grant.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -90,10 +90,10 @@ public sealed class SqlWindowAggregateMemoryTests
         builder.Functions.Add(SqlScalarFunction.Create<int,int>("independent_query", value =>
         {
             calls++;
-            var owner = SqlWindowMemory.Current.ShouldNotBeNull();
+            SqlWindowMemory.Current.ShouldBeNull();
             Task.Run(async () =>
             {
-                SqlWindowMemory.Current.ShouldBeSameAs(owner);
+                SqlWindowMemory.Current.ShouldBeNull();
                 await using var distinct = (await child!.ExecuteAsync("SELECT DISTINCT id FROM aux",cancellationToken:timeout.Token)).ShouldBeAssignableTo<DatabaseResultSet>();
                 await using var text = (await child.ExecuteAsync("SELECT STRING_AGG('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx','') FROM aux",cancellationToken:timeout.Token)).ShouldBeAssignableTo<DatabaseResultSet>();
                 distinct.Columns.Count.ShouldBe(1); text.Columns.Count.ShouldBe(1);
@@ -151,7 +151,8 @@ public sealed class SqlWindowAggregateMemoryTests
         rows.Select(r=>r[0]).ShouldBe(Enumerable.Range(0,32).Select(i=>(object)(i%2==0 ? 1L : 2L)));
         successfulCalls.ShouldBe(32);
         calls.ShouldBeGreaterThan(32);
-        failure.Diagnostics.ShouldContain(d=>d.Code=="CS05079");
+        // The next scalar child exhausts the remaining grant before the partition can admit its value.
+        failure.Diagnostics[0].Code.ShouldBe("CS05067");
         session.LastStatementMetrics.ShouldNotBeNull().HashMemoryBytes.ShouldBe(0);
         SqlWindowMemory.Current.ShouldBeNull();
     }

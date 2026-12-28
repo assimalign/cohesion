@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - Fitting window allocations match the batch-base binary with each engine/temp configuration (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Fitting window allocations have exact pins for each engine/temp configuration (#1789)")]
     [InlineData(false, false, false, 0)] [InlineData(false, true, false, 0)]
     [InlineData(true, false, false, 0)] [InlineData(true, true, false, 0)]
     [InlineData(false, false, true, 0)] [InlineData(false, true, true, 0)]
@@ -91,15 +91,15 @@ public sealed partial class SqlSortSpillConformanceTests
                 {
                     // Linux x64 Release. All engine, registration and
                     // temp-directory configurations recorded the same total per shape.
-                    // #1524 saves 24 bytes per table scan; shape 1 scans twice.
+                    // Windows pass the output owner directly. Shapes 1 and 2 also stream joins and groups.
                     measured.ShouldBe(shape switch
                     {
-                        0 => 158288000L,
-                        1 => 89024000L,
-                        2 => 133896000L,
-                        3 => 15838400L,
-                        4 => 123368000L,
-                        5 => 75896000L,
+                        0 => 158256000L,
+                        1 => 86760000L,
+                        2 => 104744000L,
+                        3 => 15835200L,
+                        4 => 123336000L,
+                        5 => 75864000L,
                         _ => throw new ArgumentOutOfRangeException(nameof(shape)),
                     });
                 }

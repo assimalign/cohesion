@@ -124,6 +124,7 @@ internal sealed partial class SqlPlanner
             if (assignment.Value is SqlDefaultExpression) { assignments.Add((ordinal, SqlBoundDefaultItem.Instance)); continue; }
             Validate(assignment.Value);
             assignments.Add((ordinal, evaluator.Bind(assignment.Value)));
+            IncludeAssignment(table.Columns[ordinal], assignment.Value, evaluator);
         }
         if (clause.Where is not null) { Validate(clause.Where, "ON CONFLICT DO UPDATE WHERE"); }
         if (proofs is not null)

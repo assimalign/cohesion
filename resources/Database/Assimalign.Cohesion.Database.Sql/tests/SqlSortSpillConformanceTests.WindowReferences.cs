@@ -26,7 +26,9 @@ public sealed partial class SqlSortSpillConformanceTests
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
             $"SELECT {projection},ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) FROM t"));
         // Assert
-        database.Definitions.CanSpillValues.ShouldBeFalse();
+        var plan = new SqlPlanner(database.Catalog, null, database.Definitions.Functions).Plan(
+            SqlQueryRequest.FromSql($"SELECT {projection},ROW_NUMBER() OVER(PARTITION BY id%100 ORDER BY id) FROM t").Statement.SqlExpression);
+        plan.ValueSpillMode.ShouldBe(SqlValueSpillMode.None);
         failure.Diagnostics[0].Code.ShouldBe("CS05079");
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
     }

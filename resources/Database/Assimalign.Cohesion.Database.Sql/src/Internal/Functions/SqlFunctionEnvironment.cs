@@ -67,6 +67,13 @@ internal sealed class SqlFunctionEnvironment
     /// </summary>
     internal bool RunsApplicationCode => Catalog.HasApplicationFunctions || Types.HasDomainChecks || Types.HasApplicationCasts;
 
+    /// <summary>
+    /// Gets the usage of a statement whose parts binding cannot tell: it may call every function
+    /// and evaluate every domain check and cast of the catalogs.
+    /// </summary>
+    internal SqlStatementUsage StatementUsage
+        => Types.HasDomainChecks || Types.HasApplicationCasts ? SqlStatementUsage.KeepsValues : Catalog.StatementUsage;
+
     private sealed class DebugView
     {
         public DebugView(global::Assimalign.Cohesion.Database.Sql.Internal.SqlFunctionEnvironment value)

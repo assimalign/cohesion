@@ -151,8 +151,8 @@ public sealed partial class SqlSortSpillConformanceTests
             var actual = await RefusalAsync(session, sql);
 
             // Assert the binding separately. Some DML sources already use only the base path.
-            (bound.ShouldNotBeNull().WindowUsage & SqlWindowUsage.Window).ShouldBe(SqlWindowUsage.Window, sql);
-            bound.WindowSpillMode.ShouldBe(SqlValueSpillMode.None, sql);
+            (bound.ShouldNotBeNull().StatementUsage & SqlStatementUsage.Window).ShouldBe(SqlStatementUsage.Window, sql);
+            bound.ValueSpillMode.ShouldBe(SqlValueSpillMode.None, sql);
             actual.ShouldBe(original);
             actual.ShouldBeOneOf("CS05079", "CS05067");
             (SqlHashSpillMetrics.For(session.LastStatementMetrics!)?.Runs ?? 0).ShouldBe(baseRuns);
@@ -193,11 +193,13 @@ public sealed partial class SqlSortSpillConformanceTests
         SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull().Runs.ShouldBeGreaterThan(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - An expanded view remains spillable after an unrelated registration (#1871)")]
-    public async Task ExecuteAsync_UnreachedWindowCallback_ShouldKeepViewSpill()
+    [Theory(DisplayName = "Cohesion Test [Sql] - An expanded view remains spillable after an unrelated registration (#1871)")]
+    [InlineData(417792)]
+    [InlineData(131072)]
+    public async Task ExecuteAsync_UnreachedWindowCallback_ShouldKeepViewSpill(long grant)
     {
         // Arrange
-        await using var engine = await CreateWindowAsync("safe-view", 417792);
+        await using var engine = await CreateWindowAsync("safe-view", grant);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session, 1600);
         await SeedWindowReviewAsync(session);
@@ -208,7 +210,10 @@ public sealed partial class SqlSortSpillConformanceTests
 
         // Assert
         (await Rows(rows)).Length.ShouldBe(400);
-        SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull().Runs.ShouldBeGreaterThan(0);
+        // At the larger grant the view's result alone needs a run.
+        var metrics = session.LastStatementMetrics.ShouldNotBeNull();
+        if (grant == 417792) { SqlSortSpillMetrics.For(metrics).ShouldNotBeNull().PhysicalBytes.ShouldBeGreaterThan(0); }
+        else { SqlHashSpillMetrics.For(metrics).ShouldNotBeNull().Runs.ShouldBeGreaterThan(0); }
     }
 
     private static async Task<string> RefusalAsync(SqlDatabaseSession session, string sql)

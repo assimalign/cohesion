@@ -76,8 +76,8 @@ public sealed partial class SqlSelectMemoryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: window set operands retain independent plain reservations (#1776)")]
-    [InlineData("INTERSECT", 43472L, 39248L)]
-    [InlineData("EXCEPT ALL", 51984L, 51920L)]
+    [InlineData("INTERSECT", 26656L, 26592L)]
+    [InlineData("EXCEPT ALL", 43424L, 39232L)]
     public async Task ExecuteAsync_WindowSetOperands_ShouldChargeConvertedRows(string operation, long expectedPeak, long expectedRefusal)
     {
         // Arrange: converted operands remain live while the next operand and count map grow.
@@ -124,9 +124,9 @@ public sealed partial class SqlSelectMemoryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - SELECT memory: correlated body reservations stay constant over ten thousand outer rows (#1776)")]
-    [InlineData(false, 552L)]
-    [InlineData(true, 648L)]
-    public async Task ExecuteAsync_CorrelatedBodyAtScale_ShouldReuseInvocationGrant(bool forceBase, long expectedPeak)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_CorrelatedBodyAtScale_ShouldReuseInvocationGrant(bool forceBase)
     {
         // Arrange / Act
         var peaks = new List<long>();
@@ -143,8 +143,7 @@ public sealed partial class SqlSelectMemoryTests
         }
 
         // Assert
-        peaks[1].ShouldBe(peaks[0]);
-        peaks[0].ShouldBe(expectedPeak);
+        peaks.ShouldBe([552L, 552L]);
     }
 
     private static async Task<(long Peak, string? Code, long Records, long Pairs)> Probe(string[] setup, string sql, long budget, bool forceBase = false)
@@ -229,8 +228,8 @@ public sealed partial class SqlSelectMemoryTests
 
         // Assert
         _output.WriteLine($"REPRESENTATIVE|{measured}|{refused}");
-        measured.ShouldBe(1944);
-        refused.ShouldBe(1704);
+        measured.ShouldBe(1688);
+        refused.ShouldBe(1512);
         (await Run(1511, true)).ShouldBe(1384);
 
         async Task<long> Run(long budget, bool refuses)

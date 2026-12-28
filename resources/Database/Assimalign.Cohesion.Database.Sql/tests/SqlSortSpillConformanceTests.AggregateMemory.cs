@@ -58,7 +58,7 @@ public sealed partial class SqlSortSpillConformanceTests
     public async Task ExecuteAsync_GroupHandoff_ShouldMatchFittingStateBytes(string calls, int count)
     {
         // Arrange. Use one row per key so every batch has a known cost independent
-        // of its partition. Snapshot the ledger after the reader has been admitted.
+        // of its partition. The input has left the memory when the groups are complete.
         const long key = 96, replayEntry = 32;
         const int groups = 2048;
         string sql = $"SELECT id,{calls} FROM t GROUP BY id";
@@ -69,15 +69,14 @@ public sealed partial class SqlSortSpillConformanceTests
         await Seed(a, groups);
         await Seed(b, groups);
         SqlStatementMetrics? ledger = null;
-        long inputBytes = 0, fittingBytes = 0, baseline = -1, replayed = 0;
+        long fittingBytes = 0, baseline = -1, replayed = 0;
         var batches = new List<(long Groups, long Bytes)>();
         try
         {
             SqlStatementMetrics.AfterMemoryReservation = (metrics, _) => ledger = metrics;
             SqlPlanExecutor.ObserveHashSpill = (phase, size) =>
             {
-                if (phase == "group-admission") { inputBytes = 67108864 - size; }
-                if (phase == "groups-live" && size == groups) { fittingBytes = ledger!.HashMemoryBytes - inputBytes; }
+                if (phase == "groups-live" && size == groups) { fittingBytes = ledger!.HashMemoryBytes; }
                 if (phase == "batch") { baseline = -1; }
                 if (phase == "batch-live")
                 {

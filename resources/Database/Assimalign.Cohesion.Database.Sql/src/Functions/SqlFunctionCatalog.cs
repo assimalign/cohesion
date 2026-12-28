@@ -34,6 +34,10 @@ public sealed class SqlFunctionCatalog : IReadOnlyCollection<SqlFunction>
             .ToFrozenDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
         HasApplicationFunctions = _functions.Any(function => !SqlStandardLibrary.Contains(function));
         HasPolymorphicResults = HasApplicationFunctions && _functions.Any(function => function.HasPolymorphicResult);
+        if (HasApplicationFunctions)
+        {
+            foreach (var function in _functions) { StatementUsage |= SqlStatementBinding.UsageOf(function); }
+        }
     }
 
     /// <summary>
@@ -43,6 +47,11 @@ public sealed class SqlFunctionCatalog : IReadOnlyCollection<SqlFunction>
     internal bool HasApplicationFunctions { get; }
 
     internal bool HasPolymorphicResults { get; }
+
+    /// <summary>
+    /// Gets what the functions together add to a statement that may call any of them.
+    /// </summary>
+    internal SqlStatementUsage StatementUsage { get; }
 
     /// <summary>
     /// Gets the standard library alone: the catalog of an engine created by

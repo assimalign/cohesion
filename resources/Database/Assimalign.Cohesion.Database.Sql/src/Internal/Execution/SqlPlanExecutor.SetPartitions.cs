@@ -93,11 +93,11 @@ internal sealed partial class SqlPlanExecutor
         private void RememberUnionRow(object?[] row)
         {
             if (_unionSeen is null) { return; }
-            try { _executor.RetainSelectRow(ref _unionSeenMemory, row, includeWindow: true, overhead: 64); }
+            try { _executor.RetainSelectRow(ref _unionSeenMemory, row, overhead: 64); }
             catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
             {
                 ClearUnionSeen();
-                try { _executor.RetainSelectRow(ref _unionSeenMemory, row, includeWindow: true, overhead: 64); }
+                try { _executor.RetainSelectRow(ref _unionSeenMemory, row, overhead: 64); }
                 catch (SqlExecutionException retry) when (retry.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
                 { return; } // One key need not fit this optional filter to fit the later partition pass.
             }

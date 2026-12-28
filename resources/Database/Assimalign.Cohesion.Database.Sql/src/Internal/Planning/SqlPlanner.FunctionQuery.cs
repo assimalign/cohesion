@@ -17,7 +17,7 @@ internal sealed record SqlFunctionQuery(SqlSubqueryExpression Body, SqlTableRefe
     SqlFunctionNesting ViewNesting)
 {
     internal HashSet<string>? Tables { get; init; }
-    internal SqlWindowUsage WindowUsage { get; init; }
+    internal SqlStatementUsage StatementUsage { get; init; }
     internal SqlBoundCast? ArrayResult { get; init; }
 }
 
@@ -102,7 +102,7 @@ internal sealed partial class SqlPlanner
         var binding = new ViewBinding();
         var image = new ViewImage(snapshot ?? catalog.CaptureSnapshot(), new SqlBindingEntry<SqlFunctionEnvironment>(environment));
         using var nesting = new SqlFunctionNesting.PlanningScope(SqlQueryParserOptions.MaximumExpressionNestingLimit);
-        using var window = new SqlWindowBinding(environment, collectTables: true);
+        using var dependencies = new SqlStatementBinding(environment, collectTables: true);
         var plan = PlanFunctionQuery(catalog, image, query, catalog.DefaultCollation, binding, token, resultSet is not null);
         SqlBoundCast? arrayResult = null;
         if (resultSet is { IsRecord: false })
@@ -121,9 +121,9 @@ internal sealed partial class SqlPlanner
             readsRelation: resultSet is null || ReadsCatalogRelation(binding));
         // A scalar query is re-planned against the caller's relation image.
         // Its pinned functions survive, but a referenced view can be replaced.
-        var usage = window.Usage;
-        if ((usage & SqlWindowUsage.View) != 0) { usage |= SqlWindowUsage.KeepBase; }
-        return query with { ViewNesting = nesting.Measured, ArrayResult = arrayResult, WindowUsage = usage, Tables = window.Tables };
+        var usage = dependencies.Usage;
+        if ((usage & SqlStatementUsage.View) != 0) { usage |= SqlStatementUsage.WholeCatalog; }
+        return query with { ViewNesting = nesting.Measured, ArrayResult = arrayResult, StatementUsage = usage, Tables = dependencies.Tables };
     }
 
     internal static void ValidateViewReplacement(SqlCatalog catalog, SqlCatalogView proposed, SqlFunctionEnvironment environment)

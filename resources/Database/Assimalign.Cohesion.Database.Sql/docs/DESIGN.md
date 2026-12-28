@@ -936,23 +936,23 @@ survivor run can retain its writer page. That charge releases in the partition's
 only sealed-partition metadata stays charged while descending to the next level. This
 keeps nested operators from accumulating uncharged pages with plan depth.
 
-Both targets use the existing cached value-identity gate, renamed CanSpillValues without
-changing its condition. One bit in the executor's existing byte slot snapshots that gate
-from the same catalog-state read as the function environment, before planning; dispatch,
-admission filters and final set output
-all use it. A concurrent definition refresh cannot redirect later operands or buffers.
-For statements with windows the bound statement supplies this gate, including for its
-nested consumers. A later DROP cannot change the decision for an execution in progress.
-Outside window statements, catalogs with reference-bearing or pseudo-type application/SQL
-parameters, application casts or checked domains keep the base owner. Joined DML,
-parameterized LATERAL inputs and window ledgers have separate memory owners. Recursive tables
-and membership slots have separate spill owners.
-Except for statement quota exhaustion on chained rows, temporary failures following a new handoff preserve the original CS05067 and message,
-with the temp cause in Data. Existing temp failures reached before a new handoff retain
-their original code. Relation-cache read failures retain their origin through located
-carriers only while no new handoff has recorded a refusal. Newly permitted final set output
-and operand-internal output, sort, group and join spools record their original admission
-failure too, so caches produced by these paths cannot masquerade as pre-existing temp.
+Both targets ask CanSpillValues about the bound statement. The planner records the functions,
+casts and domain checks reachable from its expressions, including dependencies of views,
+stored expressions and SQL function bodies. A cached binding and its specialized plan carry
+the same summary. The executor installs the decision once for the statement. Its nested
+queries and operators share that decision through the last output row. A concurrent definition
+change cannot redirect later operands or buffers. An unbound root is an execution error.
+
+The value codec can lose reference identity. A reachable callback that can observe an alias
+keeps the base owner. A SQL function with only value parameters permits value runs but rules
+out indexed partitions, membership indexes and recursive runs. Unused registrations have
+no effect. Joined DML, parameterized LATERAL inputs, windows, recursive tables and membership
+slots have their own memory owners.
+Except for statement quota exhaustion on chained rows, a temporary failure during a
+handoff preserves the original CS05067 and message with the temporary cause in Data.
+A temporary failure before the handoff retains its own code. Relation-cache reads keep
+their origin through location wrappers until a handoff records a refusal. Final set
+output and spools inside each operand record their own admission failures.
 Hash builds in mixed nested-loop trees also record their original refusal before
 handoff. Final set sorting/output has its own narrow refusal translation;
 it never reclassifies an earlier operand failure. Stage cleanup never replaces success, cancellation or an evaluator
@@ -984,7 +984,13 @@ its writer, and inners sample both writing and rereading. Live ledger assertions
 
 A membership slot first attempts the materialized child result and vector under the existing statement grant.
 When admission refuses, the slot takes the evaluated prefix and continues the same enumeration.
-An independent slot lives for the statement. A correlated slot belongs to its outer row.
+An independent slot lives for the statement. Its registration frame charges the completed
+vector once, including when a window input first populates it. The reservation survives
+window resets and leaves less room for each sort and partition. A deferred slot first
+read in a window expression shares the window's payload accounting until the stage ends.
+Each such slot then takes a statement reservation or spills to an index if eligible.
+A correlated slot belongs to its outer row. A window expression takes the completed value
+into its own ledger. An aggregate can keep that value until its partition ends.
 Equality probes (IN, NOT IN, = ANY and <> ALL) use the SQL comparison hash for the resolved collation.
 The low three hash bits select a partition in an on-disk index of hashes and row positions.
 During the index build, a bounded table compares values under the probe collation.
@@ -1651,7 +1657,9 @@ costs 128 B plus 128 B per aggregate slot, including FILTER calls. A DISTINCT or
 call adds 192 B once, plus 128 B per ordering key and 32 B per argument collation.
 The retained key, variable data, output and the replay entry have separate reservations.
 Recursive scratch keeps its existing fixed group and slot allowance and accounts for
-input buffers separately.
+input buffers separately. It returns them when the last input row is read. The completed
+rows of a group or a window in a recursive query leave their reservation one by one, as the
+next stage reads them.
 For example, one INT key and one INT aggregate input with both result columns cost
 96 + 128 + 128 + 136 = 488 B per completed group. A 64 MiB grant holds 137,518
 such groups without temp space.
@@ -1664,9 +1672,9 @@ such groups without temp space.
 | Streamed scan/system-view unordered hash DISTINCT | Original seen entry and output row each pay their existing charge; the first row/spelling survives. Replayed keys pay their key plus a 64 B entry allowance. Join-output DISTINCT retains its existing refusal |
 | Rows in partitions or ordinal spool | Logical records include the ordinal. A chained partition reader reserves its page, largest record, decoded overlap and repartitioning workspace. The ordinal merge accounts for replacing a nine-byte cell with an eight-byte key and sixteen bytes of sort framing. |
 | Input-order source/output spool | The source reader reserves its page and largest record. Output projection rows reserve their codec, page and decoded overlap from the same ledger. |
-| STRING_AGG, ARRAY_AGG, DISTINCT/ordered aggregates, statistical or application accumulators | Existing CS05067 refusal; no spill permission |
-| Direct window-over-group owners | The window stage passes permission through the existing conservative hash-aggregation output owner; grouping sets, ordered/statistical/application group state and deferred/correlated inputs retain their existing refusal |
-| Grouping sets, correlated/deferred frames | Existing ownership and refusal; independent nested relation bodies inherit SELECT permission through retained SELECT output spooling |
+| STRING_AGG, ARRAY_AGG, DISTINCT/ordered aggregates, statistical or application accumulators | The states stay in memory and report CS05067. The input rows that such a group collects first move to an output run when they or the states need the memory, except below an ordered aggregate |
+| Direct window-over-group owners | The group streams or stages its input and charges group state. Eligible hash groups can spill. The window takes only completed output rows in encounter order. |
+| Grouping sets, correlated/deferred frames | Grouping sets charge their staged input, groups, ordered aggregate rows and completed matches. Independent nested relation bodies can spool their SELECT output. |
 | DML source queries | Retained SELECT buffers share the grant and execute in memory |
 | Subquery-bearing group inputs/expressions or unproved MIN/MAX argument families | Existing refusal; hash eligibility remains conservative |
 | Deferred collation, second key family, application-binary cells, unsupported cells or insufficient working memory | CS05067; no approximate key, state or result |
@@ -2747,13 +2755,19 @@ window with volatile inputs.
 For a shorter ordering the executor drops unused key cells and restores encounter order
 within peers when the function can observe ties. Peer ranks only need the boundaries.
 
-Window inputs, augmented result rows, sort indexes,
-key payloads and partition scratch reserve the statement grant before retention; CS05079 refuses
-an excess of window bytes, and CS05067 refuses when concurrently retained plain SELECT bytes fill the grant first. Every reservation unwinds on success, error or cancellation. Whole input and
-output rows remain charged until the stage ends; scratch releases at each partition boundary.
-Reference-identity ownership avoids duplicate payload charges; consumed input rows and
-partition state release as described under SQ-W3 below. Eligible window stages can spill as described below (#1789). LIMIT cannot truncate the
-input partitions. Window-free queries retain their existing plan and object layouts.
+The stage hands its ledger to the output collector of its input. The planner supplies a
+dedicated pass-through projection for this boundary. A staged group or join can execute
+other plans before collecting its output. Only the matching collector takes the handoff.
+Each delivered row enters the ledger or a window input run. The rows of a join without
+temporary files move to the ledger after the join has given back its hash tables. All
+operators below that boundary, including derived tables, CTEs, joins and subqueries, use
+their own SELECT reservations, streaming choices and temporary files.
+
+The window charges its input, augmented rows, keys, sort indexes, partition scratch,
+expression results and final collection against the statement grant. CS05079 identifies
+window state that exceeds the grant. CS05067 identifies a SELECT refusal, including when
+live SELECT buffers leave insufficient room for the window. Success, error and cancellation
+release the reservations. LIMIT applies after computation of the input partitions.
 Named-window enumeration uses separate iterators so extra retained enumerators do not
 increase ordinary query or persisted-view traversal allocations.
 
@@ -2940,54 +2954,53 @@ previous peak alongside the retained pair and the half-size pair that would over
 it during growth. The initial 16-slot pair has no predecessor. If that check fails,
 the window shrinks to the capacity this pass has reached, or drops an empty pair,
 before admitting the request. The overlap allowance guarantees room for that copy.
-Sizing a new sort arena also gives back spare capacity first. This keeps the same
-merge grant and the same refusal boundary for a later, wider partition.
+The statement records the owner of reusable capacity. A new ledger or sort arena can
+return that capacity before sizing its workspace, even inside another window.
 
-Aliased scalar, text, CHAR and binary payloads are charged once. Augmented rows replace
-consumed input rows, and the input
-list drops its capacity. Keys release before an incompatible sort; shared sorts retain their
-keys. Partition peer indexes, argument caches, monotonic queues, exact transition limbs and
+Aliased scalar, text, CHAR, array and binary payloads are charged once. An array costs its
+full retained size. Each augmented row replaces its input row. The stage releases the empty
+input list, keeps keys shared by compatible sorts and releases keys before an incompatible
+sort. Partition peer indexes, argument caches, monotonic queues, exact transition limbs and
 string-builder chunks reserve before retention and release at the partition boundary.
-Correlated argument-result vectors and temporary rows release with their partition; nested
-window outputs are immediately adopted by the enclosing owner when their inner stage completes.
-DISTINCT scratch and final-collector keys share the same owner. Matching statement metrics
-prevent an inherited execution context from charging an independent statement; native string
-builder accounting is enabled only by the window executor.
-Output cells remain charged until the stage ends. Reference-buffer capacity/growth and fixed
-operator scratch use explicit bounded allowances; these are logical retained-memory charges,
-not a claim that GC heap measurements equal the grant. The ownership ledger itself is charged.
-Final ordered collectors remove discarded outputs and keys from the partition cleanup owner
-before releasing their ledger charges, including bounded LIMIT heaps. Cleanup uses counted
-reference-identity membership with bounded dictionary-capacity allowances and O(1) removal.
-At startup the window owner admits statement subquery vectors and CTE/relation rows from
-caches without a separate SELECT reservation. This includes all vectors and rows already in
-those caches during recursive evaluation and relation copies held only by the joined-DML
-ledger. Outside recursion, DML subquery vectors and relation copies keep any existing SELECT
-reservation, as plain SELECT caches do (#1828). Failed admission reports CS05067. The window
-owner charges each shared payload once.
-Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plain children
-clear their owned source cells and buffers after copying the cached values, including unread
-EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
-inputs use normal expression evaluation and retention. An ARRAY subquery retains its completed array as one value.
-Eligible window stages can spool partitions (#1789). Success, refusal and cancellation release the entire grant. Window-free
-queries retain their existing layouts and allocation costs. No public accumulator contract,
-compiled-schema/catalog version or wire format changed.
+
+A subquery in a key, argument, FILTER or output expression executes under its own reader.
+The expression frame takes its correlated value only after the child finishes. Advancing
+the row clears its slots. The last row also releases its values. A key or result holding
+a reference keeps its own charge. An aggregate can retain argument values through its
+partition. Scalar, EXISTS, ARRAY and quantified children discard source buffers after
+copying the result, including any unread EXISTS rows. Independent values and relation
+copies keep their statement reservations. Recursive readers carry their own scratch across
+each suspension, including subqueries and LATERAL readers in a recursive term.
+
+DISTINCT scratch and final collector keys belong to the stage. Bounded LIMIT heaps drop
+discarded outputs and keys from the partition cleanup dictionary before releasing them.
+The dictionary counts references and charges capacity growth. The ledger includes reference
+buffers, growth overlap and fixed operator scratch. These logical charges can differ from
+live managed heap measurements.
 
 The committed full-output fixture admits 138,961 two-window rows and 162,448 moving-AVG
 rows under the default 64 MiB grant, with the next row refused and the grant released.
-The former 2,000-row shrinking-SUM cap refusal now succeeds with 2,000 input visits and
-1,999 inverse transitions, while Release guards retain the window-free allocation costs.
+The 2,000-row shrinking SUM takes 2,000 input visits and 1,999 inverse transitions.
+Release guards pin allocation costs for statements without windows.
 
 ### Window partition spill (#1789)
 
-An eligible window root keeps the outer spill owner for its completed input, including
-join matches, eligible hash-group output, and derived-table and view relation caches under the same root owner. The existing window admission is tried first.
+An eligible window accepts completed input directly from its producer. A join can spill
+its build and a group can partition its own state independently of this transfer.
 On refusal, atomic row admission unwinds its partial references and drains evaluated input
-in encounter order to a statement-owned run. Fitting inputs, charges and frame evaluation
-remain on the existing path. A later stage refusal may restart from saved input only when
-the existing restart-sensitivity rule excludes sequences, volatile calls, subqueries and
-application aggregates from every expression already reachable in that stage; the shared
-visit counter is restored before retry. Input predicates and projections are never rerun.
+in encounter order to a statement-owned run. A later stage refusal permits a restart from
+saved input only if the stage cannot have evaluated a sequence, volatile call, subquery or
+application aggregate. A retry restores the shared visit counter. It never reruns input
+predicates or projections. An unordered output with a volatile projection can drain its
+evaluated prefix to a run and continue at the next row.
+
+A stage with such an expression asks for its memory before it evaluates the first one. The
+request counts the input as one partition: sort keys, results, peer index, function state and,
+unless the output can continue in a run, the retained output. A refusal at that point moves
+the input to a run and repeats no evaluation. The size of a text, an array or a document is not
+known yet. Such a value counts like a number, so a stage that keeps many of them can still end
+with the memory refusal. An output that evaluates a correlated subquery is collected in memory,
+because each row waits for its subqueries.
 
 Each group evaluates keys in input order after the preceding group's functions. An external
 sort uses partition keys, ordering keys and input ordinal. The stage admits each partition to the
@@ -2999,9 +3012,11 @@ A row-admission failure drains the evaluated prefix and the current row before t
 input advances. A scratch failure after evaluation begins can replay the current partition
 only when its function arguments, filters, aggregate ordering and transitions are restartable.
 That replay restores the partition's visit and ANALYZE counters and retains the saved sort
-keys, frame offsets and completed results from preceding groups. Completed rows carry
-their saved keys to an output run. A pass sharing a grouped column's ordering reads that
-run directly. If a shorter ordering needs encounter order within ties, the ordinal sort
+keys, frame offsets and completed results from preceding groups. Any other partition asks for
+its results and function state before its first function runs, and uses the indexed runs when
+they do not fit. Completed rows carry their saved keys to an output run. A pass sharing a
+grouped column's ordering reads that run directly. If a shorter ordering needs encounter order
+within ties, the ordinal sort
 keeps peer sets together by their sequence in the run and orders rows within each by input
 ordinal. The stage restores input order before evaluating new keys or the final projection.
 Compatible successor groups reuse saved keys without evaluating them again.
@@ -3033,23 +3048,20 @@ record chain. A single row that exceeds the grant reports CS05067 with its encod
 size and budget. Exhausting the statement quota after admitting a chain reports
 CK05002. Neither case repeats an expression.
 
-An ordinary memory/quota/floor fallback
-which cannot complete preserves the original memory refusal and message, with the temp cause
-in exception data. No diagnostic, persistent format, journal or MVCC contract changes.
-Non-membership correlated/deferred frames keep their existing paths.
+When a spill cannot complete for lack of memory, quota or free space, the engine
+preserves the original memory refusal and message with the temporary cause in exception
+data. A correlated or deferred frame outside membership can require materialization.
 An INSERT SELECT can use SELECT window spill (#1880). Other DML sources use
 the in-memory window path and charge additional SELECT buffers to the same grant.
-Grouped input uses hash aggregation's existing eligibility; grouping sets, ordered or opaque
-group state and unproved hash expressions keep refusing rather than replaying expressions.
+Grouped input uses hash aggregation's eligibility. Grouping sets, ordered or opaque group
+state and unproved hash expressions keep their own admission limits.
 Application callbacks can observe CLR reference identity even for immutable TEXT.
 The value codec preserves values but can lose aliases between runs and downstream
-CTE consumers. The entire statement keeps its base window owner if it can reach
+CTE consumers. The entire statement keeps its base owner for value runs if it can reach
 an application or SQL-defined function, operator implementation or aggregate with
 a TEXT, CHAR, binary, JSON, JSONB or pseudo-type parameter (including variadics),
-an application cast, or a checked application or SQL domain. Fitting statements
-still complete. Unused registrations have no effect. Numeric application functions
-and aggregates remain eligible. Changing the callback rule would require a
-value-only contract or a codec that preserves aliases.
+an application cast, or a checked application or SQL domain. Numeric application functions
+and aggregates remain eligible.
 
 Binding records the selected overloads and conversions before constant folding,
 including branches the executor might skip. The decision covers all query blocks,
@@ -3059,26 +3071,32 @@ domains, applicable defaults, generated expressions and table checks. Each
 SQL function body contributes the decisions of its callees in dependency order.
 The definition binder rejects cycles.
 
-A reached SQL-defined function with only value-type parameters still permits
-batch 6 spill when each explicit partition fits and the other conditions hold.
-Unpartitioned windows keep their original evaluation path. A partition needing
-indexed rows retains its batch 6 refusal. An unused SQL function imposes neither
-restriction.
+A reached SQL-defined function with only value-type parameters permits window runs
+when each explicit partition fits and the other conditions hold. An unpartitioned
+window then uses memory, and a partition that needs indexed rows reports the memory
+refusal. The input can still use a value run while groups or joins below the window hold
+memory. The in-memory window reads such a run under its own grant after they have returned
+theirs. A run whose rows alone need more than the budget ends with the first refusal before
+the rest of the input is read. Over a plain scan the refusal comes at once and needs no run.
+An unused SQL function imposes neither restriction.
 
-A deferred call collation, unavailable body, stored binding failure or unresolved
-domain keeps the base owner. So does a scalar SQL query body whose view can bind
-again at invocation. Late cast dispatch includes every possible source slot,
-including array elements. Writes with unavailable table bindings, partial indexes,
-branch-dependent actions or cascading updates also keep the base owner when the
-binder cannot prove which callbacks will run.
+When binding cannot tell which callbacks will run, the statement counts all functions,
+casts and domain checks of the catalog. A catalog without them leaves it every kind of
+run. This holds for a deferred call collation, an unavailable body, a stored binding
+failure, an unresolved domain and a scalar SQL query body whose view can bind again at
+invocation. It also holds for writes with partial indexes, branch-dependent actions or
+cascading updates, and for a table whose stored expressions are not bound yet if the
+write can use one of them. An INSERT with a conflict clause counts the expressions,
+defaults and domains that its insert and its update can reach. Late cast dispatch
+includes every possible source slot, including array elements.
 
 The plan and its cached binding retain the decision. Ordinary hits use the captured
 generation without scanning the catalogs. After a definition change a reusable
 single-table window entry must still have the same table and indexes, overload sets
 for its call names, and reached function and domain definitions, including pinned
 dependencies. An added overload can change resolution. A visited set bounds this
-comparison even for shared dependencies. Application registrations are frozen
-when the engine is built.
+comparison even for shared dependencies. Application registrations are frozen when the
+engine is built.
 
 Sequential stage writers grow reusable scratch only when needed. The sort arena
 uses the grant left after the active reader, fixed metadata and 32,768 bytes of
@@ -3109,8 +3127,9 @@ images stay alive across both populations; a pooled probe must be collected befo
 to quiesce other threads' free images. ArrayPool events record reclamation. Input-drain
 samples and between-partition weak references detect retained rows; two-population growth
 uses 131,072 B slack and rejects one box per input row as well as the larger retention mutants.
-Window-input subquery vectors transfer to the plain statement ledger at the first reset and
-stay charged in every subsequent sort and partition grant. Opaque application accumulator state remains application-owned.
+Independent membership vectors from the input stay charged to the enclosing statement
+through every sort and partition. Opaque application accumulator state remains
+application-owned.
 
 Release allocation guards cover fitting windows over joins and grouping, plus CTAS sources on file engines with temp space, with architecture-specific pins. CTAS measurement begins after target binding and transaction setup and ends after source admission, keeping the target-table weak cache's capacity changes outside the source span.
 
@@ -4358,16 +4377,13 @@ fixed collations keeps the first projected occurrence in input order. It still c
 before pagination. CHAR cells cross the same output/input normalization as a materialized row, and
 retained binary cells are detached from reusable producers.
 
-Each pipeline keeps the materialized path for recursive evaluation, every DML source, a current
-window owner, a frame with correlated/deferred queries, or a subquery
-in its own expressions. So does a statement with arrays, SQL/JSON or regular expressions
-that has no memory set aside for them. Its scalar grants never acquire a new overlap
-with a live input hash build. Scalar grants can overlap retained output and sort buffers;
-only newly charged plain bytes causing refusal report CS05067, while an exhausted scalar
-grant with those bytes excluded keeps CS05079 (window) or CS05094 (SQL/JSON). A plain-byte
-overflow can therefore report CS05067 where the earlier ledger would later report a specific
-code. A window over an independent vector can also succeed where earlier vector adoption
-refused, because the vector costs less at rest.
+A window input uses the same pipeline as its SELECT. Recursive evaluation, DML sources,
+a frame with correlated or deferred queries and subqueries in an operator's expressions
+can require materialization. Statements using arrays, SQL/JSON or regular expressions
+without memory set aside for them stage input to avoid overlapping scalar grants with a
+live hash build. Retained output and sort buffers can overlap scalar grants. A plain
+buffer that exhausts the grant reports CS05067. A window or SQL/JSON operation that
+exceeds the grant even with plain bytes excluded reports CS05079 or CS05094.
 Grouping also checks keys, arguments, FILTER, inner ordering, HAVING and output expressions,
 and keeps deferred key/aggregate collations on the original path.
 Application aggregates, volatile/sequence group transitions and join outputs keep the staged path: a later input error
@@ -4406,7 +4422,7 @@ failures, cancellation and abandoned enumeration. Cache reservations hold no row
 
 | Pipeline | Reservation owner and release | Retention boundary |
 |---|---|---|
-| Group input | Group method owns separate key and completed-match maps; buffered aggregates own DISTINCT and ordered-input maps, released in finally; staged input has a separate result reservation. | `EnumerateGroupInputAsync` delivers `GroupInputRow` directly to `ExecutePipelinedGroupAsync`; keys and aggregate state survive at its accumulation step, including aggregate DISTINCT tuples and ordered-input buffers. `groups` and their accumulators live until `ExecutePipelinedGroupAsync` returns. The base counterpart is `ExecuteMaterializedPlainGroupAsync`'s input result, held until that method returns; its groups have the same method lifetime. |
+| Group input | Group method owns separate key and completed-match maps; buffered aggregates own DISTINCT and ordered-input maps, released in finally; staged input has a separate result reservation, returned after its last row. | `EnumerateGroupInputAsync` delivers `GroupInputRow` directly to `ExecutePipelinedGroupAsync`; keys and aggregate state survive at its accumulation step, including aggregate DISTINCT tuples and ordered-input buffers. `groups` and their accumulators live until `ExecutePipelinedGroupAsync` returns. The base counterpart is `ExecuteMaterializedPlainGroupAsync`'s input result, held until its last row is read; an input over a quarter of the statement memory returns each row when the next one is read, and `SqlCollectedInput` sends the unread rows to a file when states that cannot go there need their memory. Its groups have the same method lifetime. |
 | Join output | Projection method and enumerator locals; normalized child charges release when the parent drops those lists, all remaining charges in finally. | `ProjectJoinRowsAsync` retains outputs at `rows.Add` or `SqlRowCollector.Add`; `rows` passes to the result set. `EnumerateJoinRowsAsync` retains each flat step with no index or hash in `buffered[level]` until the enumerator finishes. `EnumerateNormalizedJoinRowsAsync` retains child buffers at `Retain`; `outer.Rows` and `results[...]` live until the parent node finishes; on the materialized fallback, the root output also stays in `results[plan.Tree]` until enumeration finishes. Hash builds keep their existing admission; normalized builds are disposed after their parent consumes them, and flat builds in the enumerator's `finally`. The base counterpart is `ExecuteJoinAsync`'s matches list, held through projection until that method returns. |
 | Bounded body | Projection method until return, then subquery materializer until copying finishes. | `ExecuteBoundedSubqueryBodyAsync` passes its explicit retention argument to `ProjectAndSortRows` or `ProjectJoinRowsAsync`; their output-list additions retain at most two rows. The unordered `ProjectAndSortRows` addition is shared by every unordered SELECT using the materialized projection path, including unbounded scans and fallbacks. `rows` passes to the result set; bounded-body rows are cleared in `MaterializePlainSubqueryAsync` after copying values into the existing statement/frame cache. |
 | Unordered DISTINCT | Projection method owns both seen and rows until return; Deduplicate owns base seen until it returns. | `ProjectUnorderedDistinct` and the DISTINCT branch in `ProjectJoinRowsAsync` retain the same first output in `seen.Add` and `rows.Add`; `seen` lives until the pipeline returns, and `rows` passes to the result set after pagination following the full drain. The base counterpart is `Deduplicate` over the full projected list; its `seen` lives until `Deduplicate` returns. |
@@ -4428,13 +4444,13 @@ hash input, or when a later projection failure prevents base from reaching DISTI
 | Correlated and sequence materialization | Equal charges for the same collector, selected sources, final returned rows and current correlated vectors. Derived inputs charge before a sibling materializes. |
 | Relations and subquery caches | Equal retained rows/vectors and distinct wide identities per owner for the same child paths; child pipelines may retain less scratch. Cache and collector payloads each charge. Independent caches remain charged through the statement. |
 | Set operations | Equal converted operands, seen/count state and outputs for the same operand paths; child pipelines may retain less scratch. |
-| Window, recursion and grouping sets | Their fallback paths and ledger charges agree across the switch. Window buffers outside its ledger and completed grouping-set matches add separate plain charges. |
+| Window, recursion and grouping sets | Input pipelines follow the SELECT switch. Completed window rows, recursive scratch and grouping sets have separate owners. |
 | CTAS | Equal admission for equal kept output, after pagination; source charges follow the selected path and sequence source width. Sequence deferral keeps its sources and can peak above a sequence-free form. |
 
 Ordered peaks publish only after input succeeds, before a deferred consumer failure is surfaced.
 Eligibility caches only static plan inspection in a lazily created, reference-keyed executor map
 for correlated statements. It uses a subtype in the existing optional relation-state slot so
-ordinary statements and CTEs pay no extra allocation. The window owner, DML flag,
+ordinary statements and CTEs pay no extra allocation. The DML flag,
 recursive state, current frame's correlated queries, SQL/JSON scope and forced-base switch are
 read on every check. LIMIT/OFFSET execution copies keep their original static plan as the map key.
 Join consumers defer stack-guard failures until input drains; cancellation, out-of-memory
@@ -4443,16 +4459,10 @@ other consumer failures, preserving the original input evaluation.
 
 The cursor/normalized traversal stacks, current joined-row frames, shared-column flags and
 collation arrays also live through their enumerator or consumer; their size follows the plan,
-not input cardinality. Recursive, window and grouping-set ledgers keep their existing charges and
-fallback paths, as SQL/JSON does without memory set aside.
-A window statement additionally charges join buffers, groups, relation copies
-and set state absent from its ledger. Collector/projected rows, Deduplicate scratch and
-subquery vectors remain exclusive to the window ledger. Independent vectors created there
-transfer a byte-only reservation to the enclosing registration frame when their owning
-window ends; an inner stage transfers only its additions, preserving parent-ledger ownership; relation copies keep a statement reservation from creation. Every SELECT outside recursive evaluation
-uses this rule for registration frames and relation caches, so a later charged cache cannot suppress
-adoption of an earlier uncharged SELECT cache. Below the relational operators, `Scan` and
-`ScanVersions` keep their owner-scoped storage iterator
+independent of the number of rows. Join builds, group states, relation copies, set operands
+and membership vectors retain their own reservations when feeding a window. Only the
+completed input and the stage's own work use the window ledger. Below the relational
+operators, `Scan` and `ScanVersions` keep their owner-scoped storage iterator
 (page-id vector: a 24-byte array header plus 8 bytes per table page; one page pin, the visibility
 filter and the copied current record) until enumeration/disposal, and
 `SeekRows` keeps its index cursor's copied entry batch and key bounds until cursor disposal.
@@ -14009,7 +14019,7 @@ The search expects no temporary files
 - when the engine has no folder for them, when the statement memory is below 256 KiB, or when
   `CanSpillValues` refuses them,
 - with DISTINCT,
-- below a window, ROLLUP, CUBE or GROUPING SETS,
+- below ROLLUP, CUBE or GROUPING SETS,
 - beside a subquery that waits for a row,
 - directly in EXISTS, in a single value `(SELECT ...)` or in `ARRAY(SELECT ...)`,
 - in UPDATE, DELETE and MERGE.

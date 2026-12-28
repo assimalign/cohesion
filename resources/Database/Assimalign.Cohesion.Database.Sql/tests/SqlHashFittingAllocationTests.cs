@@ -54,8 +54,10 @@ public sealed class SqlHashFittingAllocationTests
             // #1524 saves 24 bytes per table scan.
             // #2319 drops the interlock field from the statement context, 8 bytes per boxed copy.
             // #2272 takes LINQ and its closures off the path of a statement.
-            long[] originalBytes = [9616000, 9328000, 8976000, 3728000];
-            long[] originalPeaks = [1440, 1384, 1384, 448];
+            // With temporary files a group whose states stay in memory collects its input as a
+            // statement that may spill, 232 bytes more.
+            long[] originalBytes = temp ? [9616000, 9560000, 9208000, 3728000] : [9616000, 9328000, 8976000, 3728000];
+            long[] originalPeaks = [1440, 1112, 1112, 448];
             for (int index = 0; index < sql.Length; index++)
             {
                 string statement = sql[index];

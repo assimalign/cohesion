@@ -142,7 +142,7 @@ internal sealed partial class SqlPlanExecutor
             for (int index = (frames?.Count ?? 0) - 1; index >= 0; index--)
             {
                 frames![index].ClearCorrelated(null);
-                frames[index].ReleaseMemory(SqlWindowMemory.For(statement.Metrics));
+                frames[index].ReleaseMemory(RecursiveState?.Memory);
             }
             _subqueryValues = parent;
         }

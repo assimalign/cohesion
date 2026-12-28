@@ -140,43 +140,30 @@ internal sealed partial class SqlPlanExecutor
     private IEnumerable<object?[]> ConsumeDistinctOnInput(SqlMaterializedResultSet input, CancellationToken token)
     {
         SqlSelectMemory memory = default;
-        var window = SqlWindowMemory.For(_metrics);
         try
         {
-            // The materialized child has returned its local grant. Adopt its list and
-            // unconsumed rows, or drain rows already retained by an enclosing window.
+            // Adopt the materialized child's list and unconsumed rows.
             long slots = input.RowBufferBytes;
             _metrics!.ReservePlainSelectMemory(slots, _definitions.StatementMemoryBudget);
             memory.Bytes = slots;
-            if (window is null)
+            foreach (var row in input.Rows)
             {
-                foreach (var row in input.Rows)
-                {
-                    token.ThrowIfCancellationRequested();
-                    ReserveSelectRow(ref memory, row, overhead: 0);
-                }
+                token.ThrowIfCancellationRequested();
+                ReserveSelectRow(ref memory, row, overhead: 0);
             }
             for (int i = 0; i < input.Rows.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
                 var row = input.Rows[i];
                 input.ClearRow(i);
-                if (window is null)
-                {
-                    long released = memory.RemoveRow(row, overhead: 0);
-                    _metrics.ReleasePlainSelectMemory(released);
-                    memory.Bytes -= released;
-                }
-                else { window.ReleaseRow(row); }
+                long released = memory.RemoveRow(row, overhead: 0);
+                _metrics.ReleasePlainSelectMemory(released);
+                memory.Bytes -= released;
                 yield return row;
             }
         }
         finally
         {
-            if (window is not null)
-            {
-                foreach (var row in input.Rows) { window.ReleaseRow(row); }
-            }
             input.ClearRows();
             ReleaseSelectMemory(ref memory);
         }

@@ -120,7 +120,7 @@ internal sealed partial class SqlPlanExecutor
                     ? new SqlBoundConstant(ResolveDefault(column, literal))
                     : BindDefault(column, literal);
             }
-            using var window = new SqlWindowBinding(functions);
+            using var binding = new SqlStatementBinding(functions);
             scope = new SqlExpressionEvaluator([], null, defaultCollation: collation, functions: functions,
                 cancellationToken: cancellationToken, foldConstants: false);
             SqlDefinitionBinder.PinCalls(expression, scope, column.DefaultFunctionCalls);
@@ -170,11 +170,11 @@ internal sealed partial class SqlPlanExecutor
                     functions.Database, collation, sourceType: source, assignment: true);
             }
             var volatility = DefaultVolatility(expression, scope);
-            var bound = new SqlBoundDefault(value, column, volatility != SqlFunctionVolatility.Immutable) { WindowUsage = window.Usage };
+            var bound = new SqlBoundDefault(value, column, volatility != SqlFunctionVolatility.Immutable) { StatementUsage = binding.Usage };
             // Immutable defaults are proved at definition time, even on an empty table.
             // Loading retains the tree; stable and volatile calls run when a value is assigned.
             return declaring && volatility == SqlFunctionVolatility.Immutable
-                ? new SqlBoundConstant(DeclaredDefaultValue(bound, column, cancellationToken)) { DefaultWindowUsage = window.Usage }
+                ? new SqlBoundConstant(DeclaredDefaultValue(bound, column, cancellationToken)) { DefaultStatementUsage = binding.Usage }
                 : bound;
         }
         catch (SqlEvaluationException failure) when (declaring && scope is not null)
