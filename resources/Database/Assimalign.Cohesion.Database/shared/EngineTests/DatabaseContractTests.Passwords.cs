@@ -301,7 +301,7 @@ public sealed partial class DatabaseContractTests
         host.Release();
         await using var late = await PasswordClient.ConnectAsync(host.Listener, "Sales", "deploy", timeout.Token);
         (await late.BeginAsync()).ShouldBeNull();
-        var answer = await late.FinishAsync(late.Prove(firstPassword));
+        var answer = await late.FinishAsync(late.Guess());
 
         // Assert: the stored database has no principals.
         early.ShouldBe(new LoginAnswer(false, ProtocolErrorCode.Unavailable, null, "Database 'Sales' is not open, so the server cannot check a password. Try again later."));
@@ -631,6 +631,8 @@ public sealed partial class DatabaseContractTests
         /// </summary>
         internal string[] Secrets => [_nonce, _proof, _serverFinal[2..], Convert.ToBase64String(Salt)];
 
+        private string WithoutProof => $"c={Convert.ToBase64String(Encoding.ASCII.GetBytes(_header))},r={_nonce}";
+
         /// <summary>
         /// Connects, says which database and which principal it wants, and reads the server's methods.
         /// </summary>
@@ -682,13 +684,17 @@ public sealed partial class DatabaseContractTests
         {
             byte[] key = DerivePasswordKey(password, Salt);
             byte[] clientKey = HMACSHA256.HashData(key, "Client Key"u8);
-            string withoutProof = $"c={Convert.ToBase64String(Encoding.ASCII.GetBytes(_header))},r={_nonce}";
-            byte[] conversation = Encoding.ASCII.GetBytes($"{clientFirst},{_serverFirst},{withoutProof}");
+            byte[] conversation = Encoding.ASCII.GetBytes($"{clientFirst},{_serverFirst},{WithoutProof}");
             byte[] signature = HMACSHA256.HashData(SHA256.HashData(clientKey), conversation);
             _proof = Convert.ToBase64String([.. clientKey.Zip(signature, (left, right) => (byte)(left ^ right))]);
             _serverFinal = "v=" + Convert.ToBase64String(HMACSHA256.HashData(HMACSHA256.HashData(key, "Server Key"u8), conversation));
-            return $"{withoutProof},p={_proof}";
+            return $"{WithoutProof},p={_proof}";
         }
+
+        /// <summary>
+        /// Writes the last message with a proof of no password. It needs no key, so it takes no time.
+        /// </summary>
+        internal string Guess() => $"{WithoutProof},p={Convert.ToBase64String(new byte[32])}";
 
         /// <summary>
         /// Sends the last message and reads to the end of the login.
