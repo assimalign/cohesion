@@ -1,61 +1,73 @@
 # Assimalign.Cohesion.Database.Sql.Schema — Overview
 
-CompiledSchemaConstraint defaults OnDelete and OnUpdate to NoAction. Foreign keys support
-NoAction, Restrict and Cascade for deletes and all five actions for updates. The v13 document
-requires both fields. Migration equality includes both actions, index predicates and key orders.
+Use `SqlSchema.Compile("shop", database => { ... })` for a compiled document.
+For a reusable declaration, pass the same arguments to `SqlSchema.Create` and call
+`Compile()` on the result. The first argument names the database. Put the following
+calls inside that callback, or inside the database callback when using the
+[migrations add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md).
 
-In v13, omitted or zero-filled index key orders mean ASC NULLS FIRST. DESC's default is NULLS
-LAST, matching ORDER BY. The migration script renderer preserves these defaults (#1787).
+```csharp
+database.Domain("price").DecimalType(12, 2);
+database.Schema("Sales", schema =>
+{
+    schema.Table("Orders", table =>
+    {
+        table.Column("Id").UuidType().NotNull();
+        table.Column("Total").CustomType("price").Default(0m);
+        table.Column("CustomerId").UuidType().NotNull();
+        table.Constraint("PK_Orders").PrimaryKey("Id");
+        table.Constraint("CK_Total").Check("Total >= 0");
+        table.Constraint("FK_Customer").ForeignKey("CustomerId")
+            .References("Customers", "Id")
+            .OnDelete(CompiledSchemaReferentialAction.Restrict);
+        table.Index("IX_Customer").BTree("CustomerId").Include("Total");
+    });
+    schema.Table("Customers", table =>
+    {
+        table.Column("Id").UuidType();
+        table.Column("Email").VarcharType(320).NotNull();
+        table.Constraint("PK_Customers").PrimaryKey("Id");
+        table.Constraint("UQ_Email").Unique("Email");
+    });
+});
+database.Schema(schema => schema.Table("Notes", table =>
+{
+    table.Column("OrderId").UuidType();
+    table.Column("Note").TextType();
+    table.Index("IX_Notes_Search").FullText("Note");
+    table.Constraint("FK_Order").ForeignKey("OrderId").References("Sales", "Orders", "Id");
+}));
+```
 
-Code-first objects are provisioned into the SQL namespace `dbo`. SQL `CREATE SCHEMA` creates
-other namespaces for SQL-authored objects; builders have no namespace-targeting option. A
-compiled schema's name identifies ownership independently of a table's SQL namespace (#1030).
+Each schema has one callback. Omitting its name selects `dbo`. A named schema
+can be empty. Names compare without case within their scope. A reference defaults
+to its own table's schema. Use a third argument for a target in another schema.
 
-SQL's thin schema package provides one-step `SqlSchema.Compile`, the lower-level
-`SqlSchema.Create` with the opaque declaration it returns and its own `Compile()`, the
-sealed declaration builders, the standalone `SqlCompiledSchema` (format
-`cohesion/database-schema/v13`, its canonical document and SHA-256 computed once), its canonical
-serializer, SQL migration planning and script rendering. The migrations add-on and SDK
-build tooling consume it. The engine and Database area root reference neither schema assembly.
-A retained `SqlSchema` keeps its compiled result, so reusing it in subsequent engine builds also
-reuses the computed document and hash.
+Choose an index method after `Index(name)`. A B-tree can use `Unique()`,
+`Include(...)` and `Where(sql)`. Use `Descending`, `NullsFirst` or `NullsLast`
+with key names or omit the names to order every key. A full-text index searches
+character strings. It uses `english` by default. Pass `"simple"` and an array
+of column names to select the other analyzer.
 
-The [script migration add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
-and the SDK both call `SqlSchemaMigrationPlanner.PlanForScript`. Given the same compiled
-documents, the SDK file carries the same DDL in the same order. The SDK adds a comment
-header. The add-on handles history and receipts. Each statement commits independently.
+Choose the column type using a verb. `BooleanType`, `TinyintType`, `SmallintType`,
+`IntType`, `BigintType`, `RealType`, `DoubleType` and `DecimalType` cover numbers
+and booleans. Decimal precision and scale are optional, with scale zero when only
+precision is supplied. `CharType`, `VarcharType` and `VarbinaryType` take lengths.
+Use `TextType` or `BlobType` for unbounded data. Other choices are `DateType`,
+`TimeType`, `TimestampType`, `TimestamptzType`, `IntervalType`, `UuidType`,
+`JsonType`, `JsonbType` and `CustomType(name)`. A custom type names a domain or
+enum. The database can register one externally.
 
-Script planning preserves the physical order of surviving columns and appends additions.
-Changing declaration order alone updates the add-on's recorded document. The SDK reports
-no changes and writes no file for an empty plan. Use explicit SELECT and INSERT column
-lists because fresh and upgraded databases can have different physical orders.
+A column permits nulls unless marked `NotNull()` or used in a primary key.
+`Default(value)` renders a literal during compilation. `DefaultSql("42")`
+supplies literal SQL directly. Use just one default per column.
+`SqlSchemaValidationException.Errors` identifies invalid declarations by path.
 
-Compiled tables, indexes, and constraints are schema-owned. The SQL catalog
-persists that ownership and the engine protects those objects from session DDL.
+The [planner](DESIGN.md#planning-a-forward-only-script) orders statements for a
+transition. Moving a table between schemas drops the source and creates a new
+table, losing the rows. A drop needs `database.AllowDestructiveChanges()` on
+the desired declaration. Back up and migrate the data separately.
 
-A table declares a CHECK with `table.Check(name, sql)`: the SQL text is kept as written in
-the document and hash. The portable renderer checks syntax. The engine binds
-registered functions when the generated DDL executes. Pass constant strings, so the SDK can extract it.
-
-A column of a named SQL type is `table.Column(selector, "email")` (a domain the SQL engine
-registers, or a built-in name such as `"VARCHAR(320)"`), and `schema.Type<T>(t => t.Decimal(p, s))`
-declares a domain named for `T` that every member of `T` uses. The renderer emits
-`CREATE DOMAIN` before its first use and `DROP DOMAIN` after its last dependency.
-SQL resolves types when executing statements.
-
-`table.Default(row => row.Status, "pending")` declares a string value and renders `'pending'`;
-`Default(row => row.Quantity, 7)` renders `7`. The typed API also accepts Boolean, nullable,
-numeric, char, enum, date/time, Guid and binary values, using invariant SQL literals.
-TimeSpan defaults use signed total seconds with a `seconds` unit, retaining exact ticks.
-`table.DefaultSql(selector, "'pending'")` supplies raw SQL literal text as an escape hatch.
-The compiled column keeps the rendered text in `DefaultLiteral`, so equivalent typed and raw
-declarations have identical documents and hashes in the [current schema format](DESIGN.md#fixed-length-schema-columns-1437). The SDK uses the same
-renderer for C# compile-time constants and directs nonconstant declarations to `DefaultSql`.
-The portable renderer checks the literal before supplying SQL. The engine enforces
-conversion and column bounds during execution. The [add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
-plans retries from the same recorded document and resumes after committed statements.
-
-See [DESIGN.md](DESIGN.md) for boundaries, canonicalization, and AOT decisions.
 
 ## Sql diagnostic conventions (#1470)
 
@@ -68,27 +80,10 @@ Structured diagnostics keep their code outside the message. Compiler diagnostic 
 standard .NET argument guards retain their own contracts.
 
 
-## Shared defaults and diagnostic resources (#1470)
+## Shared modules
 
-The Defaults shared module resolves incompatible-value text through a consuming-assembly-local
-`SqlDefaultLiteralErrorMessages` binding to the generated internal resource accessor. SQL schema
-and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
-without a resource lookup on successful rendering. SQL explanatory message fragments also use
-resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
-
-
-The shared Types module also binds modifier-refusal templates to each consumer's own generated
-resources through internal `SqlTypeModifierErrorMessages`. Unsupported type/modifier text and
-codes are preserved. Numeric modifier spelling remains invariant SQL text; message templates
-format with the current culture. Successful type validation adds no resource lookup.
-
-## Rules audit after main cleanup
-
-Assembly-local Defaults/Types resource bindings live under Internal while preserving their
-linked owning namespaces. Canonical documents, hashes and format
-cohesion/database-schema/v13 are unchanged.
+The schema compiler owns literal rendering and links type resolution from
+Sql.Language. The SDK calls this compiler to produce the same document and hash.
 
 ## Debugger inspection
 

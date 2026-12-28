@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Linq.Expressions;
 
 using Shouldly;
 using Xunit;
@@ -67,14 +66,14 @@ public sealed class TypedSchemaDefaultTests
         ShouldRender<int?>(7, "7", DatabaseType.Int32);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: nullable selector inference accepts an ordinary value and null")]
-    public void Default_NullableSelector_ShouldInferValueType()
+    [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: nullable columns accept ordinary values and null")]
+    public void Default_NullableColumn_ShouldRenderValue()
     {
         // Arrange / Act
-        SqlCompiledSchema populated = SqlSchema.Compile("defaults", schema => schema.Table<ValueRow<int?>>("items", table =>
-            table.Default(row => row.Value, 7)));
-        SqlCompiledSchema absent = SqlSchema.Compile("defaults", schema => schema.Table<ValueRow<int?>>("items", table =>
-            table.Default(row => row.Value, null)));
+        SqlCompiledSchema populated = SqlSchema.Compile("defaults", db => db.Schema(schema => schema.Table("items", table =>
+            table.Column("Value").IntType().Default(7))));
+        SqlCompiledSchema absent = SqlSchema.Compile("defaults", db => db.Schema(schema => schema.Table("items", table =>
+            table.Column("Value").IntType().Default(null))));
 
         // Assert
         populated.Tables[0].Columns[0].DefaultLiteral.ShouldBe("7");
@@ -123,8 +122,8 @@ public sealed class TypedSchemaDefaultTests
     {
         // Arrange
         byte[] bytes = [0, 255];
-        SqlSchema declaration = SqlSchema.Create("defaults", schema => schema.Table<ValueRow<byte[]>>("items", table =>
-            table.Default(row => row.Value, bytes)));
+        SqlSchema declaration = SqlSchema.Create("defaults", db => db.Schema(schema => schema.Table("items", table =>
+            table.Column("Value").BlobType().Default(bytes))));
 
         // Act
         bytes[0] = 127;
@@ -149,47 +148,16 @@ public sealed class TypedSchemaDefaultTests
         ShouldRender<Status?>(Status.Pending, "7", DatabaseType.Int32);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: incompatible values and out-of-range widened selectors fail at declaration")]
+    [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: incompatible and out-of-range values fail compilation")]
     public void Default_MismatchedValue_ShouldRefuseBeforeAddingColumn()
     {
-        // Arrange
-        var table = new SqlTableBuilder<ValueRow<int>>("items");
-
-        // Act
-        ArgumentException mismatched = Should.Throw<ArgumentException>(() => table.Default<object>(row => row.Value, "7"));
-        ArgumentException overflow = Should.Throw<ArgumentException>(() => table.Default<long>(row => row.Value, (long)int.MaxValue + 1));
-
-        // Assert
-        mismatched.ParamName.ShouldBe("value");
-        mismatched.Message.ShouldStartWith("The default value cannot be represented as a Int32 column literal.", Case.Sensitive);
-        overflow.ParamName.ShouldBe("value");
-        table.Build().ColumnDefinitions.ShouldBeEmpty();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: nested selector conversions retain the original column type and validation")]
-    public void Default_NestedSelectorConversions_ShouldUseOriginalColumnType()
-    {
-        // Arrange
-        var table = new SqlTableBuilder<ValueRow<int>>("items");
-        SqlCompiledSchema compiled = SqlSchema.Compile("defaults", schema => schema.Table<ValueRow<int>>("items", columns =>
-            columns.Default<object>(row => (long)row.Value, 7)));
-
-        // Act
-        ArgumentException mismatch = Should.Throw<ArgumentException>(() => table.Default<object>(row => (long)row.Value, "7"));
-        ArgumentException overflow = Should.Throw<ArgumentException>(() => table.Default<object>(row => (long)row.Value, (long)int.MaxValue + 1));
-        checked
+        foreach (object value in new object[] { "7", (long)int.MaxValue + 1 })
         {
-            table.Default<object>(row => (short)row.Value, 7);
+            var exception = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("defaults", db =>
+                db.Schema(schema => schema.Table("items", table => table.Column("Value").Default(value).IntType()))));
+            exception.Message.ShouldContain("Int32");
+            exception.Message.ShouldContain("Value");
         }
-
-        // Assert
-        compiled.Tables[0].Columns[0].Type.ShouldBe(DatabaseType.Int32);
-        compiled.Tables[0].Columns[0].DefaultLiteral.ShouldBe("7");
-        mismatch.ParamName.ShouldBe("value");
-        overflow.ParamName.ShouldBe("value");
-        var column = table.Build().ColumnDefinitions.ShouldHaveSingleItem();
-        column.ClrType.ShouldBe(typeof(int));
-        column.DefaultLiteral.ShouldBe("7");
     }
 
     [Theory(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: nonfinite numeric values fail at declaration")]
@@ -198,15 +166,9 @@ public sealed class TypedSchemaDefaultTests
     [InlineData(double.NegativeInfinity)]
     public void Default_NonfiniteValue_ShouldRefuseAtDeclaration(double value)
     {
-        // Arrange
-        var table = new SqlTableBuilder<ValueRow<double>>("items");
-
-        // Act
-        ArgumentException exception = Should.Throw<ArgumentException>(() => table.Default(row => row.Value, value));
-
-        // Assert
-        exception.ParamName.ShouldBe("value");
-        table.Build().ColumnDefinitions.ShouldBeEmpty();
+        var exception = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("defaults", db =>
+            db.Schema(schema => schema.Table("items", table => table.Column("Value").DoubleType().Default(value)))));
+        exception.Errors.ShouldHaveSingleItem().Declaration.ShouldBe("tables.items.columns.Value.defaultLiteral");
     }
 
     [Theory(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: nonfinite single precision values fail at declaration")]
@@ -215,71 +177,70 @@ public sealed class TypedSchemaDefaultTests
     [InlineData(float.NegativeInfinity)]
     public void Default_NonfiniteSingleValue_ShouldRefuseAtDeclaration(float value)
     {
-        // Arrange
-        var table = new SqlTableBuilder<ValueRow<float>>("items");
-
-        // Act
-        ArgumentException exception = Should.Throw<ArgumentException>(() => table.Default(row => row.Value, value));
-
-        // Assert
-        exception.ParamName.ShouldBe("value");
-        table.Build().ColumnDefinitions.ShouldBeEmpty();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: selectors must be direct members and cannot be absent")]
-    public void Default_InvalidSelector_ShouldRefuseAtDeclaration()
-    {
-        // Arrange
-        var table = new SqlTableBuilder<ValueRow<int>>("items");
-        Expression<Func<ValueRow<int>, int>> calculated = row => row.Value + 1;
-
-        // Act
-        ArgumentException calculatedError = Should.Throw<ArgumentException>(() => table.Default(calculated, 7));
-        ArgumentNullException absentError = Should.Throw<ArgumentNullException>(() => table.Default<int>(null!, 7));
-
-        // Assert
-        calculatedError.ParamName.ShouldBe("selector");
-        absentError.ParamName.ShouldBe("selector");
+        var exception = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("defaults", db =>
+            db.Schema(schema => schema.Table("items", table => table.Column("Value").RealType().Default(value)))));
+        exception.Errors.ShouldHaveSingleItem().Declaration.ShouldBe("tables.items.columns.Value.defaultLiteral");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: raw and typed declarations with the same literal have the same document and hash")]
     public void Compile_EquivalentTypedAndRawDefaults_ShouldHaveEqualHashes()
     {
         // Arrange
-        SqlCompiledSchema typed = SqlSchema.Compile("defaults", schema => schema.Table<ValueRow<string>>("items", table =>
-            table.Default(row => row.Value, "it's ready")));
-        SqlCompiledSchema raw = SqlSchema.Compile("defaults", schema => schema.Table<ValueRow<string>>("items", table =>
-            table.DefaultSql(row => row.Value, "'it''s ready'")));
+        SqlCompiledSchema typed = SqlSchema.Compile("defaults", db => db.Schema(schema => schema.Table("items", table =>
+            table.Column("Value").TextType().Default("it's ready"))));
+        SqlCompiledSchema raw = SqlSchema.Compile("defaults", db => db.Schema(schema => schema.Table("items", table =>
+            table.Column("Value").TextType().DefaultSql("'it''s ready'"))));
 
         // Act / Assert
-        typed.Format.ShouldBe("cohesion/database-schema/v13");
+        typed.Format.ShouldBe("cohesion/database-schema/v14");
         typed.CanonicalDocument.ShouldBe(raw.CanonicalDocument);
         typed.Hash.ShouldBe(raw.Hash);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Typed DEFAULT: matching declarations compose and conflicting declarations name the value")]
-    public void Default_RepeatedDeclarations_ShouldAcceptOnlyEquivalentLiteralText()
+    [Fact(DisplayName = "Cohesion Test [Database] - Default: Should reject repeated defaults even when their text agrees")]
+    public void Default_RepeatedDeclarations_ShouldRejectDuplicates()
     {
-        // Arrange
-        var table = new SqlTableBuilder<ValueRow<string>>("items");
-        table.Default(row => row.Value, "pending");
-        table.DefaultSql(row => row.Value, "'pending'");
-
-        // Act
-        ArgumentException exception = Should.Throw<ArgumentException>(() => table.Default(row => row.Value, "ready"));
-
-        // Assert
-        table.Build().ColumnDefinitions.ShouldHaveSingleItem().DefaultLiteral.ShouldBe("'pending'");
-        exception.ParamName.ShouldBe("value");
+        var error = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("defaults", db =>
+            db.Schema(schema => schema.Table("items", table =>
+                table.Column("Value").TextType().Default("pending").DefaultSql("'pending'")))));
+        error.Errors.ShouldHaveSingleItem().Code.ShouldBe(SqlSchemaValidationErrorCode.DuplicateDeclaration);
     }
 
     private static void ShouldRender<TValue>(TValue value, string literal, DatabaseType type)
     {
-        SqlCompiledSchema compiled = SqlSchema.Compile("defaults", schema => schema.Table<ValueRow<TValue>>("items", table =>
-            table.Default(row => row.Value, value)));
-        CompiledSchemaColumn column = compiled.Tables.ShouldHaveSingleItem().Columns.ShouldHaveSingleItem();
-        SqlCompiledSchema raw = SqlSchema.Compile("defaults", schema => schema.Table<ValueRow<TValue>>("items", table =>
-            table.DefaultSql(row => row.Value, literal)));
+        SqlCompiledSchema Compile(bool raw) => SqlSchema.Compile("defaults", db => db.Schema(schema =>
+            schema.Table("items", table =>
+            {
+                var column = table.Column("Value");
+                if (raw) { column.DefaultSql(literal); }
+                else { column.Default(value); }
+                _ = type switch
+                {
+                    DatabaseType.Boolean => column.BooleanType(),
+                    DatabaseType.Int8 => column.TinyintType(),
+                    DatabaseType.Int16 => column.SmallintType(),
+                    DatabaseType.Int32 => column.IntType(),
+                    DatabaseType.Int64 => column.BigintType(),
+                    DatabaseType.Float32 => column.RealType(),
+                    DatabaseType.Float64 => column.DoubleType(),
+                    DatabaseType.Decimal => column.DecimalType(),
+                    DatabaseType.Character => column.CharType(1),
+                    DatabaseType.String => column.TextType(),
+                    DatabaseType.Binary => column.BlobType(),
+                    DatabaseType.Date => column.DateType(),
+                    DatabaseType.Time => column.TimeType(),
+                    DatabaseType.DateTime => column.TimestampType(),
+                    DatabaseType.DateTimeOffset => column.TimestamptzType(),
+                    DatabaseType.TimeSpan => column.IntervalType(),
+                    DatabaseType.Guid => column.UuidType(),
+                    DatabaseType.Json => column.JsonType(),
+                    DatabaseType.JsonBinary => column.JsonbType(),
+                    _ => throw new ArgumentOutOfRangeException(nameof(type))
+                };
+            })));
+        var compiled = Compile(false);
+        var raw = Compile(true);
+        var column = compiled.Tables.ShouldHaveSingleItem().Columns.ShouldHaveSingleItem();
         column.DefaultLiteral.ShouldBe(literal);
         column.Type.ShouldBe(type);
         SqlCompiledSchemaSerializer.Deserialize(compiled.CanonicalDocument).Hash.ShouldBe(compiled.Hash);
@@ -287,7 +248,6 @@ public sealed class TypedSchemaDefaultTests
         raw.Hash.ShouldBe(compiled.Hash);
     }
 
-    private sealed record ValueRow<TValue>(TValue Value);
     private enum SignedByteStatus : sbyte { Value = sbyte.MinValue }
     private enum ByteStatus : byte { Value = byte.MaxValue }
     private enum ShortStatus : short { Value = short.MinValue }

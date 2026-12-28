@@ -13,186 +13,26 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public partial class CompileDatabaseSchemaTaskTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: boxed parenthesized selectors match runtime document and hash")]
-    public void Execute_WithBoxedParenthesizedSelectors_ShouldMatchRuntimeDocumentAndHash()
-    {
-        // Arrange
-        SqlCompiledSchema runtime = SqlSchema.Compile("defaults", schema => schema.Table<DefaultSelectorRow>(table =>
-        {
-            table.Default<object>(row => (object)(row.Number), 7);
-            table.Default<object>(row => (object)(long)(row.Number), 7L);
-            table.Default<object>(row => (object)(row.Character), 'A');
-            table.Column(row => ((object)(row.Number)));
-        }));
-        using var directory = new TemporaryDirectory();
-        string sourcePath = directory.File("Schema.cs");
-        File.WriteAllText(sourcePath, """
-            using Assimalign.Cohesion.Database.Sql.Schema;
-            namespace Assimalign.Cohesion.Sdk.Database.Tests;
-            public sealed record DefaultSelectorRow(int Number, char Character);
-            public static class Program
-            {
-                public static void Configure() => SqlSchema.Compile("defaults", schema => schema.Table<DefaultSelectorRow>(table =>
-                {
-                    table.Default<object>(row => (object)(row.Number), 7);
-                    table.Default<object>(row => (object)(long)(row.Number), 7L);
-                    table.Default<object>(row => (object)(row.Character), 'A');
-                    table.Column(row => ((object)(row.Number)));
-                }));
-            }
-            """);
-        var engine = new RecordingBuildEngine();
-        CompileDatabaseSchemaTask task = CreateTask(directory, sourcePath, "Sql", engine);
-
-        // Act
-        bool success = task.Execute();
-
-        // Assert
-        success.ShouldBeTrue(Errors(engine));
-        File.ReadAllText(SchemaPath(task, "defaults")).ShouldBe(runtime.CanonicalDocument);
-        task.Schemas.ShouldHaveSingleItem().GetMetadata("Hash").ShouldBe(runtime.Hash);
-        CompiledSchemaColumn number = SqlCompiledSchemaSerializer.Read(SchemaPath(task, "defaults")).Tables.ShouldHaveSingleItem()
-            .Columns.Single(static column => column.Name == "Number");
-        number.Type.ShouldBe(DatabaseType.Int32);
-        number.DefaultLiteral.ShouldBe("7");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: checked and unchecked selectors match runtime document and hash")]
-    public void Execute_WithCheckedAndUncheckedSelectors_ShouldMatchRuntimeDocumentAndHash()
-    {
-        // Arrange
-        SqlCompiledSchema runtime = SqlSchema.Compile("defaults", schema => schema.Table<DefaultSelectorRow>(table =>
-        {
-            table.Default<short>(row => checked((short)row.Number), (short)7);
-            table.Default<short>(row => (short)(unchecked((short)(row.Number))), (short)7);
-            table.Column(row => (object)(checked((char)(unchecked(row.Character)))));
-            table.Column(row => checked((row)).Number);
-            table.Column(row => unchecked((row)).Character);
-            table.Column(row => unchecked((object)(checked((int)(row.Number)))), "int");
-            table.Key(row => checked((object)(unchecked((long)(row.Number)))));
-            table.PrimaryKey(row => (object)(unchecked((long)(checked(row.Number)))));
-            table.Index(row => unchecked((object)(checked((char)(row.Character)))));
-            table.DefaultSql(row => checked((object)(unchecked((char)(row.Character)))), "'A'");
-            table.References<DefaultSelectorRow>(row => unchecked((object)(checked((long)(row.Number)))));
-        }));
-        using var directory = new TemporaryDirectory();
-        string sourcePath = directory.File("Schema.cs");
-        File.WriteAllText(sourcePath, """
-            using Assimalign.Cohesion.Database.Sql.Schema;
-            namespace Assimalign.Cohesion.Sdk.Database.Tests;
-            public sealed record DefaultSelectorRow(int Number, char Character);
-            public static class Program
-            {
-                public static void Configure() => SqlSchema.Compile("defaults", schema => schema.Table<DefaultSelectorRow>(table =>
-                {
-                    table.Default<short>(row => checked((short)row.Number), (short)7);
-                    table.Default<short>(row => (short)(unchecked((short)(row.Number))), (short)7);
-                    table.Column(row => (object)(checked((char)(unchecked(row.Character)))));
-                    table.Column(row => checked((row)).Number);
-                    table.Column(row => unchecked((row)).Character);
-                    table.Column(row => unchecked((object)(checked((int)(row.Number)))), "int");
-                    table.Key(row => checked((object)(unchecked((long)(row.Number)))));
-                    table.PrimaryKey(row => (object)(unchecked((long)(checked(row.Number)))));
-                    table.Index(row => unchecked((object)(checked((char)(row.Character)))));
-                    table.DefaultSql(row => checked((object)(unchecked((char)(row.Character)))), "'A'");
-                    table.References<DefaultSelectorRow>(row => unchecked((object)(checked((long)(row.Number)))));
-                }));
-            }
-            """);
-        var engine = new RecordingBuildEngine();
-        CompileDatabaseSchemaTask task = CreateTask(directory, sourcePath, "Sql", engine);
-
-        // Act
-        bool success = task.Execute();
-
-        // Assert
-        success.ShouldBeTrue(Errors(engine));
-        File.ReadAllText(SchemaPath(task, "defaults")).ShouldBe(runtime.CanonicalDocument);
-        task.Schemas.ShouldHaveSingleItem().GetMetadata("Hash").ShouldBe(runtime.Hash);
-        File.ReadAllText(HashPath(task, "defaults")).ShouldBe(runtime.Hash + "\n");
-        CompiledSchemaColumn number = SqlCompiledSchemaSerializer.Read(SchemaPath(task, "defaults")).Tables.ShouldHaveSingleItem()
-            .Columns.Single(static column => column.Name == "Number");
-        number.Type.ShouldBe(DatabaseType.Int32);
-        number.DefaultLiteral.ShouldBe("7");
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a captured row member is refused by runtime and source compilation")]
-    [InlineData("Default")]
-    [InlineData("DefaultSql")]
-    [InlineData("Column")]
-    public void Execute_WithCapturedRowSelector_ShouldMatchRuntimeRefusal(string operation)
-    {
-        // Arrange
-        var other = new SalesOrder(1, "captured");
-        Action<SqlTableBuilder<SalesOrder>> configure = operation switch
-        {
-            "Default" => table => table.Default(row => other.Item, "pending"),
-            "DefaultSql" => table => table.DefaultSql(row => other.Item, "'pending'"),
-            _ => table => table.Column(row => other.Item)
-        };
-        string argument = operation switch
-        {
-            "Default" => ", \"pending\"",
-            "DefaultSql" => ", \"'pending'\"",
-            _ => string.Empty
-        };
-        using var directory = new TemporaryDirectory();
-        string sourcePath = directory.File("Schema.cs");
-        File.WriteAllText(sourcePath, $$"""
-            using Assimalign.Cohesion.Database.Sql.Schema;
-            public sealed record SalesOrder(long Id, string Item);
-            public static class Program
-            {
-                public static void Configure()
-                {
-                    var other = new SalesOrder(1, "captured");
-                    SqlSchema.Compile("defaults", schema => schema.Table<SalesOrder>(table =>
-                    {
-                        table.Key(row => row.Id);
-                        table.{{operation}}(row => other.Item{{argument}});
-                    }));
-                }
-            }
-            """);
-        var engine = new RecordingBuildEngine();
-        CompileDatabaseSchemaTask task = CreateTask(directory, sourcePath, "Sql", engine);
-
-        // Act
-        ArgumentException runtimeError = Should.Throw<ArgumentException>(() =>
-            SqlSchema.Compile("defaults", schema => schema.Table(configure)));
-        bool success = task.Execute();
-
-        // Assert
-        runtimeError.ParamName.ShouldBe("selector");
-        success.ShouldBeFalse();
-        var error = engine.Errors.ShouldHaveSingleItem();
-        error.Code.ShouldBe("COHDBSDK106");
-        error.Message.ShouldNotBeNull().ShouldContain("must select a direct member", Case.Sensitive);
-        Directory.Exists(task.OutputDirectory).ShouldBeFalse();
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: nullable custom domain default matches runtime")]
     public void Execute_WithNullDomainDefault_ShouldMatchRuntimeDocumentAndHash()
     {
         // Arrange
         SqlCompiledSchema runtime = SqlSchema.Compile("defaults", schema =>
         {
-            schema.Type<Price>(type => type.Decimal(18, 2));
-            schema.Table<NullableDomainRow>(table => table.Default(row => row.Value, null));
+            schema.Domain("Price").DecimalType(18, 2);
+            schema.Schema(s => s.Table("Orders", table => table.Column("Value").CustomType("Price").Default(null)));
         });
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, """
             using Assimalign.Cohesion.Database.Sql.Schema;
             namespace Assimalign.Cohesion.Sdk.Database.Tests;
-            public readonly record struct Price(decimal Amount);
-            public sealed record NullableDomainRow(Price? Value);
             public static class Program
             {
                 public static void Configure() => SqlSchema.Compile("defaults", schema =>
                 {
-                    schema.Type<Price>(type => type.Decimal(18, 2));
-                    schema.Table<NullableDomainRow>(table => table.Default(row => row.Value, null));
+                    schema.Domain("Price").DecimalType(18, 2);
+                    schema.Schema(s => s.Table("Orders", table => table.Column("Value").CustomType("Price").Default(null)));
                 });
             }
             """);
@@ -208,27 +48,36 @@ public partial class CompileDatabaseSchemaTaskTests
         task.Schemas.ShouldHaveSingleItem().GetMetadata("Hash").ShouldBe(runtime.Hash);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: references compare mapped storage and SQL type metadata")]
-    [InlineData("int", "Status", "", true)]
-    [InlineData("string", "char", "", false)]
-    [InlineData("char", "char", "", true)]
-    [InlineData("int", "Status", "table.Column(row => row.Id, \"state\");", false)]
-    public void Execute_WithMappedReferenceTypes_ShouldRespectStorageAndDomain(string targetType, string sourceType, string targetColumn, bool expected)
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - References: Should compare column storage and domains")]
+    [InlineData("IntType()", "IntType()", true)]
+    [InlineData("TextType()", "CharType(1)", false)]
+    [InlineData("CharType(1)", "CharType(1)", true)]
+    [InlineData("CustomType(\"price\")", "IntType()", false)]
+    public void Execute_WithMappedReferenceTypes_ShouldRespectStorageAndDomain(string targetType, string sourceType, bool expected)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql.Schema;
-            public enum Status { Pending = 2 }
-            public sealed record Target({{targetType}} Id);
-            public sealed record Source({{sourceType}} TargetId);
             public static class Program
             {
-                public static void Configure() => SqlSchema.Compile("defaults", schema =>
+                public static void Configure() => SqlSchema.Compile("defaults", database =>
                 {
-                    schema.Table<Target>(table => { table.Key(row => row.Id); {{targetColumn}} });
-                    schema.Table<Source>(table => table.References<Target>(row => row.TargetId));
+                    database.Domain("price").DecimalType(8, 2);
+                    database.Schema(schema =>
+                    {
+                        schema.Table("Target", table =>
+                        {
+                            table.Column("Id").{{targetType}};
+                            table.Constraint("PK").PrimaryKey("Id");
+                        });
+                        schema.Table("Source", table =>
+                        {
+                            table.Column("TargetId").{{sourceType}};
+                            table.Constraint("FK").ForeignKey("TargetId").References("Target", "Id");
+                        });
+                    });
                 });
             }
             """);
@@ -253,40 +102,39 @@ public partial class CompileDatabaseSchemaTaskTests
     public void Execute_WithTypedConstantDefaults_ShouldMatchRuntimeDocumentAndHash(bool useReferencePack)
     {
         // Arrange
-        SqlCompiledSchema runtime = SqlSchema.Compile("defaults", schema => schema.Table<DefaultConstantRow>("defaults", table =>
+        SqlCompiledSchema runtime = SqlSchema.Compile("defaults", db => db.Schema(schema => schema.Table("defaults", table =>
         {
-            table.Default(row => row.Text, "it's " + "ready");
-            table.Default(row => row.Empty, "");
-            table.Default(row => row.Character, '\'');
-            table.Default(row => row.SByte, (sbyte)-8);
-            table.Default(row => row.Byte, (byte)255);
-            table.Default(row => row.Int16, (short)-300);
-            table.Default(row => row.Int32, -(2 + 5));
-            table.Default(row => row.Int64, 7);
-            table.Default(row => row.Float32, 16777217);
-            table.Default(row => row.Float64, -1.25);
-            table.Default(row => row.Decimal, -12.3400m);
-            table.Default(row => row.DecimalFromInteger, 7);
-            table.Default(row => row.Float32FromCharacter, 'A');
-            table.Default(row => row.Float64FromCharacter, 'A');
-            table.Default(row => row.DecimalFromCharacter, 'A');
-            table.Default(row => row.True, true);
-            table.Default(row => row.False, false);
-            table.Default(row => row.OptionalNumber, null);
-            table.Default<int?>(row => row.OptionalValue, 7);
-            table.Default(row => row.OptionalText, null);
-            table.Default(row => row.Enum, DefaultStatus.Pending);
-            table.Default(row => row.EnumCast, (DefaultStatus)3);
-            table.Default(row => row.EnumSByte, DefaultSByte.Negative);
-            table.Default(row => row.EnumByte, DefaultByte.Maximum);
-            table.Default(row => row.EnumInt16, DefaultInt16.Negative);
-            table.Default(row => row.EnumUInt16, DefaultUInt16.Maximum);
-            table.Default(row => row.EnumUInt32, DefaultUInt32.Maximum);
-            table.Default(row => row.EnumInt64, DefaultInt64.Negative);
-            table.Default(row => row.EnumUInt64, DefaultUInt64.Maximum);
-            table.DefaultSql(row => row.RawDate, "'2026-01-01'");
-            table.DefaultSql(row => row.Text, "'it''s ready'");
-        }));
+            table.Column("Text").TextType().Default("it's " + "ready");
+            table.Column("Empty").TextType().Default("");
+            table.Column("Character").CharType(1).Default('\'');
+            table.Column("SByte").TinyintType().Default((sbyte)-8);
+            table.Column("Byte").SmallintType().Default((byte)255);
+            table.Column("Int16").SmallintType().Default((short)-300);
+            table.Column("Int32").IntType().Default(-(2 + 5));
+            table.Column("Int64").BigintType().Default(7);
+            table.Column("Float32").RealType().Default((float)16777217);
+            table.Column("Float64").DoubleType().Default(-1.25);
+            table.Column("Decimal").DecimalType().Default(-12.3400m);
+            table.Column("DecimalFromInteger").DecimalType().Default(7);
+            table.Column("Float32FromCharacter").RealType().Default((float)'A');
+            table.Column("Float64FromCharacter").DoubleType().Default((double)'A');
+            table.Column("DecimalFromCharacter").DecimalType().Default((decimal)'A');
+            table.Column("True").BooleanType().Default(true);
+            table.Column("False").BooleanType().Default(false);
+            table.Column("OptionalNumber").IntType().Default(null);
+            table.Column("OptionalValue").IntType().Default(7);
+            table.Column("OptionalText").TextType().Default(null);
+            table.Column("Enum").IntType().Default(DefaultStatus.Pending);
+            table.Column("EnumCast").IntType().Default((DefaultStatus)3);
+            table.Column("EnumSByte").TinyintType().Default(DefaultSByte.Negative);
+            table.Column("EnumByte").SmallintType().Default(DefaultByte.Maximum);
+            table.Column("EnumInt16").SmallintType().Default(DefaultInt16.Negative);
+            table.Column("EnumUInt16").IntType().Default(DefaultUInt16.Maximum);
+            table.Column("EnumUInt32").BigintType().Default(DefaultUInt32.Maximum);
+            table.Column("EnumInt64").BigintType().Default(DefaultInt64.Negative);
+            table.Column("EnumUInt64").DecimalType().Default(DefaultUInt64.Maximum);
+            table.Column("RawDate").DateType().DefaultSql("'2026-01-01'");
+        })));
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, typedDefaultsSource);
@@ -323,12 +171,12 @@ public partial class CompileDatabaseSchemaTaskTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: unevaluated typed values name DefaultSql without writing artifacts")]
-    [InlineData("string", "Environment.MachineName")]
-    [InlineData("string", "ReadValue()")]
-    [InlineData("int", "quantity")]
-    [InlineData("Guid", "Guid.NewGuid()")]
-    [InlineData("DateOnly", "new DateOnly(2026, 1, 1)")]
-    [InlineData("DateTime", "DateTime.UnixEpoch")]
+    [InlineData("TextType", "Environment.MachineName")]
+    [InlineData("TextType", "ReadValue()")]
+    [InlineData("IntType", "quantity")]
+    [InlineData("UuidType", "Guid.NewGuid()")]
+    [InlineData("DateType", "new DateOnly(2026, 1, 1)")]
+    [InlineData("TimestampType", "DateTime.UnixEpoch")]
     public void Execute_WithNonconstantTypedDefault_ShouldReportEscapeHatch(string type, string expression)
     {
         // Arrange
@@ -338,14 +186,13 @@ public partial class CompileDatabaseSchemaTaskTests
             using System;
             using Assimalign.Cohesion.Database.Sql.Schema;
 
-            public sealed record Row({{type}} Value);
             public static class Program
             {
                 private static string ReadValue() => "pending";
                 public static void Configure()
                 {
                     int quantity = 7;
-                    SqlSchema.Compile("defaults", schema => schema.Table<Row>(table => table.Default(row => row.Value, {{expression}})));
+                    SqlSchema.Compile("defaults", db => db.Schema(schema => schema.Table("Row", table => table.Column("Value").{{type}}().Default({{expression}}))));
                 }
             }
             """);
@@ -374,11 +221,10 @@ public partial class CompileDatabaseSchemaTaskTests
         using var rawDirectory = new TemporaryDirectory();
         const string source = """
             using Assimalign.Cohesion.Database.Sql.Schema;
-            public sealed record Row(string Value);
             public static class Program
             {
-                public static void Configure() => SqlSchema.Compile("defaults", schema =>
-                    schema.Table<Row>(table => table.Default(value: "it's ready", selector: row => row.Value)));
+                public static void Configure() => SqlSchema.Compile("defaults", db => db.Schema(schema =>
+                    schema.Table("Row", table => table.Column("Value").TextType().Default(value: "it's ready"))));
             }
             """;
         File.WriteAllText(typedDirectory.File("Schema.cs"), source);
@@ -400,8 +246,8 @@ public partial class CompileDatabaseSchemaTaskTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: typed defaults refuse a mismatch or conflicting literal")]
-    [InlineData("table.Default<object>(row => row.Value, \"7\");", "COHDBSDK106")]
-    [InlineData("table.Default(row => row.Value, 7); table.Default(row => row.Value, 8);", "COHDBSDK105")]
+    [InlineData("""table.Column("Value").IntType().Default("7");""", "COHDBSDK106")]
+    [InlineData("""table.Column("Value").IntType().Default(7).Default(8);""", "COHDBSDK105")]
     public void Execute_WithInvalidTypedDefault_ShouldFailWithoutArtifacts(string declaration, string code)
     {
         // Arrange
@@ -409,11 +255,10 @@ public partial class CompileDatabaseSchemaTaskTests
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql.Schema;
-            public sealed record Row(int Value);
             public static class Program
             {
-                public static void Configure() => SqlSchema.Compile("defaults", schema =>
-                    schema.Table<Row>(table => { {{declaration}} }));
+                public static void Configure() => SqlSchema.Compile("defaults", db => db.Schema(schema =>
+                    schema.Table("Row", table => { {{declaration}} })));
             }
             """);
         var engine = new RecordingBuildEngine();
@@ -435,15 +280,6 @@ public partial class CompileDatabaseSchemaTaskTests
 
         namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
-        public sealed record DefaultConstantRow(
-            string Text, string Empty, char Character, sbyte SByte, byte Byte, short Int16,
-            int Int32, long Int64, float Float32, double Float64, decimal Decimal,
-            decimal DecimalFromInteger, float Float32FromCharacter, double Float64FromCharacter,
-            decimal DecimalFromCharacter, bool True, bool False, int? OptionalNumber,
-            int? OptionalValue, string? OptionalText, DefaultStatus Enum, DefaultStatus EnumCast,
-            DefaultSByte EnumSByte, DefaultByte EnumByte, DefaultInt16 EnumInt16,
-            DefaultUInt16 EnumUInt16, DefaultUInt32 EnumUInt32, DefaultInt64 EnumInt64,
-            DefaultUInt64 EnumUInt64, DateOnly RawDate);
         public enum DefaultStatus { Pending = 2 }
         public enum DefaultSByte : sbyte { Negative = -8 }
         public enum DefaultByte : byte { Maximum = byte.MaxValue }
@@ -455,40 +291,39 @@ public partial class CompileDatabaseSchemaTaskTests
         public static class Program
         {
             private const string Text = "it's " + "ready";
-            public static void Configure() => SqlSchema.Compile("defaults", schema => schema.Table<DefaultConstantRow>("defaults", table =>
+            public static void Configure() => SqlSchema.Compile("defaults", db => db.Schema(schema => schema.Table("defaults", table =>
             {
-                table.Default(value: Text, selector: row => row.Text);
-                table.Default(row => row.Empty, "");
-                table.Default(row => row.Character, '\'');
-                table.Default(row => row.SByte, (sbyte)-8);
-                table.Default(row => row.Byte, (byte)255);
-                table.Default(row => row.Int16, (short)-300);
-                table.Default(row => row.Int32, -(2 + 5));
-                table.Default(row => row.Int64, 7);
-                table.Default(row => row.Float32, 16777217);
-                table.Default(row => row.Float64, -1.25);
-                table.Default(row => row.Decimal, -12.3400m);
-                table.Default(row => row.DecimalFromInteger, 7);
-                table.Default(row => row.Float32FromCharacter, 'A');
-                table.Default(row => row.Float64FromCharacter, 'A');
-                table.Default(row => row.DecimalFromCharacter, 'A');
-                table.Default(row => row.True, true);
-                table.Default(row => row.False, false);
-                table.Default(row => row.OptionalNumber, null);
-                table.Default<int?>(row => row.OptionalValue, 7);
-                table.Default(row => row.OptionalText, null);
-                table.Default(row => row.Enum, DefaultStatus.Pending);
-                table.Default(row => row.EnumCast, (DefaultStatus)3);
-                table.Default(row => row.EnumSByte, DefaultSByte.Negative);
-                table.Default(row => row.EnumByte, DefaultByte.Maximum);
-                table.Default(row => row.EnumInt16, DefaultInt16.Negative);
-                table.Default(row => row.EnumUInt16, DefaultUInt16.Maximum);
-                table.Default(row => row.EnumUInt32, DefaultUInt32.Maximum);
-                table.Default(row => row.EnumInt64, DefaultInt64.Negative);
-                table.Default(row => row.EnumUInt64, DefaultUInt64.Maximum);
-                table.DefaultSql(row => row.RawDate, "'2026-01-01'");
-                table.DefaultSql(sqlLiteral: "'it''s ready'", selector: row => row.Text);
-            }));
+                table.Column("Text").TextType().Default(Text);
+                table.Column("Empty").TextType().Default("");
+                table.Column("Character").CharType(1).Default('\'');
+                table.Column("SByte").TinyintType().Default((sbyte)-8);
+                table.Column("Byte").SmallintType().Default((byte)255);
+                table.Column("Int16").SmallintType().Default((short)-300);
+                table.Column("Int32").IntType().Default(-(2 + 5));
+                table.Column("Int64").BigintType().Default(7);
+                table.Column("Float32").RealType().Default((float)16777217);
+                table.Column("Float64").DoubleType().Default(-1.25);
+                table.Column("Decimal").DecimalType().Default(-12.3400m);
+                table.Column("DecimalFromInteger").DecimalType().Default(7);
+                table.Column("Float32FromCharacter").RealType().Default((float)'A');
+                table.Column("Float64FromCharacter").DoubleType().Default((double)'A');
+                table.Column("DecimalFromCharacter").DecimalType().Default((decimal)'A');
+                table.Column("True").BooleanType().Default(true);
+                table.Column("False").BooleanType().Default(false);
+                table.Column("OptionalNumber").IntType().Default(null);
+                table.Column("OptionalValue").IntType().Default(7);
+                table.Column("OptionalText").TextType().Default(null);
+                table.Column("Enum").IntType().Default(DefaultStatus.Pending);
+                table.Column("EnumCast").IntType().Default((DefaultStatus)3);
+                table.Column("EnumSByte").TinyintType().Default(DefaultSByte.Negative);
+                table.Column("EnumByte").SmallintType().Default(DefaultByte.Maximum);
+                table.Column("EnumInt16").SmallintType().Default(DefaultInt16.Negative);
+                table.Column("EnumUInt16").IntType().Default(DefaultUInt16.Maximum);
+                table.Column("EnumUInt32").BigintType().Default(DefaultUInt32.Maximum);
+                table.Column("EnumInt64").BigintType().Default(DefaultInt64.Negative);
+                table.Column("EnumUInt64").DecimalType().Default(DefaultUInt64.Maximum);
+                table.Column("RawDate").DateType().DefaultSql("'2026-01-01'");
+            })));
         }
         """;
 }

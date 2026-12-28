@@ -28,8 +28,12 @@ the project root namespace. Only the owning test assembly has internal access.
 
 ## Build lifecycle
 
-A weak table keyed by database builder enforces one declaration without extending the engine.
-The engine builder overload creates a named database and registers the same single supplier.
+A weak table keyed by database builder registers one supplier at the first
+`Schema`, `Domain` or `AllowDestructiveChanges` call. It takes the finished
+`SqlDatabaseSchemaBuilder.Build()` snapshot when the engine builds. The first
+callback for a schema reserves its name without case, including the implicit
+`dbo` name. A complete `Schema(SqlSchema)` registration excludes all other
+declarations on that builder. The engine overload registers the complete value.
 The supplier reads the final provisioning mode and uses the borrowed ordinary session for
 queries only. The engine disposes the session. Cancellation flows to reads, expansion and
 execution. Suppliers see the database before any declared script has run.
@@ -40,15 +44,43 @@ Planning from the live catalog could change script bytes after the first success
 Handwritten scripts share schema ownership and can change managed objects. The record
 certifies which document was applied, without certifying the current live definitions.
 
+A new non-default schema must be absent, even for an empty declaration. Table
+identity includes its schema. Only `dbo.__cohesion_schema` is reserved for
+history. Before running a transition that drops a schema the supplier checks
+the catalog for objects missing from the recorded document. `CS03204` names
+the object that prevents the drop. The planner creates namespaces before use
+and drops them with RESTRICT after table drops. Moving a table between schemas
+drops its rows and needs explicit destructive opt-in.
+
+The compiler checks column names in CHECK and index predicates before planning.
+It also checks key and included columns, full-text storage and analyzer names.
+An invalid declaration stops the build before any script runs. Correct it and
+build again on the same data. The engine checks predicate volatility and result
+types when it binds the SQL. A domain declared both in the document and on the
+engine is a name collision (`CS03204`).
+
+The shared renderer writes B-tree key orders, INCLUDE and WHERE clauses and
+the analyzer for each full-text index. Changing an index replaces it under
+the same name. The planner drops dependent indexes before removing columns.
+It rebuilds affected covering and full-text indexes around type changes.
+A type change also rebuilds every filtered index on that table.
+
+The supplier cannot check a `CustomType` name that the document does not
+declare. An earlier script can still create the type, and no script has run
+when the supplier builds the transition. The engine reports an unknown name
+with `CS02010` at the statement that uses it. The transition is then
+interrupted and accepts only its original declaration. Register the type on
+the engine or create it in a script before `Schema`, then build again. The
+engine checks conversions during execution too.
+
 The [portable planner](../../Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#planning-a-forward-only-script)
 orders additions and independent checks before dependency removal, TYPE changes and replacements.
 Intentional drops run late. A failed rebuild can leave an absent constraint, converted values
 or lost data. A data-dependent check can require repair before retry. All work runs inside
 Build. Each database is provisioned in order, so earlier commits survive a later failure.
 The desired document's destructive opt-in applies in either direction.
-It cannot enable operations the planner does not write. Domain redefinition,
-principals and grants are refused during planning. The add-on never requests a
-physical reorder. Newly declared columns
+It cannot enable operations the planner does not write. Planning refuses
+domain redefinition. The add-on never requests a physical reorder. Newly declared columns
 append. A position-only change still produces the final history INSERT, leaving
 the order seen by `SELECT *` and positional `INSERT` unchanged.
 
@@ -66,7 +98,7 @@ CREATE TABLE dbo.__cohesion_schema (
 );
 ```
 
-Revisions start at 1. The lowercase hexadecimal digest covers the canonical v13 UTF-8 bytes.
+Revisions start at 1. The lowercase hexadecimal digest covers the canonical v14 UTF-8 bytes.
 Each zero-based part carries up to 3,072 bytes as up to 4,096 Base64 characters. A 1 MiB
 document occupies 342 rows. The last statement inserts all parts in one transaction using
 a VALUES relation cross joined to `SELECT COALESCE(MAX(revision), 0) + 1`. Serialized build
@@ -119,8 +151,9 @@ and structured diagnostics. The original cause and more specific codes survive w
 | --- | --- |
 | `CS03101`, `CS03103` | Invalid declaration, reserved table or size limit, and Verify drift respectively |
 | `CS03105`, `CS03106` | Policy or unsupported operation, and invalid plan respectively |
-| `CS03201`, `CS03202`, `CS03204` | Inconsistent history or checksum, interrupted transition, and object collision respectively |
-| `CS02055`, `CS02064` | Incompatible storage type or unavailable built-in assignment |
+| `CS03201`, `CS03202` | Inconsistent history or checksum, and interrupted transition respectively |
+| `CS03204` | A name collision or an undeclared object that prevents a schema drop |
+| `CS02010`, `CS02064` | Unknown type or unavailable built-in assignment |
 | `CS03059`, `CS03074`, `CS05057`, `CS05060` | Invalid expression, sequence use, unsupported type or failed canonical round trip |
 
 Parser diagnostics retain their own codes, including `CS00003` for a malformed CHECK

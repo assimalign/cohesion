@@ -167,6 +167,14 @@ label scan after exact and relationship candidates compete. DIALECT records the 
 ALTER CURRENT GRAPH TYPE uses GqlSchemaCommand (#1806) with Kind GraphType, holding a
 GqlGraphTypeCommand in the existing query body slot, so ordinary query allocation size is unchanged.
 SHOW CURRENT GRAPH TYPE is the CurrentGraphType catalog surface.
+
+The [Graph schema library](../../Assimalign.Cohesion.Database.Graph.Schema/docs/DESIGN.md)
+constructs GQL commands from named elements and properties. Each property
+type method selects a `GqlSchemaPropertyType` and `NotNull()` sets the property's
+required flag. Each index command carries the name supplied to `Index(name)`.
+The startup comparison uses the canonical rendering of these commands and the
+definitions read from `SHOW CURRENT GRAPH TYPE` and `SHOW INDEXES`.
+
 The command's sealed node, edge and property records describe semantic fields; rendering never
 uses source text. The parser uses flat loops for type bodies and resolves optional node aliases
 after the complete body, without nesting recursion. Unsupported constraint definitions, inline
@@ -185,7 +193,7 @@ Duplicate names and variables point at the offending name. The profile advertise
 ALTER CURRENT GRAPH TYPE for declaration operations and separate ALTER CURRENT GRAPH TYPE CLOSED
 and ALTER CURRENT GRAPH TYPE OPEN capabilities for mode changes. Other ALTER positions retain
 the unsupported-vocabulary entry. OPEN and CLOSED remain contextual identifiers in the lexer. Empty node types follow
-the typed model contract, deliberately broader than Neo4j's nonempty-node semantic check.
+the graph type grammar, which permits a node with just an identifying label.
 GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTests pin execution,
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.

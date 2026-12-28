@@ -2,7 +2,7 @@
 
 Declare a graph in C# and let the engine apply the differences each time it starts.
 The [schema library](../../Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md)
-supplies the types, property rules and index names. This package registers the
+checks your property and index declarations. This package registers the
 comparison on the [Graph database builder](../../Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md#declare-a-database).
 
 ## Declare a database
@@ -24,32 +24,32 @@ builder.AddGraphEngine("social", graph =>
     graph.Options.RootPath = args[0];
     graph.AddDatabase("people", database => database.Schema(schema =>
     {
-        schema.Node<Person>("Person", node =>
+        schema.Node("Person", node =>
         {
-            node.Required(person => person.Name);
-            node.Index(person => person.Email);
+            node.Property("Name").StringType().NotNull();
+            node.Property("Email").StringType();
+            node.Index("Person_Email").Exact("Email");
         });
-        schema.Edge<Knows>("KNOWS", "Person", "Person", edge =>
-            edge.Property(knows => knows.Since));
+        schema.Edge("KNOWS", "Person", "Person", edge =>
+            edge.Property("Since").Int32Type());
     }));
 });
 
 await using var app = builder.Build();
 var engine = app.Context.GetEngine<GraphDatabaseEngine>("social");
 var database = await engine.OpenDatabaseAsync("people");
-
-sealed record Person(string Name, string? Email);
-sealed record Knows(int Since);
 ```
 
 To reuse a declaration, pass a `GraphSchema` to `database.Schema(schema)`
 or call `graph.AddDatabase(schema)` to use the database name in the declaration.
-Register one schema per database.
+Register one schema per database. The declaration callback runs once during
+registration. A property permits null unless you call `NotNull()`. Each index
+needs its own name and refers to properties declared on that node or edge.
 
 ## What happens at startup
 
-A named `Script(name, gql)` runs once. A callback runs at every start. Both
-share the same registration order. At its turn, `Schema` reads
+A named `Script(name, gql)` runs once. A `Script(callback)` runs at every start.
+Both share the same registration order. At its turn, `Schema` reads
 the current graph type, indexes and ownership. It returns the GQL that will
 bring them into agreement with the declaration. A matching database needs
 no statements. Live sessions can still insert and query data. They cannot
@@ -64,6 +64,11 @@ change the definitions the declaration owns.
 | Combine additions, edits or removals | Sets the complete type in one statement, including unrelated ad hoc elements | Checks the proposed type as a whole |
 | Add, remove or change an index | Drops obsolete and conflicting indexes, then creates missing indexes in declaration order | Builds indexes over existing data |
 | Change a label name | Removes one type and adds another | Leaves the labels on existing nodes alone |
+
+Keep the index name and definition to reuse an owned index. If the declaration
+already owns an exact index named `Person_Email` on `Person.Email`, the example
+leaves it in place. Naming it `by_email` drops `Person_Email` and creates
+`by_email`. The node type stays in place.
 
 An ad hoc index gives way if its name is declared. An exact or text index
 also gives way to a declaration of the same kind on the same label and
@@ -87,27 +92,21 @@ Graph engine 'social', database 'people', statement 1 failed. Node 4 violates th
 ```
 
 The failed type change leaves the definitions, their owners and the data
-intact. Each earlier statement has already committed. For example, if an index build fails, the
-type change can already be in place. Fix the cause and start again. The
+intact. Each earlier statement has already committed. If an index build fails,
+the type change can already be in place. Fix the cause and start again. The
 comparison reads the database afresh.
 
 ### Fill a property before requiring it
 
 Put a named script before `Schema`. The script fills the missing values once.
 The declaration then checks the stored nodes. Use each example in place of
-the `graph.AddDatabase` call above. Use these records after the top-level statements.
-
-```csharp
-sealed record Person(string? Name);
-sealed record Place(string Name);
-sealed record Resident(long Age);
-```
+the `graph.AddDatabase` call above.
 
 ```csharp
 graph.AddDatabase("people", database =>
 {
     database.Script("fill-names", "MATCH (n:Person) WHERE n.Name IS NULL SET n.Name = 'unknown'");
-    database.Schema(schema => schema.Node<Person>("Person", node => node.Required(person => person.Name)));
+    database.Schema(schema => schema.Node("Person", node => node.Property("Name").StringType().NotNull()));
 });
 ```
 
@@ -126,7 +125,6 @@ the option for that start. The required memory depends on the data and the query
 Suppose a VISITS edge goes from Person to Place. Its rule would reject the
 change to Town. Release the graph type, move the label on each node, then
 declare the new endpoint. The nodes and their relationships keep their identities.
-The C# record `Place` has the label `Town`.
 
 ```csharp
 graph.AddDatabase("people", database =>
@@ -135,8 +133,8 @@ graph.AddDatabase("people", database =>
     database.Script("rename-place", "MATCH (n:Place) SET n:Town REMOVE n:Place");
     database.Schema(schema =>
     {
-        schema.Node<Person>("Person", node => node.Required(person => person.Name));
-        schema.Node<Place>("Town", node => node.Required(place => place.Name));
+        schema.Node("Person", node => node.Property("Name").StringType().NotNull());
+        schema.Node("Town", node => node.Property("Name").StringType().NotNull());
         schema.Edge("VISITS", "Person", "Town");
     });
 });
@@ -152,15 +150,15 @@ missing type would fail.
 ### Change a property's type
 
 For a change from STRING to INT64, release the type before casting Age.
-The declaration uses a `Resident` record with a `long Age` property, so every
-Person needs an Age that converts. The cost of `SET {}` applies here too.
+The declaration requires a non-null Age on every Person, so each value must
+convert to INT64. The cost of `SET {}` applies here too.
 
 ```csharp
 graph.AddDatabase("people", database =>
 {
     database.Script("release-age", "ALTER CURRENT GRAPH TYPE SET {}");
     database.Script("convert-age", "MATCH (n:Person) SET n.Age = CAST(n.Age AS INT64)");
-    database.Schema(schema => schema.Node<Resident>("Person", node => node.Property(person => person.Age)));
+    database.Schema(schema => schema.Node("Person", node => node.Property("Age").Int64Type().NotNull()));
 });
 ```
 
@@ -177,7 +175,7 @@ graph.AddDatabase("people", database =>
 {
     database.Script("open-names", "ALTER CURRENT GRAPH TYPE OPEN");
     database.Script("fill-names", "MATCH (n:Person) WHERE n.Name IS NULL SET n.Name = 'unknown'");
-    database.Schema(schema => schema.Node<Person>("Person", node => node.Required(person => person.Name)));
+    database.Schema(schema => schema.Node("Person", node => node.Property("Name").StringType().NotNull()));
     database.Script("close-names", "ALTER CURRENT GRAPH TYPE CLOSED");
 });
 ```
@@ -193,8 +191,8 @@ graph.AddDatabase("people", database =>
     database.Script("rename-place", "MATCH (n:Place) SET n:Town REMOVE n:Place");
     database.Schema(schema =>
     {
-        schema.Node<Person>("Person", node => node.Required(person => person.Name));
-        schema.Node<Place>("Town", node => node.Required(place => place.Name));
+        schema.Node("Person", node => node.Property("Name").StringType().NotNull());
+        schema.Node("Town", node => node.Property("Name").StringType().NotNull());
         schema.Edge("VISITS", "Person", "Town");
     });
     database.Script("close-places", "ALTER CURRENT GRAPH TYPE CLOSED");

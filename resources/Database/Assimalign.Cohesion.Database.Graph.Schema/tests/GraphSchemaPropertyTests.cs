@@ -1,123 +1,101 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Language;
-using Assimalign.Cohesion.Database.Graph.Protocol;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Schema.Tests;
 
 public sealed class GraphSchemaPropertyTests
 {
-    private sealed record Values<T>(T Plain, T Forced, T? Optional, T? Required) where T : struct;
-    private sealed record References<T>(T Plain, T Forced, T? Optional, T? Required) where T : class;
-    private enum Small : sbyte { Low = -1 }
-    private enum Large : ulong { High = ulong.MaxValue }
-
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Value types map by storage range and nullable values opt into NOT NULL")]
-    public void Create_ValueProperties_ShouldUseTheGraphNumberTypes()
-    {
-        // Arrange / Act / Assert
-        CheckValue<bool>(GqlSchemaPropertyType.Boolean);
-        CheckValue<sbyte>(GqlSchemaPropertyType.Int8);
-        CheckValue<byte>(GqlSchemaPropertyType.Int16);
-        CheckValue<short>(GqlSchemaPropertyType.Int16);
-        CheckValue<ushort>(GqlSchemaPropertyType.Int32);
-        CheckValue<int>(GqlSchemaPropertyType.Int32);
-        CheckValue<uint>(GqlSchemaPropertyType.Int64);
-        CheckValue<long>(GqlSchemaPropertyType.Int64);
-        CheckValue<ulong>(GqlSchemaPropertyType.Decimal);
-        CheckValue<decimal>(GqlSchemaPropertyType.Decimal);
-        CheckValue<float>(GqlSchemaPropertyType.Float32);
-        CheckValue<double>(GqlSchemaPropertyType.Float64);
-        CheckValue<Small>(GqlSchemaPropertyType.Int8);
-        CheckValue<Large>(GqlSchemaPropertyType.Decimal);
-    }
-
-    private static void CheckValue<T>(GqlSchemaPropertyType type) where T : struct
-    {
-        var schema = GraphSchema.Create("values", builder => builder.Node<Values<T>>(typeof(T).Name, node =>
-        {
-            node.Property(row => row.Plain);
-            node.Required(row => row.Forced);
-            node.Property(row => row.Optional);
-            node.Required(row => row.Required);
-        }));
-
-        AssertProperties(schema, type, true);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Reference nullability annotations do not declare NOT NULL")]
-    public void Create_ReferenceProperties_ShouldRequireExplicitRequired()
-    {
-        // Arrange / Act / Assert
-        CheckReference<string>(GqlSchemaPropertyType.String);
-        CheckReference<GraphPoint>(GqlSchemaPropertyType.Point);
-        CheckReference<DatabaseVector>(GqlSchemaPropertyType.Vector);
-    }
-
-    private static void CheckReference<T>(GqlSchemaPropertyType type) where T : class
-    {
-        var schema = GraphSchema.Create("references", builder => builder.Node<References<T>>(typeof(T).Name, node =>
-        {
-            node.Property(row => row.Plain);
-            node.Required(row => row.Forced);
-            node.Property(row => row.Optional);
-            node.Required(row => row.Required);
-        }));
-
-        AssertProperties(schema, type, false);
-    }
-
-    private static void AssertProperties(GraphSchema schema, GqlSchemaPropertyType type, bool required)
-    {
-        var declarations = schema.Statements.ShouldHaveSingleItem().GraphType!.Nodes.ShouldHaveSingleItem().Properties;
-        declarations.ShouldBe(new GqlGraphPropertyType[]
-        {
-            new("Plain", type, required), new("Forced", type, true),
-            new("Optional", type, false), new("Required", type, true)
-        });
-        GraphSchemaTests.AssertRoundTrip(schema);
-    }
-
-    private sealed record Unsupported<T>(T Born);
-
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Invalid property diagnostics name the C# member and a readable type")]
-    public void Create_UnsupportedType_ShouldNameTheProperty()
-    {
-        // Arrange / Act / Assert
-        CheckUnsupported<char>("Char");
-        CheckUnsupported<DateOnly>("DateOnly");
-        CheckUnsupported<DateTime>("DateTime");
-        CheckUnsupported<DateTimeOffset>("DateTimeOffset");
-        CheckUnsupported<TimeOnly>("TimeOnly");
-        CheckUnsupported<TimeSpan>("TimeSpan");
-        CheckUnsupported<Guid>("Guid");
-        CheckUnsupported<Guid?>("Guid?");
-        CheckUnsupported<byte[]>("Byte[]");
-        CheckUnsupported<List<string>>("List<String>");
-        CheckUnsupported<Dictionary<string, List<int?>>>("Dictionary<String, List<Int32?>>");
-        CheckUnsupported<GraphSchemaPropertyTests>("GraphSchemaPropertyTests");
-    }
-
-    private static void CheckUnsupported<T>(string display)
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Property: Should declare nullable numbers and booleans unless marked NotNull")]
+    public async Task Property_NumbersAndBooleans_ShouldMatchTheCurrentGraphType()
     {
         // Arrange
-        string message = $"Property 'Born' of node 'Person' is a {display}. A graph property cannot store that type.";
+        static void Declare(Func<string, GraphPropertyBuilder> property)
+        {
+            property("Flag").BooleanType();
+            property("Price").DecimalType();
+            property("Ratio").Float32Type();
+            property("Distance").Float64Type();
+            property("Tiny").Int8Type();
+            property("Small").Int16Type();
+            property("Count").Int32Type();
+            property("Total").Int64Type();
+        }
 
         // Act
-        var error = Should.Throw<GraphSchemaException>(() => GraphSchema.Create("people", builder =>
-            builder.Node<Unsupported<T>>("Person", node =>
-            {
-                node.Property(row => row.Born);
-                node.Required(row => row.Born);
-            })));
+        var type = await ReadTypeAsync(Declare, CancellationToken.None);
 
         // Assert
-        error.Message.ShouldBe(message);
-        error.Diagnostics.ShouldHaveSingleItem().Message.ShouldBe(message);
+        AssertProperties(type,
+        [
+            new("Count", GqlSchemaPropertyType.Int32, false),
+            new("Distance", GqlSchemaPropertyType.Float64, false),
+            new("Flag", GqlSchemaPropertyType.Boolean, false),
+            new("Price", GqlSchemaPropertyType.Decimal, false),
+            new("Ratio", GqlSchemaPropertyType.Float32, false),
+            new("Small", GqlSchemaPropertyType.Int16, false),
+            new("Tiny", GqlSchemaPropertyType.Int8, false),
+            new("Total", GqlSchemaPropertyType.Int64, false)
+        ]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Property: Should declare nullable strings, points and vectors unless marked NotNull")]
+    public async Task Property_StringsPointsAndVectors_ShouldMatchTheCurrentGraphType()
+    {
+        // Arrange
+        static void Declare(Func<string, GraphPropertyBuilder> property)
+        {
+            property("Title").StringType();
+            property("Location").PointType();
+            property("Embedding").VectorType();
+        }
+
+        // Act
+        var type = await ReadTypeAsync(Declare, CancellationToken.None);
+
+        // Assert
+        AssertProperties(type,
+        [
+            new("Embedding", GqlSchemaPropertyType.Vector, false),
+            new("Location", GqlSchemaPropertyType.Point, false),
+            new("Title", GqlSchemaPropertyType.String, false)
+        ]);
+    }
+
+    private static async Task<GqlGraphTypeCommand> ReadTypeAsync(
+        Action<Func<string, GraphPropertyBuilder>> declare, CancellationToken cancellationToken)
+    {
+        var schema = GraphSchema.Create("values", builder =>
+        {
+            builder.Node("N", node => declare(node.Property));
+            builder.Edge("R", "N", "N", edge => declare(name => edge.Property(name).NotNull()));
+        });
+        GraphSchemaTests.AssertRoundTrip(schema);
+        await using var engine = GraphDatabaseEngine.Create("types", new());
+        var database = await engine.CreateDatabaseAsync(schema.Name, cancellationToken);
+        await using var session = await database.CreateSessionAsync(cancellationToken);
+        await session.ExecuteAsync(schema.Statements.ShouldHaveSingleItem().ToString(), cancellationToken: cancellationToken);
+        await using var result = (DatabaseResultSet)await session.ExecuteAsync(
+            "SHOW CURRENT GRAPH TYPE", cancellationToken: cancellationToken);
+        await using var rows = result.GetRowsAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+        (await rows.MoveNextAsync()).ShouldBeTrue();
+        string definition = rows.Current.GetValue(2).ShouldBeOfType<string>();
+        (await rows.MoveNextAsync()).ShouldBeFalse();
+        var statement = new GqlQueryParser().Parse(definition).ShouldBeOfType<GqlQueryStatement>();
+        statement.Diagnostics.ShouldBeEmpty();
+        return statement.GqlExpression.SchemaCommand!.GraphType!;
+    }
+
+    private static void AssertProperties(GqlGraphTypeCommand type, GqlGraphPropertyType[] expected)
+    {
+        type.Nodes.ShouldHaveSingleItem().Properties.ShouldBe(expected);
+        type.Edges.ShouldHaveSingleItem().Properties.ShouldBe(expected.Select(property => property with { Required = true }));
     }
 }

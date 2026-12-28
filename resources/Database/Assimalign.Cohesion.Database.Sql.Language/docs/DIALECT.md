@@ -627,6 +627,7 @@ server. There is no session setting. An unknown name reports CS05101 and a
 nonconstant function configuration reports CS05102. A build whose entries exceed
 the memory budget uses temporary files, as a [spatial index](#spatial-indexes) does.
 
+Compiled schema v14 records the full-text method, ordered columns and analyzer.
 `COHESION_SCHEMA.INDEXES` reports one row per key with DIRECTION
 `FULLTEXT (english)` or `FULLTEXT (simple)` and NULL in NULL_PLACEMENT.
 DROP INDEX and DROP TABLE retire the owner. TRUNCATE leaves
@@ -759,10 +760,10 @@ constraint column lists reject these options with CS00003. Index expressions rem
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
 catalog/record-space format 54 stores each key’s effective order in B-tree index extension 4.
-Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
-ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
-UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
-artifacts are refused before any write, including unclean journals, without conversion.
+Compiled schema v14 carries `KeyOrders` for B-tree indexes. The language, catalog
+and compiled enums use zero for ASC NULLS FIRST. An omitted or zero-filled
+B-tree vector has that default. PRIMARY KEY and UNIQUE constraints use it too.
+Earlier database and compiled schema formats are refused before any write.
 `COHESION_SCHEMA.INDEXES` reports DESC in DIRECTION for descending keys.
 NULL_PLACEMENT is LAST only for ascending NULLS LAST and FIRST only for descending
 NULLS FIRST. Both columns use NULL for their defaults.
@@ -807,7 +808,8 @@ remain future work. Existing InMemory and TCP result/EXPLAIN exchanges carry thi
 stores the values of `a` and `b` in declaration order on each qualifying leaf entry.
 Key comparison, ordering and uniqueness use only the declared keys. Partial predicates
 determine which rows have entries.
-SQL record-space format 41 introduced persisted names for included columns. Compiled-schema v13 represents key columns only.
+SQL record-space format 41 introduced persisted names for included columns.
+Compiled-schema v14 records key and included columns in separate ordered lists.
 
 | Condition | Result |
 |---|---|
@@ -945,7 +947,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 54 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 54 and compiled-schema format is v14; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -1007,7 +1009,7 @@ The session accepts a new statement on the same connection. The existing error a
 INITIALLY DEFERRED requires explicit DEFERRABLE (CS00003). PostgreSQL also accepts bare INITIALLY DEFERRED.
 CHECK and NOT NULL cannot be declared DEFERRABLE. The column forms report CS00003 (42601) and a table CHECK
 reports CK00001 (0A000), matching the recorded PostgreSQL 16 diagnostics. Deferrable UNIQUE, PRIMARY KEY
-and ALTER TABLE ALTER CONSTRAINT report CK00001. Typed declarations of deferrable foreign keys are not available yet.
+and ALTER TABLE ALTER CONSTRAINT report CK00001. Schema declarations of deferrable foreign keys are not available yet.
 
 PostgreSQL 16.15 sources cover the [parent action timing](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/tablecmds.c#L12065-L12151),
 [child existence checks](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/ri_triggers.c#L242-L275),
@@ -1023,10 +1025,10 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 54 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
-and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
-the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
-Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
+Catalog format 54 and compiled-schema v14 retain both actions.
+INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS reports DELETE_RULE and UPDATE_RULE.
+The schema builder methods `OnDelete` and `OnUpdate` support all five actions
+and default to NO ACTION.
 
 UPDATE, UPDATE FROM, ON CONFLICT DO UPDATE and MERGE execute CASCADE, SET NULL and
 SET DEFAULT through a bounded statement closure before applying any row. DELETE SET actions
@@ -1671,7 +1673,7 @@ is an owner decision and deliberately differs from PostgreSQL's implicit sequenc
 expansion (parse_utilcmd.c:389-563). Serial aliases are column declarations; they cannot
 name domain declarations. Identity implies NOT NULL, excludes DEFAULT and domains, and
 retains the existing one-identity-column-per-table restriction. Definition errors retain
-CS03025. Conflicting explicit NULL uses CS00003. Compiled typed schemas have no identity
+CS03025. Conflicting explicit NULL uses CS00003. Compiled schemas have no identity
 metadata and remain version 8; declared SQL scripts use ordinary identity publication.
 
 Every identity owns a shared catalog sequence in its table's schema, named table_column_seq,
@@ -2444,11 +2446,13 @@ is included by the owner ruling for this item, superseding the original T2 exclu
 
 ## SQL namespaces (#1030)
 
-A SQL schema is a namespace, independent of the compiled code-first schema that owns
-provisioned objects. Every new database persists `dbo` as an ordinary Adhoc namespace;
-SQL refuses its removal with `CS03031` because code-first provisioning remains pinned
-to `dbo`. Sql.Schema builders have no target-namespace setting. Creating another namespace
-does not redirect compiled tables, constraints, indexes, domains or declared migration SQL.
+A SQL schema is a namespace. Every new database persists `dbo` as an ordinary
+Adhoc namespace. SQL refuses its removal with `CS03031`. The unnamed
+`database.Schema(...)` callback uses `dbo`. Each `database.Schema(name, ...)`
+callback names one namespace. The migration planner emits CREATE SCHEMA even
+for an empty named schema and DROP SCHEMA with RESTRICT after its tables.
+Moving a table between schemas drops its rows. References default to the
+schema of the referencing table. Domains belong to the database.
 
 `CREATE TABLE s.t`, unguarded `DROP TABLE s.t`, `ALTER TABLE s.t` and table-qualified
 `CREATE INDEX ... ON s.t` / `DROP INDEX ... ON s.t` require an existing namespace
@@ -3050,7 +3054,7 @@ boundaries. It can drop and re-add a foreign key around a change to both sides.
 Current format 54 stores multi-record script receipts in kind 12 and one
 registration per index in kind 3. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
-descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
+descriptor. A different version reports CS06041 before any write. Compiled schemas use v14.
 SQL format 27 introduced the per-column TYPE default-assignment flag in table extension 7; older files
 refuse without an upgrade reader. Compiled-schema v8 was unchanged by SQ-A.
 Compiled-schema v11 was unchanged by SQ-A3.
@@ -6865,10 +6869,10 @@ declared text result raises CS02055 and names the expression.
   ALTER COLUMN TYPE to or from an enum is unsupported (CK00001).
   Named array element types such as mood[] are unsupported (CK00001).
   Array constructors and functions reject enum elements, search values and
-  replacements at bind time (CS02096). Typed schema declarations and
-  migrations reject columns that resolve to SQL enums with CS05057 before
-  applying any DDL. CLR enums retain numeric storage over compatible built-in
-  types and domains.
+replacements at bind time (CS02096). A compiled schema can name an externally
+registered enum with `CustomType("mood")`. The document leaves the storage type
+unknown and the engine resolves the name when executing the statement. CLR
+enum defaults use numeric values with compatible storage.
 - Row constructors are unsupported, including comparisons involving enums.
   `ROW(m, id) < ROW('busy', 2)` and row-wise IS DISTINCT FROM raise CS01016.
   The implicit form `(m, id) = ('busy', 2)` raises CS00003.
@@ -7143,7 +7147,8 @@ In a full `ALTER COLUMN` definition, double-quote a type named `TYPE` in any cas
 
 Every type spelling uses these ranges: CREATE TABLE, ALTER TABLE ADD COLUMN,
 ALTER TABLE ALTER COLUMN, CREATE DOMAIN, CREATE FUNCTION parameters and RETURNS,
-CAST, declared scripts, and typed schemas (including SDK extraction).
+CAST and declared scripts. The compiled schema and SDK use column type verbs
+with the same length, precision and scale limits.
 
 | Type names | Accepted arguments | No arguments |
 | --- | --- | --- |
@@ -7189,8 +7194,8 @@ with a warning (date.c:57-81; timestamp.c:110-132). A single unsigned Int32 prec
 is therefore also unsupported here. Malformed argument lists remain CS00005, including empty,
 negative, nonnumeric and excess arguments before WITH TIME ZONE. Declarations and CAST report
 only the modifier error for those lists; the temporal suffix never adds an unsupported-WITH
-diagnostic. A well-formed precision still reports CK00001 with or without that suffix. Typed declarations
-retain UnsupportedType and SDK diagnostics retain COHDBSDK106, with CK00001 in their detail.
+diagnostic. A well-formed precision still reports CK00001 with or without that suffix.
+The schema builder's temporal type verbs take no precision argument.
 Every temporal precision, including 7, remains CK00001; #1509 is the rounding follow-up.
 
 **PostgreSQL difference: interval field qualifiers are recognized but unsupported.** The complete
@@ -7200,7 +7205,8 @@ SECOND, including the last field of a range, may carry one unsigned Int32 precis
 PostgreSQL accepts these forms (`src/backend/parser/gram.y:15197-15267`); Cohesion does not yet
 implement their field restriction/truncation or precision rounding. Every declaration site and
 CAST therefore reports CK00001 naming the object and complete qualifier, with or without
-precision. The same refusal reaches declared scripts, typed SQL names and SDK extraction.
+precision. Declared scripts receive the same refusal. The compiled schema's
+`IntervalType()` takes no qualifier.
 Malformed arguments remain CS00005; invalid ranges such as YEAR TO DAY remain CS00003 in SQL.
 Delimited domain names such as `"INTERVAL DAY"` remain identifiers, not field qualifiers.
 
@@ -7209,7 +7215,7 @@ parameter or return type, or CAST target. In process the text execution API thro
 DatabaseParseException; Database.Sql.Client receives ParseFailure with CS00005 and the
 same object name in its message, and ConnectionUsable stays true. Malformed surrounding
 statement syntax remains CS00003. Build parses static scripts before opening databases and
-supplied scripts after opening their database. Both preserve CS00005. Typed schema builders and compiled schema
+supplied scripts after opening their database. Both preserve CS00005. Schema builders and compiled schema
 validation use SqlSchemaValidationException with UnsupportedType and the table/column
 or domain name; Sdk.Database uses COHDBSDK106 at the source location. CS03201 through CS03204
 and CS03206 describe script receipts, execution and supplier errors.
@@ -7460,7 +7466,7 @@ supply a floating operand, cast text to REAL or DOUBLE first.
   and discarded written zones under the typed-literal grammar above. INTERVAL day-dot-clock
   input such as '1.02:03:04' fails.
   INTERVAL accepts unit/clock strings and ISO day-time durations. In particular, assigning
-  '12' now stores twelve seconds rather than twelve days (#1422). Typed schema TimeSpan defaults
+  '12' now stores twelve seconds rather than twelve days (#1422). Compiled schema TimeSpan defaults
   render signed total seconds with a `seconds` unit, preserving the exact duration.
   All zone-dependent temporal conversions follow the
   [timestamp normalization rule](#timestamp-normalization-1110).
@@ -7985,13 +7991,13 @@ code, `CS04005`, are documented in the SQL engine design.
 
 ## Code-first literal defaults (B2)
 
-The typed schema's `table.Default(selector, value)` renders C# values into SQL literals: strings
+The column builder's `Default(value)` renders C# values at compilation. Strings
 and characters are quoted with apostrophes doubled, numbers use invariant culture, Boolean
 values use `TRUE`/`FALSE`, and null uses `NULL`. Temporal values and GUIDs use invariant quoted
 text converted to the column type. Enums use their numeric storage values.
-`table.DefaultSql(selector, sqlLiteral)` is the escape hatch for a raw supported SQL literal,
-for example `DefaultSql(row => row.Placed, "DATE '2026-01-01'")`. All supported typed literal forms are accepted. Both declarations store the rendered literal text in the
-`cohesion/database-schema/v13` document, so equal text gives the same hash. This format records CHAR separately from VARCHAR and normalizes
+`table.Column("Placed").DateType().DefaultSql("DATE '2026-01-01'")` supplies a
+SQL literal directly. Both forms store the resulting literal text in the
+`cohesion/database-schema/v14` document, so equal text gives the same hash. This format records CHAR separately from VARCHAR and normalizes
 an omitted decimal scale to zero when precision is present. Earlier artifacts, applied markers
 and pending targets are refused before hash comparison (SqlSchemaValidationException,
 InvalidDocument at schema.format; COHDBSDK206 for SDK migration input). Rebuild artifacts and
@@ -8214,8 +8220,8 @@ Verify compares the target to the record (CS03103). The engine tracks only scrip
 SDK schema extraction refuses Script and Scripts calls with COHDBSDK110.
 
 The add-on can add, drop or replace a named primary key, as a destructive change.
-SQL cannot redefine a domain in place or declare principals and grants.
-The add-on refuses those plans before any script runs in that database. SQL has no
+The planner refuses in-place domain redefinition before any script runs in that
+database. SQL has no
 column-reorder operation. The add-on ignores declaration order for surviving columns
 and appends new columns. A pure reorder records a revision with no table change.
 `SELECT *` and `INSERT` without a column list follow physical order. Name columns
@@ -8334,7 +8340,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 54 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 54 and compiled-schema v14 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

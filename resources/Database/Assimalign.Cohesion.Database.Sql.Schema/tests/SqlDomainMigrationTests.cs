@@ -11,10 +11,13 @@ public sealed class SqlDomainMigrationTests
     public void Plan_DomainWideningWithoutOptIn_ShouldRefuseUnprovenConversion()
     {
         // Arrange
-        SqlCompiledSchema Declare(int precision, int scale) => SqlSchema.Create("typed", schema =>
+        SqlCompiledSchema Declare(int precision, int scale) => SqlSchema.Create("typed", db =>
         {
-            schema.Type<Amount>(type => type.Decimal(precision, scale));
-            schema.Table<Row>("items", table => table.Column(row => row.Value));
+            db.Domain("Amount").DecimalType(precision, scale);
+            db.Schema(schema =>
+            {
+                schema.Table("items", table => table.Column("Value").CustomType("Amount").NotNull());
+            });
         }).Compile();
 
         // Act / Assert
@@ -25,11 +28,14 @@ public sealed class SqlDomainMigrationTests
     public void Plan_DomainScaleChange_ShouldCarryEffectivePreviousAndTargetTypes()
     {
         // Arrange
-        SqlCompiledSchema Declare(int scale) => SqlSchema.Create("typed", schema =>
+        SqlCompiledSchema Declare(int scale) => SqlSchema.Create("typed", db =>
         {
-            schema.AllowDestructiveChanges();
-            schema.Type<Amount>(type => type.Decimal(8, scale));
-            schema.Table<Row>("items", table => table.Column(row => row.Value));
+            db.AllowDestructiveChanges();
+            db.Domain("Amount").DecimalType(8, scale);
+            db.Schema(schema =>
+            {
+                schema.Table("items", table => table.Column("Value").CustomType("Amount").NotNull());
+            });
         }).Compile();
 
         // Act
@@ -43,13 +49,10 @@ public sealed class SqlDomainMigrationTests
         // The portable plan also names partial-index rebuilding around the effective
         // domain change, even though the column's raw CustomType name is unchanged.
         SqlCompiledSchema Partial(SqlCompiledSchema schema) => new(schema.Format, schema.Name, true, schema.Types,
-            schema.Tables.Select(table => new CompiledSchemaTable(table.Name, table.RowType, table.Columns, table.PrimaryKey,
+            schema.Tables.Select(table => new CompiledSchemaTable(table.Name, table.Schema, table.Columns, table.PrimaryKey,
                 [new("ix_value", ["Value"], false, "Value > 0")], table.Constraints)).ToArray(), []);
         var indexed = SqlSchemaMigrationPlanner.Plan(Partial(Declare(3)), Partial(Declare(2)));
         indexed.Operations.Where(operation => operation.Kind is SqlSchemaMigrationOperationKind.DropIndex or SqlSchemaMigrationOperationKind.AddIndex)
             .Select(operation => operation.Kind).ShouldBe([SqlSchemaMigrationOperationKind.DropIndex, SqlSchemaMigrationOperationKind.AddIndex]);
     }
-
-    private readonly record struct Amount(decimal Value);
-    private sealed record Row(Amount Value);
 }

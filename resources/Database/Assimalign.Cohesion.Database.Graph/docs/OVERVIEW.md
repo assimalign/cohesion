@@ -173,6 +173,22 @@ graph. Use `DROP INDEX prices IF EXISTS` when the index might be absent.
 
 [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
 registers `database.Schema(...)` as a callback. Put data repairs before it.
+For example, after `fill-prices` you can declare the property and index with
+the following callback in place of the `SHOW INDEXES` callback above.
+Import `Assimalign.Cohesion.Database.Graph.Schema.Migrations` to use `Schema`.
+
+```csharp
+database.Schema(schema => schema.Node("Item", node =>
+{
+    node.Property("price").Int64Type();
+    node.Index("prices").Exact("price");
+}));
+```
+
+The declaration names the index and its target separately. A property permits
+null unless you call `NotNull()`. The comparison keeps a matching owned index
+and replaces it if its name or definition changes.
+
 A script must fit in `Options.QueryMemoryBudget` (256 MiB by default). Parsing its text has
 a separate allowance of one quarter of that budget, with a floor of 1 MiB. For a large repair
 that fails during parsing (CG05034) or execution (CG05020), raise this option for that start.

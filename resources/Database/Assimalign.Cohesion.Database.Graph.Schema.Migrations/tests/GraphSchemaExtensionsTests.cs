@@ -16,10 +16,7 @@ namespace Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests;
 
 public sealed class GraphSchemaExtensionsTests
 {
-    private sealed record Person(string Name, string? Email);
-    private sealed record Knows(int Since);
-
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A database application applies a declaration at build")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should apply the graph declaration during application build")]
     public async Task Schema_Application_ShouldDeclarePeopleAndRelationships()
     {
         // Arrange
@@ -31,13 +28,14 @@ public sealed class GraphSchemaExtensionsTests
             graph.Options.RootPath = root;
             graph.AddDatabase("people", database => database.Schema(schema =>
             {
-                schema.Node<Person>("Person", node =>
+                schema.Node("Person", node =>
                 {
-                    node.Required(person => person.Name);
-                    node.Index(person => person.Email);
+                    node.Property("Name").StringType().NotNull();
+                    node.Property("Email").StringType();
+                    node.Index("Person_Email").Exact("Email");
                 });
-                schema.Edge<Knows>("KNOWS", "Person", "Person", edge =>
-                    edge.Property(knows => knows.Since));
+                schema.Edge("KNOWS", "Person", "Person", edge =>
+                    edge.Property("Since").Int32Type().NotNull());
             }));
         });
 
@@ -53,7 +51,7 @@ public sealed class GraphSchemaExtensionsTests
         (await GraphFiles.RowsAsync(session, "MATCH ()-[k:KNOWS]->() RETURN k.Since")).ShouldHaveSingleItem()[0].ShouldBe(2020);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - SQL and Graph declarations resolve side by side")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - AddDatabase: Should resolve SQL and Graph declarations side by side")]
     public void AddDatabase_BothNamespaces_ShouldResolveEachBuilder()
     {
         // Arrange
@@ -75,7 +73,7 @@ public sealed class GraphSchemaExtensionsTests
         graphResult.ShouldBeSameAs(graph);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Null receivers, declarations and actions are refused at the call")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should reject null receivers, declarations and actions immediately")]
     public void Schema_NullArgument_ShouldNameIt()
     {
         // Arrange
@@ -99,7 +97,7 @@ public sealed class GraphSchemaExtensionsTests
         });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Invalid declarations leave the builder available for exactly one schema")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should allow one registration after rejecting an invalid declaration")]
     public void Schema_InvalidOrRepeated_ShouldRefuseRegistration()
     {
         // Arrange
@@ -113,6 +111,12 @@ public sealed class GraphSchemaExtensionsTests
             wrong.ParamName.ShouldBe("schema");
             wrong.Message.ShouldStartWith("Schema 'other' cannot be declared for database 'people'.");
             Should.Throw<GraphSchemaException>(() => database.Schema(graph => graph.Edge("K", "A", "B")));
+            var invalid = Should.Throw<GraphSchemaException>(() => database.Schema(graph => graph.Node("Person", node =>
+            {
+                node.Property("Name").StringType();
+                node.Index("nearest").Vector("Name", 2);
+            })));
+            invalid.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03101");
             database.Schema(schema);
             var duplicate = Should.Throw<InvalidOperationException>(() => database.Schema(_ => throw new Exception()));
             duplicate.Message.ShouldBe("Database 'people' already has a schema declaration.");
@@ -123,7 +127,7 @@ public sealed class GraphSchemaExtensionsTests
         Should.Throw<InvalidOperationException>(() => engine.AddDatabase(schema));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Build freezes all three registration paths")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Build: Should freeze all three registration paths")]
     public async Task Schema_AfterBuild_ShouldRefuseEveryChange()
     {
         // Arrange

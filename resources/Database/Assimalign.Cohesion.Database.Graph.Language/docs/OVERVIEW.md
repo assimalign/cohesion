@@ -53,6 +53,12 @@ Standalone CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property
 node-property trigram indexes. The engine can seek equality and string predicates, always
 rechecks stored strings, and scans for patterns shorter than three Unicode code points.
 
+[Graph.Schema](../../Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md)
+builds GQL commands directly in C#. For example, declare
+`node.Property("name").StringType()` and `node.Index("names").Text("name")`
+to include a nullable string in the graph type and create a text index named
+`names`. The renderer quotes the names in both statements.
+
 Read [DESIGN.md](DESIGN.md) for the standard decision, exact clause matrix, AST model, bounds,
 diagnostic codes, and the conformance corpus's relationship to ISO GQL.
 

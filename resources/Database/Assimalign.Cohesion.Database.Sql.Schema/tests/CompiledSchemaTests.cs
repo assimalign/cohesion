@@ -16,17 +16,15 @@ public class CompiledSchemaTests
     {
         SqlCompiledSchema schema = CompileOrders();
 
-        schema.Format.ShouldBe("cohesion/database-schema/v13");
+        schema.Format.ShouldBe("cohesion/database-schema/v14");
         schema.Name.ShouldBe("orders-db");
         schema.Tables.Select(table => table.Name).ShouldBe(["order_lines", "orders"]);
-        schema.Tables[1].RowType.ShouldStartWith("Assimalign.Cohesion.Database.Sql.Schema.Tests:");
-        schema.Tables[1].RowType.ShouldNotContain("Version=");
+        schema.Tables[1].Schema.ShouldBe("dbo");
         schema.Tables[1].Columns.Select(column => column.Name).ShouldBe(["Id", "Total", "CustomerId"]);
         schema.Tables[0].Constraints.ShouldHaveSingleItem().ReferencedObject.ShouldBe("orders");
         schema.Tables.ShouldAllBe(table => table.Owner == DatabaseObjectOwner.Schema);
         schema.Tables.SelectMany(table => table.Indexes).ShouldAllBe(index => index.Owner == DatabaseObjectOwner.Schema);
         schema.Tables[0].Constraints.ShouldHaveSingleItem().Owner.ShouldBe(DatabaseObjectOwner.Schema);
-        schema.Principals.ShouldHaveSingleItem().Grants.ShouldHaveSingleItem().Objects.ShouldBe(["order_lines", "orders"]);
         schema.Hash.Length.ShouldBe(64);
 
         string document = SqlCompiledSchemaSerializer.Serialize(schema);
@@ -88,6 +86,9 @@ public class CompiledSchemaTests
     [InlineData("cohesion/database-schema/v8")]
     [InlineData("cohesion/database-schema/v9")]
     [InlineData("cohesion/database-schema/v10")]
+    [InlineData("cohesion/database-schema/v11")]
+    [InlineData("cohesion/database-schema/v12")]
+    [InlineData("cohesion/database-schema/v13")]
     public void Deserialize_EarlierFormatVersion_ShouldBeRefused(string format)
     {
         // v1 carried the engine model; v2 had no domains or named column types; v3 had no defaults.
@@ -108,46 +109,22 @@ public class CompiledSchemaTests
         SqlCompiledSchemaSerializer.Serialize(second).ShouldBe(SqlCompiledSchemaSerializer.Serialize(first));
     }
 
-    [Fact]
-    public void Compile_WithNestedGenericAndArrayIdentities_ShouldPreserveCanonicalTypeNames()
-    {
-        SqlCompiledSchema schema = SqlSchema.Compile("generic-identities", database =>
-        {
-            database.Table<GenericRow<GenericValue<int[,], string[]>[]>>("arrays", table => table.Key(row => row.Id));
-            database.Table<GenericContainer<int>.Nested<string>>("nested", table => table.Key(row => row.Id));
-        });
-        const string local = "Assimalign.Cohesion.Database.Sql.Schema.Tests:Assimalign.Cohesion.Database.Sql.Schema.Tests.CompiledSchemaTests+";
-        const string system = "System.Private.CoreLib:System.";
-
-        schema.Tables[0].RowType.ShouldBe(
-            local + "GenericRow`1[" + local + "GenericValue`2[" + system + "Int32[,];" + system + "String[]][]]");
-        schema.Tables[1].RowType.ShouldBe(
-            local + "GenericContainer`1+Nested`1[" + system + "Int32;" + system + "String]");
-        schema.CanonicalDocument.ShouldNotContain("Version=");
-        SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument).Hash.ShouldBe(schema.Hash);
-
-        // A declared type is a domain named for its CLR type's simple name (phase E3), which a generic
-        // type's is not: refused, naming the CLR type's identity.
-        SqlSchemaValidationException refused = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("generic-type", database =>
-        {
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Type<GenericValue<decimal?[,], byte[][]>>(type => type.Decimal(18, 2));
-        }));
-        SqlSchemaValidationError error = refused.Errors.ShouldHaveSingleItem();
-        error.Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
-        error.Declaration.ShouldBe(local + "GenericValue`2[" + system + "Nullable`1[" + system + "Decimal][,];" + system + "Byte[][]]");
-        error.Message.ShouldContain("is not a SQL identifier");
-    }
-
     [Fact(DisplayName = "Cohesion Test [Database] - Schema compiler: typed diagnostics name the offending declaration")]
     public void Compile_WithInvalidDeclarations_ShouldReportTypedNamedErrors()
     {
-        SqlSchema declaration = SqlSchema.Create("invalid", database =>
+        SqlSchema declaration = SqlSchema.Create("invalid", db => db.Schema(database =>
         {
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Principal("reader", principal => principal.Grant(SqlPermission.Read, "missing"));
-        });
+            database.Table("orders", table =>
+            {
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            });
+            database.Table("orders", table =>
+            {
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            });
+        }));
 
         SqlSchemaValidationException exception = Should.Throw<SqlSchemaValidationException>(
             () => SqlSchemaCompiler.Compile(declaration));
@@ -156,56 +133,50 @@ public class CompiledSchemaTests
         exception.Diagnostics.ShouldAllBe(diagnostic => diagnostic.Code == "CS03101");
         exception.Diagnostics[0].Message.ShouldBe(exception.Message);
         exception.Errors.ShouldContain(error =>
-            error.Code == SqlSchemaValidationErrorCode.DuplicateDeclaration && error.Declaration == "orders");
-        exception.Diagnostics.Count.ShouldBe(exception.Errors.Count);
-        exception.Diagnostics.ShouldAllBe(diagnostic => diagnostic.Code == "CS03101");
-        exception.Diagnostics[0].Message.ShouldBe(exception.Message);
-        exception.Errors.ShouldContain(error =>
-            error.Code == SqlSchemaValidationErrorCode.UnknownReference && error.Declaration == "reader.missing");
+            error.Code == SqlSchemaValidationErrorCode.DuplicateDeclaration && error.Declaration == "tables.orders");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Schema compiler: invalid references remain typed and named")]
     public void Compile_WithInvalidReferences_ShouldReportPreciseDiagnostics()
     {
-        SqlSchema relational = SqlSchema.Create("invalid-references", database =>
+        SqlSchema relational = SqlSchema.Create("invalid-references", db => db.Schema(database =>
         {
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Table<InvalidOrderLine>("lines", table =>
+            database.Table("orders", table =>
             {
-                table.Key(line => line.Id);
-                table.References<Order>(line => line.OrderId);
-                table.References<Order>(line => line.OrderId);
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
             });
-        });
+            database.Table("lines", table =>
+            {
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_lines").PrimaryKey("Id");
+                table.Constraint("FK_lines_orders_OrderId").ForeignKey("OrderId").References("orders", "Id");
+                table.Column("OrderId").TextType();
+                table.Constraint("FK_lines_orders_OrderId").ForeignKey("OrderId").References("orders", "Id");
+            });
+        }));
         SqlSchemaValidationException relationalError = Should.Throw<SqlSchemaValidationException>(
             () => SqlSchemaCompiler.Compile(relational));
 
         relationalError.Errors.ShouldContain(error =>
             error.Code == SqlSchemaValidationErrorCode.DuplicateDeclaration &&
-            error.Declaration == "FK_lines_orders_OrderId");
+            error.Declaration == "tables.lines.constraints.FK_lines_orders_OrderId");
         relationalError.Errors.ShouldContain(error =>
             error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
-            error.Declaration == "lines.OrderId");
+            error.Declaration == "tables.lines.constraints.FK_lines_orders_OrderId.columns.OrderId");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema compiler: grant declaration order does not affect hashes")]
-    public void Compile_WithEquivalentGrantOrder_ShouldKeepHashStable()
-    {
-        SqlCompiledSchema first = CompileGrants(reverse: false);
-        SqlCompiledSchema second = CompileGrants(reverse: true);
-
-        second.Hash.ShouldBe(first.Hash);
-        first.Principals.ShouldHaveSingleItem().Grants.ShouldHaveSingleItem().Objects.ShouldBe(["order_lines", "orders"]);
-    }
     [Fact(DisplayName = "Cohesion Test [Database] - Migration planner: add table and index use deterministic safe order")]
     public void Plan_FromEmptySchema_ShouldAddTableBeforeIndex()
     {
-        SqlCompiledSchema desired = SqlSchema.Compile("catalog", database =>
-            database.Table<Order>("orders", table =>
+        SqlCompiledSchema desired = SqlSchema.Compile("catalog", db => db.Schema(database =>
+            database.Table("orders", table =>
             {
-                table.Key(order => order.Id);
-                table.Index(order => order.CustomerId);
-            }));
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+                table.Column("CustomerId").BigintType().NotNull();
+                table.Index("IX_orders_CustomerId").BTree("CustomerId");
+            })));
 
         SqlSchemaMigrationPlan plan = SqlSchemaMigrationPlanner.Plan(null, desired);
 
@@ -260,24 +231,6 @@ public class CompiledSchemaTests
             "IX_People_Age"]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Migration planner: unsupported metadata never reports false convergence")]
-    public void Plan_WithMetadataOnlyChange_ShouldFailExplicitly()
-    {
-        SqlCompiledSchema current = SqlSchema.Compile("orders", database =>
-            database.Table<Order>("orders", table => table.Key(order => order.Id)));
-        SqlCompiledSchema desired = SqlSchema.Compile("orders", database =>
-        {
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Principal("reader", principal => principal.Grant(SqlPermission.Read, "orders"));
-        });
-
-        SqlSchemaMigrationException exception = Should.Throw<SqlSchemaMigrationException>(
-            () => SqlSchemaMigrationPlanner.Plan(current, desired));
-
-        exception.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
-        exception.Message.ShouldContain("changes principals");
-    }
-
     [Fact(DisplayName = "Cohesion Test [Database] - Migration planner: column reordering is a destructive table alteration")]
     public void Plan_WithColumnReordered_ShouldRequireDestructiveAlter()
     {
@@ -319,103 +272,86 @@ public class CompiledSchemaTests
 
     private static SqlCompiledSchema CompileOrders(bool linesFirst = false)
     {
-        return SqlSchema.Compile("orders-db", database =>
+        return SqlSchema.Compile("orders-db", db =>
         {
-            database.Type<Money>(type => type.Decimal(18, 2));
-            if (linesFirst)
+            db.Domain("Money").DecimalType(18, 2);
+            db.Schema(database =>
             {
-                AddLines(database);
-                AddOrders(database);
-            }
-            else
-            {
-                AddOrders(database);
-                AddLines(database);
-            }
-
-            database.Principal("reader", principal => principal.Grant(SqlPermission.Read, "orders", "order_lines"));
+                if (linesFirst)
+                {
+                    AddLines(database);
+                    AddOrders(database);
+                }
+                else
+                {
+                    AddOrders(database);
+                    AddLines(database);
+                }
+            });
         });
     }
 
     private static void AddOrders(SqlSchemaBuilder database)
     {
-        database.Table<Order>("orders", table =>
+        database.Table("orders", table =>
         {
-            table.Key(order => order.Id);
-            table.Column(order => order.Total);
-            table.Index(order => order.CustomerId);
+            table.Column("Id").BigintType().NotNull();
+            table.Constraint("PK_orders").PrimaryKey("Id");
+            table.Column("Total").CustomType("Money").NotNull();
+            table.Column("CustomerId").BigintType().NotNull();
+            table.Index("IX_orders_CustomerId").BTree("CustomerId");
         });
     }
 
     private static void AddLines(SqlSchemaBuilder database)
     {
-        database.Table<OrderLine>("order_lines", table =>
+        database.Table("order_lines", table =>
         {
-            table.Key(line => line.Id);
-            table.References<Order>(line => line.OrderId);
-            table.Column(line => line.Quantity);
-            table.Column(line => line.UnitPrice);
+            table.Column("Id").BigintType().NotNull();
+            table.Constraint("PK_order_lines").PrimaryKey("Id");
+            table.Column("OrderId").BigintType().NotNull();
+            table.Constraint("FK_order_lines_orders_OrderId").ForeignKey("OrderId").References("orders", "Id");
+            table.Column("Quantity").IntType().NotNull();
+            table.Column("UnitPrice").CustomType("Money").NotNull();
         });
     }
 
     private static SqlCompiledSchema CompileVersion(bool includeAge, bool allowDestructive = false)
-        => SqlSchema.Compile("people", database =>
+        => SqlSchema.Compile("people", db =>
         {
-            if (allowDestructive)
+            if (allowDestructive) { db.AllowDestructiveChanges(); }
+            db.Schema(database =>
             {
-                database.AllowDestructiveChanges();
-            }
-
-            database.Table<Person>("People", table =>
-            {
-                table.Key(person => person.Id);
-                table.Column(person => person.Name);
-                if (includeAge)
+                database.Table("People", table =>
                 {
-                    table.Column(person => person.Age);
-                }
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_People").PrimaryKey("Id");
+                    table.Column("Name").TextType();
+                    if (includeAge)
+                    {
+                        table.Column("Age").IntType();
+                    }
+                });
             });
         });
 
     private static SqlCompiledSchema CompileIndex(bool useAge)
-        => SqlSchema.Compile("people", database =>
-            database.Table<Person>("People", table =>
+        => SqlSchema.Compile("people", db => db.Schema(database =>
+            database.Table("People", table =>
             {
-                table.Key(person => person.Id);
-                table.Column(person => person.Name);
-                table.Column(person => person.Age);
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_People").PrimaryKey("Id");
+                table.Column("Name").TextType();
+                table.Column("Age").IntType();
                 if (useAge)
                 {
-                    table.Index(person => person.Age);
+                    table.Index("IX_People_Age").BTree("Age");
                 }
                 else
                 {
-                    table.Index(person => person.Name);
+                    table.Index("IX_People_Name").BTree("Name");
                 }
-            }));
-
-    private static SqlCompiledSchema CompileGrants(bool reverse)
-        => SqlSchema.Compile("orders-db", database =>
-        {
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Table<OrderLine>("order_lines", table => table.Key(line => line.Id));
-            if (reverse)
-            {
-                database.Principal("reader", principal =>
-                {
-                    principal.Grant(SqlPermission.Read, "orders");
-                    principal.Grant(SqlPermission.Read, "order_lines");
-                });
-            }
-            else
-            {
-                database.Principal("reader", principal =>
-                {
-                    principal.Grant(SqlPermission.Read, "order_lines");
-                    principal.Grant(SqlPermission.Read, "orders");
-                });
-            }
-        });
+            })));
 
     private static SqlCompiledSchema ReorderedSchema(string[] columnOrder, bool allowDestructive)
         => OrderedSchema(columnOrder, allowDestructive);
@@ -436,7 +372,7 @@ public class CompiledSchemaTests
             "people",
             allowDestructive,
             [],
-            [new CompiledSchemaTable("People", "Tests:Person", columns, new CompiledSchemaKey("PK_People", ["Id"]), [], [])],
+            [new CompiledSchemaTable("People", "dbo", columns, new CompiledSchemaKey("PK_People", ["Id"]), [], [])],
             []);
     }
 
@@ -452,22 +388,10 @@ public class CompiledSchemaTests
             [],
             [new CompiledSchemaTable(
                 tableName,
-                "Tests:Person",
+                "dbo",
                 [new CompiledSchemaColumn(columnName, DatabaseType.Int64, IsNullable: false)],
                 new CompiledSchemaKey(keyName, [columnName]),
                 [new CompiledSchemaIndex(indexName, [columnName])],
                 [])],
             []);
-
-    private readonly record struct Money(decimal Amount);
-    private sealed record Order(long Id, long CustomerId, Money Total);
-    private sealed record OrderLine(long Id, long OrderId, int Quantity, Money UnitPrice);
-    private sealed record InvalidOrderLine(long Id, string OrderId);
-    private sealed record Person(long Id, string Name, int? Age);
-    private sealed record GenericRow<T>(long Id);
-    private sealed record GenericValue<TFirst, TSecond>(TFirst First, TSecond Second);
-    private sealed class GenericContainer<T>
-    {
-        internal sealed record Nested<TNested>(long Id);
-    }
 }

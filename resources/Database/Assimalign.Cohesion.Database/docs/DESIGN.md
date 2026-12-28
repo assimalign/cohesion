@@ -577,7 +577,7 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
     The engines compile the storage mapping alongside the internal rule and messages in
     `Database.Types/shared/DatabaseNames`. The SDK, IDE database tool, SQL schema library and client link only
     the rule module. `GetRefusalMessage` joins the rule and the specific reason for a refusal.
-    Create, open, drop, builder declarations, typed schemas and client settings all report
+    Create, open, drop, builder declarations, compiled schemas and client settings all report
     that sentence. The SDK reports it under `COHDBSDK102`. Servers send it in the existing
     `DatabaseNotFound` startup error before authentication. After version negotiation,
     engine-wide unavailability takes precedence over this check. A default or empty name

@@ -4,16 +4,11 @@ using System.Linq;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
-/// <summary>
-/// Domains in the typed schema (phase E3): <c>schema.Type&lt;T&gt;</c> lowers to a domain named for
-/// <c>T</c>, <c>table.Column(selector, sqlType)</c> declares a column of a named SQL type, the document
-/// format is <c>v3</c>, and the migration planner plans adding and dropping a domain.
-/// </summary>
 public sealed class CompiledSchemaDomainTests
 {
     [Theory(DisplayName = "Cohesion Test [Database] - Schema CHAR: fixed length has its own identity and changing to VARCHAR requires a migration")]
@@ -22,11 +17,16 @@ public sealed class CompiledSchemaDomainTests
     public void Compile_CharacterColumn_ShouldPersistIdentityAndPlanTypeChange(string spelling, int length)
     {
         // Arrange
-        SqlCompiledSchema before = SqlSchema.Compile("crm", schema => schema.Table<Customer>("customers", table => table.Column(customer => customer.Code, spelling)));
-        SqlCompiledSchema after = SqlSchema.Compile("crm", schema =>
+        Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("crm", db => db.Schema(schema =>
+            schema.Table("customers", table => table.Column("Code").CustomType(spelling)))));
+        SqlCompiledSchema before = SqlSchema.Compile("crm", db => db.Schema(schema => schema.Table("customers", table => table.Column("Code").CharType(length))));
+        SqlCompiledSchema after = SqlSchema.Compile("crm", db =>
         {
-            schema.AllowDestructiveChanges();
-            schema.Table<Customer>("customers", table => table.Column(customer => customer.Code, "VARCHAR(3)"));
+            db.AllowDestructiveChanges();
+            db.Schema(schema =>
+            {
+                schema.Table("customers", table => table.Column("Code").VarcharType(3));
+            });
         });
         // Act
         var restored = SqlCompiledSchemaSerializer.Deserialize(before.CanonicalDocument);
@@ -39,57 +39,61 @@ public sealed class CompiledSchemaDomainTests
         after.Hash.ShouldNotBe(before.Hash);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema domains: schema.Type<T> lowers to a domain named for T, and its members' columns are declared with it")]
+    [Fact(DisplayName = "Cohesion Test [Database] - Schema domains: Domain declares a decimal type shared by columns")]
     public void Compile_TypeDeclaration_ShouldLowerToANamedDomain()
     {
         // Act
-        SqlCompiledSchema schema = SqlSchema.Compile("shop", database =>
+        SqlCompiledSchema schema = SqlSchema.Compile("shop", db =>
         {
-            database.Type<Money>(type => type.Decimal(18, 2));
-            database.Table<Product>("products", table =>
+            db.Domain("Money").DecimalType(18, 2);
+            db.Schema(database =>
             {
-                table.Key(product => product.Id);
-                table.Column(product => product.Price);
+                database.Table("products", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_products").PrimaryKey("Id");
+                    table.Column("Price").CustomType("Money").NotNull();
+                });
             });
         });
 
         // Assert
-        schema.Format.ShouldBe("cohesion/database-schema/v13");
+        schema.Format.ShouldBe("cohesion/database-schema/v14");
         schema.Types.ShouldHaveSingleItem().ShouldBe(new CompiledSchemaType("Money", DatabaseType.Decimal, 18, 2));
         schema.Tables[0].Columns[1].ShouldBe(new CompiledSchemaColumn("Price", DatabaseType.Decimal, false, Precision: 18, Scale: 2, CustomType: "Money"));
         SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument).Hash.ShouldBe(schema.Hash);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema domains: table.Column(selector, sqlType) keeps the type as written, after Key or before it")]
+    [Fact(DisplayName = "Cohesion Test [Database] - Schema domains: CustomType keeps the type as written, after Key or before it")]
     public void Compile_ColumnWithSqlType_ShouldKeepTheNameAsWritten()
     {
         // Act: the email column's type is declared after its member was indexed, the code's before its key.
-        SqlCompiledSchema schema = SqlSchema.Compile("crm", database => database.Table<Customer>("customers", table =>
+        SqlCompiledSchema schema = SqlSchema.Compile("crm", db => db.Schema(database => database.Table("customers", table =>
         {
-            table.Column(customer => customer.Code, "VARCHAR(16)");
-            table.Key(customer => customer.Code);
-            table.Index(customer => customer.Email);
-            table.Column(customer => customer.Email, "email");
-        }));
+            table.Column("Code").VarcharType(16);
+            table.Constraint("PK_customers").PrimaryKey("Code");
+            table.Index("IX_customers_Email").BTree("Email");
+            table.Column("Email").CustomType("email");
+        })));
 
-        // Assert: the engine resolves the names; the package keeps them and the CLR storage type.
+        // Assert: the engine resolves the names; external storage remains unknown in the document.
         CompiledSchemaTable customers = schema.Tables.ShouldHaveSingleItem();
         customers.Columns.ShouldBe([
-            new CompiledSchemaColumn("Code", DatabaseType.String, true, CustomType: "VARCHAR(16)"),
-            new CompiledSchemaColumn("Email", DatabaseType.String, true, CustomType: "email"),
+            new CompiledSchemaColumn("Code", DatabaseType.String, true, MaxLength: 16),
+            new CompiledSchemaColumn("Email", null, true, CustomType: "email"),
         ]);
         schema.Types.ShouldBeEmpty();
         SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument).Hash.ShouldBe(schema.Hash);
-        SqlSchema.Compile("crm", database => database.Table<Customer>("customers", table =>
+        SqlSchema.Compile("crm", db => db.Schema(database => database.Table("customers", table =>
         {
-            table.Column(customer => customer.Code, "VARCHAR(16)");
-            table.Key(customer => customer.Code);
-            table.Index(customer => customer.Email);
-            table.Column(customer => customer.Email, "contact_email");
-        })).Hash.ShouldNotBe(schema.Hash, "the column's type name is part of the document");
+            table.Column("Code").VarcharType(16);
+            table.Constraint("PK_customers").PrimaryKey("Code");
+            table.Index("IX_customers_Email").BTree("Email");
+            table.Column("Email").CustomType("contact_email");
+        }))).Hash.ShouldNotBe(schema.Hash, "the column's type name is part of the document");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database] - Schema domains: table.Column(selector, sqlType) refuses a name that is not a type name")]
+    [Theory(DisplayName = "Cohesion Test [Database] - Schema domains: CustomType refuses a name that is not a type name")]
     [InlineData("email; DROP TABLE x")]
     [InlineData("1email")]
     [InlineData("VARCHAR(x)")]
@@ -99,52 +103,81 @@ public sealed class CompiledSchemaDomainTests
     [InlineData("DECIMAL(18, 2, 1)")]
     [InlineData("\"email\"")]
     public void Column_WithMalformedSqlType_ShouldBeRefused(string sqlType)
-        => Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("crm", database => database.Table<Customer>("customers", table =>
+        => Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("crm", db => db.Schema(database => database.Table("customers", table =>
         {
-            table.Key(customer => customer.Code);
-            table.Column(customer => customer.Email, sqlType);
-        }))).Errors.ShouldHaveSingleItem().Declaration.ShouldBe("customers.Email");
+            table.Column("Code").TextType();
+            table.Constraint("PK_customers").PrimaryKey("Code");
+            table.Column("Email").CustomType(sqlType);
+        })))).Errors.ShouldHaveSingleItem().Declaration.ShouldBe("tables.customers.columns.Email.type");
 
     [Fact(DisplayName = "Cohesion Test [Database] - Schema domains: a column declared with two SQL types is refused at the second")]
     public void Column_DeclaredWithTwoSqlTypes_ShouldBeRefused()
-        => Should.Throw<ArgumentException>(() => SqlSchema.Compile("crm", database => database.Table<Customer>("customers", table =>
+        => Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("crm", db => db.Schema(database => database.Table("customers", table =>
         {
-            table.Key(customer => customer.Code);
-            table.Column(customer => customer.Email, "email");
-            table.Column(customer => customer.Email, "contact_email");
-        }))).Message.ShouldContain("already declared with SQL type 'email'");
+            table.Column("Code").TextType();
+            table.Constraint("PK_customers").PrimaryKey("Code");
+            table.Column("Email").CustomType("email");
+            table.Column("Email").CustomType("contact_email");
+        })))).Errors.ShouldHaveSingleItem().Code.ShouldBe(SqlSchemaValidationErrorCode.DuplicateDeclaration);
 
     [Fact(DisplayName = "Cohesion Test [Database] - Schema domains: the planner adds a domain before the tables that use it and drops one after them")]
     public void Plan_DomainAddedAndDropped_ShouldOrderAroundTheTables()
     {
         // Arrange
-        SqlCompiledSchema empty = SqlSchema.Compile("shop", database =>
-            database.Table<Order>("orders", table => table.Key(order => order.Id)));
-        SqlCompiledSchema withPrice = SqlSchema.Compile("shop", database =>
-        {
-            database.Type<Money>(type => type.Decimal(18, 2));
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Table<Product>("products", table =>
+        SqlCompiledSchema empty = SqlSchema.Compile("shop", db => db.Schema(database =>
+            database.Table("orders", table =>
             {
-                table.Key(product => product.Id);
-                table.Column(product => product.Price);
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            })));
+        SqlCompiledSchema withPrice = SqlSchema.Compile("shop", db =>
+        {
+            db.Domain("Money").DecimalType(18, 2);
+            db.Schema(database =>
+            {
+                database.Table("orders", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_orders").PrimaryKey("Id");
+                });
+                database.Table("products", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_products").PrimaryKey("Id");
+                    table.Column("Price").CustomType("Money").NotNull();
+                });
             });
         });
-        SqlCompiledSchema widened = SqlSchema.Compile("shop", database =>
+        SqlCompiledSchema widened = SqlSchema.Compile("shop", db =>
         {
-            database.AllowDestructiveChanges();
-            database.Type<Money>(type => type.Decimal(19, 4));
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Table<Product>("products", table =>
+            db.AllowDestructiveChanges();
+            db.Domain("Money").DecimalType(19, 4);
+            db.Schema(database =>
             {
-                table.Key(product => product.Id);
-                table.Column(product => product.Price);
+                database.Table("orders", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_orders").PrimaryKey("Id");
+                });
+                database.Table("products", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_products").PrimaryKey("Id");
+                    table.Column("Price").CustomType("Money").NotNull();
+                });
             });
         });
-        SqlCompiledSchema dropped = SqlSchema.Compile("shop", database =>
+        SqlCompiledSchema dropped = SqlSchema.Compile("shop", db =>
         {
-            database.AllowDestructiveChanges();
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
+            db.AllowDestructiveChanges();
+            db.Schema(database =>
+            {
+                database.Table("orders", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_orders").PrimaryKey("Id");
+                });
+            });
         });
 
         // Act
@@ -179,7 +212,7 @@ public sealed class CompiledSchemaDomainTests
             "shop",
             allowsDestructiveChanges: false,
             [new CompiledSchemaType("Acme:Money", DatabaseType.Decimal, 18, 2)],
-            [new CompiledSchemaTable("t", "Tests:T", [new CompiledSchemaColumn("c", DatabaseType.String, true, CustomType: "x y")], null, [], [])],
+            [new CompiledSchemaTable("t", "dbo", [new CompiledSchemaColumn("c", DatabaseType.String, true, CustomType: "x y")], null, [], [])],
             []));
 
         // Assert
@@ -201,7 +234,7 @@ public sealed class CompiledSchemaDomainTests
     [InlineData("VARCHAR(1", false)]
     [InlineData("VARCHAR(1)x", false)]
     public void IsTypeName_ShouldAcceptOnlyTheShape(string text, bool expected)
-        => CompiledSchemaTypeNames.IsTypeName(text).ShouldBe(expected);
+        => SqlTypeModifiers.IsTypeName(text).ShouldBe(expected);
 
     [Theory(DisplayName = "Cohesion Test [Database] - Schema domains: SERIAL names are refused before provisioning")]
     [InlineData("serial")][InlineData("bigserial")][InlineData("smallserial")]
@@ -217,9 +250,4 @@ public sealed class CompiledSchemaDomainTests
         error.Message.ShouldContain("CK00001", Case.Sensitive);
         error.Message.ShouldContain("GENERATED BY DEFAULT AS IDENTITY", Case.Sensitive);
     }
-
-    private readonly record struct Money(decimal Amount);
-    private sealed record Product(long Id, Money Price);
-    private sealed record Order(long Id);
-    private sealed record Customer(string Code, string Email);
 }

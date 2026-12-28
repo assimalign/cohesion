@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
+
 namespace Assimalign.Cohesion.Database.Sql.Schema;
 
 /// <summary>Describes one ordered migration operation.</summary>
@@ -16,6 +18,7 @@ public sealed class SqlSchemaMigrationOperation
     /// <param name="index">The desired index definition, when applicable.</param>
     /// <param name="constraint">The constraint definition, when applicable.</param>
     /// <param name="domain">The domain definition, when applicable.</param>
+    /// <param name="schemaName">The SQL schema of the affected object.</param>
     public SqlSchemaMigrationOperation(
         SqlSchemaMigrationOperationKind kind,
         SqlSchemaMigrationSafety safety,
@@ -26,8 +29,11 @@ public sealed class SqlSchemaMigrationOperation
         CompiledSchemaColumn? previousColumn = null,
         CompiledSchemaIndex? index = null,
         CompiledSchemaConstraint? constraint = null,
-        CompiledSchemaType? domain = null)
+        CompiledSchemaType? domain = null,
+        string? schemaName = null)
     {
+        SchemaName = SqlTableId.Normalize(schemaName ?? table?.Schema ??
+            (kind is SqlSchemaMigrationOperationKind.AddSchema or SqlSchemaMigrationOperationKind.DropSchema ? objectName : "dbo"));
         Domain = domain;
         ArgumentException.ThrowIfNullOrWhiteSpace(objectName);
         Kind = kind;
@@ -47,6 +53,10 @@ public sealed class SqlSchemaMigrationOperation
     public SqlSchemaMigrationSafety Safety { get; }
     /// <summary>Gets the affected object name.</summary>
     public string ObjectName { get; }
+    /// <summary>
+    /// Gets the SQL schema of the affected object.
+    /// </summary>
+    public string SchemaName { get; }
     /// <summary>Gets the owning table name.</summary>
     public string? ParentName { get; }
     /// <summary>Gets the desired table definition.</summary>

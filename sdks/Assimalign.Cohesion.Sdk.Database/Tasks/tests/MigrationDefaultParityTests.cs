@@ -276,6 +276,6 @@ public sealed class MigrationDefaultParityTests
             ? [new("Id", DatabaseType.Int64, false)]
             : [new("Id", DatabaseType.Int64, false), new("Quantity", type.Value, false, DefaultLiteral: literal)];
         return new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", allowDestructiveChanges, [],
-            [new CompiledSchemaTable("Orders", "Tests:Order", columns, new CompiledSchemaKey("PK_Orders", ["Id"]), [], [])], []);
+            [new CompiledSchemaTable("Orders", "dbo", columns, new CompiledSchemaKey("PK_Orders", ["Id"]), [], [])], []);
     }
 }

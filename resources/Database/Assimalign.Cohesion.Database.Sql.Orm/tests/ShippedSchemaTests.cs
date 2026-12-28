@@ -19,29 +19,34 @@ public class ShippedSchemaTests
     public void Build_WithDefaultNames_ShouldMatchSchema()
     {
         // Arrange
-        SqlCompiledSchema schema = SqlSchema.Compile("Social", database =>
+        SqlCompiledSchema schema = SqlSchema.Compile("Social", db => db.Schema(database =>
         {
-            database.Table<SchemaRows.User>(user =>
+            database.Table("User", user =>
             {
-                user.PrimaryKey(u => u.Id);
-                user.Column(u => u.InfoGivenName);
-                user.Column(u => u.InfoSurname);
+                user.Column("Id").BigintType().NotNull();
+                user.Constraint("PK_User").PrimaryKey("Id");
+                user.Column("InfoGivenName").TextType();
+                user.Column("InfoSurname").TextType();
             });
-            database.Table<SchemaRows.UserNotification>(notification =>
+            database.Table("UserNotification", notification =>
             {
-                notification.PrimaryKey(n => n.Id);
-                notification.Column(n => n.Message);
-                notification.References<SchemaRows.User>(n => n.UserId);
+                notification.Column("Id").BigintType().NotNull();
+                notification.Constraint("PK_UserNotification").PrimaryKey("Id");
+                notification.Column("Message").TextType();
+                notification.Column("UserId").BigintType().NotNull();
+                notification.Constraint("FK_UserNotification_User_UserId").ForeignKey("UserId").References("User", "Id");
             });
 
-            // A shipped schema cannot declare a key of two columns yet, so this table has none.
-            database.Table<SchemaRows.Follows>(follows =>
+            database.Table("Follows", follows =>
             {
-                follows.References<SchemaRows.User>(f => f.FollowerId);
-                follows.References<SchemaRows.User>(f => f.FollowedId);
-                follows.Column(f => f.Since);
+                follows.Constraint("PK_Follows").PrimaryKey("FollowerId", "FollowedId");
+                follows.Column("FollowerId").BigintType().NotNull();
+                follows.Constraint("FK_Follows_User_FollowerId").ForeignKey("FollowerId").References("User", "Id");
+                follows.Column("FollowedId").BigintType().NotNull();
+                follows.Constraint("FK_Follows_User_FollowedId").ForeignKey("FollowedId").References("User", "Id");
+                follows.Column("Since").TimestampType().NotNull();
             });
-        });
+        }));
 
         // Act
         SqlModel model = Build(SqlModelBuilderTests.ConfigureSocial);
@@ -54,13 +59,14 @@ public class ShippedSchemaTests
     public void Build_WithValueObjectAndTwoClassesOnOneTable_ShouldMatchSchema()
     {
         // Arrange
-        SqlCompiledSchema schema = SqlSchema.Compile("Accounts", database => database.Table<SchemaRows.Account>(account =>
+        SqlCompiledSchema schema = SqlSchema.Compile("Accounts", db => db.Schema(database => database.Table("Account", account =>
         {
-            account.PrimaryKey(a => a.Id);
-            account.Column(a => a.FirstName);
-            account.Column(a => a.LastName);
-            account.Column(a => a.Biography);
-        }));
+            account.Column("Id").BigintType().NotNull();
+            account.Constraint("PK_Account").PrimaryKey("Id");
+            account.Column("FirstName").TextType();
+            account.Column("LastName").TextType();
+            account.Column("Biography").TextType();
+        })));
 
         // Act
         SqlModel model = Build(SqlModelBuilderTests.ConfigureAccount);
@@ -76,17 +82,18 @@ public class ShippedSchemaTests
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Shipped schema: Should match one class on two tables")]
     public void Build_WithOneClassOnTwoTables_ShouldMatchSchema()
     {
-        SqlCompiledSchema schema = SqlSchema.Compile("Users", database =>
+        SqlCompiledSchema schema = SqlSchema.Compile("Users", db => db.Schema(database =>
         {
-            database.Table<SchemaRows.User>(user => user.PrimaryKey(u => u.Id));
-            database.Table<SchemaRows.UserInfo>(info =>
+            database.Table("User", user => { user.Column("Id").BigintType().NotNull(); user.Constraint("PK_User").PrimaryKey("Id"); });
+            database.Table("UserInfo", info =>
             {
-                info.PrimaryKey(i => i.UserId);
-                info.References<SchemaRows.User>(i => i.UserId);
-                info.Column(i => i.GivenName);
-                info.Column(i => i.Surname);
+                info.Column("UserId").BigintType().NotNull();
+                info.Constraint("PK_UserInfo").PrimaryKey("UserId");
+                info.Constraint("FK_UserInfo_User_UserId").ForeignKey("UserId").References("User", "Id");
+                info.Column("GivenName").TextType();
+                info.Column("Surname").TextType();
             });
-        });
+        }));
 
         SqlModel model = Build(SqlSplitTableTests.ConfigureUser);
 

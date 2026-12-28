@@ -404,7 +404,9 @@ For a declared database the engine can finish an interrupted
 before provisioning begins.
 
 The SQL engine runs static and supplied scripts before Hosting starts servers.
-`Database.Sql.Schema.Migrations` supplies one script for each changed declaration.
+`Database.Sql.Schema.Migrations` supplies one script per changed database declaration.
+The first schema, domain or destructive policy call reserves that script's position.
+Each schema callback names a namespace or selects the default `dbo`.
 A failed statement stops Build. Earlier statements remain committed and the same
 script resumes on restart. Verify checks the recorded declaration and receipts
 without executing a returned script. Hosting has no schema migration worker.

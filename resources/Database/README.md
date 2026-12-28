@@ -56,19 +56,22 @@ the area root.
 The root owns the object-ownership contract (`DatabaseObjectOwner`,
 `DatabaseObjectLockedException`) shared by four model catalogs. Each model owns
 its provisioning vocabulary. [Database.Sql.Schema](Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md)
-supplies SQL declarations, compilation, canonical serialization and migration
-planning. The SDK build task uses it without referencing the SQL engine or transports.
+compiles string-named tables, columns, keys and indexes. One database can declare
+`dbo` and several named SQL schemas. The SDK uses the same compiler, canonical
+serializer and migration planner without referencing the SQL engine or transports.
 
 [Database.Sql.Schema.Migrations](Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
-adds the typed builder extensions. Its supplier reads `dbo.__cohesion_schema` and
+adds the `Schema`, `Domain` and `AllowDestructiveChanges` builder extensions.
+Its supplier reads `dbo.__cohesion_schema` and
 returns one script for a changed declaration. The last statement records the new
 document. The SQL engine runs declared scripts in order during Build. Each statement
 commits independently. After interruption, supply the same declaration to resume
 after the committed prefix. Verify checks the recorded state without executing scripts.
 
 [Database.Graph.Schema](Assimalign.Cohesion.Database.Graph.Schema/docs/OVERVIEW.md)
-turns C# declarations of nodes, edges and indexes into GQL statements. It has no
-compiled document and does not reference the Graph engine.
+turns named nodes, edges, properties and indexes into GQL statements. Choose each
+property's type explicitly and use `NotNull()` for required values. Index names
+are unique across the graph. The library has no dependency on the Graph engine.
 [Database.Graph.Schema.Migrations](Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
 compares the declaration with the graph type, indexes and ownership at startup.
 It registers one callback and stores no schema history. A named Graph script runs
@@ -126,21 +129,20 @@ integrations, and the client and test packages. The area has more
 projects than one readable diagram holds; the table below and `docs/DEPENDENCIES.md` carry
 them all.
 
-The Graph engine, client and schema library share the wire types. The engine and the
-schema library also share the language. The migrations library depends on both
-the engine and the declaration library.
+The Graph engine and client share the wire types. The engine and schema library
+share the language. The migrations library depends on the engine and the
+declaration library.
 
 ```mermaid
 flowchart LR
     Schema["Database.Graph.Schema"] --> Root["Database"]
     Schema --> Lang["Database.Graph.Language"]
-    Schema --> Wire["Database.Graph.Protocol"]
     Schema --> Types["Database.Types"]
     Migrations["Database.Graph.Schema.Migrations"] --> Schema
     Migrations --> Engine["Database.Graph"]
     Engine --> Root
     Engine --> Lang
-    Engine --> Wire
+    Engine --> Wire["Database.Graph.Protocol"]
     Engine --> Types
     Client["Database.Graph.Client"] --> Wire
     Client --> Types

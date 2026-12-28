@@ -29,13 +29,14 @@ public sealed partial class DatabaseTcpSdkHostTests
         try
         {
             await RunRollbackSampleAsync(path, refuse: false, timeout.Token);
-            var newer = SqlSchema.Create("sample", schema => schema.Table<NewOrder>("orders", table =>
+            var newer = SqlSchema.Create("sample", db => db.Schema(schema => schema.Table("orders", table =>
             {
-                table.Key(order => order.Id);
-                table.Column(order => order.Item);
-                table.Column(order => order.Newer);
-                table.Index(order => order.Item);
-            }));
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+                table.Column("Item").TextType();
+                table.Column("Newer").IntType();
+                table.Index("IX_orders_Item").BTree("Item");
+            })));
             var seed = SqlDatabaseEngine.CreateBuilder("seed");
             seed.Options.RootPath = path;
             seed.AddDatabase(newer);
@@ -127,5 +128,4 @@ public sealed partial class DatabaseTcpSdkHostTests
             if (output is not null) { _ = await output; }
         }
     }
-    private sealed record NewOrder(long Id, string Item, int? Newer);
 }

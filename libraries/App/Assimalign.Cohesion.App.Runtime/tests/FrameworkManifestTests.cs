@@ -221,6 +221,25 @@ public sealed class FrameworkManifestTests
         ReadFrameworkCondition((string?)appGroup.Attribute("Condition")).ShouldBe(AppFramework);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Framework] - App.Database: Should expose both schema builders and their migrations to SDK consumers")]
+    public void AreaManifests_DatabaseSchemaPackages_ShouldBePublic()
+    {
+        // Arrange
+        var database = LoadFrameworkGroups()[$"{AppFramework}.Database"];
+
+        // Act
+        var visible = ReadItems(database, "CohesionFrameworkAssembly");
+        var privateMembers = ReadItems(database, "CohesionFrameworkPrivateAssembly");
+
+        // Assert
+        foreach (string package in new[] { "Sql.Schema", "Sql.Schema.Migrations", "Graph.Schema", "Graph.Schema.Migrations" })
+        {
+            string assembly = $"Assimalign.Cohesion.Database.{package}";
+            visible.ShouldContain(assembly);
+            privateMembers.ShouldNotContain(assembly);
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Framework] - split membership groups retain public, private and analyzer entries")]
     public void ReadAreaFrameworkGroup_SplitItemKinds_ShouldRetainEveryMember()
     {

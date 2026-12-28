@@ -11,18 +11,18 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
 public class CompiledSchemaValidationTests
 {
-    private sealed record SpatialRow(int Id, DatabaseGeometry Location, DatabaseGeography Position);
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Spatial CLR properties cannot become SQL storage columns")]
-    public void Compile_SpatialColumn_ShouldRefuseClrDeclaration()
+    [Fact(DisplayName = "Cohesion Test [Database] - Spatial types cannot be used as custom types")]
+    public void Compile_SpatialColumn_ShouldRefuseCustomDeclaration()
     {
-        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("shapes", database =>
-            database.Table<SpatialRow>("items", table =>
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("shapes", db => db.Schema(database =>
+            database.Table("items", table =>
             {
-                table.Key(row => row.Id);
-                table.Column(row => row.Location);
-                table.Column(row => row.Position);
-            })));
+                table.Column("Id").IntType().NotNull();
+                table.Constraint("PK_items").PrimaryKey("Id");
+                table.Column("Location").CustomType("GEOMETRY");
+                table.Column("Position").CustomType("GEOGRAPHY");
+            }))));
         foreach (var name in new[] { "Location", "Position" })
         {
             failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
@@ -30,44 +30,41 @@ public class CompiledSchemaValidationTests
         }
     }
 
-    private enum Mood { Blue, Red }
-    private sealed record EnumRow(int Id, Mood Value);
-
-    [Fact(DisplayName = "Cohesion Test [Database] - Typed schemas defer named CLR enum column resolution to the catalog")]
+    [Fact(DisplayName = "Cohesion Test [Database] - Schema declarations defer named enum column resolution to the catalog")]
     public void Compile_NamedEnumColumn_ShouldPreserveTypeName()
     {
-        var typed = SqlSchema.Compile("app", database =>
-            database.Table<EnumRow>("items", table =>
+        var typed = SqlSchema.Compile("app", db => db.Schema(database =>
+            database.Table("items", table =>
             {
-                table.Key(row => row.Id);
-                table.Column(row => row.Value, "mood");
-            }));
+                table.Column("Id").IntType().NotNull();
+                table.Constraint("PK_items").PrimaryKey("Id");
+                table.Column("Value").CustomType("mood").NotNull();
+            })));
         var column = typed.Tables.Single().Columns.Single(item => item.Name == "Value");
-        column.Type.ShouldBe(DatabaseType.Int32);
+        column.Type.ShouldBeNull();
         column.CustomType.ShouldBe("mood");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Compiled schemas refuse inline SQL enum declarations")]
     public void Compile_InlineEnumColumn_ShouldReportUnsupportedType()
     {
-        var table = new CompiledSchemaTable("items", "Row",
+        var table = new CompiledSchemaTable("items", "dbo",
             [new CompiledSchemaColumn("v", DatabaseType.String, true, CustomType: "ENUM ('blue','red')")], null, [], []);
         var compiled = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
             SqlCompiledSchema.CurrentFormat, "items", false, [], [table], []));
         compiled.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType);
     }
 
-    private sealed record ArrayRow(int Id, int?[] Values);
-
     [Fact(DisplayName = "Cohesion Test [Database] - Code-first array columns retain the unsupported type diagnostic")]
-    public void Compile_ArrayColumn_ShouldRefuseClrDeclaration()
+    public void Compile_ArrayColumn_ShouldRefuseCustomDeclaration()
     {
-        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("arrays", database =>
-            database.Table<ArrayRow>("items", table =>
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("arrays", db => db.Schema(database =>
+            database.Table("items", table =>
             {
-                table.Key(row => row.Id);
-                table.Column(row => row.Values);
-            })));
+                table.Column("Id").IntType().NotNull();
+                table.Constraint("PK_items").PrimaryKey("Id");
+                table.Column("Values").CustomType("INT[]");
+            }))));
         failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
             error.Declaration.Contains("Values"));
     }
@@ -79,7 +76,7 @@ public class CompiledSchemaValidationTests
     [InlineData(DatabaseType.Array)]
     public void Create_UnsupportedColumnAndDomain_ShouldReportUnsupportedTypes(DatabaseType type)
     {
-        var table = new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn("v", type, true)], null, [], []);
+        var table = new CompiledSchemaTable("items", "dbo", [new CompiledSchemaColumn("v", type, true)], null, [], []);
         var domain = new CompiledSchemaType("embedding", type, null, null);
         var failure = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
             SqlCompiledSchema.CurrentFormat, "items", false, [domain], [table], []));
@@ -92,7 +89,7 @@ public class CompiledSchemaValidationTests
     {
         var table = new CompiledSchemaTable(
             "orders",
-            "Example.Order",
+            "dbo",
             [
                 new CompiledSchemaColumn("Id", DatabaseType.Int64, false),
                 new CompiledSchemaColumn("id", DatabaseType.String, false),
@@ -120,14 +117,14 @@ public class CompiledSchemaValidationTests
     {
         var orders = new CompiledSchemaTable(
             "orders",
-            "Example.Order",
+            "dbo",
             [new CompiledSchemaColumn("Id", DatabaseType.Int64, false)],
             new CompiledSchemaKey("PK_orders", ["Id"]),
             [],
             []);
         var lines = new CompiledSchemaTable(
             "order_lines",
-            "Example.OrderLine",
+            "dbo",
             [
                 new CompiledSchemaColumn("Id", DatabaseType.Int64, false),
                 new CompiledSchemaColumn("OrderId", DatabaseType.String, false),
@@ -139,7 +136,7 @@ public class CompiledSchemaValidationTests
                 CompiledSchemaConstraintKind.Reference,
                 ["OrderId"],
                 "orders",
-                ["Id"])]);
+                ["Id"], ReferencedSchema: "dbo")]);
 
         SqlSchemaValidationException exception = Should.Throw<SqlSchemaValidationException>(() =>
             CreateSchema([lines, orders]));
@@ -181,13 +178,13 @@ public class CompiledSchemaValidationTests
     public void Deserialize_WithNullCollection_ShouldReportCollectionPath()
     {
         string document = SqlCompiledSchemaSerializer.Serialize(CreateSchema([CreateOrdersTable()]));
-        string malformed = document.Replace("\"principals\":[]", "\"principals\":null", StringComparison.Ordinal);
+        string malformed = document.Replace("\"schemas\":[]", "\"schemas\":null", StringComparison.Ordinal);
         malformed.ShouldNotBe(document);
 
         SqlSchemaValidationException exception = Should.Throw<SqlSchemaValidationException>(() =>
             SqlCompiledSchemaSerializer.Deserialize(malformed));
 
-        exception.Errors.ShouldHaveSingleItem().Declaration.ShouldBe("schema.principals");
+        exception.Errors.ShouldHaveSingleItem().Declaration.ShouldBe("schema.schemas");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Compiled schema canonicalization: semantic set ordering is stable")]
@@ -203,34 +200,8 @@ public class CompiledSchemaValidationTests
         first.Tables.Select(table => table.Name).ShouldBe(["alpha", "beta"]);
         first.Tables[0].Indexes.Select(index => index.Name).ShouldBe(["IX_alpha_a", "IX_alpha_z"]);
         first.Tables[0].Constraints.Select(constraint => constraint.Name).ShouldBe(["CK_alpha_a", "CK_alpha_z"]);
-        first.Principals[0].Grants.Select(grant => grant.Permission).ShouldBe([SqlPermission.Read, SqlPermission.Write]);
-        first.Principals[0].Grants[0].Objects.ShouldBe(["alpha", "beta"]);
+        first.Schemas.ShouldBe(["East", "West"]);
         SqlCompiledSchemaSerializer.Serialize(SqlCompiledSchemaSerializer.Deserialize(document)).ShouldBe(document);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Database] - Compiled schema validation: a permission is granted once per principal")]
-    public void Create_WithRepeatedPermissionGrant_ShouldReportGrantPath()
-    {
-        CompiledSchemaTable table = CreateOrdersTable();
-        var principal = new CompiledSchemaPrincipal(
-            "reader",
-            [
-                new CompiledSchemaGrant(SqlPermission.Read, ["orders"]),
-                new CompiledSchemaGrant(SqlPermission.Read, ["orders"]),
-            ]);
-
-        SqlSchemaValidationException exception = Should.Throw<SqlSchemaValidationException>(() =>
-            new SqlCompiledSchema(
-                SqlCompiledSchema.CurrentFormat,
-                "orders",
-                false,
-                [],
-                [table],
-                [principal]));
-
-        SqlSchemaValidationError error = exception.Errors.ShouldHaveSingleItem();
-        error.Code.ShouldBe(SqlSchemaValidationErrorCode.DuplicateDeclaration);
-        error.Declaration.ShouldBe("principals.reader.grants[1]");
     }
 
     private static SqlCompiledSchema CreateSchema(IReadOnlyList<CompiledSchemaTable> tables)
@@ -245,7 +216,7 @@ public class CompiledSchemaValidationTests
     private static CompiledSchemaTable CreateOrdersTable()
         => new(
             "orders",
-            "Example.Order",
+            "dbo",
             [new CompiledSchemaColumn("Id", DatabaseType.Int64, false)],
             new CompiledSchemaKey("PK_orders", ["Id"]),
             [],
@@ -259,17 +230,17 @@ public class CompiledSchemaValidationTests
             ["Id"],
             null,
             [],
-            new CompiledSchemaExpression("p0"));
+            new CompiledSchemaExpression("Id > 0"));
         var checkZ = new CompiledSchemaConstraint(
             "CK_alpha_z",
             CompiledSchemaConstraintKind.Check,
             ["Id"],
             null,
             [],
-            new CompiledSchemaExpression("p0"));
+            new CompiledSchemaExpression("Id < 100"));
         var alpha = new CompiledSchemaTable(
             "alpha",
-            "Example.Alpha",
+            "dbo",
             [new CompiledSchemaColumn("Id", DatabaseType.Int64, false)],
             new CompiledSchemaKey("PK_alpha", ["Id"]),
             reverse
@@ -278,18 +249,11 @@ public class CompiledSchemaValidationTests
             reverse ? [checkZ, checkA] : [checkA, checkZ]);
         var beta = new CompiledSchemaTable(
             "beta",
-            "Example.Beta",
+            "dbo",
             [new CompiledSchemaColumn("Id", DatabaseType.Int64, false)],
             new CompiledSchemaKey("PK_beta", ["Id"]),
             [],
             []);
-        var read = new CompiledSchemaGrant(
-            SqlPermission.Read,
-            reverse ? ["beta", "alpha"] : ["alpha", "beta"]);
-        var write = new CompiledSchemaGrant(
-            SqlPermission.Write,
-            reverse ? ["beta", "alpha"] : ["alpha", "beta"]);
-
         return new SqlCompiledSchema(
             SqlCompiledSchema.CurrentFormat,
             "canonical",
@@ -304,6 +268,6 @@ public class CompiledSchemaValidationTests
                     new CompiledSchemaType("ZType", DatabaseType.Decimal, 18, 2),
                 ],
             reverse ? [beta, alpha] : [alpha, beta],
-            [new CompiledSchemaPrincipal("reader", reverse ? [write, read] : [read, write])]);
+            reverse ? ["West", "East"] : ["East", "West"]);
     }
 }

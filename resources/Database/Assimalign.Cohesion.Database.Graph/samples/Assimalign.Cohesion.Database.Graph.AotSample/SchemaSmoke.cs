@@ -11,9 +11,6 @@ namespace Assimalign.Cohesion.Database.Graph.AotSample;
 
 internal static class SchemaSmoke
 {
-    private sealed record Person(string Name, string? Email);
-    private sealed record Knows(int Since);
-
     internal static async Task RunAsync(CancellationToken cancellationToken = default)
     {
         var root = Directory.CreateTempSubdirectory();
@@ -35,13 +32,17 @@ internal static class SchemaSmoke
                 database.Script("founder", "INSERT (:Person {Name: 'Ada'})");
                 database.Schema(schema =>
                 {
-                    schema.Node<Person>("Person", node =>
+                    schema.Node("Person", node =>
                     {
-                        node.Required(person => person.Name);
-                        if (changed) { node.TextIndex(person => person.Email); }
-                        else { node.Index(person => person.Name); }
+                        node.Property("Name").StringType().NotNull();
+                        if (changed)
+                        {
+                            node.Property("Email").StringType();
+                            node.Index("Person_Email_Text").Text("Email");
+                        }
+                        else { node.Index("Person_Name").Exact("Name"); }
                     });
-                    schema.Edge<Knows>("KNOWS", "Person", "Person", edge => edge.Property(knows => knows.Since));
+                    schema.Edge("KNOWS", "Person", "Person", edge => edge.Property("Since").Int32Type().NotNull());
                 });
             });
             await using var engine = await builder.BuildAsync(cancellationToken);

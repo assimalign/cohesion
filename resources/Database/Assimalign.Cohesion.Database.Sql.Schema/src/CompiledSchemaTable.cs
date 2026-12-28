@@ -13,7 +13,7 @@ public sealed class CompiledSchemaTable
 {
     /// <summary>Initializes a compiled table.</summary>
     /// <param name="name">The stable table name.</param>
-    /// <param name="rowType">The stable CLR row type identifier.</param>
+    /// <param name="schema">The SQL schema name.</param>
     /// <param name="columns">The ordered columns.</param>
     /// <param name="primaryKey">The primary key.</param>
     /// <param name="indexes">The secondary indexes.</param>
@@ -21,16 +21,14 @@ public sealed class CompiledSchemaTable
     [JsonConstructor]
     public CompiledSchemaTable(
         string name,
-        string rowType,
+        string schema,
         IReadOnlyList<CompiledSchemaColumn> columns,
         CompiledSchemaKey? primaryKey,
         IReadOnlyList<CompiledSchemaIndex> indexes,
         IReadOnlyList<CompiledSchemaConstraint> constraints)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentException.ThrowIfNullOrWhiteSpace(rowType);
         Name = name;
-        RowType = rowType;
+        Schema = SqlTableId.Normalize(schema);
         Columns = Snapshot(columns);
         PrimaryKey = primaryKey;
         Indexes = CompiledSchemaSnapshots.CopySorted(
@@ -51,8 +49,10 @@ public sealed class CompiledSchemaTable
     /// <summary>Gets the stable table name.</summary>
     public string Name { get; }
 
-    /// <summary>Gets the stable CLR row type identifier.</summary>
-    public string RowType { get; }
+    /// <summary>Gets the SQL schema name.</summary>
+    public string Schema { get; }
+
+    internal SqlTableId Id => new(Schema, Name);
 
     /// <summary>Gets the ordered columns.</summary>
     public IReadOnlyList<CompiledSchemaColumn> Columns { get; }
@@ -75,13 +75,7 @@ public sealed class CompiledSchemaTable
             var column = values[index];
             if (column is not null)
             {
-                if (column.Type is DatabaseType.String or DatabaseType.Character && column.CustomType is { } name
-                    && SqlTypeModifiers.TrySplit(name, out string typeName, out int? length, out _)
-                    && SqlTypeModifiers.StorageType(typeName) is DatabaseType.Character)
-                {
-                    column = column with { Type = DatabaseType.Character, MaxLength = length ?? 1 };
-                }
-                else if (column.Type == DatabaseType.Character && column.CustomType is null)
+                if (column.Type == DatabaseType.Character && column.CustomType is null)
                 {
                     column = column with { MaxLength = column.MaxLength ?? 1 };
                 }

@@ -453,8 +453,16 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         var mismatch = Should.Throw<ArgumentException>(() => builder.AddDatabase("reports", database => database.Schema(_sales)));
         var twice = Should.Throw<InvalidOperationException>(() => builder.AddDatabase("ledger", database =>
         {
-            database.Schema(schema => schema.Table<Order>("orders", table => table.Key(order => order.Id)));
-            database.Schema(schema => schema.Table<Order>("orders", table => table.Key(order => order.Id)));
+            database.Schema(schema => schema.Table("orders", table =>
+            {
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            }));
+            database.Schema(schema => schema.Table("orders", table =>
+            {
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            }));
         }));
         var mode = Should.Throw<ArgumentOutOfRangeException>(() => builder.AddDatabase("audit", database => database.Provisioning = (SqlProvisioningMode)7));
 
@@ -462,7 +470,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         configured.ShouldBe(1);
         duplicate.Message.ShouldBe("SQL engine 'declarations' already declares database 'sales'.");
         mismatch.ParamName.ShouldBe("schema");
-        twice.Message.ShouldBe("Database 'ledger' already has a schema declaration.");
+        twice.Message.ShouldBe("Schema 'dbo' has already been declared.");
         mode.ParamName.ShouldBe("value");
     }
 
@@ -525,12 +533,13 @@ public sealed class SqlEngineProvisioningTests : IDisposable
 
     private const string createOrders = "CREATE TABLE orders (Id BIGINT NOT NULL, Item TEXT, CONSTRAINT PK_orders PRIMARY KEY (Id))";
 
-    private static readonly SqlSchema _sales = SqlSchema.Create("sales", schema =>
-        schema.Table<Order>("orders", table =>
+    private static readonly SqlSchema _sales = SqlSchema.Create("sales", db => db.Schema(schema =>
+        schema.Table("orders", table =>
         {
-            table.Key(order => order.Id);
-            table.Column(order => order.Item);
-        }));
+            table.Column("Id").BigintType().NotNull();
+            table.Constraint("PK_orders").PrimaryKey("Id");
+            table.Column("Item").TextType();
+        })));
 
     private SqlDatabaseEngineBuilder CreateBuilder(string name)
     {
@@ -550,6 +559,4 @@ public sealed class SqlEngineProvisioningTests : IDisposable
 
         throw new InvalidOperationException("COUNT(*) returned no row.");
     }
-
-    private sealed record Order(long Id, string Item);
 }

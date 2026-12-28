@@ -17,13 +17,22 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_InterruptedCheck_ShouldRequireTheOriginalDeclaration()
     {
         // Arrange
-        var source = SqlSchema.Create("app", s => s.Table<Item>("items", t => t.Key(x => x.Id)));
-        var target = SqlSchema.Create("app", s => s.Table<Item>("items", t =>
+        var source = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(x => x.Id);
-            t.Column(x => x.Note);
-            t.Check("positive", "Id > 0");
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
+        var target = SqlSchema.Create("app", db =>
+        {
+            db.Schema("Interrupted", _ => { });
+            db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Note").TextType();
+            t.Constraint("positive").Check("Id > 0");
+            }));
+        });
         await using (var initial = await ApplyAsync(source))
         { await ExecuteAsync(initial, "INSERT INTO items (Id) VALUES (-1)"); }
 
@@ -38,6 +47,7 @@ public sealed partial class SqlSchemaMigrationTests
         changed.Message.ShouldContain(target.Compile().Hash);
         await using (var repair = await Builder().BuildAsync())
         {
+            (await ValuesAsync(repair, "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA")).ShouldContain("Interrupted");
             (await ValuesAsync(repair, columns)).ShouldBe(["Id", "Note"]);
             (await ValuesAsync(repair, revisions)).ShouldBe([source.Compile().Hash]);
             await ExecuteAsync(repair, "UPDATE items SET Id = 1, Note = 'preserved'");
@@ -55,8 +65,19 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_HandwrittenIndex_ShouldLeaveTheRecordedDocumentAuthoritative()
     {
         // Arrange
-        var first = SqlSchema.Create("app", s => s.Table<Item>("items", t => { t.Key(x => x.Id); t.Column(x => x.Note); }));
-        var second = SqlSchema.Create("app", s => s.Table<Item>("items", t => { t.Key(x => x.Id); t.Index(x => x.Note); }));
+        var first = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Note").TextType();
+        })));
+        var second = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Note").TextType();
+            t.Index("IX_items_Note").BTree("Note");
+        })));
         await using (var engine = await ApplyAsync(first)) { }
         await using (var hand = await Builder().AddDatabase("app", db =>
             db.Script("manual", "CREATE INDEX IX_items_Note ON dbo.items (Note)")).BuildAsync()) { }
@@ -104,7 +125,11 @@ public sealed partial class SqlSchemaMigrationTests
     public void Compile_Initial_ShouldMatchCanonicalScriptBytes()
     {
         // Arrange
-        var document = SqlSchema.Compile("app", s => s.Table<Item>("items", t => t.Key(x => x.Id)));
+        var document = SqlSchema.Compile("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
         var bytes = Encoding.UTF8.GetBytes(document.CanonicalDocument);
         string encoded = Convert.ToBase64String(bytes);
         string identity = Convert.ToBase64String(Convert.FromHexString(document.Hash)).TrimEnd('=').Replace('/', '_').Replace('+', '-');

@@ -134,7 +134,7 @@ The platform runs in two modes, matching Cohesion's identity:
 
 | # | Requirement | Where it lands |
 |---|---|---|
-| R7 | **Database projects.** A consumer creates an ordinary executable (`<Project Sdk="Assimalign.Cohesion.Sdk.Database">`) whose `Program.cs` composes engines and their servers, and declares the databases each engine owns with their C# schemas on the model's engine builder (`builder.AddSqlEngine("orders-sql", sql => sql.AddDatabase("sales", database => database.Schema(...)))`). `Database.Sql.Schema` owns SQL tables, custom types (domains of the SQL engine since E3) and database-scoped principals (refused at engine Build until their DDL exists, and at the SDK build with `COHDBSDK108`). Runtime and static build compilation produce the same canonical `SqlCompiledSchema` document/hash ([current format](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#fixed-length-schema-columns-1437)); the SDK writes one artifact pair per declared database (owner decision 59, 2026-10-09), `$(IntermediateOutputPath)cohesion/database/<database>.schema.json` and `.schema.sha256`, from the inline `database.Schema(...)` or a `SqlSchema.Create`/`Compile` declaration. The area root holds no schema type (owner decision 50 of 2026-10-09); other models own their own vocabulary. The SDK emits no resource manifest. | `Database.Sql.Schema` + `Sdk.Database` targets/Tasks (#857–#859) |
+| R7 | **Database projects.** A consumer creates an executable using `Assimalign.Cohesion.Sdk.Database`. Its C# entry point declares each database using `AddDatabase(name, configure)` or a `SqlSchema.Create` or `Compile` factory. The [schema compiler](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#document-and-identity) combines the named schemas, tables, constraints, indexes and domains into one v14 document per database. SDK extraction passes the same declaration to that compiler and writes `$(IntermediateOutputPath)cohesion/database/<database>.schema.json` and `.schema.sha256`. It reports unreadable builder uses with `COHDBSDK108`. Other models own their vocabulary. | `Database.Sql.Schema` and `Sdk.Database` targets/Tasks |
 | R8 | **Migrations as a build tool.** The Database SDK compares one declared database's compiled schema with its latest ordinal baseline under `Migrations/<database>/`. `CohesionDatabaseName` is optional for a single database. The SDK file and the migrations add-on use the same ordered DDL and destructive-change policy. Each statement commits independently. The add-on tracks schema revisions and uses script receipts to resume after the committed prefix. | `Sdk.Database` Tasks, `Database.Sql.Schema`, `Database.Sql.Schema.Migrations` and the `Database.Sql` script runner |
 | R9 | **Model-specific build tools, loaded by model.** The SDK inspects `$(CohesionDatabaseModel)` on the consumer project and selects from explicit static imports (`Sdk.Database.Sql.targets`, `Sdk.Database.KeyValuePair.targets`). SQL compiles schema artifacts and generates migrations. KeyValuePair compilation and migration generation fail explicitly until that model supplies its own schema package and catalog/statement surface. Static allowlisted MSBuild imports — no consumer-controlled path or runtime plugin loading — keep this AOT-clean. | `sdks/Assimalign.Cohesion.Sdk.Database/Targets/` |
 
@@ -188,7 +188,7 @@ Dependency direction is strictly downward. Model engines depend on kernel projec
 - **`Database.Indexing`** — shared index infrastructure: order-preserving byte-comparable `IndexKey` encoding, `BTreeIndex` (point/range search, insert/delete), `BTreeCursor` streaming iteration, compressed, stamped posting lists with per-document length and physical ranking counters (#1626), built on shared pages so index updates ride the same WAL/transaction path as data. B+Tree inserts and deletes take the writer's `TransactionContext`. Current B-tree page format 3 adds optional leaf payloads while preserving empty-payload packing; formats 1 and 2 refuse at open (#1809). Every SQL, Documents, Graph and KeyValuePair index has a separate physical page owner in Storage's resident structure directory (#1808). SQL, Documents and Graph DROP INDEX reclaim exactly their owner after the last reader snapshot; bounded builds charge their workspace. SQL format 54 uses registration kind 3, table extension 10, B-tree index extension 4 and posting index extension 5. Documents uses index format 8 and KeyValuePair uses entry format 5. All models require storage and journal format 5. **SQL was the first live consumer** (2026-07-14); Documents now uses the same package for OQL `CREATE INDEX`/`DROP INDEX`, transactional write-path maintenance, planner seeks, and recovery. Graph adjacency lookups and the KV primary structure follow the same seams.
 - **`Database.Types`** — the shared scalar type system: type identity, comparison/collation, binary encoding. Anything that ends up inside an `IndexKey` or a stored value goes through here so ordering is consistent across models.
   It also owns `DatabaseVector`, a dense value with 1 through 16,000 finite binary32 components and a byte-comparable encoding. Indexing supplies four distance definitions, a bounded exact nearest-neighbor scan and a versioned, page-backed HNSW graph for up to 2,000 coordinates (#1627). Models admit vectors only when their own storage and query contracts support them.
-- **`Database.Types.Spatial`** depends only on Types and supplies planar operations on geometry, great-circle relations on geography and measurements on a sphere of a specified radius or the WGS84 spheroid. It supplies Hilbert cell keys, candidate ranges and exact nearest-neighbour search for a model-owned B-tree. See the [Spatial design](../../../resources/Database/Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md). The area root aggregates Spatial. SQL accepts spatial columns and parameters through the shared value codecs. Typed SQL schemas still reject spatial declarations.
+- **`Database.Types.Spatial`** depends only on Types and supplies planar operations on geometry, great-circle relations on geography and measurements on a sphere of a specified radius or the WGS84 spheroid. It supplies Hilbert cell keys, candidate ranges and exact nearest-neighbour search for a model-owned B-tree. See the [Spatial design](../../../resources/Database/Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md). The area root aggregates Spatial. SQL accepts spatial columns and parameters through the shared value codecs. Compiled SQL schemas still reject spatial declarations.
 - **`Database.Types.Text`** owns versioned `simple` and `english` analysis, immutable vectors and queries, PostgreSQL and Lucene-subset query readers, matching and document-local ranking. The Database root aggregates Text, whose sole shipped dependency is Types. Tokenizer, Unicode folding, stop-list or stemmer output changes require an analyzer version bump and index refusal or rebuild. Future model consumers own translation of its `TextException` codes.
 - **`Database.Execution`** — the model-agnostic request/result vocabulary: a memberless `DatabaseRequest`, the `DatabaseResult` family and result streaming. `DatabaseRow` owns the ordinal contract: an out-of-range ordinal throws from the base, and `IsMissing` checks its capability first. It references only `Database.Types`. Plans and operators stay in each model engine; the unused shared pipeline this project once carried was deleted with #1257.
 - **`Database.Language`** — shared lexer/parser infrastructure and diagnostic production for model languages; the diagnostic value types live in `Database.Types`.
@@ -417,19 +417,25 @@ schema)` and the `DefaultDatabaseProvisioner` host service are deleted.
 Engines still own their background loops unconditionally and the customer composition root owns
 their disposal, preserving the embedded/hosted equivalence from R10.
 
-SQL compilation lives in `Database.Sql.Schema`: `SqlSchema.Compile` declares and
-compiles the C# schema in one step, while the public `SqlSchema.Create` and its instance
-`Compile()` remain available for separately retained declarations (`SqlSchemaCompiler` is
-internal since phase 4 of the concrete-types plan). The `Database.Sql.Schema.Migrations`
-extensions register the computed script. The SQL catalog durably records ownership
+`Database.Sql.Schema` compiles declarations in one step with `SqlSchema.Compile`
+or retains a snapshot through `SqlSchema.Create` and its instance `Compile()`.
+All `Schema`, `Domain` and `AllowDestructiveChanges` calls on the same database
+contribute to one script. Each table belongs to a SQL namespace, defaulting to
+`dbo`. Moving a table across namespaces drops the original and loses the rows.
+The SQL catalog durably records ownership
 and the database name for script-created objects. Session `DROP TABLE`, `ALTER TABLE`,
 and `DROP INDEX` refuse schema-owned targets with `DatabaseObjectLockedException`;
 later declared scripts can change them. A table and its secondary
 indexes can have different owners. The [ownership rules](../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
 distinguish a direct index drop from the effects of changing its table.
 
-`Database.Graph.Schema` turns a C# declaration of node types, edge types and indexes
-into GQL commands. [Database.Graph.Schema.Migrations](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
+`Database.Graph.Schema` declares node labels, relationship types, endpoints,
+properties and indexes by name. Each property has an explicit GQL type and
+permits null unless marked `NotNull()`. Index names are unique across the graph.
+Each index must refer to compatible properties declared on its own element.
+A nonempty declaration emits one graph type addition followed by the named index
+commands in declaration order.
+[Database.Graph.Schema.Migrations](../../../resources/Database/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
 registers one callback. At each start it compares those commands with the graph
 type, indexes and owners exposed by SHOW. The engine runs the differences in Apply
 mode or refuses pending work in Verify mode. The comparison needs no stored history.
@@ -843,6 +849,6 @@ definitions and script receipts. Its engine binds, executes and provisions them.
 with engine registrations. `SqlDatabaseBuilder.Script` and `Scripts` share declaration
 order and recover at statement boundaries. Only static declarations use the script-set
 digest and generation shortcut. The typed add-on registers one supplier in this order.
-The SDK emits typed schemas and refuses explicit `Script` and `Scripts` declarations
+The SDK emits compiled schemas and refuses explicit `Script` and `Scripts` declarations
 with COHDBSDK110. Its [script artifact decision](../../../sdks/Assimalign.Cohesion.Sdk.Database/Tasks/docs/DESIGN.md#e4-script-artifact-decision)
 describes how to deploy scripts before Verify-mode startup.

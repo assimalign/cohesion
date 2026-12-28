@@ -164,7 +164,7 @@ internal static class MigrationAlterColumnCases
             foreach (string name in names)
             {
                 var column = columns[index] with { Name = name };
-                var table = new CompiledSchemaTable(name, "Tests:Row", [column], null, [], []);
+                var table = new CompiledSchemaTable(name, "dbo", [column], null, [], []);
                 yield return ($"ddl-create-{index}-{name}", Wrap(new(SqlSchemaMigrationOperationKind.AddTable,
                     SqlSchemaMigrationSafety.Safe, name, table: table)));
                 yield return ($"ddl-add-{index}-{name}", Wrap(new(SqlSchemaMigrationOperationKind.AddColumn,
@@ -182,9 +182,33 @@ internal static class MigrationAlterColumnCases
 
     private static SqlSchemaMigrationPlan Wrap(SqlSchemaMigrationOperation operation) => new(null, "target", [operation]);
 
+    // The raw lowering fixtures deliberately carry SQL aliases. Use the corresponding
+    // storage descriptors for document tests, leaving the raw operation corpus intact.
+    internal static CompiledSchemaColumn DocumentColumn(CompiledSchemaColumn column)
+        => column.CustomType switch
+        {
+            null => column,
+            "order_flag" or "amount" => column,
+            "BIGINT" => column with { Type = DatabaseType.Int64, CustomType = null },
+            "INTEGER" or "INT" or "FLOAT(24)" or "FLOAT(53)" or "VARCHAR(MAX)" => column with { CustomType = null },
+            "NUMERIC(8, 3)" => column with { CustomType = null, Precision = 8, Scale = 3 },
+            "DECIMAL(8, 2)" or "DECIMAL(8,2)" => column with { CustomType = null, Precision = 8, Scale = 2 },
+            "CHAR(3)" => column with { CustomType = null, Type = DatabaseType.Character, MaxLength = 3 },
+            _ => column with { Type = null }
+        };
+
     internal static SqlCompiledSchema Schema(CompiledSchemaColumn column, bool destructive = true)
-        => new(SqlCompiledSchema.CurrentFormat, "orders", destructive, [],
-            [new("Orders", "Tests:Order", [new("Id", DatabaseType.Int64, false), column], new("PK_Orders", ["Id"]), [], [])], []);
+    {
+        column = DocumentColumn(column);
+        CompiledSchemaType[] domains = column.CustomType switch
+        {
+            "order_flag" => [new("order_flag", DatabaseType.Boolean, null, null)],
+            "amount" => [new("amount", DatabaseType.Decimal, 8, column.Scale)],
+            _ => []
+        };
+        return new(SqlCompiledSchema.CurrentFormat, "orders", destructive, domains,
+            [new("Orders", "dbo", [new("Id", DatabaseType.Int64, false), column], new("PK_Orders", ["Id"]), [], [])], []);
+    }
 
     internal static SqlSchemaMigrationPlan Plan(CompiledSchemaColumn previous, CompiledSchemaColumn desired)
         => new(null, "target", [new(SqlSchemaMigrationOperationKind.AlterColumn, SqlSchemaMigrationSafety.Destructive,

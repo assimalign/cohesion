@@ -9,25 +9,55 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 /// <summary>Declares a database schema whose changes run as resumable SQL scripts during the engine build.</summary>
 public static partial class SqlSchemaExtensions
 {
-    private static readonly ConditionalWeakTable<SqlDatabaseBuilder, SqlSchema> _declarations = new();
+    private sealed record Registration(SqlDatabaseSchemaBuilder? Declaration);
+
+    private static readonly ConditionalWeakTable<SqlDatabaseBuilder, Registration> _declarations = new();
 
     extension(SqlDatabaseBuilder builder)
     {
-        /// <summary>Declares the database's schema inline.</summary>
-        /// <param name="declare">Configures the schema and its destructive-change policy.</param>
+        /// <summary>
+        /// Declares tables in dbo.
+        /// </summary>
+        /// <param name="declare">Declares the tables.</param>
         /// <returns>The database builder.</returns>
         /// <exception cref="ArgumentNullException">The builder or callback is null.</exception>
-        /// <exception cref="InvalidOperationException">The build has begun or a schema was already declared.</exception>
-        /// <remarks>
-        /// Each statement commits independently. New columns append regardless of declaration order.
-        /// Use explicit column lists because SELECT * and positional INSERT follow physical column order.
-        /// </remarks>
-        public SqlDatabaseBuilder Schema(Action<SqlSchemaBuilder> declare)
+        /// <exception cref="InvalidOperationException">The database is frozen, already complete or already declares dbo.</exception>
+        public SqlDatabaseBuilder Schema(Action<SqlSchemaBuilder> declare) => builder.Schema("dbo", declare);
+
+        /// <summary>
+        /// Declares tables in a named SQL schema.
+        /// </summary>
+        /// <param name="name">The SQL schema name.</param>
+        /// <param name="declare">Declares the tables.</param>
+        /// <returns>The database builder.</returns>
+        /// <exception cref="ArgumentNullException">The builder or callback is null.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen, already complete or already declares this schema.</exception>
+        public SqlDatabaseBuilder Schema(string name, Action<SqlSchemaBuilder> declare)
         {
-            ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(declare);
-            if (_declarations.TryGetValue(builder, out _)) { throw Duplicate(builder); }
-            return Register(builder, SqlSchema.Create(builder.Name, declare));
+            Declaration(builder).Schema(name, declare);
+            return builder;
+        }
+
+        /// <summary>
+        /// Declares a domain shared by all schemas of the database.
+        /// </summary>
+        /// <param name="name">The domain name.</param>
+        /// <returns>The domain builder.</returns>
+        /// <exception cref="ArgumentNullException">The builder is null.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen or already has a complete declaration.</exception>
+        public SqlDomainBuilder Domain(string name) => Declaration(builder).Domain(name);
+
+        /// <summary>
+        /// Permits destructive changes for the entire database declaration.
+        /// </summary>
+        /// <returns>The database builder.</returns>
+        /// <exception cref="ArgumentNullException">The builder is null.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen or already has a complete declaration.</exception>
+        public SqlDatabaseBuilder AllowDestructiveChanges()
+        {
+            Declaration(builder).AllowDestructiveChanges();
+            return builder;
         }
 
         /// <summary>Declares a reusable schema for this database.</summary>
@@ -66,19 +96,39 @@ public static partial class SqlSchemaExtensions
     private static InvalidOperationException Duplicate(SqlDatabaseBuilder builder)
         => new(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SchemaAlreadyDeclared, builder.Name));
 
+    private static SqlDatabaseSchemaBuilder Declaration(SqlDatabaseBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        if (_declarations.TryGetValue(builder, out var existing))
+        {
+            // Reuse the engine's mutation guard even when the supplier is already registered.
+            builder.Provisioning = builder.Provisioning;
+            return existing.Declaration ?? throw Duplicate(builder);
+        }
+        var declaration = SqlDatabaseSchemaBuilder.Create(builder.Name);
+        Register(builder, new Registration(declaration), declaration.Build);
+        return declaration;
+    }
+
     private static SqlDatabaseBuilder Register(SqlDatabaseBuilder builder, SqlSchema schema)
     {
+        if (_declarations.TryGetValue(builder, out _)) { throw Duplicate(builder); }
         if (new DatabaseName(schema.Name) != builder.Name)
         {
             throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.SchemaNameMismatch, schema.Name, builder.Name), nameof(schema));
         }
-        if (!_declarations.TryAdd(builder, schema)) { throw Duplicate(builder); }
+        return Register(builder, new Registration(null), () => schema);
+    }
+
+    private static SqlDatabaseBuilder Register(SqlDatabaseBuilder builder, Registration registration, Func<SqlSchema> finish)
+    {
+        if (!_declarations.TryAdd(builder, registration)) { throw Duplicate(builder); }
         try
         {
             // Read the final provisioning mode at build, even when it was set after Schema.
             return builder.Scripts((session, receipts, token) =>
-                SqlSchemaSupplier.SupplyAsync(session, receipts, schema, builder.Provisioning, token));
+                SqlSchemaSupplier.SupplyAsync(session, receipts, finish(), builder.Provisioning, token));
         }
         catch
         {

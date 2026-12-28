@@ -5,7 +5,6 @@
   <ItemGroup>
     <CohesionProjectReference Include="Assimalign.Cohesion.Database" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Language" />
-    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.Protocol" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Types" />
   </ItemGroup>
 </Project>

@@ -166,7 +166,11 @@ internal static class Program
 
     private static async Task RunSchemaScriptsAsync()
     {
-        var schema = SqlSchema.Create("store", s => s.Table<Customer>("customers", table => table.Key(row => row.Id)));
+        var schema = SqlSchema.Create("store", db => db.Schema(s => s.Table("customers", table =>
+        {
+            table.Column("Id").BigintType().NotNull();
+            table.Constraint("PK_customers").PrimaryKey("Id");
+        })));
         var builder = SqlDatabaseEngine.CreateBuilder("aot-migrations");
         await using var engine = await builder.AddDatabase(schema).BuildAsync();
         var database = await engine.OpenDatabaseAsync("store");
@@ -335,9 +339,6 @@ internal static class Program
         return Task.CompletedTask;
     }
 
-    private sealed record NarrowItem(int Value);
-    private sealed record WideItem(long Value);
-
     private static async Task RunMigrationAsync()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -350,10 +351,10 @@ internal static class Program
         }
         try
         {
-            var original = SqlSchema.Create("app", schema =>
-                schema.Table<NarrowItem>("items", table => table.Column(row => row.Value)));
-            var widened = SqlSchema.Create("app", schema =>
-                schema.Table<WideItem>("items", table => table.Column(row => row.Value)));
+            var original = SqlSchema.Create("app", db => db.Schema(schema =>
+                schema.Table("items", table => table.Column("Value").IntType().NotNull())));
+            var widened = SqlSchema.Create("app", db => db.Schema(schema =>
+                schema.Table("items", table => table.Column("Value").BigintType().NotNull())));
             await using (var first = await Builder().AddDatabase(original).BuildAsync(timeout.Token))
             {
                 var database = await first.OpenDatabaseAsync("app", timeout.Token);
@@ -416,16 +417,17 @@ internal static class Program
                 static text => (long)(decimal.Parse(text.TrimStart('$'), CultureInfo.InvariantCulture) * 100), SqlCastContext.Explicit))
             .AddCast(SqlCast.Create<long, string>(cents, SqlType.Text,
                 static value => "$" + (value / 100m).ToString("0.00", CultureInfo.InvariantCulture), SqlCastContext.Assignment));
-        sql.AddDatabase(databaseName, database => database.Schema(schema => schema.Table<Customer>("customers", table =>
+        sql.AddDatabase(databaseName, database => database.Schema(schema => schema.Table("customers", table =>
         {
-            table.Key(customer => customer.Id);
-            table.Column(customer => customer.Name);
-            table.Column(customer => customer.Score);
-            table.Column(customer => customer.Active);
-            table.Column(customer => customer.Token);
-            table.Column(customer => customer.Note);
-            table.Column(customer => customer.Email, "email");
-            table.Check("ck_name", "slugify(Name) <> ''");
+            table.Column("Id").BigintType().NotNull();
+            table.Constraint("PK_customers").PrimaryKey("Id");
+            table.Column("Name").TextType();
+            table.Column("Score").BigintType().NotNull();
+            table.Column("Active").BooleanType().NotNull();
+            table.Column("Token").UuidType().NotNull();
+            table.Column("Note").TextType();
+            table.Column("Email").CustomType("email");
+            table.Constraint("ck_name").Check("slugify(Name) <> ''");
         })));
         sql.AddServer(options => options.Listener = listener);
 
@@ -1137,6 +1139,4 @@ internal static class Program
             decimal number => number.ToString("0.############", CultureInfo.InvariantCulture) + ":Decimal",
             _ => string.Create(CultureInfo.InvariantCulture, $"{value}:{value.GetType().Name}"),
         }))));
-
-    private sealed record Customer(long Id, string Name, long Score, bool Active, Guid Token, string? Note, string? Email);
 }

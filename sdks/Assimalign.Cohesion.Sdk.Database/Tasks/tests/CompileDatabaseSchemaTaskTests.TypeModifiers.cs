@@ -19,15 +19,14 @@ public partial class CompileDatabaseSchemaTaskTests
         // Arrange
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
+        string verb = expected == DatabaseType.Character ? $"CharType({length})" : length.HasValue ? $"VarcharType({length})" : "TextType()";
+        type.ShouldNotBeEmpty();
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql.Schema;
-            using Assimalign.Cohesion.Database.Sql.Language.Tests.TestObjects;
-            var schema = SqlSchema.Create("app", schema => schema.Table<SqlTypeModifierCases.Row>("items", table => table.Column(row => row.Text, "{{type}}")));
+            var schema = SqlSchema.Create("app", db => db.Schema(schema => schema.Table("items", table => table.Column("Text").{{verb}})));
             """);
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, sourcePath, "Sql", engine);
-        task.ReferencePaths = [.. task.ReferencePaths, new Microsoft.Build.Utilities.TaskItem(
-            Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Sdk.Database.Tests.dll"))];
 
         // Act
         bool success = task.Execute();
@@ -37,10 +36,14 @@ public partial class CompileDatabaseSchemaTaskTests
         var extracted = SqlCompiledSchemaSerializer.Read(SchemaPath(task, "app"));
         var column = extracted.Tables.ShouldHaveSingleItem().Columns.ShouldHaveSingleItem();
         column.Type.ShouldBe(expected);
-        column.CustomType.ShouldBe(type);
-        column.MaxLength.ShouldBe(expected == DatabaseType.Character ? length : null);
-        var runtime = SqlSchema.Compile("app", schema => schema.Table<SqlTypeModifierCases.Row>("items", table =>
-            table.Column(row => row.Text, type)));
+        column.MaxLength.ShouldBe(length);
+        var runtime = SqlSchema.Compile("app", db => db.Schema(schema => schema.Table("items", table =>
+        {
+            var value = table.Column("Text");
+            if (expected == DatabaseType.Character) { value.CharType(length!.Value); }
+            else if (length.HasValue) { value.VarcharType(length.Value); }
+            else { value.TextType(); }
+        })));
         extracted.CanonicalDocument.ShouldBe(runtime.CanonicalDocument);
         extracted.Hash.ShouldBe(runtime.Hash);
     }
@@ -54,13 +57,10 @@ public partial class CompileDatabaseSchemaTaskTests
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql.Schema;
-            using Assimalign.Cohesion.Database.Sql.Language.Tests.TestObjects;
-            var schema = SqlSchema.Create("app", schema => schema.Table<SqlTypeModifierCases.Row>("items", table => table.Column(row => row.{{member}}, "{{type}}")));
+            var schema = SqlSchema.Create("app", db => db.Schema(schema => schema.Table("items", table => table.Column("{{member}}").CustomType("{{type}}"))));
             """);
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, sourcePath, "Sql", engine);
-        task.ReferencePaths = [.. task.ReferencePaths, new Microsoft.Build.Utilities.TaskItem(
-            Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Sdk.Database.Tests.dll"))];
 
         // Act
         bool success = task.Execute();
@@ -68,8 +68,7 @@ public partial class CompileDatabaseSchemaTaskTests
         // Assert
         success.ShouldBeFalse();
         engine.Errors.ShouldContain(error => error.Code == "COHDBSDK106");
-        Errors(engine).ShouldContain("CK00001", Case.Sensitive);
-        Errors(engine).ShouldContain($"items.{member}", Case.Sensitive);
+        Errors(engine).ShouldContain($"items.columns.{member}", Case.Sensitive);
         Errors(engine).ShouldContain(type, Case.Sensitive);
         task.Schemas.ShouldBeEmpty();
     }
@@ -84,8 +83,7 @@ public partial class CompileDatabaseSchemaTaskTests
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql.Schema;
-            var schema = SqlSchema.Create("app", schema => schema.Type<Money>(type => type.Decimal(scale: {{scale}}, precision: {{precision}})));
-            public readonly record struct Money(decimal Value);
+            var schema = SqlSchema.Create("app", db => db.Domain("Money").DecimalType(scale: {{scale}}, precision: {{precision}}));
             """);
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, sourcePath, "Sql", engine);
@@ -117,34 +115,21 @@ public partial class CompileDatabaseSchemaTaskTests
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql.Schema;
-            using Assimalign.Cohesion.Database.Sql.Language.Tests.TestObjects;
-            var schema = SqlSchema.Create("app", schema => schema.Table<SqlTypeModifierCases.Row>("items", table => table.Column(row => row.{{member}}, "{{type}}")));
+            var schema = SqlSchema.Create("app", db => db.Schema(schema => schema.Table("items", table => table.Column("{{member}}").CustomType("{{type}}"))));
             """);
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, sourcePath, "Sql", engine);
-        // The shared test row has the same CLR identity in the Roslyn compilation and runtime.
-        task.ReferencePaths = [.. task.ReferencePaths, new Microsoft.Build.Utilities.TaskItem(
-            Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Sdk.Database.Tests.dll"))];
-
         // Act
         bool success = task.Execute();
 
         // Assert
-        success.ShouldBe(valid, Errors(engine));
-        if (valid)
-        {
-            var runtime = SqlSchema.Compile("app", schema => schema.Table<SqlTypeModifierCases.Row>("items", table =>
-                table.Column(SqlTypeModifierCases.Selector(member), type)));
-            var extracted = SqlCompiledSchemaSerializer.Read(SchemaPath(task, "app"));
-            extracted.CanonicalDocument.ShouldBe(runtime.CanonicalDocument);
-            extracted.Hash.ShouldBe(runtime.Hash);
-        }
-        else
-        {
-            engine.Errors.ShouldContain(error => error.Code == "COHDBSDK106");
-            Errors(engine).ShouldContain($"items.{member}", Case.Sensitive);
-            task.Schemas.ShouldBeEmpty();
-        }
+        success.ShouldBeFalse();
+        var runtime = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+            db.Schema(schema => schema.Table("items", table => table.Column(member).CustomType(type)))));
+        engine.Errors.ShouldContain(error => error.Code == "COHDBSDK106");
+        Errors(engine).ShouldContain(runtime.Errors[0].Declaration, Case.Sensitive);
+        if (valid) { Errors(engine).ShouldContain("type verbs", Case.Sensitive); }
+        task.Schemas.ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Type modifiers: extracted decimal domains use the declaration ranges")]
@@ -164,8 +149,7 @@ public partial class CompileDatabaseSchemaTaskTests
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql.Schema;
-            var schema = SqlSchema.Create("app", schema => schema.Type<Money>(type => type.Decimal({{precision}}, {{scale}})));
-            public readonly record struct Money(decimal Value);
+            var schema = SqlSchema.Create("app", db => db.Domain("Money").DecimalType({{precision}}, {{scale}}));
             """);
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, sourcePath, "Sql", engine);

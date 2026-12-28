@@ -4310,6 +4310,11 @@ list before running any entry. Each entry commits independently. Verify refuses
 a nonempty list with its length and the start of its first statement.
 [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md)
 uses this callback to compare a C# declaration with the live graph at each start.
+The [schema builder](../../Assimalign.Cohesion.Database.Graph.Schema/docs/DESIGN.md)
+checks property types and named indexes at registration. For a nonempty schema
+it emits one graph type addition followed by the index commands. The comparison
+uses the declared index names and canonical GQL to decide which owned indexes
+to keep. Renaming one produces a drop and a create.
 
 | Session | May change owned objects | New owner | Owner of a changed node or edge type | ALTER takes over unchanged ad hoc elements | Work limit |
 | --- | --- | --- | --- | --- | --- |

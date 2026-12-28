@@ -4549,7 +4549,7 @@ Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value':
 pseudo-domain
 Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value': 'ANYELEMENT' is a pseudo-type's name and cannot name a domain. (Parameter 'name')
 storage-mismatch
-Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value': Column 'Value' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value': Column 'Value' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 nonliteral-default
 Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value': Only literal DEFAULT values are supported.
 type-make-nullable
@@ -6139,21 +6139,21 @@ Refused: Cannot render SQL migration operation 'AddTable' for 'quote"name': Sche
 ddl-add-41-quote"name
 Refused: Cannot render SQL migration operation 'AddColumn' for 'quote"name.quote"name': Schema identifier 'quote"name' contains a null character or embedded double quote unsupported by the SQL dialect.
 ddl-create-42-select
-Refused: Cannot render SQL migration operation 'AddTable' for 'select': Column 'select' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddTable' for 'select': Column 'select' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-add-42-select
-Refused: Cannot render SQL migration operation 'AddColumn' for 'select.select': Column 'select' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddColumn' for 'select.select': Column 'select' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-create-42-LOCALTIME
-Refused: Cannot render SQL migration operation 'AddTable' for 'LOCALTIME': Column 'LOCALTIME' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddTable' for 'LOCALTIME': Column 'LOCALTIME' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-add-42-LOCALTIME
-Refused: Cannot render SQL migration operation 'AddColumn' for 'LOCALTIME.LOCALTIME': Column 'LOCALTIME' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddColumn' for 'LOCALTIME.LOCALTIME': Column 'LOCALTIME' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-create-42-MixedCase
-Refused: Cannot render SQL migration operation 'AddTable' for 'MixedCase': Column 'MixedCase' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddTable' for 'MixedCase': Column 'MixedCase' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-add-42-MixedCase
-Refused: Cannot render SQL migration operation 'AddColumn' for 'MixedCase.MixedCase': Column 'MixedCase' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddColumn' for 'MixedCase.MixedCase': Column 'MixedCase' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-create-42-café
-Refused: Cannot render SQL migration operation 'AddTable' for 'café': Column 'café' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddTable' for 'café': Column 'café' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-add-42-café
-Refused: Cannot render SQL migration operation 'AddColumn' for 'café.café': Column 'café' is declared with type 'BIGINT', which is stored as BIGINT, but its member is stored as INTEGER; declare a type whose storage is the member's.
+Refused: Cannot render SQL migration operation 'AddColumn' for 'café.café': Column 'café' is declared with type 'BIGINT', which is stored as BIGINT, but its recorded storage is INTEGER.
 ddl-create-42-quote"name
 Refused: Cannot render SQL migration operation 'AddTable' for 'quote"name': Schema identifier 'quote"name' contains a null character or embedded double quote unsupported by the SQL dialect.
 ddl-add-42-quote"name

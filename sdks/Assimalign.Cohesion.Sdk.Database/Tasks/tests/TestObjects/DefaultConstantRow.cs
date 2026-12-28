@@ -1,16 +1,4 @@
-using System;
-
 namespace Assimalign.Cohesion.Sdk.Database.Tests;
-
-public sealed record DefaultConstantRow(
-    string Text, string Empty, char Character, sbyte SByte, byte Byte, short Int16,
-    int Int32, long Int64, float Float32, double Float64, decimal Decimal,
-    decimal DecimalFromInteger, float Float32FromCharacter, double Float64FromCharacter,
-    decimal DecimalFromCharacter, bool True, bool False, int? OptionalNumber,
-    int? OptionalValue, string? OptionalText, DefaultStatus Enum, DefaultStatus EnumCast,
-    DefaultSByte EnumSByte, DefaultByte EnumByte, DefaultInt16 EnumInt16,
-    DefaultUInt16 EnumUInt16, DefaultUInt32 EnumUInt32, DefaultInt64 EnumInt64,
-    DefaultUInt64 EnumUInt64, DateOnly RawDate);
 
 public enum DefaultStatus { Pending = 2 }
 public enum DefaultSByte : sbyte { Negative = -8 }

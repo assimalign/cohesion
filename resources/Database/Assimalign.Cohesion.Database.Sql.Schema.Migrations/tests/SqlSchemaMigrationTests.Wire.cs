@@ -25,18 +25,25 @@ public sealed partial class SqlSchemaMigrationTests
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        var source = SqlSchema.Create("app", s => s.Table<Required>("items", t =>
+        var source = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(x => x.Id);
-            t.Index(x => x.Val);
-        }));
-        var target = SqlSchema.Create("app", s =>
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Val").IntType().NotNull();
+            t.Index("IX_items_Val").BTree("Val");
+        })));
+        var target = SqlSchema.Create("app", db =>
         {
-            s.AllowDestructiveChanges();
-            s.Table<WideValue>("items", t =>
+            db.AllowDestructiveChanges();
+            db.Schema(s =>
             {
-                t.Key(x => x.Id);
-                t.Index(x => x.Val);
+                s.Table("items", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Constraint("PK_items").PrimaryKey("Id");
+                    t.Column("Val").BigintType().NotNull();
+                    t.Index("IX_items_Val").BTree("Val");
+                });
             });
         });
         await using (var seed = await ApplyAsync(source))
@@ -83,7 +90,7 @@ public sealed partial class SqlSchemaMigrationTests
     {
         // Arrange
         var document = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
-            [new("items", "Row", [new("value", DatabaseType.Decimal, true, Precision: precision)], null, [], [])], []);
+            [new("items", "dbo", [new("value", DatabaseType.Decimal, true, Precision: precision)], null, [], [])], []);
         await using (var initial = await ApplyDocumentAsync(document)) { }
         await using var reopened = await ApplyDocumentAsync(document);
         await using var listener = new InMemoryConnectionListener();
@@ -110,6 +117,4 @@ public sealed partial class SqlSchemaMigrationTests
             .ShouldHaveSingleItem()["value"].ShouldBe(1m);
         (await ValuesAsync(reopened, revisions)).ShouldBe([document.Hash]);
     }
-
-    private sealed record WideValue(int Id, long Val);
 }

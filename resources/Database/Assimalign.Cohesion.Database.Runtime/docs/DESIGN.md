@@ -13,6 +13,10 @@ wire server remain framework members through `Database.Documents`. Future model-
 belongs in that engine assembly; the empty Security satellite has been removed. The installer release inventory and Database CI matrix include the delivered
 client packages independently of framework membership.
 
+An application using `Sdk.Database` gets `Sql.Schema`, `Sql.Schema.Migrations`,
+`Graph.Schema` and `Graph.Schema.Migrations` through `App.Database` without adding
+a package reference.
+
 The inventory includes `Assimalign.Cohesion.Database.Sql.Schema` beside the SQL engine
 and catalog. This package carries SQL declarations, canonical compiled schemas, validation,
 and migration planning. The area root retains model-independent compiled-schema identity,
@@ -24,7 +28,7 @@ This feature library references the engine and the portable schema package. SDK 
 continue to reference only the portable schema and SQL language projects in this family.
 
 `Assimalign.Cohesion.Database.Graph.Schema` is public too. It turns C# declarations into GQL
-statements and references the graph language and wire types. The public
+statements and references Database, Graph.Language and Database.Types. The public
 `Assimalign.Cohesion.Database.Graph.Schema.Migrations` assembly references the declaration
 library and the Graph engine to apply the differences at database startup.
 

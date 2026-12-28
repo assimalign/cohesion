@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema;
 
-/// <summary>Describes one typed schema validation error.</summary>
+/// <summary>Describes one schema validation error.</summary>
 public sealed class SqlSchemaValidationError
 {
     /// <summary>Initializes a schema validation error.</summary>

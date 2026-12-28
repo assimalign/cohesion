@@ -27,4 +27,12 @@ public enum SqlSchemaMigrationOperationKind : byte
     AddDomain,
     /// <summary>Drops a domain after its last dependent object has been removed.</summary>
     DropDomain,
+    /// <summary>
+    /// Creates a named SQL schema.
+    /// </summary>
+    AddSchema,
+    /// <summary>
+    /// Drops an empty SQL schema.
+    /// </summary>
+    DropSchema,
 }

@@ -32,7 +32,7 @@ public sealed class SqlMigrationLoweringTests
         var column = new CompiledSchemaColumn("Value", member, true, CustomType: name);
 
         // Act
-        var storage = SqlMigrationLowering.ResolveColumnType(column, out string? domain);
+        var storage = SqlMigrationLowering.ResolveColumnType(column, out string? domain).ShouldNotBeNull();
 
         // Assert
         domain.ShouldBeNull();

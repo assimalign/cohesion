@@ -14,12 +14,11 @@ namespace Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests;
 
 public sealed class GraphSchemaVersionTests
 {
-    private sealed record Item(string? Value);
     private readonly ITestOutputHelper _output;
 
     public GraphSchemaVersionTests(ITestOutputHelper output) => _output = output;
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Seeded versions preserve local rules, indexes and data across successful and failed starts")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should preserve local rules, indexes and data across seeded versions")]
     public async Task BuildAsync_RandomVersions_ShouldConvergeOrLeaveTheTypeAndIndexesAlone()
     {
         // Arrange
@@ -98,18 +97,24 @@ public sealed class GraphSchemaVersionTests
     private static GraphSchema Declare(Random random, bool invalid)
         => GraphSchema.Create("people", graph =>
         {
-            graph.Node<Item>("Item", node =>
+            graph.Node("Item", node =>
             {
-                if (invalid) { node.Required(item => item.Value); }
-                if (random.Next(2) == 1) { node.Index(item => item.Value); }
-                if (random.Next(2) == 1) { node.TextIndex(item => item.Value); }
+                bool exact = random.Next(2) == 1;
+                bool text = random.Next(2) == 1;
+                if (!invalid && !exact && !text) { return; }
+                var value = node.Property("Value").StringType();
+                if (invalid) { value.NotNull(); }
+                if (exact) { node.Index("Item_Value").Exact("Value"); }
+                if (text) { node.Index("Item_Value_Text").Text("Value"); }
             });
             for (int i = 0; i < 3; i++)
             {
                 if (random.Next(2) == 0) { continue; }
-                graph.Node<Item>("N" + i, node =>
+                graph.Node("N" + i, node =>
                 {
-                    if (random.Next(2) == 1) { node.FullTextIndex(item => item.Value); }
+                    if (random.Next(2) == 0) { return; }
+                    node.Property("Value").StringType();
+                    node.Index("search" + i).FullText("Value");
                 });
                 if (random.Next(2) == 1) { graph.Edge("R" + i, "Item", "N" + i); }
             }

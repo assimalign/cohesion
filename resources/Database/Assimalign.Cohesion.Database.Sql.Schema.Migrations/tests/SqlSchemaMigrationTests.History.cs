@@ -150,11 +150,12 @@ public sealed partial class SqlSchemaMigrationTests
 
     private static SqlSchema Padded(int size)
     {
-        static SqlSchema Make(int padding) => SqlSchema.Create("app", s => s.Table<Item>("items", t =>
+        static SqlSchema Make(int padding) => SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(row => row.Id);
-            t.Check("valid_id", "Id > 0" + new string(' ', padding));
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Constraint("valid_id").Check("Id > 0" + new string(' ', padding));
+        })));
         return Make(size - Encoding.UTF8.GetByteCount(Make(0).Compile().CanonicalDocument));
     }
 }

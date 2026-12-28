@@ -17,7 +17,11 @@ builder.AddSqlEngine("app-sql", sql =>
 {
     sql.Options.RootPath = builder.Configuration["App:DataPath"] ?? "data";
     sql.AddDatabase("app", database => database.Schema(schema =>
-        schema.Table<Account>(table => table.Key(account => account.Id))));
+        schema.Table("Account", table =>
+        {
+            table.Column("Id").IntType().NotNull();
+            table.Constraint("PK_Account").PrimaryKey("Id");
+        }))));
     sql.AddServer(server => server.Listen(new Uri("cohesion-db://127.0.0.1:5740")));
 });
 

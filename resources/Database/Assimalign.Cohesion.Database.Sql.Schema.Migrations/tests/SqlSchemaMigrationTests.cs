@@ -62,9 +62,17 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
     {
         // Arrange
         var builder = Builder();
-        var schema = SqlSchema.Create("app", s => s.Table<Item>("items", t => t.Key(x => x.Id)));
+        var schema = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
         builder.AddDatabase(schema).ShouldBeSameAs(builder);
-        builder.AddDatabase("other", db => db.Schema(s => s.Table<Item>("other_items", t => t.Key(x => x.Id))));
+        builder.AddDatabase("other", db => db.Schema(s => s.Table("other_items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_other_items").PrimaryKey("Id");
+        })));
 
         // Act
         await using var engine = await builder.BuildAsync();
@@ -82,22 +90,38 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
     public async Task BuildAsync_RepeatedTransition_ShouldUseDifferentReceiptsAndKeepOldRows()
     {
         // Arrange
-        var first = SqlSchema.Create("app", schema =>
+        var first = SqlSchema.Create("app", db =>
         {
-            schema.AllowDestructiveChanges();
-            schema.Table<Item>("items", t => t.Key(x => x.Id));
-        });
-        var second = SqlSchema.Create("app", schema =>
-        {
-            schema.AllowDestructiveChanges();
-            schema.Table<Item>("items", t =>
+            db.AllowDestructiveChanges();
+            db.Schema(schema =>
             {
-                t.Key(x => x.Id);
-                t.Index(x => x.Note);
-                t.Default(x => x.Count, 7);
-                t.Check("positive", "Count > 0");
+                schema.Table("items", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Constraint("PK_items").PrimaryKey("Id");
+                });
             });
-            schema.Table<Extra>("extras", t => t.Key(x => x.Id));
+        });
+        var second = SqlSchema.Create("app", db =>
+        {
+            db.AllowDestructiveChanges();
+            db.Schema(schema =>
+            {
+                schema.Table("items", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Constraint("PK_items").PrimaryKey("Id");
+                    t.Column("Note").TextType();
+                    t.Index("IX_items_Note").BTree("Note");
+                    t.Column("Count").IntType().NotNull().Default(7);
+                    t.Constraint("positive").Check("Count > 0");
+                });
+                schema.Table("extras", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Constraint("PK_extras").PrimaryKey("Id");
+                });
+            });
         });
         await using (var engine = await ApplyAsync(first))
         { await ExecuteAsync(engine, "INSERT INTO items (Id) VALUES (9)"); }
@@ -127,14 +151,25 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
     public async Task BuildAsync_DeclarationOrder_ShouldKeepPhysicalOrder()
     {
         // Arrange
-        var first = SqlSchema.Create("app", s => s.Table<Item>("items", t => { t.Key(x => x.Id); t.Column(x => x.Note); }));
-        var reordered = SqlSchema.Create("app", s => s.Table<Item>("items", t => { t.Column(x => x.Note); t.Key(x => x.Id); }));
-        var middle = SqlSchema.Create("app", s => s.Table<Item>("items", t =>
+        var first = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Column(x => x.Note);
-            t.Column(x => x.Detail);
-            t.Key(x => x.Id);
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Note").TextType();
+        })));
+        var reordered = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Note").TextType();
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
+        var middle = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Note").TextType();
+            t.Column("Detail").TextType();
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
         await using (var engine = await ApplyAsync(first))
         { await ExecuteAsync(engine, "INSERT INTO items VALUES (1, 'original')"); }
 
@@ -154,14 +189,21 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
     public async Task BuildAsync_AddPrimaryKey_ShouldPreserveName()
     {
         // Arrange
-        await using (var initial = await ApplyAsync(SqlSchema.Create("app", s => s.Table<Item>("items", t => t.Column(x => x.Id)))))
+        await using (var initial = await ApplyAsync(SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t => t.Column("Id").IntType().NotNull())))))
         { await ExecuteAsync(initial, "INSERT INTO items VALUES (4)"); }
 
         // Act
-        await using var engine = await ApplyAsync(SqlSchema.Create("app", s =>
+        await using var engine = await ApplyAsync(SqlSchema.Create("app", db =>
         {
-            s.AllowDestructiveChanges();
-            s.Table<Item>("items", t => t.Key(x => x.Id));
+            db.AllowDestructiveChanges();
+            db.Schema(s =>
+            {
+                s.Table("items", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Constraint("PK_items").PrimaryKey("Id");
+                });
+            });
         }));
 
         // Assert
@@ -195,16 +237,32 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
     public async Task BuildAsync_RetypeForeignKey_ShouldPreserveRowsAndEnforceReference()
     {
         // Arrange
-        var initial = SqlSchema.Create("app", s =>
+        var initial = SqlSchema.Create("app", db => db.Schema(s =>
         {
-            s.Table<Item>("parents", t => t.Key(x => x.Id));
-            s.Table<Extra>("children", t => t.References<Item>(x => x.Id));
-        });
-        var desired = SqlSchema.Create("app", s =>
+            s.Table("parents", t =>
+            {
+                t.Column("Id").IntType().NotNull();
+                t.Constraint("PK_parents").PrimaryKey("Id");
+            });
+            s.Table("children", t =>
+            {
+                t.Column("Id").IntType().NotNull();
+                t.Constraint("FK_children_parents_Id").ForeignKey("Id").References("parents", "Id");
+            });
+        }));
+        var desired = SqlSchema.Create("app", db => db.Schema(s =>
         {
-            s.Table<Wide>("parents", t => t.Key(x => x.Id));
-            s.Table<WideChild>("children", t => t.References<Wide>(x => x.Id));
-        });
+            s.Table("parents", t =>
+            {
+                t.Column("Id").BigintType().NotNull();
+                t.Constraint("PK_parents").PrimaryKey("Id");
+            });
+            s.Table("children", t =>
+            {
+                t.Column("Id").BigintType().NotNull();
+                t.Constraint("FK_children_parents_Id").ForeignKey("Id").References("parents", "Id");
+            });
+        }));
         await using (var first = await ApplyAsync(initial))
         {
             await ExecuteAsync(first, "INSERT INTO parents VALUES (1)");
@@ -220,16 +278,12 @@ public sealed partial class SqlSchemaMigrationTests : IDisposable
         await Should.ThrowAsync<SqlConstraintViolationException>(() => ExecuteAsync(engine, "INSERT INTO children VALUES (99)"));
     }
 
-    private static SqlSchema MoneySchema(int precision) => SqlSchema.Create("app", s =>
+    private static SqlSchema MoneySchema(int precision) => SqlSchema.Create("app", db =>
     {
-        s.Type<Money>(t => t.Decimal(precision, 2));
-        s.Table<Ledger>("ledger", t => t.Column(x => x.Amount));
+        db.Domain("Money").DecimalType(precision, 2);
+        db.Schema(s =>
+        {
+            s.Table("ledger", t => t.Column("Amount").CustomType("Money").NotNull());
+        });
     });
-
-    private sealed record Item(int Id, string? Note, string? Detail, int Count);
-    private sealed record Extra(int Id);
-    private sealed record Wide(long Id);
-    private sealed record WideChild(long Id);
-    private readonly record struct Money(decimal Value);
-    private sealed record Ledger(Money Amount);
 }

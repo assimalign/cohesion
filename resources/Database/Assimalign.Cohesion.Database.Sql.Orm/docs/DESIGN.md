@@ -6,8 +6,8 @@ Read and save the entities of an application in a SQL database that somebody els
 should find what they expect: a context, sets, `Include`, and one call that saves everything. Where this package is
 different, this document says why.
 
-The defaults of the model are the names a schema has by default, so a client whose classes match the tables writes no
-names at all. A client whose classes do not can replace every one of them except the columns of a join table.
+The model has default names, so a client whose classes match the tables writes no names at all. A client whose classes
+do not can replace every one of them except the columns of a join table.
 
 ## Where it sits
 
@@ -38,11 +38,13 @@ flowchart LR
 
 ## The model
 
-### The defaults follow `SqlSchemaBuilder`
+### The model does not mirror the schema
 
-`SqlSchemaBuilder` names a table after its row class and a column after its member, and has no naming
-policy. Snake case defaults, such as `user_notifications`, would match no table that a Cohesion schema
-creates unless it names every one. Two tests hold the defaults against a compiled schema.
+The schema says how a database stores its data. The model says what one application reads and saves, so it belongs to the
+client. The two meet only in the stored names, and the model does the mapping. A value object becomes columns, two
+classes can share a table and one class can use two. A database project stands on its own: a warehouse may have no client
+with a model, and another database may have several clients with different ones. A schema does not change to suit a model.
+`ShippedSchemaTests` holds models of each shape against a compiled schema.
 
 ### A foreign key is named as Entity Framework names it
 
@@ -429,6 +431,3 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
 - A foreign key of several columns.
 - A foreign key in a second table. Map that table to a class of its own.
 - Everything in the ["Not here yet" list of the base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).
-
-A shipped schema cannot declare a key of several columns yet, although a model can use one: in
-`SqlSchemaBuilder`, `PrimaryKey` takes one column.

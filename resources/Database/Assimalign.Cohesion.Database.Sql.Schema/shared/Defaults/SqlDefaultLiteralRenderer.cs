@@ -3,8 +3,6 @@ using System.Globalization;
 
 using Assimalign.Cohesion.Database.Types;
 
-// Deviates from the repo RootNamespace rule: this stateless source keeps its owning namespace
-// when compiled into the SQL schema and SDK task assemblies (general-rules.md, Shared source).
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 /// <summary>Renders CLR values once for retained declarations and build-time extraction.</summary>

@@ -167,27 +167,33 @@ public sealed partial class SqlSchemaMigrationTests
     private const string unique = "CREATE UNIQUE INDEX local_ix ON items(Amount)";
     private const string localIndexOwner = "SELECT OWNER FROM COHESION_SCHEMA.OBJECT_OWNERSHIP WHERE OBJECT_NAME = 'local_ix'";
 
-    private static SqlSchema WithoutAmount() => SqlSchema.Create("app", declaration =>
+    private static SqlSchema WithoutAmount() => SqlSchema.Create("app", db =>
     {
-        declaration.AllowDestructiveChanges();
-        declaration.Table<IndexedAmount<int>>("items", table =>
+        db.AllowDestructiveChanges();
+        db.Schema(declaration =>
         {
-            table.Column(row => row.Id);
-            table.Column(row => row.Bucket);
+            declaration.Table("items", table =>
+            {
+                table.Column("Id").IntType().NotNull();
+                table.Column("Bucket").IntType().NotNull();
+            });
         });
     });
 
-    private static SqlSchema IndexedAmounts<T>(string? type = null) => SqlSchema.Create("app", declaration =>
+    private static SqlSchema IndexedAmounts<T>(string? type = null) => SqlSchema.Create("app", db =>
     {
-        declaration.AllowDestructiveChanges();
-        declaration.Table<IndexedAmount<T>>("items", table =>
+        db.AllowDestructiveChanges();
+        db.Schema(declaration =>
         {
-            table.Column(row => row.Id);
-            table.Column(row => row.Bucket);
-            if (type is null) { table.Column(row => row.Amount); }
-            else { table.Column(row => row.Amount, type); }
+            declaration.Table("items", table =>
+            {
+                table.Column("Id").IntType().NotNull();
+                table.Column("Bucket").IntType().NotNull();
+                var amount = table.Column("Amount").NotNull();
+                if (type is not null) { amount.DecimalType(8, type == "DECIMAL(8,2)" ? 2 : 1); }
+                else if (typeof(T) == typeof(long)) { amount.BigintType(); }
+                else { amount.IntType(); }
+            });
         });
     });
-
-    private sealed record IndexedAmount<T>(int Id, int Bucket, T Amount);
 }

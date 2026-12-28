@@ -342,16 +342,16 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS03094 | The named user does not exist. |
 | CS03095 | A program declaration protects this user from ALTER and DROP. |
 | CS03096 | An external user cannot take a password. |
-| CS03101 | Typed schema validation or declared database configuration failed |
+| CS03101 | Schema validation or declared database configuration failed, including an incomplete declaration or an unknown CHECK column |
 | CS03102 | The stored and declared default collations differ |
 | CS03103 | Verification found a missing database, an unfinished creation or other files preventing open, or the add-on found a missing or different recorded schema. |
-| CS03105 | Destructive change without opt-in or an unsupported schema operation, including a return to an earlier declaration under the same policy. |
+| CS03105 | Destructive change without opt-in, including a schema drop, or an unsupported operation such as in-place domain redefinition |
 | CS03106 | A migration plan has a mismatched source hash or an invalid operation payload |
 | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
 | CS03201 | Declared script checksum, target, ownership or receipt is inconsistent |
 | CS03202 | Verification found an incomplete or missing script receipt, or a declared principal that is not stored as it is declared |
 | CS03203 | Declared script contains transaction control |
-| CS03204 | A declared script statement was refused |
+| CS03204 | A declared script statement was refused, a new schema or object collides with an existing one, or a schema to drop contains an unrecorded object |
 | CS03206 | A supplier returned invalid script declarations or a duplicate name. |
 | CS03301 | Invalid SQL definition, including recursive calls, incompatible volatility or a result incompatible with a declared array or set result |
 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function or a function or domain used in stored generation (2BP01) |
@@ -645,7 +645,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03017 | Verify found a pending named script, a callback returned statements, or a declared principal is not stored as it is declared |
 | CG03018 | A named script controls a transaction or savepoint, a callback returned no list or a null or blank entry, or a statement left a transaction open |
 | CG03019 | A named Graph script already ran with different text. Register the new statement under a new name |
-| CG03101 | Graph schema declaration — duplicate node label, relationship type or index name, missing edge endpoint, or unsupported property type |
+| CG03101 | Graph schema declaration error. A label, relationship type, property or index name repeats, an endpoint is missing, a property type or index kind is missing or repeated, or an index names an undeclared or incompatible property. |
 | CG04007 | Transactions/locking |
 | CG04022 | Transactions/locking |
 | CG04023 | Transactions/locking |

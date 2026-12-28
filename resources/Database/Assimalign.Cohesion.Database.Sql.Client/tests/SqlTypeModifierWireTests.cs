@@ -23,11 +23,10 @@ public sealed class SqlTypeModifierWireTests
     public async Task ExecuteAsync_TemporalModifiers_ShouldPreserveCodeAndObject(string type, string member)
     {
         // Arrange: host declarations are refused before any listener starts.
-        var builder = SqlDatabaseEngine.CreateBuilder("temporal-wire");
-        var typedError = Should.Throw<SqlSchemaValidationException>(() => builder.AddDatabase("app", database =>
-            database.Schema(schema => schema.Table<SqlTypeModifierCases.Row>("items", table => table.Column(SqlTypeModifierCases.Selector(member), type)))));
-        typedError.Message.ShouldContain("CK00001", Case.Sensitive);
-        typedError.Message.ShouldContain($"items.{member}", Case.Sensitive);
+        var typedError = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+            db.Schema(schema => schema.Table("items", table => table.Column(member).CustomType(type)))));
+        typedError.Message.ShouldContain(type, Case.Sensitive);
+        typedError.Message.ShouldContain($"items.columns.{member}", Case.Sensitive);
         var scriptBuilder = SqlDatabaseEngine.CreateBuilder("temporal-script-wire");
         scriptBuilder.AddDatabase("app", database => database.Script("001", $"CREATE TABLE scripted (value {type})"));
         var scriptError = await Should.ThrowAsync<DatabaseParseException>(async () => await scriptBuilder.BuildAsync(CancellationToken.None));
@@ -98,7 +97,7 @@ public sealed class SqlTypeModifierWireTests
         await connection.ExecuteAsync($"DROP FUNCTION parameter_function({type})", cancellationToken: timeout.Token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Type modifiers: valid typed schemas and scripts serve clients after provisioning")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Type modifiers: valid schema declarations and scripts serve clients after provisioning")]
     [MemberData(nameof(SqlTypeModifierCases.Columns), MemberType = typeof(SqlTypeModifierCases))]
     public async Task BuildAsync_HostDeclarationBoundary_ShouldValidateBeforeServingClients(string type, bool valid, string member)
     {
@@ -107,11 +106,10 @@ public sealed class SqlTypeModifierWireTests
         if (!valid)
         {
             // Act / Assert
-            var typedError = Should.Throw<SqlSchemaValidationException>(() => builder.AddDatabase("typed", database =>
-                database.Schema(schema => schema.Table<SqlTypeModifierCases.Row>("items", table =>
-                    table.Column(SqlTypeModifierCases.Selector(member), type)))));
+            var typedError = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+                db.Schema(schema => schema.Table("items", table => table.Column(member).CustomType(type)))));
             typedError.Errors.ShouldHaveSingleItem().Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
-            typedError.Message.ShouldContain($"items.{member}", Case.Sensitive);
+            typedError.Message.ShouldContain($"items.columns.{member}", Case.Sensitive);
             var scriptBuilder = SqlDatabaseEngine.CreateBuilder("invalid-script-wire");
             scriptBuilder.AddDatabase("app", database => database.Script("001", $"CREATE TABLE scripted (value {type})"));
             var scriptError = await Should.ThrowAsync<DatabaseParseException>(async () => await scriptBuilder.BuildAsync(CancellationToken.None));
@@ -121,8 +119,32 @@ public sealed class SqlTypeModifierWireTests
         }
         builder.AddDatabase("app", database =>
         {
-            database.Schema(schema => schema.Table<SqlTypeModifierCases.Row>("items", table =>
-                table.Column(SqlTypeModifierCases.Selector(member), type)));
+            database.Schema(schema => schema.Table("items", table =>
+            {
+                var column = table.Column(member);
+                string[] bounds = type.TrimEnd(')').Split('(', ',');
+                int length = bounds.Length > 1 && int.TryParse(bounds[1], out var size) ? size : 0;
+                _ = member switch
+                {
+                    "Amount" when length > 0 => column.DecimalType(length, bounds.Length > 2 ? int.Parse(bounds[2]) : 0),
+                    "Amount" => column.DecimalType(),
+                    "Bytes" when length > 0 => column.VarbinaryType(length),
+                    "Bytes" => column.BlobType(),
+                    "Text" when type.Contains("CHAR", StringComparison.Ordinal) && !type.Contains("VAR", StringComparison.Ordinal)
+                        => column.CharType(length == 0 ? 1 : length),
+                    "Text" when length > 0 => column.VarcharType(length),
+                    "Text" => column.TextType(),
+                    "Number" => column.IntType(),
+                    "Flag" => column.BooleanType(),
+                    "Single" => column.RealType(),
+                    "Double" => column.DoubleType(),
+                    "Time" => column.TimeType(),
+                    "Timestamp" => column.TimestampType(),
+                    "TimestampTz" => column.TimestamptzType(),
+                    "Duration" => column.IntervalType(),
+                    _ => throw new ArgumentOutOfRangeException(nameof(member))
+                };
+            }));
             database.Script("001", $"CREATE TABLE added (id INT); CREATE TABLE altered (value {type}); " +
                 string.Join("; ", SqlTypeModifierCases.Statements(type).Select(statement => statement.Sql)));
         });

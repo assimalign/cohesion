@@ -25,7 +25,7 @@ public sealed class MigrationPartialIndexTests
         // Arrange
         using var directory = new TemporaryDirectory();
         var desired = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", true, [],
-            [new("t", "Tests:Row", [new("k", DatabaseType.Int32, true), new("active", DatabaseType.Boolean, true)], null,
+            [new("t", "dbo", [new("k", DatabaseType.Int32, true), new("active", DatabaseType.Boolean, true)], null,
                 [new("uq", ["k"], true, predicate)], [])], []);
         Directory.CreateDirectory(directory.File("schemas"));
         SqlCompiledSchemaSerializer.Write(directory.File("schemas/orders.schema.json"), desired);
@@ -56,7 +56,7 @@ public sealed class MigrationPartialIndexTests
         using var directory = new TemporaryDirectory();
         var build = new RecordingBuildEngine();
         SqlCompiledSchema Schema(string predicate) => new(SqlCompiledSchema.CurrentFormat, "orders", true, [],
-            [new("t", "Tests:Row", [new("k", DatabaseType.Int32, true), new("active", DatabaseType.Boolean, true)], null,
+            [new("t", "dbo", [new("k", DatabaseType.Int32, true), new("active", DatabaseType.Boolean, true)], null,
                 [new("uq", ["k"], true, predicate)], [])], []);
         var desired = Schema(change ? "NOT active" : "active");
         var current = change ? Schema("active") : null;
@@ -100,7 +100,7 @@ public sealed class MigrationPartialIndexTests
         // Arrange
         using var directory = new TemporaryDirectory();
         var desired = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", true, [],
-            [new("t", "Tests:Row", [new("k", DatabaseType.Int32, true), new("note", DatabaseType.String, true)], null,
+            [new("t", "dbo", [new("k", DatabaseType.Int32, true), new("note", DatabaseType.String, true)], null,
                 [new("uq", ["k"], true, "\"note\" = 'it''s; safe --'")], [])], []);
         Directory.CreateDirectory(directory.File("schemas"));
         SqlCompiledSchemaSerializer.Write(directory.File("schemas/orders.schema.json"), desired);

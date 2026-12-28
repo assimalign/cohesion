@@ -8,10 +8,22 @@
   <data name="DuplicateRelationshipType" xml:space="preserve"><value>Relationship type '{0}' is declared more than once.</value></data>
   <data name="MissingSource" xml:space="preserve"><value>Edge '{0}' has no declared source node '{1}'.</value></data>
   <data name="MissingTarget" xml:space="preserve"><value>Edge '{0}' has no declared target node '{1}'.</value></data>
-  <data name="UnsupportedNodeProperty" xml:space="preserve"><value>Property '{0}' of node '{1}' is a {2}. A graph property cannot store that type.</value></data>
-  <data name="UnsupportedEdgeProperty" xml:space="preserve"><value>Property '{0}' of edge '{1}' is a {2}. A graph property cannot store that type.</value></data>
-  <data name="DuplicateIndex" xml:space="preserve"><value>Index '{0}' is declared more than once.</value></data>
-  <data name="DirectMemberRequired" xml:space="preserve"><value>Select a field or property directly on the parameter.</value></data>
-  <data name="FullTextPropertiesRequired" xml:space="preserve"><value>A full-text index needs at least one property.</value></data>
-  <data name="DuplicateFullTextProperty" xml:space="preserve"><value>Property '{0}' occurs twice in the full-text index.</value></data>
+  <data name="NodeDescription" xml:space="preserve"><value>node '{0}'</value></data>
+  <data name="EdgeDescription" xml:space="preserve"><value>edge '{0}'</value></data>
+  <data name="PropertyNameRequired" xml:space="preserve"><value>A property of {0} needs a nonblank name.</value></data>
+  <data name="IndexNameRequired" xml:space="preserve"><value>An index on {0} needs a nonblank name.</value></data>
+  <data name="DuplicateProperty" xml:space="preserve"><value>Property '{0}' of {1} is declared more than once.</value></data>
+  <data name="MissingPropertyType" xml:space="preserve"><value>Property '{0}' of {1} has no type.</value></data>
+  <data name="MultiplePropertyTypes" xml:space="preserve"><value>Property '{0}' of {1} has more than one type.</value></data>
+  <data name="DuplicateIndex" xml:space="preserve"><value>Index '{0}' on {1} repeats an index name in this graph.</value></data>
+  <data name="MissingIndexKind" xml:space="preserve"><value>Index '{0}' on {1} has no kind.</value></data>
+  <data name="MultipleIndexKinds" xml:space="preserve"><value>Index '{0}' on {1} has more than one kind.</value></data>
+  <data name="IndexPropertyRequired" xml:space="preserve"><value>Index '{0}' on {1} needs a nonblank property name.</value></data>
+  <data name="UndeclaredIndexProperty" xml:space="preserve"><value>Index '{0}' on {1} refers to undeclared property '{2}'.</value></data>
+  <data name="IndexPropertyTypeMismatch" xml:space="preserve"><value>{0} index '{1}' on {2} cannot index property '{3}' of type {4}.</value></data>
+  <data name="VectorDimensionInvalid" xml:space="preserve"><value>Vector index '{0}' on {1} needs a dimension of at least one.</value></data>
+  <data name="VectorSimilarityInvalid" xml:space="preserve"><value>Vector index '{0}' on {1} needs cosine or Euclidean similarity.</value></data>
+  <data name="FullTextAnalyzerRequired" xml:space="preserve"><value>Full-text index '{0}' on {1} needs a nonblank analyzer name.</value></data>
+  <data name="FullTextPropertiesRequired" xml:space="preserve"><value>Full-text index '{0}' on {1} needs at least one property.</value></data>
+  <data name="DuplicateFullTextProperty" xml:space="preserve"><value>Full-text index '{0}' on {1} repeats property '{2}'.</value></data>
 </root>

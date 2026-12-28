@@ -34,7 +34,8 @@ public partial class CompileDatabaseSchemaTaskTests
             using var directory = new TemporaryDirectory();
             string file = directory.File("Program.cs");
             string original = source == engineBuilderSource ? "\"sales\"" : "\"orders\"";
-            File.WriteAllText(file, source.Replace(original, $"\"{name}\"", StringComparison.Ordinal));
+            File.WriteAllText(file, source.Remove(source.IndexOf(original, StringComparison.Ordinal), original.Length)
+                .Insert(source.IndexOf(original, StringComparison.Ordinal), $"\"{name}\""));
             var engine = new RecordingBuildEngine();
             var task = CreateTask(directory, file, "Sql", engine);
 

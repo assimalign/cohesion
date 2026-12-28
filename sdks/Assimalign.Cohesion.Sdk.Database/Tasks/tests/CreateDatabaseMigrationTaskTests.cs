@@ -64,9 +64,9 @@ public class CreateDatabaseMigrationTaskTests
         // Arrange
         using var directory = new TemporaryDirectory();
         var current = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", false, [],
-            [new("c", "Child", [new("id", DatabaseType.Int32, true)], null, [],
-                [new("fk", CompiledSchemaConstraintKind.Reference, ["id"], "p", ["id"])]),
-             new("p", "Parent", [new("id", DatabaseType.Int32, false)], new("pk", ["id"]), [], [])], []);
+            [new("c", "dbo", [new("id", DatabaseType.Int32, true)], null, [],
+                [new("fk", CompiledSchemaConstraintKind.Reference, ["id"], "p", ["id"], ReferencedSchema: "dbo")]),
+             new("p", "dbo", [new("id", DatabaseType.Int32, false)], new("pk", ["id"]), [], [])], []);
         string artifact = WriteSchema(directory.File("schemas"), current);
         string document = current.CanonicalDocument.Replace(SqlCompiledSchema.CurrentFormat, "cohesion/database-schema/v8", StringComparison.Ordinal)
             .Replace(",\"onUpdate\":2", "", StringComparison.Ordinal);
@@ -89,7 +89,7 @@ public class CreateDatabaseMigrationTaskTests
         error.Code.ShouldBe("COHDBSDK206");
         error.Message.ShouldNotBeNull().ShouldContain("schema.format", Case.Sensitive);
         error.Message.ShouldContain("cohesion/database-schema/v8", Case.Sensitive);
-        error.Message.ShouldContain("cohesion/database-schema/v13", Case.Sensitive);
+        error.Message.ShouldContain("cohesion/database-schema/v14", Case.Sensitive);
         task.MigrationPath.ShouldBeEmpty();
         task.BaselinePath.ShouldBeEmpty();
         File.ReadAllText(artifact).ShouldBe(document);
@@ -103,12 +103,13 @@ public class CreateDatabaseMigrationTaskTests
         // Arrange: preserve the pre-normalization v4 document and hash its actual bytes.
         using var directory = new TemporaryDirectory();
         var current = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", false, [],
-            [new CompiledSchemaTable("items", "Tests.Row",
-                [new CompiledSchemaColumn("value", DatabaseType.Decimal, true, Precision: 3, CustomType: "NUMERIC(3)")],
+            [new CompiledSchemaTable("items", "dbo",
+                [new CompiledSchemaColumn("value", DatabaseType.Decimal, true, Precision: 3, Scale: 0)],
                 null, [], [])], []);
         string artifact = WriteSchema(directory.File("schemas"), current);
         string document = current.CanonicalDocument
             .Replace(SqlCompiledSchema.CurrentFormat, "cohesion/database-schema/v4", StringComparison.Ordinal)
+            .Replace("\"customType\":null", "\"customType\":\"NUMERIC(3)\"", StringComparison.Ordinal)
             .Replace("\"scale\":0", "\"scale\":null", StringComparison.Ordinal);
         string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(document)));
         if (baseline)
@@ -130,7 +131,7 @@ public class CreateDatabaseMigrationTaskTests
         error.Code.ShouldBe("COHDBSDK206");
         error.Message.ShouldNotBeNull().ShouldContain("schema.format", Case.Sensitive);
         error.Message.ShouldContain("cohesion/database-schema/v4", Case.Sensitive);
-        error.Message.ShouldContain("cohesion/database-schema/v13", Case.Sensitive);
+        error.Message.ShouldContain("cohesion/database-schema/v14", Case.Sensitive);
         error.Message.ShouldContain("Rebuild", Case.Sensitive);
         task.MigrationPath.ShouldBeEmpty();
         task.BaselinePath.ShouldBeEmpty();
@@ -145,7 +146,7 @@ public class CreateDatabaseMigrationTaskTests
         // Arrange: retain the v7 TimeSpan spelling and hash the artifact's actual bytes.
         using var directory = new TemporaryDirectory();
         var current = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", false, [],
-            [new CompiledSchemaTable("items", "Tests.Row",
+            [new CompiledSchemaTable("items", "dbo",
                 [new CompiledSchemaColumn("duration", DatabaseType.TimeSpan, true, DefaultLiteral: "'93784.0000005 seconds'")],
                 null, [], [])], []);
         string artifact = WriteSchema(directory.File("schemas"), current);
@@ -179,7 +180,7 @@ public class CreateDatabaseMigrationTaskTests
         error.Code.ShouldBe("COHDBSDK206");
         error.Message.ShouldNotBeNull().ShouldContain("schema.format", Case.Sensitive);
         error.Message.ShouldContain("cohesion/database-schema/v7", Case.Sensitive);
-        error.Message.ShouldContain("cohesion/database-schema/v13", Case.Sensitive);
+        error.Message.ShouldContain("cohesion/database-schema/v14", Case.Sensitive);
         error.Message.ShouldContain("Rebuild", Case.Sensitive);
         task.MigrationPath.ShouldBeEmpty();
         task.BaselinePath.ShouldBeEmpty();
@@ -430,7 +431,7 @@ public class CreateDatabaseMigrationTaskTests
             : [new CompiledSchemaColumn("Id", DatabaseType.Int64, false)];
         var table = new CompiledSchemaTable(
             "Orders",
-            "Tests.Order",
+            "dbo",
             columns,
             new CompiledSchemaKey("PK_Orders", ["Id"]),
             [],
@@ -448,7 +449,7 @@ public class CreateDatabaseMigrationTaskTests
     {
         var table = new CompiledSchemaTable(
             "Sessions",
-            "Tests.Session",
+            "dbo",
             [new CompiledSchemaColumn("Id", DatabaseType.String, true)],
             new CompiledSchemaKey("PK_Sessions", ["Id"]),
             [],

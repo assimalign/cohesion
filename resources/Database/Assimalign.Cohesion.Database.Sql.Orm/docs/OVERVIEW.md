@@ -6,8 +6,10 @@ Reads and saves the entities of an application in a Cohesion SQL database. The a
 from `SqlContext`. The context declares which table and columns each entity maps to, and which foreign key or join
 table holds each relationship.
 
-The model describes a database that exists. The schema that creates it is declared separately, with
-`SqlSchemaBuilder` from `Assimalign.Cohesion.Database.Sql.Schema`, and ships with the database project.
+The model describes a database that exists. The database project declares the schema that creates it, separately, with
+`Assimalign.Cohesion.Database.Sql.Schema`. The model does not have to mirror that schema. It maps the tables and columns
+that its application uses, under the names they have, and leaves out the rest. It can also give them another shape, such
+as a value object over some columns or two classes over one table.
 
 ## A context
 

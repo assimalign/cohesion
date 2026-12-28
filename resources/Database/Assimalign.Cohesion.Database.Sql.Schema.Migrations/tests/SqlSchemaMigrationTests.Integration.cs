@@ -13,12 +13,18 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_MixedDeclarations_ShouldKeepScriptObjectsAndOwnership()
     {
         // Arrange
-        var first = SqlSchema.Create("app", s => s.Table<Item>("items", t => t.Key(x => x.Id)));
-        var next = SqlSchema.Create("app", s => s.Table<Item>("items", t =>
+        var first = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(x => x.Id);
-            t.Index(x => x.Note);
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
+        var next = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Note").TextType();
+            t.Index("IX_items_Note").BTree("Note");
+        })));
         SqlDatabaseEngineBuilder Deploy(SqlSchema schema, bool upgrade)
             => Builder().AddDatabase("app", db =>
             {
@@ -68,11 +74,12 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_NativeCheck_ShouldEnforceAndRequireTheRegisteredSignature()
     {
         // Arrange
-        var schema = SqlSchema.Create("app", s => s.Table<Item>("items", t =>
+        var schema = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(x => x.Id);
-            t.Check("ck_positive", "is_positive(Id)");
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Constraint("ck_positive").Check("is_positive(Id)");
+        })));
         SqlDatabaseEngineBuilder Registered()
         {
             var builder = Builder();
@@ -104,14 +111,17 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_AdhocIndex_ShouldKeepItsDefinitionAndOwner(string ddl)
     {
         // Arrange
-        static SqlSchema Declare(bool extra) => SqlSchema.Create("app", s =>
+        static SqlSchema Declare(bool extra) => SqlSchema.Create("app", db =>
         {
-            s.AllowDestructiveChanges();
-            s.Table<Item>("items", t =>
+            db.AllowDestructiveChanges();
+            db.Schema(s =>
             {
-                t.Column(x => x.Id);
-                t.Column(x => x.Note);
-                if (extra) { t.Default(x => x.Count, 5); }
+                s.Table("items", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Column("Note").TextType();
+                    if (extra) { t.Column("Count").IntType().NotNull().Default(5); }
+                });
             });
         });
         var first = Declare(false);
@@ -140,8 +150,8 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_CaseOnlyChange_ShouldKeepTheNonnullableKeyAndOneRecordPerDocument()
     {
         // Arrange
-        static SqlSchema Declare(string name) => SqlSchema.Create("app", s =>
-            s.Table<NullableKey>(name, t => t.Key(x => x.Id)));
+        static SqlSchema Declare(string name) => SqlSchema.Create("app", db => db.Schema(s =>
+            s.Table(name, t => { t.Column("Id").IntType(); t.Constraint($"PK_{name}").PrimaryKey("Id"); })));
         var first = Declare("items");
         var next = Declare("ITEMS");
         await using (var seed = await ApplyAsync(first))
@@ -165,15 +175,18 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_DependentView_ShouldKeepTheSourceUntilRepair(bool dropTable)
     {
         // Arrange
-        var source = SqlSchema.Create("app", s => s.Table<Required>("items", t =>
+        var source = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Column(x => x.Id);
-            t.Column(x => x.Val);
-        }));
-        var target = SqlSchema.Create("app", s =>
+            t.Column("Id").IntType().NotNull();
+            t.Column("Val").IntType().NotNull();
+        })));
+        var target = SqlSchema.Create("app", db =>
         {
-            s.AllowDestructiveChanges();
-            if (!dropTable) { s.Table<Required>("items", t => t.Column(x => x.Id)); }
+            db.AllowDestructiveChanges();
+            db.Schema(s =>
+            {
+                if (!dropTable) { s.Table("items", t => t.Column("Id").IntType().NotNull()); }
+            });
         });
         await using (var seed = await ApplyAsync(source))
         {
@@ -204,12 +217,12 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_ScriptGeneratedColumn_ShouldSurviveAddingAnIndex(string storage)
     {
         // Arrange
-        static SqlSchema Declare(bool indexed) => SqlSchema.Create("app", s => s.Table<Required>("items", t =>
+        static SqlSchema Declare(bool indexed) => SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Column(x => x.Id);
-            t.Column(x => x.Val);
-            if (indexed) { t.Index(x => x.Val); }
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Column("Val").IntType().NotNull();
+            if (indexed) { t.Index("IX_items_Val").BTree("Val"); }
+        })));
         var source = Declare(false);
         var target = Declare(true);
         await using (var initial = await ApplyAsync(source))
@@ -237,13 +250,18 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_CancelDuringCheck_ShouldResumeWithoutDuplicatingHistory()
     {
         // Arrange
-        var initial = SqlSchema.Create("app", s => s.Table<Item>("items", t => t.Key(x => x.Id)));
-        var target = SqlSchema.Create("app", s => s.Table<Item>("items", t =>
+        var initial = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(x => x.Id);
-            t.Column(x => x.Note);
-            t.Check("positive", "probe(Id)");
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
+        var target = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Note").TextType();
+            t.Constraint("positive").Check("probe(Id)");
+        })));
         await using (var seed = await ApplyAsync(initial))
         { await ExecuteAsync(seed, "INSERT INTO items VALUES (1), (2), (3)"); }
         using var cancellation = new CancellationTokenSource();
@@ -279,7 +297,7 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_TruncatedTable_ShouldKeepTheDeclaredDefinition()
     {
         // Arrange
-        var schema = SqlSchema.Create("app", s => s.Table<NullableKey>("items", t => t.Column(x => x.Id)));
+        var schema = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t => t.Column("Id").IntType())));
         await using (var engine = await ApplyAsync(schema))
         {
             await ExecuteAsync(engine, "INSERT INTO items VALUES (1)");
@@ -296,6 +314,4 @@ public sealed partial class SqlSchemaMigrationTests
         var blocked = await Should.ThrowAsync<DatabaseObjectLockedException>(() => ExecuteAsync(verified, "DROP TABLE items"));
         blocked.OwningSchema.ShouldBe("app");
     }
-
-    private sealed record NullableKey(int? Id);
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Linq.Expressions;
 
 using Shouldly;
 using Xunit;
@@ -41,7 +40,7 @@ public sealed class CompiledSchemaDefaultTests
     public void Serialize_AbsentDefault_ShouldPreserveCanonicalDocument()
     {
         // Arrange
-        const string document = "{\"format\":\"cohesion/database-schema/v13\",\"name\":\"defaults\",\"allowsDestructiveChanges\":false,\"types\":[],\"tables\":[{\"owner\":1,\"name\":\"items\",\"rowType\":\"Tests:Item\",\"columns\":[{\"name\":\"Value\",\"type\":4,\"isNullable\":true,\"maxLength\":null,\"precision\":null,\"scale\":null,\"customType\":null}],\"primaryKey\":null,\"indexes\":[],\"constraints\":[]}],\"principals\":[]}";
+        const string document = "{\"format\":\"cohesion/database-schema/v14\",\"name\":\"defaults\",\"allowsDestructiveChanges\":false,\"types\":[],\"tables\":[{\"owner\":1,\"name\":\"items\",\"schema\":\"dbo\",\"columns\":[{\"name\":\"Value\",\"type\":4,\"isNullable\":true,\"maxLength\":null,\"precision\":null,\"scale\":null,\"customType\":null}],\"primaryKey\":null,\"indexes\":[],\"constraints\":[]}],\"schemas\":[]}";
 
         // Act
         SqlCompiledSchema restored = SqlCompiledSchemaSerializer.Deserialize(document);
@@ -71,10 +70,10 @@ public sealed class CompiledSchemaDefaultTests
         // Arrange
         SqlCompiledSchema desired = Schema("7");
         SqlCompiledSchema initial = new(SqlCompiledSchema.CurrentFormat, "defaults", false, [],
-            [new CompiledSchemaTable("items", "Tests:Item",
+            [new CompiledSchemaTable("items", "dbo",
                 [new CompiledSchemaColumn("Id", DatabaseType.Int32, false)], null, [], [])], []);
         SqlCompiledSchema expanded = new(SqlCompiledSchema.CurrentFormat, "defaults", false, [],
-            [new CompiledSchemaTable("items", "Tests:Item",
+            [new CompiledSchemaTable("items", "dbo",
                 [new CompiledSchemaColumn("Id", DatabaseType.Int32, false), desired.Tables[0].Columns[0]], null, [], [])], []);
 
         // Act
@@ -131,17 +130,18 @@ public sealed class CompiledSchemaDefaultTests
     public void Compile_DefaultDeclaration_ShouldPreserveColumnOrderTypesAndLiteralText()
     {
         // Arrange
-        SqlSchema declaration = SqlSchema.Create("defaults", schema =>
+        SqlSchema declaration = SqlSchema.Create("defaults", db =>
         {
-            schema.Type<Money>(type => type.Decimal(18, 2));
-            schema.Table<Item>("items", table =>
+            db.Domain("Money").DecimalType(18, 2);
+            db.Schema(schema =>
             {
-                table.DefaultSql(item => item.Id, "7");
-                table.Key(item => item.Id);
-                table.Column(item => item.Label, "VARCHAR(16)");
-                table.DefaultSql(item => item.Label, "'it''s ready'");
-                table.DefaultSql(item => item.Price, "1.25");
-                table.DefaultSql(item => item.Price, "1.25");
+                schema.Table("items", table =>
+                {
+                    table.Column("Id").IntType().NotNull().DefaultSql("7");
+                    table.Constraint("PK_items").PrimaryKey("Id");
+                    table.Column("Label").VarcharType(16).DefaultSql("'it''s ready'");
+                    table.Column("Price").CustomType("Money").NotNull().DefaultSql("1.25");
+                });
             });
         });
 
@@ -152,7 +152,7 @@ public sealed class CompiledSchemaDefaultTests
         var columns = compiled.Tables.ShouldHaveSingleItem().Columns;
         columns.Select(column => column.Name).ShouldBe(["Id", "Label", "Price"]);
         columns.Select(column => column.DefaultLiteral).ShouldBe(["7", "'it''s ready'", "1.25"]);
-        columns[1].CustomType.ShouldBe("VARCHAR(16)");
+        columns[1].MaxLength.ShouldBe(16);
         columns[2].CustomType.ShouldBe("Money");
         columns[2].Precision.ShouldBe(18);
         columns[2].Scale.ShouldBe(2);
@@ -166,51 +166,30 @@ public sealed class CompiledSchemaDefaultTests
     public void DefaultSql_BlankLiteral_ShouldRefuseAtDeclaration(string? literal)
     {
         // Act
-        ArgumentException exception = Should.Throw<ArgumentException>(() => SqlSchema.Create("defaults", schema =>
-            schema.Table<Item>("items", table => table.DefaultSql(item => item.Id, literal!))));
+        var exception = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("defaults", db => db.Schema(schema =>
+            schema.Table("items", table => table.Column("Id").IntType().NotNull().DefaultSql(literal!)))));
 
         // Assert
-        exception.ParamName.ShouldBe("sqlLiteral");
+        exception.Errors.ShouldHaveSingleItem().Declaration.ShouldBe("tables.items.columns.Id.defaultLiteral");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Schema DEFAULT: the builder refuses conflicting defaults")]
     public void DefaultSql_ConflictingDeclaration_ShouldNameTheColumn()
     {
         // Act
-        ArgumentException exception = Should.Throw<ArgumentException>(() => SqlSchema.Create("defaults", schema =>
-            schema.Table<Item>("items", table =>
+        var exception = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("defaults", db => db.Schema(schema =>
+            schema.Table("items", table =>
             {
-                table.DefaultSql(item => item.Id, "7");
-                table.DefaultSql(item => item.Id, "9");
-            })));
+                table.Column("Id").IntType().DefaultSql("7").DefaultSql("9");
+            }))));
 
         // Assert
-        exception.ParamName.ShouldBe("sqlLiteral");
-        exception.Message.ShouldContain("Column 'Id' is already declared", Case.Sensitive);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema DEFAULT: selectors must be direct row members")]
-    public void DefaultSql_InvalidSelector_ShouldRefuseAtDeclaration()
-    {
-        // Arrange
-        Expression<Func<Item, object?>> calculated = item => item.Id + 1;
-
-        // Act
-        ArgumentException exception = Should.Throw<ArgumentException>(() => SqlSchema.Create("defaults", schema =>
-            schema.Table<Item>("items", table => table.DefaultSql(calculated, "7"))));
-        ArgumentNullException absent = Should.Throw<ArgumentNullException>(() => SqlSchema.Create("defaults", schema =>
-            schema.Table<Item>("items", table => table.DefaultSql(null!, "7"))));
-
-        // Assert
-        exception.ParamName.ShouldBe("selector");
-        absent.ParamName.ShouldBe("selector");
+        exception.Errors.ShouldHaveSingleItem().Code.ShouldBe(SqlSchemaValidationErrorCode.DuplicateDeclaration);
+        exception.Message.ShouldContain("Id", Case.Sensitive);
     }
 
     private static SqlCompiledSchema Schema(string? literal, bool allowsDestructiveChanges = false)
         => new(SqlCompiledSchema.CurrentFormat, "defaults", allowsDestructiveChanges, [],
-            [new CompiledSchemaTable("items", "Tests:Item",
+            [new CompiledSchemaTable("items", "dbo",
                 [new CompiledSchemaColumn("Value", DatabaseType.Int32, true, DefaultLiteral: literal)], null, [], [])], []);
-
-    private readonly record struct Money(decimal Value);
-    private sealed record Item(int Id, string Label, Money Price);
 }
