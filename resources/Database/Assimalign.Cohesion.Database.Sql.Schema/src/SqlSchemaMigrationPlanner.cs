@@ -52,17 +52,6 @@ public static class SqlSchemaMigrationPlanner
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaMigrationPlannerPlanFailure, current.Name, desired.Name));
         }
 
-        if (forScript)
-        {
-            var principal = desired.Principals.FirstOrDefault() ?? current?.Principals.FirstOrDefault();
-            if (principal is not null)
-            {
-                throw PolicyRefusal(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    ErrorMessages.ScriptPrincipalUnsupported, principal.Name,
-                    principal.Grants.FirstOrDefault()?.Objects.FirstOrDefault() ?? desired.Name));
-            }
-        }
-
         if (current is not null && string.Equals(current.Hash, desired.Hash, StringComparison.Ordinal))
         {
             return new SqlSchemaMigrationPlan(current.Hash, desired.Hash, Array.Empty<SqlSchemaMigrationOperation>());
@@ -71,30 +60,42 @@ public static class SqlSchemaMigrationPlanner
         var operations = new List<SqlSchemaMigrationOperation>();
         IReadOnlyList<CompiledSchemaType> currentTypes = current?.Types ?? Array.Empty<CompiledSchemaType>();
 
+        foreach (string name in desired.Schemas.Except(current?.Schemas ?? [], identifiers))
+        {
+            operations.Add(new SqlSchemaMigrationOperation(SqlSchemaMigrationOperationKind.AddSchema,
+                SqlSchemaMigrationSafety.Safe, name, schemaName: name));
+        }
         // Domains first, so the columns of the tables below can be declared with them; a domain the
         // schema no longer declares is dropped last, after the columns that used it.
         PlanAddedDomains(currentTypes, desired.Types, operations, identifiers, forScript);
         PlanTables(current?.Tables ?? Array.Empty<CompiledSchemaTable>(), desired.Tables, operations, identifiers,
             currentTypes, desired.Types, forScript);
         PlanDroppedDomains(currentTypes, desired.Types, operations, identifiers);
-        EnsureSupportedMetadataIsUnchanged(current, desired);
+        foreach (string name in (current?.Schemas ?? []).Except(desired.Schemas, identifiers))
+        {
+            operations.Add(new SqlSchemaMigrationOperation(SqlSchemaMigrationOperationKind.DropSchema,
+                SqlSchemaMigrationSafety.Destructive, name, schemaName: name));
+        }
 
         SqlSchemaMigrationOperation? destructive = operations.FirstOrDefault(
             operation => operation.Safety == SqlSchemaMigrationSafety.Destructive);
         if (destructive is not null && !desired.AllowsDestructiveChanges)
         {
-            var previous = (current?.Tables ?? []).ToDictionary(table => table.Name, identifiers);
+            var previous = (current?.Tables ?? []).ToDictionary(table => table.Id);
             foreach (SqlSchemaMigrationOperation operation in operations)
             {
                 if (ChangedKey(operation, previous, identifiers) is { } changed)
                 {
                     throw PolicyRefusal(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.PrimaryKeyChangeRefused, changed.Key, changed.Table));
+                        ErrorMessages.PrimaryKeyChangeRefused, changed.Key,
+                        operation.SchemaName == "dbo" ? changed.Table : $"{operation.SchemaName}.{changed.Table}"));
                 }
             }
             string qualifiedName = destructive.ParentName is null
                 ? destructive.ObjectName
                 : $"{destructive.ParentName}.{destructive.ObjectName}";
+            if (destructive.SchemaName != "dbo" && destructive.Kind != SqlSchemaMigrationOperationKind.DropSchema)
+            { qualifiedName = $"{destructive.SchemaName}.{qualifiedName}"; }
             throw PolicyRefusal(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaMigrationPlannerPlanFailure2, destructive.Kind, qualifiedName));
         }
@@ -112,13 +113,13 @@ public static class SqlSchemaMigrationPlanner
     {
         var oldDomains = previousTypes.ToDictionary(type => type.Name, identifiers);
         var newDomains = desiredTypes.ToDictionary(type => type.Name, identifiers);
-        var oldTables = current.ToDictionary(table => table.Name, identifiers);
-        var newTables = desired.ToDictionary(table => table.Name, identifiers);
+        var oldTables = current.ToDictionary(table => table.Id);
+        var newTables = desired.ToDictionary(table => table.Id);
 
         // Remove references before their target indexes, columns, or tables.
-        foreach (CompiledSchemaTable oldTable in current.OrderBy(table => table.Name, StringComparer.Ordinal))
+        foreach (CompiledSchemaTable oldTable in current)
         {
-            newTables.TryGetValue(oldTable.Name, out CompiledSchemaTable? newTable);
+            newTables.TryGetValue(oldTable.Id, out CompiledSchemaTable? newTable);
             foreach (CompiledSchemaConstraint constraint in oldTable.Constraints)
             {
                 CompiledSchemaConstraint? replacement = newTable?.Constraints.FirstOrDefault(value => identifiers.Equals(value.Name, constraint.Name));
@@ -126,15 +127,15 @@ public static class SqlSchemaMigrationPlanner
                 {
                     operations.Add(new SqlSchemaMigrationOperation(
                         SqlSchemaMigrationOperationKind.DropConstraint, SqlSchemaMigrationSafety.Safe,
-                        constraint.Name, oldTable.Name, constraint: constraint));
+                        constraint.Name, oldTable.Name, schemaName: oldTable.Schema, constraint: constraint));
                 }
             }
         }
 
         // Remove indexes first so later destructive column/table operations never leave dangling metadata.
-        foreach (CompiledSchemaTable oldTable in current.OrderBy(table => table.Name, StringComparer.Ordinal))
+        foreach (CompiledSchemaTable oldTable in current)
         {
-            if (!newTables.TryGetValue(oldTable.Name, out CompiledSchemaTable? newTable))
+            if (!newTables.TryGetValue(oldTable.Id, out CompiledSchemaTable? newTable))
             {
                 continue;
             }
@@ -143,13 +144,13 @@ public static class SqlSchemaMigrationPlanner
             foreach (CompiledSchemaIndex oldIndex in oldTable.Indexes.OrderBy(index => index.Name, StringComparer.Ordinal))
             {
                 if (!newIndexes.TryGetValue(oldIndex.Name, out CompiledSchemaIndex? newIndex) || !IndexEquals(oldIndex, newIndex, identifiers) ||
-                    oldIndex.Predicate is not null && RetypesColumn(oldTable, newTable, identifiers, oldDomains, newDomains))
+                    RetypesIndexColumn(oldIndex, oldTable, newTable, identifiers, oldDomains, newDomains))
                 {
                     operations.Add(new SqlSchemaMigrationOperation(
                         SqlSchemaMigrationOperationKind.DropIndex,
                         SqlSchemaMigrationSafety.Safe,
                         oldIndex.Name,
-                        oldTable.Name));
+                        oldTable.Name, schemaName: oldTable.Schema));
                 }
             }
 
@@ -162,19 +163,19 @@ public static class SqlSchemaMigrationPlanner
                     SqlSchemaMigrationOperationKind.DropIndex,
                     SqlSchemaMigrationSafety.Destructive,
                     key.Name,
-                    oldTable.Name));
+                    oldTable.Name, schemaName: oldTable.Schema));
             }
         }
 
-        foreach (CompiledSchemaTable newTable in desired.OrderBy(table => table.Name, StringComparer.Ordinal))
+        foreach (CompiledSchemaTable newTable in desired)
         {
-            if (!oldTables.TryGetValue(newTable.Name, out CompiledSchemaTable? oldTable))
+            if (!oldTables.TryGetValue(newTable.Id, out CompiledSchemaTable? oldTable))
             {
                 operations.Add(new SqlSchemaMigrationOperation(
                     SqlSchemaMigrationOperationKind.AddTable,
                     SqlSchemaMigrationSafety.Safe,
                     newTable.Name,
-                    table: new CompiledSchemaTable(newTable.Name, newTable.RowType, newTable.Columns,
+                    table: new CompiledSchemaTable(newTable.Name, newTable.Schema, newTable.Columns,
                         newTable.PrimaryKey, newTable.Indexes, Array.Empty<CompiledSchemaConstraint>())));
                 foreach (CompiledSchemaIndex index in newTable.Indexes.OrderBy(value => value.Name, StringComparer.Ordinal))
                 {
@@ -183,6 +184,7 @@ public static class SqlSchemaMigrationPlanner
                         SqlSchemaMigrationSafety.Safe,
                         index.Name,
                         newTable.Name,
+                        schemaName: newTable.Schema,
                         index: index));
                 }
 
@@ -203,15 +205,17 @@ public static class SqlSchemaMigrationPlanner
                         column.IsNullable ? SqlSchemaMigrationSafety.Safe : SqlSchemaMigrationSafety.Destructive,
                         column.Name,
                         newTable.Name,
+                        schemaName: newTable.Schema,
                         column: column));
                 }
                 else if (!ColumnEquals(previous, column, identifiers))
                 {
                     operations.Add(new SqlSchemaMigrationOperation(
                         SqlSchemaMigrationOperationKind.AlterColumn,
-                        ColumnChangeSafety(previous, column, oldDomains, newDomains),
+                        ColumnChangeSafety(previous, column),
                         column.Name,
                         newTable.Name,
+                        schemaName: newTable.Schema,
                         column: column,
                         previousColumn: previous));
                 }
@@ -240,13 +244,14 @@ public static class SqlSchemaMigrationPlanner
             foreach (CompiledSchemaIndex index in newTable.Indexes.OrderBy(value => value.Name, StringComparer.Ordinal))
             {
                 if (!oldIndexes.TryGetValue(index.Name, out CompiledSchemaIndex? previous) || !IndexEquals(previous, index, identifiers) ||
-                    index.Predicate is not null && RetypesColumn(oldTable, newTable, identifiers, oldDomains, newDomains))
+                    RetypesIndexColumn(index, oldTable, newTable, identifiers, oldDomains, newDomains))
                 {
                     operations.Add(new SqlSchemaMigrationOperation(
                         SqlSchemaMigrationOperationKind.AddIndex,
                         SqlSchemaMigrationSafety.Safe,
                         index.Name,
                         newTable.Name,
+                        schemaName: newTable.Schema,
                         index: index));
                 }
             }
@@ -259,16 +264,16 @@ public static class SqlSchemaMigrationPlanner
                         SqlSchemaMigrationOperationKind.DropColumn,
                         SqlSchemaMigrationSafety.Destructive,
                         column.Name,
-                        oldTable.Name));
+                        oldTable.Name, schemaName: oldTable.Schema));
                 }
             }
         }
 
         // All tables and unique indexes exist before any FK is bound. Cycles and
         // self-references therefore need no special ordering or disabled checks.
-        foreach (CompiledSchemaTable newTable in desired.OrderBy(table => table.Name, StringComparer.Ordinal))
+        foreach (CompiledSchemaTable newTable in desired)
         {
-            oldTables.TryGetValue(newTable.Name, out CompiledSchemaTable? oldTable);
+            oldTables.TryGetValue(newTable.Id, out CompiledSchemaTable? oldTable);
             foreach (CompiledSchemaConstraint constraint in newTable.Constraints)
             {
                 CompiledSchemaConstraint? previous = oldTable?.Constraints.FirstOrDefault(value => identifiers.Equals(value.Name, constraint.Name));
@@ -276,19 +281,19 @@ public static class SqlSchemaMigrationPlanner
                 {
                     operations.Add(new SqlSchemaMigrationOperation(
                         SqlSchemaMigrationOperationKind.AddConstraint, SqlSchemaMigrationSafety.Safe,
-                        constraint.Name, newTable.Name, constraint: constraint));
+                        constraint.Name, newTable.Name, schemaName: newTable.Schema, constraint: constraint));
                 }
             }
         }
 
-        foreach (CompiledSchemaTable oldTable in current.OrderByDescending(table => table.Name, StringComparer.Ordinal))
+        foreach (CompiledSchemaTable oldTable in current.Reverse())
         {
-            if (!newTables.ContainsKey(oldTable.Name))
+            if (!newTables.ContainsKey(oldTable.Id))
             {
                 operations.Add(new SqlSchemaMigrationOperation(
                     SqlSchemaMigrationOperationKind.DropTable,
                     SqlSchemaMigrationSafety.Destructive,
-                    oldTable.Name));
+                    oldTable.Name, schemaName: oldTable.Schema));
             }
         }
     }
@@ -305,15 +310,13 @@ public static class SqlSchemaMigrationPlanner
     // Metadata-only changes retain the existing planner policy. A TYPE conversion
     // is safe only when every source value has an exact representation at the target.
     // Unknown application domains/casts are deliberately outside this closed proof.
-    private static SqlSchemaMigrationSafety ColumnChangeSafety(CompiledSchemaColumn previous, CompiledSchemaColumn desired,
-        IReadOnlyDictionary<string, CompiledSchemaType> oldDomains, IReadOnlyDictionary<string, CompiledSchemaType> newDomains)
+    private static SqlSchemaMigrationSafety ColumnChangeSafety(CompiledSchemaColumn source, CompiledSchemaColumn target)
     {
-        if (previous.IsNullable != desired.IsNullable || previous.DefaultLiteral != desired.DefaultLiteral ||
-            !TryStorage(previous, oldDomains, out var source) || !TryStorage(desired, newDomains, out var target))
+        if (source.IsNullable != target.IsNullable || source.DefaultLiteral != target.DefaultLiteral ||
+            source.Type is null || target.Type is null || source.CustomType is not null || target.CustomType is not null)
         { return SqlSchemaMigrationSafety.Destructive; }
-        bool typeChanged = previous.Type != desired.Type || previous.MaxLength != desired.MaxLength ||
-            previous.Precision != desired.Precision || previous.Scale != desired.Scale ||
-            !string.Equals(previous.CustomType, desired.CustomType, StringComparison.OrdinalIgnoreCase);
+        bool typeChanged = source.Type != target.Type || source.MaxLength != target.MaxLength ||
+            source.Precision != target.Precision || source.Scale != target.Scale;
         if (!typeChanged) { return SqlSchemaMigrationSafety.Destructive; }
         if (target.MaxLength is { } length && (source.MaxLength is null || length < source.MaxLength))
         { return SqlSchemaMigrationSafety.Destructive; }
@@ -339,30 +342,6 @@ public static class SqlSchemaMigrationPlanner
         return exact ? SqlSchemaMigrationSafety.Safe : SqlSchemaMigrationSafety.Destructive;
     }
 
-    private static bool TryStorage(CompiledSchemaColumn column, IReadOnlyDictionary<string, CompiledSchemaType> domains,
-        out DatabaseTypeInfo storage)
-    {
-        storage = new(column.Type, column.MaxLength, column.Precision, column.Scale);
-        if (column.CustomType is not { } text) { return true; }
-        // Even a schema-declared domain can retain an application's registered casts.
-        // This assembly cannot prove those conversions preserve every source value.
-        if (domains.ContainsKey(text)) { return false; }
-        if (!SqlTypeModifiers.TrySplit(text, out string name, out int? first, out int? second) ||
-            SqlTypeModifiers.StorageType(name) is not { } type) { return false; }
-        storage = type switch
-        {
-            DatabaseType.String or DatabaseType.Character or DatabaseType.Binary => new(type, first ?? (type == DatabaseType.Character ? 1 : null)),
-            DatabaseType.Decimal => new(type, null, first, SqlTypeModifiers.NormalizeScale(type, first, second)),
-            _ => new(column.Type),
-        };
-        return true;
-    }
-
-    /// <summary>
-    /// Plans each domain the desired schema declares that the current one does not, or declares over
-    /// another storage type, precision or scale (phase E3). A changed domain is dropped and added
-    /// again; the columns declared with it change through their own steps.
-    /// </summary>
     private static void PlanAddedDomains(
         IReadOnlyList<CompiledSchemaType> current,
         IReadOnlyList<CompiledSchemaType> desired,
@@ -413,12 +392,16 @@ public static class SqlSchemaMigrationPlanner
     private static bool DomainEquals(CompiledSchemaType left, CompiledSchemaType right)
         => left.StorageType == right.StorageType && left.Precision == right.Precision && left.Scale == right.Scale;
 
-    // Predicate fragments intentionally have no parser in this assembly. Conservatively
-    // rebuild every partial index on a retyped table rather than guessing dependencies.
-    private static bool RetypesColumn(CompiledSchemaTable previous, CompiledSchemaTable desired, StringComparer identifiers,
+    // ALTER maintains ordinary B-tree keys. Rebuild covering payloads and full-text
+    // postings explicitly. A predicate can depend on any column of the table.
+    private static bool RetypesIndexColumn(CompiledSchemaIndex index,
+        CompiledSchemaTable previous, CompiledSchemaTable desired, StringComparer identifiers,
         IReadOnlyDictionary<string, CompiledSchemaType> oldDomains, IReadOnlyDictionary<string, CompiledSchemaType> newDomains)
         => desired.Columns.Any(declared =>
         {
+            if (index.Predicate is null && !index.IncludedColumns.Contains(declared.Name, identifiers) &&
+                !(index.Method == CompiledSchemaIndexMethod.FullText && index.Columns.Contains(declared.Name, identifiers)))
+            { return false; }
             if (previous.Columns.FirstOrDefault(old => identifiers.Equals(old.Name, declared.Name)) is not { } prior) { return false; }
             var column = EffectiveColumn(declared, newDomains);
             var old = EffectiveColumn(prior, oldDomains);
@@ -431,10 +414,18 @@ public static class SqlSchemaMigrationPlanner
         CompiledSchemaIndex right,
         StringComparer identifiers)
         => identifiers.Equals(left.Name, right.Name)
-        && left.IsUnique == right.IsUnique
-        && left.KeyOrders.SequenceEqual(right.KeyOrders)
-        && string.Equals(left.Predicate, right.Predicate, StringComparison.Ordinal)
-        && left.Columns.SequenceEqual(right.Columns, identifiers);
+        && left.Columns.SequenceEqual(right.Columns, identifiers)
+        && (left.Method, right.Method) switch
+        {
+            (CompiledSchemaIndexMethod.BTree, CompiledSchemaIndexMethod.BTree) =>
+                left.IsUnique == right.IsUnique &&
+                left.KeyOrders.SequenceEqual(right.KeyOrders) &&
+                left.IncludedColumns.SequenceEqual(right.IncludedColumns, identifiers) &&
+                string.Equals(left.Predicate, right.Predicate, StringComparison.Ordinal),
+            (CompiledSchemaIndexMethod.FullText, CompiledSchemaIndexMethod.FullText) =>
+                identifiers.Equals(left.FullTextConfiguration, right.FullTextConfiguration),
+            _ => false,
+        };
 
     private static bool ColumnEquals(
         CompiledSchemaColumn left,
@@ -461,15 +452,15 @@ public static class SqlSchemaMigrationPlanner
     // The key a refused operation changes: the current key a script drops, or the key an
     // AlterTable adds, removes or replaces.
     private static (string Table, string Key)? ChangedKey(SqlSchemaMigrationOperation operation,
-        IReadOnlyDictionary<string, CompiledSchemaTable> current, StringComparer identifiers)
+        IReadOnlyDictionary<SqlTableId, CompiledSchemaTable> current, StringComparer identifiers)
     {
         if (operation.Kind == SqlSchemaMigrationOperationKind.DropIndex)
         {
-            return current.TryGetValue(operation.ParentName!, out var table) && table.PrimaryKey is { } key &&
+            return current.TryGetValue(new(operation.SchemaName, operation.ParentName!), out var table) && table.PrimaryKey is { } key &&
                 identifiers.Equals(key.Name, operation.ObjectName) ? (table.Name, key.Name) : null;
         }
         if (operation.Kind != SqlSchemaMigrationOperationKind.AlterTable) { return null; }
-        CompiledSchemaKey? previous = current.TryGetValue(operation.ObjectName, out var old) ? old.PrimaryKey : null;
+        CompiledSchemaKey? previous = current.TryGetValue(new(operation.SchemaName, operation.ObjectName), out var old) ? old.PrimaryKey : null;
         CompiledSchemaKey? next = operation.Table!.PrimaryKey;
         return KeyEquals(previous, next, identifiers) ? null : (operation.ObjectName, (previous ?? next)!.Name);
     }
@@ -490,65 +481,10 @@ public static class SqlSchemaMigrationPlanner
         && first.OnDelete == second.OnDelete
         && first.OnUpdate == second.OnUpdate
         && (first.Kind == CompiledSchemaConstraintKind.Check || first.Columns.SequenceEqual(second.Columns, identifiers))
+        && identifiers.Equals(first.ReferencedSchema, second.ReferencedSchema)
         && identifiers.Equals(first.ReferencedObject, second.ReferencedObject)
         && first.ReferencedColumns.SequenceEqual(second.ReferencedColumns, identifiers)
         && string.Equals(first.Expression?.CanonicalText, second.Expression?.CanonicalText, StringComparison.Ordinal);
-
-    private static void EnsureSupportedMetadataIsUnchanged(SqlCompiledSchema? current, SqlCompiledSchema desired)
-    {
-        if (current is null)
-        {
-            if (desired.Principals.Count > 0)
-            {
-                throw UnsupportedMetadata(desired.Name);
-            }
-
-            return;
-        }
-
-        if (!PrincipalsEqual(current.Principals, desired.Principals))
-        {
-            throw UnsupportedMetadata(desired.Name);
-        }
-    }
-
-    private static bool PrincipalsEqual(
-        IReadOnlyList<CompiledSchemaPrincipal> left,
-        IReadOnlyList<CompiledSchemaPrincipal> right)
-    {
-        if (left.Count != right.Count)
-        {
-            return false;
-        }
-
-        for (int index = 0; index < left.Count; index++)
-        {
-            CompiledSchemaPrincipal first = left[index];
-            CompiledSchemaPrincipal second = right[index];
-            if (!string.Equals(first.Name, second.Name, StringComparison.Ordinal) ||
-                first.Grants.Count != second.Grants.Count)
-            {
-                return false;
-            }
-
-            for (int grantIndex = 0; grantIndex < first.Grants.Count; grantIndex++)
-            {
-                CompiledSchemaGrant firstGrant = first.Grants[grantIndex];
-                CompiledSchemaGrant secondGrant = second.Grants[grantIndex];
-                if (firstGrant.Permission != secondGrant.Permission ||
-                    !firstGrant.Objects.SequenceEqual(secondGrant.Objects, StringComparer.Ordinal))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
-    private static SqlSchemaMigrationException UnsupportedMetadata(string schemaName)
-        => PolicyRefusal(
-            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PlannerUnsupportedMetadataFailure, schemaName));
 
     private static SqlSchemaMigrationException PolicyRefusal(string message)
         => new(message, [new Diagnostic { Code = "CS03105", Message = message, Severity = DiagnosticSeverity.Error }]);

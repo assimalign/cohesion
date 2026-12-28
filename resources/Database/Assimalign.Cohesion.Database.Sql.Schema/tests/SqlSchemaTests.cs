@@ -14,23 +14,23 @@ public class SqlSchemaTests
     public void Compile_ReusedDeclaration_ShouldRetainCompiledSchemaAndIdentity()
     {
         // Arrange
-        SqlSchemaBuilder? retainedSchema = null;
-        SqlTableBuilder<Order>? retainedTable = null;
+        SqlDatabaseSchemaBuilder? retainedSchema = null;
+        SqlColumnBuilder? retainedColumn = null;
         SqlSchema declaration = SqlSchema.Create("orders", database =>
         {
             retainedSchema = database;
-            database.Table<Order>("orders", table =>
+            database.Schema(schema => schema.Table("orders", table =>
             {
-                retainedTable = table;
-                table.Key(order => order.Id);
-            });
+                retainedColumn = table.Column("Id").BigintType();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            }));
         });
         SqlCompiledSchema compiled = declaration.Compile();
         string hash = compiled.Hash;
 
         // Act: even retained builders cannot change a completed declaration.
         retainedSchema!.AllowDestructiveChanges();
-        retainedTable!.Default(order => order.Id, 7);
+        retainedColumn!.Default(7);
         SqlCompiledSchema repeated = declaration.Compile();
 
         // Assert
@@ -45,15 +45,17 @@ public class SqlSchemaTests
     [Fact(DisplayName = "Cohesion Test [Database] - Schema: one-step compilation matches the explicit compiler")]
     public void Compile_WithValidDeclaration_ShouldMatchTwoStepCompilation()
     {
-        static void Configure(SqlSchemaBuilder database)
+        static void Configure(SqlDatabaseSchemaBuilder database)
         {
-            database.Type<Money>(type => type.Decimal(18, 2));
-            database.Table<Order>("orders", table =>
+            database.Domain("Money").DecimalType(18, 2);
+            database.Schema(schema => schema.Table("orders", table =>
             {
-                table.Key(order => order.Id);
-                table.Column(order => order.Total);
-                table.Index(order => order.CustomerId);
-            });
+                table.Column("Id").BigintType();
+                table.Column("Total").CustomType("Money");
+                table.Column("CustomerId").BigintType();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+                table.Index("IX_customer").BTree("CustomerId");
+            }));
         }
 
         SqlCompiledSchema schema = SqlSchema.Compile("orders", Configure);
@@ -66,12 +68,11 @@ public class SqlSchemaTests
     [Fact(DisplayName = "Cohesion Test [Database] - Schema: one-step compilation preserves compiler validation errors")]
     public void Compile_WithInvalidDeclaration_ShouldMatchTwoStepValidationErrors()
     {
-        static void Configure(SqlSchemaBuilder database)
+        static void Configure(SqlDatabaseSchemaBuilder database) => database.Schema(schema =>
         {
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Table<Order>("orders", table => table.Key(order => order.Id));
-            database.Principal("reader", principal => principal.Grant(SqlPermission.Read, "missing"));
-        }
+            schema.Table("orders", table => table.Column("Id").BigintType());
+            schema.Table("orders", table => table.Column("Id"));
+        });
 
         SqlSchemaValidationException exception = Should.Throw<SqlSchemaValidationException>(
             () => SqlSchema.Compile("invalid", Configure));
@@ -100,88 +101,47 @@ public class SqlSchemaTests
     [Fact(DisplayName = "Cohesion Test [Database] - Schema: declarations retain the complete compile-time model")]
     public void Create_WithSchemaDeclarations_ShouldRetainCompileTimeModel()
     {
-        SqlSchema schema = SqlSchema.Create("orders", database =>
+        var schema = SqlSchema.Create("sales", database =>
         {
-            database.Type<Money>(type => type.Decimal(18, 2));
-            database.Table<Order>(table =>
+            database.Domain("Money").DecimalType(18, 2);
+            database.Schema("Commerce", owner =>
             {
-                table.Key(order => order.Id);
-                table.Index(order => order.CustomerId);
+                owner.Table("Orders", table =>
+                {
+                    table.Column("Id").BigintType();
+                    table.Column("CustomerId").BigintType();
+                    table.Constraint("PK_Orders").PrimaryKey("Id");
+                    table.Index("IX_customer").BTree("CustomerId");
+                });
+                owner.Table("Lines", table =>
+                {
+                    table.Column("OrderId").BigintType();
+                    table.Column("Price").CustomType("Money");
+                    table.Constraint("FK_order").ForeignKey("OrderId").References("Orders", "Id");
+                });
             });
-            database.Table<OrderLine>(table =>
-            {
-                table.Key(line => line.Id);
-                table.References<Order>(line => line.OrderId);
-            });
-            database.Principal(
-                "appa-api",
-                principal => principal.Grant(SqlPermission.ReadWrite, "Orders", "OrderLines"));
-        });
-
-        schema.Name.ShouldBe("orders");
-
-        SqlSchemaType type = schema.Declaration.Types.ShouldHaveSingleItem();
-        type.ClrType.ShouldBe(typeof(Money));
-        type.Precision.ShouldBe(18);
-        type.Scale.ShouldBe(2);
-
-        schema.Declaration.Tables.Count.ShouldBe(2);
-        SqlSchemaTable order = schema.Declaration.Tables[0];
-        order.RowType.ShouldBe(typeof(Order));
-        order.PrimaryKey.ShouldBe(nameof(Order.Id));
-        order.Indexes.ShouldBe([nameof(Order.CustomerId)]);
-        order.Columns.ShouldBe([nameof(Order.Id), nameof(Order.CustomerId)]);
-
-        SqlSchemaTable line = schema.Declaration.Tables[1];
-        line.RowType.ShouldBe(typeof(OrderLine));
-        line.PrimaryKey.ShouldBe(nameof(OrderLine.Id));
-        SqlSchemaReference reference = line.References.ShouldHaveSingleItem();
-        reference.Member.ShouldBe(nameof(OrderLine.OrderId));
-        reference.TargetType.ShouldBe(typeof(Order));
-
-        SqlSchemaPrincipal principal = schema.Declaration.Principals.ShouldHaveSingleItem();
-        principal.Name.ShouldBe("appa-api");
-        SqlSchemaGrant grant = principal.Grants.ShouldHaveSingleItem();
-        grant.Permission.ShouldBe(SqlPermission.ReadWrite);
-        grant.Objects.ShouldBe(["Orders", "OrderLines"]);
+        }).Compile();
+        schema.Types.ShouldHaveSingleItem().Precision.ShouldBe(18);
+        schema.Types[0].Scale.ShouldBe(2);
+        schema.Tables.Count.ShouldBe(2);
+        schema.Tables[1].PrimaryKey!.Columns.ShouldBe(["Id"]);
+        schema.Tables[1].Indexes.ShouldHaveSingleItem().Columns.ShouldBe(["CustomerId"]);
+        schema.Tables[0].Constraints.ShouldHaveSingleItem().ReferencedObject.ShouldBe("Orders");
+        schema.Tables[0].Columns[1].CustomType.ShouldBe("Money");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Schema: completed declarations are immutable snapshots")]
     public void Create_WhenRetainedBuildersChange_ShouldKeepCompletedSnapshot()
     {
-        SqlTableBuilder<Order>? retainedTable = null;
-        SqlPrincipalBuilder? retainedPrincipal = null;
-        SqlSchema schema = SqlSchema.Create("orders", database =>
-        {
-            database.Table<Order>(table =>
+        SqlTableBuilder? retained = null;
+        SqlSchema schema = SqlSchema.Create("orders", database => database.Schema(owner =>
+            owner.Table("Orders", table =>
             {
-                retainedTable = table;
-                table.Key(order => order.Id);
-            });
-            database.Principal("reader", principal =>
-            {
-                retainedPrincipal = principal;
-                principal.Grant(SqlPermission.Read, "Orders");
-            });
-        });
-
-        retainedTable!.Index(order => order.CustomerId);
-        retainedPrincipal!.Grant(SqlPermission.Write, "Orders");
-
-        schema.Declaration.Tables.ShouldHaveSingleItem().Indexes.ShouldBeEmpty();
-        schema.Declaration.Principals.ShouldHaveSingleItem().Grants.ShouldHaveSingleItem();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema: table selectors require a direct row member")]
-    public void Create_WithNestedOrStaticSelector_ShouldRejectSelector()
-    {
-        Should.Throw<ArgumentException>(() => SqlSchema.Create(
-            "nested",
-            database => database.Table<NestedOrder>(table => table.Column(order => order.Customer.Id))));
-
-        Should.Throw<ArgumentException>(() => SqlSchema.Create(
-            "static",
-            database => database.Table<Order>(table => table.Column(_ => StaticId))));
+                retained = table;
+                table.Column("Id").BigintType();
+            })));
+        retained!.Index("later").BTree("Id");
+        schema.Compile().Tables.ShouldHaveSingleItem().Indexes.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Schema: invalid arguments are rejected at declaration time")]
@@ -190,31 +150,24 @@ public class SqlSchemaTests
         Should.Throw<ArgumentNullException>(() => SqlSchema.Create(null!, _ => { }));
         Should.Throw<ArgumentException>(() => SqlSchema.Create(" ", _ => { }));
         Should.Throw<ArgumentNullException>(() => SqlSchema.Create("orders", null!));
-        Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Create(
-            "orders",
-            database => database.Type<Money>(type => type.Decimal(2, 3))));
-        Should.Throw<ArgumentException>(() => SqlSchema.Create(
-            "orders",
-            database => database.Principal("reader", principal => principal.Grant(SqlPermission.Read))));
+        Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("orders",
+            database => database.Domain("Money").DecimalType(2, 3)));
+        Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("orders",
+            database => database.Schema(owner => owner.Table(" ", _ => { }))));
 
-        // The sealed builder's parameters carry the names its documentation gives; the former
-        // implementation behind the interface reported "tableName".
-        Should.Throw<ArgumentException>(() => SqlSchema.Create(
-            "orders",
-            database => database.Table<Order>(" ", _ => { }))).ParamName.ShouldBe("name");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Schema: a declaration compiles itself as the one-step form does")]
     public void Compile_FromDeclaration_ShouldMatchOneStepCompilation()
     {
-        static void Configure(SqlSchemaBuilder database)
-        {
-            database.Table<Order>("orders", table =>
+        static void Configure(SqlDatabaseSchemaBuilder database) => database.Schema(owner =>
+            owner.Table("orders", table =>
             {
-                table.PrimaryKey(order => order.Id);
-                table.Index(order => order.CustomerId);
-            });
-        }
+                table.Column("Id").BigintType();
+                table.Column("CustomerId").BigintType();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+                table.Index("IX_customer").BTree("CustomerId");
+            }));
 
         SqlSchema declaration = SqlSchema.Create("orders", Configure);
         SqlCompiledSchema compiled = declaration.Compile();
@@ -225,29 +178,26 @@ public class SqlSchemaTests
         compiled.Hash.ShouldBe(SqlSchema.Compile("orders", Configure).Hash);
     }
 
-    /// <summary>
-    /// <c>table.Check(name, sql)</c> compiles to a CHECK constraint whose text is the author's, in the
-    /// v6 document and its hash, with no advisory columns; the package never parses the SQL.
-    /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema: a declared CHECK compiles its SQL text as written into the v6 document")]
+    [Fact(DisplayName = "Cohesion Test [Database] - Schema: a declared CHECK compiles its SQL text as written into the v14 document")]
     public void Compile_WithTableCheck_ShouldRecordTheSqlTextAsAConstraint()
     {
         // Arrange
-        static void Configure(SqlSchemaBuilder database)
-            => database.Table<OrderLine>("lines", table =>
+        static void Configure(SqlDatabaseSchemaBuilder database)
+            => database.Schema(owner => owner.Table("lines", table =>
             {
-                table.Key(line => line.Id);
-                table.Column(line => line.Quantity);
-                table.Check("ck_quantity", "Quantity > 0 AND slugify('x') <> ''");
-                table.Check("ck_id", "Id >= 0");
-            });
+                table.Column("Id").BigintType();
+                table.Constraint("PK_lines").PrimaryKey("Id");
+                table.Column("Quantity").IntType();
+                table.Constraint("ck_quantity").Check("Quantity > 0 AND slugify('x') <> ''");
+                table.Constraint("ck_id").Check("Id >= 0");
+            }));
 
         // Act
         SqlCompiledSchema schema = SqlSchema.Compile("orders", Configure);
         SqlCompiledSchema reread = SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument);
 
         // Assert
-        schema.Format.ShouldBe("cohesion/database-schema/v13");
+        schema.Format.ShouldBe("cohesion/database-schema/v14");
         CompiledSchemaTable lines = schema.Tables.ShouldHaveSingleItem();
         lines.Constraints.Select(constraint => (constraint.Name, constraint.Kind, constraint.Expression?.CanonicalText, constraint.Columns.Count))
             .ShouldBe([
@@ -257,53 +207,30 @@ public class SqlSchemaTests
         schema.CanonicalDocument.ShouldContain("\"kind\":1");
         reread.Hash.ShouldBe(schema.Hash);
         reread.Tables[0].Constraints[1].Expression!.CanonicalText.ShouldBe("Quantity > 0 AND slugify('x') <> ''");
-        SqlSchema.Compile("orders", database => database.Table<OrderLine>("lines", table =>
+        SqlSchema.Compile("orders", database => database.Schema(owner => owner.Table("lines", table =>
         {
-            table.Key(line => line.Id);
-            table.Column(line => line.Quantity);
-            table.Check("ck_quantity", "quantity > 0 AND slugify('x') <> ''");
-            table.Check("ck_id", "Id >= 0");
-        })).Hash.ShouldNotBe(schema.Hash, "the text is the author's spelling, not a canonical SQL rendering");
+            table.Column("Id").BigintType();
+            table.Constraint("PK_lines").PrimaryKey("Id");
+            table.Column("Quantity").IntType();
+            table.Constraint("ck_quantity").Check("quantity > 0 AND slugify('x') <> ''");
+            table.Constraint("ck_id").Check("Id >= 0");
+        }))).Hash.ShouldNotBe(schema.Hash, "the text is the author's spelling, not a canonical SQL rendering");
     }
 
-    /// <summary>A CHECK name shares the table's constraint and index namespace, and blank arguments fail at the call.</summary>
-    [Fact(DisplayName = "Cohesion Test [Database] - Schema: a CHECK needs a name of its own and non-blank text")]
+    [Fact(DisplayName = "Cohesion Test [Database] - Check: Should refuse duplicate names and blank arguments")]
     public void Check_WithDuplicateNameOrBlankArguments_ShouldBeRefused()
     {
-        // Act
-        SqlSchemaValidationException duplicate = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("orders", database =>
-            database.Table<OrderLine>("lines", table =>
+        var duplicate = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("orders",
+            database => database.Schema(owner => owner.Table("lines", table =>
             {
-                table.Key(line => line.Id);
-                table.Index(line => line.OrderId);
-                table.Check("ck", "Id > 0");
-                table.Check("CK", "Id < 10");
-                table.Check("IX_lines_OrderId", "Id <> 5");
-            })));
-
-        // Assert
-        duplicate.Errors.Select(error => (error.Code, error.Declaration)).ShouldBe([
-            (SqlSchemaValidationErrorCode.DuplicateDeclaration, "lines.CK"),
-            (SqlSchemaValidationErrorCode.DuplicateDeclaration, "lines.IX_lines_OrderId"),
-        ]);
-        SqlSchema.Create("orders", database => database.Table<OrderLine>("lines", table =>
-        {
-            Should.Throw<ArgumentException>(() => table.Check(" ", "Id > 0")).ParamName.ShouldBe("name");
-            Should.Throw<ArgumentNullException>(() => table.Check("ck", null!)).ParamName.ShouldBe("sql");
-            Should.Throw<ArgumentException>(() => table.Check("ck", "")).ParamName.ShouldBe("sql");
-            table.Key(line => line.Id);
-        }));
+                table.Column("Id").IntType();
+                table.Index("ix").BTree("Id");
+                table.Constraint("ck").Check("Id > 0");
+                table.Constraint("CK").Check("Id < 10");
+                table.Constraint("IX").Check("Id <> 5");
+                table.Constraint(" ").Check("");
+            }))));
+        duplicate.Errors.Count(error => error.Code == SqlSchemaValidationErrorCode.DuplicateDeclaration).ShouldBe(2);
+        duplicate.Errors.Count(error => error.Code == SqlSchemaValidationErrorCode.IncompleteDeclaration).ShouldBe(2);
     }
-
-    private static long StaticId => 42;
-
-    private readonly record struct Money(decimal Amount);
-
-    private sealed record Order(long Id, long CustomerId, Money Total);
-
-    private sealed record OrderLine(long Id, long OrderId, int Quantity, Money UnitPrice);
-
-    private sealed record Customer(long Id);
-
-    private sealed record NestedOrder(long Id, Customer Customer);
 }

@@ -11,17 +11,17 @@ SqlDatabaseSession.CopyToAsync exports a physical table or query result as snaps
 UTF-8 text or CSV. Remote clients use CopyTo for bounded delivery.
 
 [Sql.Schema.Migrations](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md)
-adds typed declarations through a script supplier. The supplier compares the desired
+adds named schema declarations through a script supplier. The supplier compares the desired
 document with the latest revision in `dbo.__cohesion_schema` and emits at most one script.
 The final INSERT records the new revision. Each statement commits independently.
 After interruption, supply the same declaration to resume after the committed prefix.
 Returning to an earlier document goes through the same destructive-change gate.
 
 Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1787).
-Typed declarations of deferrable foreign keys are not available yet.
+Schema declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 54 stores the ordered
+omitted, SQL and compiled schema v14 both use ASC NULLS FIRST. SQL format 54 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
@@ -178,15 +178,15 @@ which shares the database's write-ahead log with row changes.
   whose column names a domain the opening engine does not register opens, reads, and refuses
   writes to that column with `CS02010`. `CAST` applies the registry's casts, the engine's own
   (now including text to DATE, TIME, TIMESTAMP, TIMESTAMPTZ, INTERVAL, UUID, REAL and DOUBLE)
-  and the application's alike. A typed schema names a domain with `table.Column(selector,
-  "email")`. For a declaration such as `schema.Type<T>(t => t.Decimal(p, s))`, the
-  migration add-on generates `CREATE DOMAIN` in the database. See DESIGN.md, "Types,
-  domains and casts (E3)".
+  and the application's alike. A declaration uses `table.Column("Email").CustomType("email")`
+  for a registered type. For `database.Domain("price").DecimalType(12, 2)`, the
+  migration add-on generates CREATE DOMAIN in the database. The compiler retains
+  storage information for declared domains and leaves external storage unknown.
 - **Fixed-length characters** — CHAR(n) has its own Character type, stores and returns padded
   strings, and ignores trailing spaces for comparison, grouping and index keys. CHAR-to-text
   casts and concatenation strip padding; LENGTH ignores it, while LIKE sees padded input.
   Domains and function parameters/results preserve their CHAR lengths. Compiled schemas use
-  format v13; result-header format 2 carries Character identity and the declared length.
+  format v14; result-header format 2 carries Character identity and the declared length.
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
@@ -260,13 +260,22 @@ builder.AddSqlEngine("orders", sql =>
     sql.AddDatabase("sales", database =>
     {
         database.DefaultCollation = Collation.CaseInsensitive;   // Binary when unset
-        database.Schema(schema => schema.Table<Order>("orders", table => table.Key(order => order.Id)));
+        database.Schema("Sales", schema => schema.Table("Orders", table =>
+        {
+            table.Column("Id").UuidType().NotNull();
+            table.Constraint("PK_Orders").PrimaryKey("Id");
+        }));
     });
     sql.AddServer(server => server.Listen(new Uri("tcp://127.0.0.1:5439")));
 });
 await using var application = builder.Build();
 SqlDatabaseEngine orders = application.Context.GetEngine<SqlDatabaseEngine>("orders");
 ```
+
+`database.Schema(schema => ...)` declares tables in `dbo`. Each additional schema
+takes one named callback. The first schema, domain or destructive policy call sets
+the position of the single transition among scripts. Moving a table to another
+schema drops the original table and its rows.
 
 Without a host, the same builder provisions while it builds:
 
@@ -276,8 +285,8 @@ sql.Options.RootPath = dataDirectory;
 sql.Functions.Add(SqlScalarFunction.Create("slugify",
     static (string text) => text.ToLowerInvariant().Replace(' ', '-'), SqlFunctionVolatility.Immutable));
 sql.AddDatabase(SalesSchema.Declaration);                        // a reusable SqlSchema value whose
-                                                                 // table.Check("ck_sku", "slugify(Sku) <> ''")
-                                                                 // binds to slugify during CREATE TABLE
+                                                                // table.Constraint("ck_sku").Check("slugify(Sku) <> ''")
+                                                                // binds to slugify during provisioning
 await using SqlDatabaseEngine engine = await sql.BuildAsync(cancellationToken);
 SqlDatabase sales = await engine.OpenDatabaseAsync("sales", cancellationToken);
 ```
@@ -342,7 +351,7 @@ physical index registrations exported by `Database.Indexing`.
 
 - **Fixed-length characters** — columns retain Character identity and length; domains and
   function signatures retain CHAR(n). The [current record-space format](../../Assimalign.Cohesion.Database.Sql/docs/DESIGN.md#execution-model)
-  retains this identity and trimmed index keys; applied and pending compiled documents use schema format v13.
+  retains this identity and trimmed index keys; applied and pending compiled documents use schema format v14.
 
 - **Metadata model** — table descriptions with stable `ObjectId`s, ordered columns
   typed by the shared type system (`DatabaseTypeInfo`), nullability, default
@@ -532,13 +541,9 @@ worker scheduling, fault semantics, public APIs, diagnostics and storage/wire fo
 
 ## Shared defaults and diagnostic resources (#1470)
 
-The Defaults shared module resolves incompatible-value text through a consuming-assembly-local
-`SqlDefaultLiteralErrorMessages` binding to the generated internal resource accessor. SQL schema
-and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
-without a resource lookup on successful rendering. SQL explanatory message fragments also use
-resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
+The schema compiler and SDK use the same default renderer, type validation and
+resource messages. The compiled document format is `cohesion/database-schema/v14`.
+A destructive change without opt-in reports `CS03105`.
 
 
 The shared Types module also binds modifier-refusal templates to each consumer's own generated

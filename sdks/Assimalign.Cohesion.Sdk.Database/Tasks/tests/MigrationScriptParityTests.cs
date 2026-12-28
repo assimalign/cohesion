@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 
 using Shouldly;
@@ -12,6 +13,41 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public sealed class MigrationScriptParityTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Named migrations: Should emit the same qualified statements as the runtime planner")]
+    public void Execute_Namespaces_ShouldMatchRuntime()
+    {
+        // Arrange
+        var desired = SqlSchema.Compile("orders", db =>
+        {
+            db.Schema("Archive", _ => { });
+            db.Schema("Sales", s => s.Table("Users", t =>
+            {
+                t.Column("Id").IntType();
+                t.Constraint("PK").PrimaryKey("Id");
+                t.Constraint("FK").ForeignKey("Id").References("Admin", "Users", "Id");
+            }));
+            db.Schema("Admin", s => s.Table("Users", t =>
+            {
+                t.Column("Id").IntType();
+                t.Constraint("PK").PrimaryKey("Id");
+                t.Constraint("FK").ForeignKey("Id").References("Sales", "Users", "Id");
+            }));
+        });
+        var empty = SqlSchema.Compile("orders", db => db.AllowDestructiveChanges());
+
+        // Act
+        string[] create = MigrationSql.VerifyFile("cycle", null, desired);
+        string[] drop = MigrationSql.VerifyFile("remove", desired, empty);
+
+        // Assert
+        create.ShouldContain("CREATE SCHEMA Archive;");
+        create.ShouldContain(statement => statement.Contains("REFERENCES Admin.Users", StringComparison.Ordinal));
+        create.ShouldContain(statement => statement.Contains("REFERENCES Sales.Users", StringComparison.Ordinal));
+        drop.ShouldContain("DROP SCHEMA Archive RESTRICT;");
+        drop.ShouldContain("DROP SCHEMA Sales RESTRICT;");
+        drop.ShouldContain("DROP SCHEMA Admin RESTRICT;");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Every representable DDL fixture matches the script in both directions")]
     public void Execute_DdlCorpus_ShouldMatchScript()
     {
@@ -21,9 +57,22 @@ public sealed class MigrationScriptParityTests
             var op = item.Plan.Operations.Single();
             string name = op.ObjectName;
             CompiledSchemaColumn existing = new(op.Kind == Kind.AddColumn ? "Existing" : name, DatabaseType.Int32, true);
-            var current = op.Kind == Kind.AddTable ? null : Schema(new(name, "Row", [existing], null, [], []));
-            var desired = Schema(op.Table ?? new(name, "Row",
-                op.Column is null ? [existing] : [existing, op.Column], null,
+            if (name.Contains('"'))
+            {
+                Should.Throw<SqlSchemaValidationException>(() => Schema(new(name, "dbo", [existing], null, [], [])));
+                continue;
+            }
+            var current = op.Kind == Kind.AddTable ? null : Schema(new(name, "dbo", [existing], null, [], []));
+            var column = op.Column ?? op.Table?.Columns.Single();
+            if (column is not null) { column = MigrationAlterColumnCases.DocumentColumn(column); }
+            if (column?.CustomType is "select" or "LOCALTIME" or "ANYELEMENT")
+            {
+                Should.Throw<SqlSchemaValidationException>(() => Schema(new(name, "dbo", [column], null, [], [])))
+                    .Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType);
+                continue;
+            }
+            var desired = Schema(new(name, "dbo",
+                column is null ? [existing] : op.Table is null ? [existing, column] : [column], null,
                 op.Index is null ? [] : [op.Index], op.Constraint is null ? [] : [op.Constraint]));
 
             MigrationSql.VerifyFile(item.Name, current, desired);
@@ -41,13 +90,13 @@ public sealed class MigrationScriptParityTests
         // Arrange
         SqlCompiledSchema RelatedTables(DatabaseType keyType) => new(SqlCompiledSchema.CurrentFormat, "orders", true,
             [new("amount_type", DatabaseType.Decimal, 8, 2)],
-            [new("Lines", "Line", [new("OrderId", keyType, false),
+            [new("Lines", "dbo", [new("OrderId", keyType, false),
                 new("Qty", DatabaseType.Decimal, false, CustomType: "amount_type", DefaultLiteral: "1.25")], null,
                 [new("ix_lines", ["Qty"], true, "Qty > 0", [order])],
                 [new("ck_qty", CompiledSchemaConstraintKind.Check, [], null, [], new("Qty >= 0")),
                  new("fk_order", CompiledSchemaConstraintKind.Reference, ["OrderId"], "Orders", ["Id"],
-                    OnDelete: CompiledSchemaReferentialAction.Cascade, OnUpdate: CompiledSchemaReferentialAction.Restrict)]),
-             new("Orders", "Order", [new("Id", keyType, false)], new("pk_orders", ["Id"]), [], [])], []);
+                    OnDelete: CompiledSchemaReferentialAction.Cascade, OnUpdate: CompiledSchemaReferentialAction.Restrict, ReferencedSchema: "dbo")]),
+             new("Orders", "dbo", [new("Id", keyType, false)], new("pk_orders", ["Id"]), [], [])], []);
 
         var desired = RelatedTables(DatabaseType.Int32);
         var upgraded = RelatedTables(DatabaseType.Int64);
@@ -99,10 +148,10 @@ public sealed class MigrationScriptParityTests
         CompiledSchemaColumn id = new("Id", DatabaseType.Int32, false);
         CompiledSchemaColumn note = new("note text", DatabaseType.String, true);
         CompiledSchemaColumn count = new("select", DatabaseType.Int32, false, DefaultLiteral: "7");
-        var current = Schema(new("LOCALTIME", "Row", [id], null, [], []));
+        var current = Schema(new("LOCALTIME", "dbo", [id], null, [], []));
         var inserted = new SqlCompiledSchema(current.Format, current.Name, false, [],
-            [new("LOCALTIME", "Row", [note, id], null, [], [])], []);
-        var keyed = Schema(new("LOCALTIME", "Row", [count, note, id], new("ABS", ["Id", "select"]), [], []));
+            [new("LOCALTIME", "dbo", [note, id], null, [], [])], []);
+        var keyed = Schema(new("LOCALTIME", "dbo", [count, note, id], new("ABS", ["Id", "select"]), [], []));
 
         // Act
         var additions = MigrationSql.VerifyFile("insert", current, inserted);
@@ -123,21 +172,19 @@ public sealed class MigrationScriptParityTests
     {
         // Arrange
         CompiledSchemaColumn id = new("Id", DatabaseType.Int32, false);
-        var plain = Schema(new("Orders", "Row", [id], null, [], []));
-        var keyed = Schema(new("Orders", "Row", [id], new("pk", ["Id"]), [], []));
-        var principal = new CompiledSchemaPrincipal("reader", []);
-        var before = new SqlCompiledSchema(plain.Format, plain.Name, true, [], [], [principal]);
-        var after = new SqlCompiledSchema(plain.Format, plain.Name, true, [], plain.Tables, [principal]);
+        var plain = Schema(new("Orders", "dbo", [id], null, [], []));
+        var keyed = Schema(new("Orders", "dbo", [id], new("pk", ["Id"]), [], []));
 
         // Act / Assert
-        MigrationSql.VerifyFile("quote in table", null, Schema(new("bad\"table", "Row", [id], null, [], [])), "CS03105");
-        MigrationSql.VerifyFile("storage mismatch", null,
-            Schema(new("Orders", "Row", [id with { CustomType = "BIGINT" }], null, [], [])), "CS02055");
-        MigrationSql.VerifyFile("pseudo-type", null,
-            Schema(new("Orders", "Row", [id with { CustomType = "ANYELEMENT" }], null, [], [])), "CS03105");
+        Should.Throw<SqlSchemaValidationException>(() => Schema(new("bad\"table", "dbo", [id], null, [], [])));
+        foreach (string type in new[] { "BIGINT", "ANYELEMENT" })
+        {
+            Should.Throw<SqlSchemaValidationException>(() =>
+                Schema(new("Orders", "dbo", [id with { CustomType = type }], null, [], [])));
+        }
         var unkeyed = new SqlCompiledSchema(plain.Format, plain.Name, false, [], plain.Tables, []);
         var rekeyed = new SqlCompiledSchema(plain.Format, plain.Name, false, [],
-            [new("Orders", "Row", [id], new("new_pk", ["Id"]), [], [])], []);
+            [new("Orders", "dbo", [id], new("new_pk", ["Id"]), [], [])], []);
         MigrationSql.VerifyFile("remove key without opt-in", keyed, unkeyed, "CS03105");
         MigrationSql.VerifyFile("replace key without opt-in", keyed, rekeyed, "CS03105");
         foreach (var desired in new[] { unkeyed, rekeyed })
@@ -147,14 +194,13 @@ public sealed class MigrationScriptParityTests
         }
         MigrationSql.VerifyFile("key without opt-in", plain,
             new(plain.Format, plain.Name, false, [], keyed.Tables, []), "CS03105");
-        MigrationSql.VerifyFile("reserved domain", null,
-            new(plain.Format, plain.Name, true, [new("LOCALTIME", DatabaseType.Int32, null, null)], [], []), "CS03105");
+        Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(plain.Format,
+            plain.Name, true, [new("LOCALTIME", DatabaseType.Int32, null, null)], [], []));
         MigrationSql.VerifyFile("redefine domain",
             new(plain.Format, plain.Name, true, [new("amount_type", DatabaseType.Decimal, 8, 2)], [], []),
             new(plain.Format, plain.Name, true, [new("amount_type", DatabaseType.Decimal, 9, 2)], [], []), "CS03105");
-        MigrationSql.VerifyFile("unchanged principal", before, after, "CS03105");
         MigrationSql.VerifyFile("sequence predicate", null,
-            Schema(new("Orders", "Row", [id], null, [new("ix", ["Id"], Predicate: "nextval('s') > 0")], [])), "CS03074");
+            Schema(new("Orders", "dbo", [id], null, [new("ix", ["Id"], Predicate: "nextval('s') > 0")], [])), "CS03074");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - A removed or replaced primary key writes the statements the add-on runs (#2266)")]
@@ -162,11 +208,11 @@ public sealed class MigrationScriptParityTests
     {
         // Arrange
         CompiledSchemaColumn id = new("Id", DatabaseType.Int32, false);
-        var keyed = Schema(new("Orders", "Row", [id], new("pk", ["Id"]), [], []));
+        var keyed = Schema(new("Orders", "dbo", [id], new("pk", ["Id"]), [], []));
 
         // Act
-        string[] replaced = MigrationSql.VerifyFile("replace key", keyed, Schema(new("Orders", "Row", [id], new("new_pk", ["Id"]), [], [])));
-        string[] removed = MigrationSql.VerifyFile("remove key", keyed, Schema(new("Orders", "Row", [id], null, [], [])));
+        string[] replaced = MigrationSql.VerifyFile("replace key", keyed, Schema(new("Orders", "dbo", [id], new("new_pk", ["Id"]), [], [])));
+        string[] removed = MigrationSql.VerifyFile("remove key", keyed, Schema(new("Orders", "dbo", [id], null, [], [])));
 
         // Assert
         replaced.ShouldBe(["ALTER TABLE dbo.Orders DROP CONSTRAINT pk;", "ALTER TABLE dbo.Orders ADD CONSTRAINT new_pk PRIMARY KEY (Id);"]);
@@ -174,5 +220,7 @@ public sealed class MigrationScriptParityTests
     }
 
     private static SqlCompiledSchema Schema(CompiledSchemaTable? table = null)
-        => new(SqlCompiledSchema.CurrentFormat, "orders", true, [], table is null ? [] : [table], []);
+        => new(SqlCompiledSchema.CurrentFormat, "orders", true,
+            table?.Columns.FirstOrDefault(column => column.CustomType == "amount") is { } amount
+                ? [new("amount", DatabaseType.Decimal, 8, amount.Scale)] : [], table is null ? [] : [table], []);
 }

@@ -10,7 +10,6 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Graph.Client;
-using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Schema.Migrations.Internal;
 using Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests.TestObjects;
 
@@ -18,18 +17,21 @@ namespace Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests;
 
 public sealed class GraphSchemaOwnershipTests
 {
-    private sealed record Person(string? Email, GraphPoint? Location);
     private readonly ITestOutputHelper _output;
 
     public GraphSchemaOwnershipTests(ITestOutputHelper output) => _output = output;
 
     private static GraphSchema People() => GraphSchema.Create("people", graph =>
     {
-        graph.Node<Person>("Person", node => node.Index(p => p.Email));
+        graph.Node("Person", node =>
+        {
+            node.Property("Email").StringType();
+            node.Index("Person_Email").Exact("Email");
+        });
         graph.Edge("KNOWS", "Person", "Person");
     });
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Local and wire sessions can write data but cannot change owned definitions")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - AddDatabase: Should protect owned definitions while allowing local and remote writes")]
     public async Task AddDatabase_LiveSessions_ShouldEnforceOwnershipOnBothPaths()
     {
         // Arrange
@@ -73,7 +75,7 @@ public sealed class GraphSchemaOwnershipTests
         (await GraphFiles.RowsAsync(session, "MATCH (p:Person {Email:'remote'}) RETURN p.Email")).ShouldHaveSingleItem()[0].ShouldBe("remote");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Take over a matching type and replace a conflicting local index, retaining the rest")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should take over matching types and replace conflicting local indexes")]
     public async Task Schema_LocalDefinitions_ShouldPreserveModeConstraintsAndUnrelatedObjects()
     {
         // Arrange
@@ -119,7 +121,7 @@ public sealed class GraphSchemaOwnershipTests
             .ShouldBe(new (object?, object?)[] { ("localRule", "Adhoc"), ("owned", "Schema") });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - The engine explains which local rule prevents startup")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should identify the local rule that prevents startup")]
     [InlineData("ALTER CURRENT GRAPH TYPE ADD {(:Person)-[:LOCAL =>]->(:Person)}", "CG03011", "Node type 'Person' cannot be dropped while edge type 'LOCAL' names its label at an endpoint.")]
     [InlineData("ALTER CURRENT GRAPH TYPE ADD {(:Other => :Person)}", "CG03011", "Label 'Person' is both an identifying and an implied label.")]
     [InlineData("CREATE CONSTRAINT numeric FOR (n:Person) REQUIRE n.Email IS :: INT32", "CG03009", "incompatible type")]
@@ -155,7 +157,7 @@ public sealed class GraphSchemaOwnershipTests
         after.Owned.SetEquals(before.Owned).ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A start the rules stop does not take over a matching local type")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should preserve local ownership when a rule blocks startup")]
     public async Task Schema_RefusedRule_ShouldLeaveTheMatchingTypeLocal()
     {
         // Arrange
@@ -168,8 +170,8 @@ public sealed class GraphSchemaOwnershipTests
         }
         var schema = GraphSchema.Create("people", graph =>
         {
-            graph.Node<Person>("Person", node => node.Required(person => person.Email));
-            graph.Node<Person>("Visitor", node => node.Property(person => person.Email));
+            graph.Node("Person", node => node.Property("Email").StringType().NotNull());
+            graph.Node("Visitor", node => node.Property("Email").StringType());
         });
 
         // Act
@@ -183,13 +185,17 @@ public sealed class GraphSchemaOwnershipTests
         (await GraphFiles.ReadAsync(session)).Type.Nodes.ShouldHaveSingleItem().Label.ShouldBe("Visitor");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A POINT index with an explicit extent satisfies the declaration")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should accept a POINT index with an explicit extent")]
     public async Task Schema_ScriptSuppliesPointExtent_ShouldKeepTheIndexOnBothStarts()
     {
         // Arrange
         using var files = new GraphFiles();
         var schema = GraphSchema.Create("people", graph =>
-            graph.Node<Person>("Place", node => node.PointIndex(place => place.Location)));
+            graph.Node("Place", node =>
+            {
+                node.Property("Location").PointType();
+                node.Index("Place_Location_Point").Point("Location");
+            }));
         const string point = "CREATE POINT INDEX Place_Location_Point FOR (p:Place) ON (p.Location) OPTIONS {cartesianMin:[0,0],cartesianMax:[1,1]}";
 
         // Act
@@ -221,13 +227,13 @@ public sealed class GraphSchemaOwnershipTests
         GraphSchemaComparison.Compare(schema, state).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A label rename moves data only when the program requests it")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should move data on a label rename only when requested")]
     public async Task Schema_LabelRename_ShouldKeepNodeIdentityThroughTheDataRepair()
     {
         // Arrange
         using var files = new GraphFiles();
         object? identity;
-        await using (var first = await files.StartAsync(db => db.Schema(schema => schema.Node<Person>("Place", _ => { }))))
+        await using (var first = await files.StartAsync(db => db.Schema(schema => schema.Node("Place", _ => { }))))
         {
             await using var writer = await GraphFiles.SessionAsync(first);
             identity = (await GraphFiles.RowsAsync(writer, "INSERT (n:Place) RETURN elementId(n)")).ShouldHaveSingleItem()[0];
@@ -235,7 +241,7 @@ public sealed class GraphSchemaOwnershipTests
 
         // Act
         await using var second = await files.StartAsync(db => db
-            .Schema(schema => schema.Node<Person>("Town", _ => { }))
+            .Schema(schema => schema.Node("Town", _ => { }))
             .Script((_, _) => GraphFiles.Statements("MATCH (n:Place) SET n:Town REMOVE n:Place")));
         await using var reader = await GraphFiles.SessionAsync(second);
 
@@ -244,7 +250,7 @@ public sealed class GraphSchemaOwnershipTests
         (await GraphFiles.RowsAsync(reader, "MATCH (n:Place) RETURN n")).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Verify refuses a difference and a data repair must precede the declaration")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Schema: Should verify differences and run repairs in registration order")]
     public async Task Schema_RepairCallback_ShouldRunInRegistrationOrder()
     {
         // Arrange
@@ -254,7 +260,7 @@ public sealed class GraphSchemaOwnershipTests
             await using var writer = await GraphFiles.SessionAsync(original);
             await writer.ExecuteAsync("INSERT (:Person)");
         }
-        var next = GraphSchema.Create("people", graph => graph.Node<Person>("Person", node => node.Required(p => p.Email)));
+        var next = GraphSchema.Create("people", graph => graph.Node("Person", node => node.Property("Email").StringType().NotNull()));
         const string repair = "MATCH (p:Person) WHERE p.Email IS NULL SET p.Email = 'unknown'";
         void Verify(GraphDatabaseBuilder database)
         {

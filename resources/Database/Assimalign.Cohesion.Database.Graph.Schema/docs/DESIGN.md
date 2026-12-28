@@ -13,7 +13,6 @@ Each arrow points to a direct project reference.
 flowchart LR
     Schema["Database.Graph.Schema"] --> Root["Database"]
     Schema --> Language["Database.Graph.Language"]
-    Schema --> Protocol["Database.Graph.Protocol"]
     Schema --> Types["Database.Types"]
 ```
 
@@ -21,45 +20,50 @@ flowchart LR
 |---|---|
 | `Assimalign.Cohesion.Database` | `DatabaseName` and the `DatabaseException` base |
 | `Assimalign.Cohesion.Database.Graph.Language` | GQL commands, graph elements, property types and statement rendering |
-| `Assimalign.Cohesion.Database.Graph.Protocol` | `GraphPoint` |
-| `Assimalign.Cohesion.Database.Types` | `DatabaseVector` and diagnostics |
+| `Assimalign.Cohesion.Database.Types` | `Diagnostic` and `DiagnosticSeverity` |
 
-The declaration says what to create. It does not read a live graph or work out
-a change to one. Code that compares the two needs nothing more than the public
-commands: they carry the endpoints, property types and index options. So there
-is no second document to serialize or hash. The [example](OVERVIEW.md) shows an
-application that chooses the database and runs the commands.
+The public GQL commands carry the endpoints, property types, index names and
+options needed for comparison. The declaration keeps no second document to
+serialize or hash. The [example](OVERVIEW.md) shows how to run the commands.
 
 ## Construction and validation
 
-`Create` is the only construction path. It returns a complete declaration so
-every consumer can rely on the same checks. An invalid argument fails at the
-call that supplied it. For a declaration error, the builder records a diagnostic
-and continues. An edge can precede its endpoints, so the builder holds the
-place of each missing endpoint until all labels are known. It discards resolved
-references and reports the remaining errors together in source order.
+`GraphSchema.Create` runs the callback once. The author supplies labels,
+relationship types, endpoints, properties and index names as strings. The
+property builder maps each type method directly to a `GqlSchemaPropertyType`.
+Every property starts nullable. `NotNull()` sets the required flag independently
+of the type. This path needs no runtime type discovery or code generation.
 
-Node and edge builders share the member selection and property mapping in
-`ElementBuilder`. It reads the selector's direct member expression, looking
-through the conversion that boxes a value. It never executes a getter, compiles
-an expression or enumerates the members of the model. Mapping by the member's
-type makes nullable value types and the underlying type of an enum explicit.
-The numeric choices follow [numeric store assignment](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#numeric-store-assignment).
+Node and edge builders share an internal `ElementBuilder` with a case-sensitive
+property table. Their index builders expose different choices because only a
+node can have an exact or text index. Each index refers to the same element's
+property table. The declaration checks every field, including each full-text
+field. Exact indexes cannot store points or vectors. Text and full-text indexes
+need strings, point indexes need points and vector indexes need vectors.
+Search indexes skip incompatible values in the engine, so an incompatible
+property would never contribute a match.
 
-Each element callback ends by detaching its builder and capturing its properties.
-The schema closes the outer builder when the callback returns. The result keeps
-read-only collections, including the full-text fields in selector order. It
-retains no user callbacks or selector arrays.
+Invalid arguments fail at the call. The builder registers declaration checks
+in call order and runs them once all elements are complete. An edge can refer
+to a later label and an index can refer to a later property. A missing reference
+keeps its position among duplicate names, missing or repeated type and kind
+choices, and incompatible index targets. Each error contributes one `CG03101`
+diagnostic to the same `GraphSchemaException`.
+
+Each element closes when its callback returns. Retained builders cannot change
+the properties or indexes after that point. A full-text index copies the field
+list when the author supplies it. The result contains read-only collections and
+retains no callbacks.
 
 ## Statement order
 
-A nonempty declaration emits a single `ALTER CURRENT GRAPH TYPE ADD` so both
-ends of every edge are present together. The language renderer quotes identifiers
-and orders the type members. Each index follows in its own `CREATE` statement
-in call order. The builder checks the final generated names across all elements
-because different component names can produce the same joined name. Explicit
-analyzer and similarity values keep the text independent of database defaults.
-The language parser and engine enforce their own limits when the statements run.
+A nonempty declaration emits one `ALTER CURRENT GRAPH TYPE ADD` so both ends of
+every edge are present together. The language renderer quotes identifiers and
+orders the type members. Each `Index(name)` reserves its name and position
+across the graph, including nested callbacks. One `CREATE` per index follows
+in that order. Explicit analyzer and similarity values keep the text independent
+of database defaults. The parser and engine enforce their own limits when the
+statements run.
 
 ## Definitions expressed in GQL
 
@@ -68,6 +72,6 @@ The language parser and engine enforce their own limits when the statements run.
 | Implied labels | A node declaration has one identifying label and no implication rules. |
 | `CLOSED` | The mode governs the entire graph, including elements outside the declaration. |
 | An endpoint for any node or for a label that is not a node type | `Edge` names declared nodes, so each endpoint is the label of a node type in the declaration. |
-| Named constraints | `Required` and member types are part of an element definition. They have no separate constraint identity. |
-| A full-text index across labels | An index callback selects fields on a single node or edge type. |
-| A point extent | A point selector identifies the property. The bounds depend on the data's coordinate range. |
+| Named constraints | `NotNull()` and property types are part of an element definition. They have no separate constraint identity. |
+| A full-text index across labels | A full-text index names properties of one node or edge type. |
+| A point extent | The builder leaves the bounds to the engine. GQL can supply a coordinate range. |

@@ -63,14 +63,39 @@ public sealed class CompiledSchemaConstraintTests
             schema.CanonicalDocument.Replace(field, string.Empty, StringComparison.Ordinal)));
     }
 
-    [Fact]
-    public void TableCheck_ShouldAcceptSqlExpressionWithoutAdvisoryColumnList()
+    [Theory(DisplayName = "Cohesion Test [Sql.Schema] - CHECK expressions: Should resolve only column references on the declaring table")]
+    [InlineData("id > 0")]
+    [InlineData("T.ID > 0")]
+    [InlineData("dbo.T.Id > 0")]
+    [InlineData("abs(Id) > 0")]
+    [InlineData("CAST(id AS TEXT) <> 'Missing'")]
+    [InlineData("EXTRACT(YEAR FROM CURRENT_DATE) > 2000")]
+    [InlineData("CURRENT_TIMESTAMP IS NOT NULL AND LOCALTIME IS NOT NULL")]
+    [InlineData("Missing > 0", "Missing")]
+    [InlineData("abs(T.Missing) > 0", "Missing")]
+    [InlineData("CAST(\"CURRENT_DATE\" AS INT) > 0", "CURRENT_DATE")]
+    public void TableCheck_ShouldAcceptSqlExpressionWithoutAdvisoryColumnList(string sql, string? unknown = null)
     {
+        // Arrange
         var check = new CompiledSchemaConstraint("ck", CompiledSchemaConstraintKind.Check,
-            [], null, [], new CompiledSchemaExpression("id > 0"));
+            [], null, [], new CompiledSchemaExpression(sql));
+        if (unknown is not null)
+        {
+            var refusal = Should.Throw<SqlSchemaValidationException>(() => Schema(Table("t", [check])));
+            var error = refusal.Errors.ShouldHaveSingleItem();
+            error.Code.ShouldBe(SqlSchemaValidationErrorCode.UnknownReference);
+            error.Declaration.ShouldBe("tables.t.constraints.ck.expression");
+            error.Message.ShouldContain($"'{unknown}'", Case.Sensitive);
+            error.Message.ShouldContain("'dbo.t'", Case.Sensitive);
+            return;
+        }
+
+        // Act
         SqlCompiledSchema schema = Schema(Table("t", [check]));
-        SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument).Tables[0].Constraints[0].Expression!.CanonicalText.ShouldBe("id > 0");
-        SqlSchemaMigrationPlanner.Plan(null, schema).Operations[^1].Kind.ShouldBe(SqlSchemaMigrationOperationKind.AddConstraint);
+
+        // Assert
+        SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument).Tables[0].Constraints[0].Expression!.CanonicalText.ShouldBe(sql);
+        SqlSchemaMigrationPlanner.PlanForScript(null, schema).Operations[^1].Kind.ShouldBe(SqlSchemaMigrationOperationKind.AddConstraint);
     }
 
     [Fact]
@@ -123,10 +148,10 @@ public sealed class CompiledSchemaConstraintTests
     }
 
     private static CompiledSchemaConstraint Reference(string name, string parent)
-        => new(name, CompiledSchemaConstraintKind.Reference, ["id"], parent, ["id"]);
+        => new(name, CompiledSchemaConstraintKind.Reference, ["id"], parent, ["id"], ReferencedSchema: "dbo");
 
     private static CompiledSchemaTable Table(string name, CompiledSchemaConstraint[] constraints, CompiledSchemaIndex[]? indexes = null)
-        => new(name, $"Example.{name}", [new CompiledSchemaColumn("id", DatabaseType.Int32, false)],
+        => new(name, "dbo", [new CompiledSchemaColumn("id", DatabaseType.Int32, false)],
             new CompiledSchemaKey($"pk_{name}", ["id"]), indexes ?? [], constraints);
 
     private static SqlCompiledSchema Schema(params CompiledSchemaTable[] tables)

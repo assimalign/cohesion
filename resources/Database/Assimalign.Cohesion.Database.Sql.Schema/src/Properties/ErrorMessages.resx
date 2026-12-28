@@ -9,74 +9,53 @@
   <data name="SchemaSerializerDeserializeFailure" xml:space="preserve"><value>The compiled schema document cannot be empty.</value></data>
   <data name="SchemaSerializerDeserializeFailure2" xml:space="preserve"><value>The compiled schema document was empty.</value></data>
   <data name="SchemaSerializerDeserializeFailure3" xml:space="preserve"><value>The compiled schema document is malformed.</value></data>
-  <data name="SqlPrincipalBuilderGrantArgument" xml:space="preserve"><value>At least one schema object is required.</value></data>
   <data name="SqlSchemaMigrationPlannerPlanFailure" xml:space="preserve"><value>Cannot migrate database '{0}' with schema '{1}'.</value></data>
-  <data name="SqlSchemaMigrationPlannerPlanFailure2" xml:space="preserve"><value>Destructive migration step '{0}' for '{1}' was refused. Call schema.AllowDestructiveChanges() in the database declaration to opt in.</value></data>
-  <data name="PlannerUnsupportedMetadataFailure" xml:space="preserve"><value>Schema '{0}' changes principals, but the shipped migration statement models cannot apply those metadata dimensions yet.</value></data>
-  <data name="SqlTableBuilderColumnFailure" xml:space="preserve"><value>'{0}' is not a SQL type name: an identifier, optionally followed by one or two unsigned Int32 arguments.</value></data>
-  <data name="SqlTableBuilderColumnArgument" xml:space="preserve"><value>Column '{0}' is already declared with SQL type '{1}'.</value></data>
-  <data name="SqlTableBuilderSetDefaultArgument" xml:space="preserve"><value>Column '{0}' is already declared with DEFAULT '{1}'.</value></data>
-  <data name="SqlTableBuilderSelectMemberArgument" xml:space="preserve"><value>A schema member selector must select one row member.</value></data>
+  <data name="SqlSchemaMigrationPlannerPlanFailure2" xml:space="preserve"><value>Destructive migration step '{0}' for '{1}' was refused. Call database.AllowDestructiveChanges() in the database declaration to opt in.</value></data>
   <data name="SqlSchemaValidationExceptionArgument" xml:space="preserve"><value>At least one schema validation error is required.</value></data>
-  <data name="ExceptionCreateMessageDatabase" xml:space="preserve"><value>Database schema validation failed.</value></data>
   <data name="ExceptionCreateMessageDatabase2" xml:space="preserve"><value>Database schema validation failed for '{0}': {1}</value></data>
   <data name="CompiledSchemaSnapshotsCopyArgument" xml:space="preserve"><value>Compiled schema collections cannot contain null values.</value></data>
-  <data name="SchemaValidatorValidateFormatFailure" xml:space="preserve"><value>Compiled schema format '{0}' is not supported; expected '{1}'. Rebuild schema artifacts and recreate databases that record an older schema format.</value></data>
+  <data name="SchemaValidatorValidateFormatFailure" xml:space="preserve"><value>Compiled schema format '{0}' is not supported. This package requires '{1}'. Rebuild schema artifacts after upgrading. Back up data before recreating databases that record an older schema format.</value></data>
   <data name="SchemaValidatorValidateTypesVoid" xml:space="preserve"><value>The custom type entry cannot be null.</value></data>
-  <data name="SchemaValidatorValidateTypesVoid2" xml:space="preserve"><value>The custom type name '{0}' is not a SQL identifier, so it cannot name a domain.</value></data>
   <data name="SchemaValidatorValidateTypesVoid3" xml:space="preserve"><value>The custom type name is declared more than once.</value></data>
-  <data name="SchemaValidatorCollectTablesVoid" xml:space="preserve"><value>The table entry cannot be null.</value></data>
   <data name="SchemaValidatorCollectTablesVoid2" xml:space="preserve"><value>The table name is declared more than once.</value></data>
-  <data name="SchemaValidatorCollectTablesVoid3" xml:space="preserve"><value>CLR row type '{0}' is mapped more than once.</value></data>
   <data name="SchemaValidatorValidateTablesVoid" xml:space="preserve"><value>A table must declare at least one column.</value></data>
   <data name="ValidatorValidateTableConstraintsVoid" xml:space="preserve"><value>The constraint entry cannot be null.</value></data>
   <data name="ValidatorValidateTableConstraintsVoid2" xml:space="preserve"><value>The constraint name is declared more than once.</value></data>
   <data name="ValidatorValidateTableConstraintsVoid3" xml:space="preserve"><value>Constraint kind '{0}' is not defined.</value></data>
   <data name="UpdateActionInvalid" xml:space="preserve"><value>The update action must be a defined foreign-key action; CHECK constraints require NO ACTION.</value></data>
   <data name="ValidatorValidateTableConstraintsVoid4" xml:space="preserve"><value>The referential delete action is invalid for this constraint.</value></data>
-  <data name="ValidatorValidateTableConstraintsVoid5" xml:space="preserve"><value>Referenced table '{0}' is not declared.</value></data>
+  <data name="ValidatorValidateTableConstraintsVoid5" xml:space="preserve"><value>Referenced table '{0}.{1}' is not declared.</value></data>
   <data name="ValidatorValidateTableConstraintsVoid6" xml:space="preserve"><value>A reference must pair every local column with one referenced column.</value></data>
-  <data name="ValidatorValidateTableConstraintsVoid7" xml:space="preserve"><value>Reference column type does not match '{0}.{1}'.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid" xml:space="preserve"><value>The principal entry cannot be null.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid2" xml:space="preserve"><value>The principal name is declared more than once.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid3" xml:space="preserve"><value>The grant entry cannot be null.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid4" xml:space="preserve"><value>SqlPermission '{0}' is not defined.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid5" xml:space="preserve"><value>SqlPermission '{0}' is granted more than once.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid6" xml:space="preserve"><value>A grant must name at least one schema object.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid7" xml:space="preserve"><value>The grant names the same object more than once.</value></data>
-  <data name="SchemaValidatorValidatePrincipalsVoid8" xml:space="preserve"><value>The granted schema object is not declared.</value></data>
+  <data name="ValidatorValidateTableConstraintsVoid7" xml:space="preserve"><value>Reference column type does not match '{0}.{1}.{2}'.</value></data>
   <data name="SchemaValidatorValidateColumnsVoid" xml:space="preserve"><value>The column or field entry cannot be null.</value></data>
   <data name="SchemaValidatorValidateColumnsVoid2" xml:space="preserve"><value>The column or field name is declared more than once.</value></data>
   <data name="SchemaValidatorValidateColumnsVoid3" xml:space="preserve"><value>A declared DEFAULT literal cannot be empty or white space.</value></data>
   <data name="DefaultLiteralStorageTypeMismatch" xml:space="preserve"><value>DEFAULT on column '{0}.{1}' uses {2} of type {3}, which is incompatible with {4} storage.</value></data>
   <data name="SchemaValidatorValidateKeyVoid" xml:space="preserve"><value>A key must declare at least one column or field.</value></data>
   <data name="SchemaValidatorValidateIndexesVoid" xml:space="preserve"><value>The index entry cannot be null.</value></data>
-  <data name="SchemaValidatorValidateIndexesVoid2" xml:space="preserve"><value>The index name is declared more than once.</value></data>
   <data name="SchemaValidatorValidateIndexesVoid3" xml:space="preserve"><value>An index must declare at least one column or field.</value></data>
+  <data name="IndexIncludeEmpty" xml:space="preserve"><value>INCLUDE needs at least one column.</value></data>
+  <data name="IndexColumnUnknown" xml:space="preserve"><value>Index '{0}' refers to unknown column '{1}' on table '{2}.{3}'.</value></data>
+  <data name="IndexColumnRepeated" xml:space="preserve"><value>Index '{0}' names column '{1}' more than once on table '{2}.{3}'.</value></data>
+  <data name="IndexKeyRequired" xml:space="preserve"><value>Index '{0}' has no key column '{1}' on table '{2}.{3}'.</value></data>
+  <data name="IndexOrderRepeated" xml:space="preserve"><value>Index '{0}' repeats the direction or NULL placement of column '{1}' on table '{2}.{3}'.</value></data>
+  <data name="IndexColumnLimit" xml:space="preserve"><value>Index '{0}' exceeds the limit of 32 columns at column '{1}' on table '{2}.{3}'.</value></data>
+  <data name="IndexTextColumn" xml:space="preserve"><value>Full-text index '{0}' requires a character string for column '{1}' on table '{2}.{3}'.</value></data>
+  <data name="IndexTextConfiguration" xml:space="preserve"><value>Index '{0}' on columns '{1}' of table '{2}.{3}' requires the full-text configuration 'english' or 'simple'.</value></data>
+  <data name="IndexMethodInvalid" xml:space="preserve"><value>Index '{0}' on columns '{1}' of table '{2}.{3}' has an unknown method.</value></data>
+  <data name="IndexOptionInvalid" xml:space="preserve"><value>Index '{0}' on columns '{1}' of table '{2}.{3}' does not support '{4}' with method '{5}'.</value></data>
+  <data name="IndexPredicateEmpty" xml:space="preserve"><value>Index '{0}' on columns '{1}' of table '{2}.{3}' requires a non-empty WHERE predicate.</value></data>
   <data name="IndexKeyOrderInvalid" xml:space="preserve">
     <value>Index key orders must match the key columns and contain only supported directions and NULL placements; primary keys require the default order.</value>
   </data>
   <data name="ValidatorValidateMemberNamesVoid" xml:space="preserve"><value>The same column or field is named more than once.</value></data>
   <data name="ValidatorValidateMemberNamesVoid2" xml:space="preserve"><value>The column or field is not declared.</value></data>
   <data name="ValidatorValidateTypeReferenceVoid" xml:space="preserve"><value>Database type '{0}' is not a supported stored value type.</value></data>
-  <data name="ValidatorValidateTypeReferenceVoid2" xml:space="preserve"><value>'{0}' is not a SQL type name: an identifier, optionally followed by one or two unsigned integer arguments.</value></data>
   <data name="ValidatorValidateTypeReferenceVoid3" xml:space="preserve"><value>Custom type '{0}' uses {1}, not {2}.</value></data>
   <data name="SchemaValidatorValidateExpressionVoid" xml:space="preserve"><value>A canonical expression is required.</value></data>
+  <data name="CheckColumnUnknown" xml:space="preserve"><value>Column '{0}' is not declared on table '{1}.{2}'.</value></data>
   <data name="SchemaValidatorRequireNameVoid" xml:space="preserve"><value>A non-empty declaration name is required.</value></data>
-  <data name="SqlSchemaCompilerCompileTypesFailure" xml:space="preserve"><value>The custom type's name '{0}' is not a SQL identifier, so it cannot name a domain.</value></data>
-  <data name="SqlSchemaCompilerCompileTypesFailure2" xml:space="preserve"><value>The custom type is declared more than once.</value></data>
   <data name="SqlSchemaCompilerCompileTypesFailure3" xml:space="preserve"><value>A custom type must declare its storage representation.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure" xml:space="preserve"><value>The primary-key column is not declared.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure2" xml:space="preserve"><value>The index column is not declared.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure3" xml:space="preserve"><value>The index is declared more than once.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure4" xml:space="preserve"><value>Referenced row type '{0}' is not declared.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure5" xml:space="preserve"><value>The reference column is not declared.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure6" xml:space="preserve"><value>A referenced table must declare a primary key.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure7" xml:space="preserve"><value>The reference constraint is declared more than once.</value></data>
-  <data name="SqlSchemaCompilerCompileTablesFailure8" xml:space="preserve"><value>The constraint name is the name of the table's primary key or one of its indexes.</value></data>
-  <data name="CompilerValidateReferenceTypesFailure" xml:space="preserve"><value>The reference type does not match '{0}.{1}'.</value></data>
-  <data name="SchemaCompilerCompileColumnsFailure" xml:space="preserve"><value>The column is declared more than once.</value></data>
-  <data name="SchemaCompilerCompileColumnsFailure2" xml:space="preserve"><value>CLR type '{0}' is not supported.</value></data>
   <data name="DefaultValueIncompatible" xml:space="preserve"><value>The default value cannot be represented as a {0} column literal.</value></data>
   <data name="TypeArgumentShape" xml:space="preserve"><value>Type arguments must be one or two unsigned integer literals within the Int32 range.</value></data>
   <data name="TimeZoneStorageUnsupported" xml:space="preserve"><value>TIME WITH TIME ZONE has no shared storage type; use TIME WITHOUT TIME ZONE or TIMESTAMP WITH TIME ZONE.</value></data>
@@ -104,7 +83,7 @@
   <data name="GeneratorRequireMatchingNameFailure" xml:space="preserve"><value>Migration operation '{0}' names '{1}' but carries a {2} definition named '{3}'.</value></data>
   <data name="MigrationAssignmentCastMissing" xml:space="preserve"><value>A generated migration cannot change column '{0}' from {1} to {2}. No built-in assignment cast applies, and the migration cannot supply a conversion. Add and populate a replacement column in stages. For a SQL-managed table, you can also write a SQL step to convert the values.</value></data>
   <data name="MigrationScriptGeneratorRenderFailure" xml:space="preserve"><value>Cannot render SQL migration operation '{0}' for '{1}': {2}</value></data>
-  <data name="ProvisionerResolveColumnTypeDatabase2" xml:space="preserve"><value>Column '{0}' is declared with type '{1}', which is stored as {2}, but its member is stored as {3}; declare a type whose storage is the member's.</value></data>
+  <data name="ProvisionerResolveColumnTypeDatabase2" xml:space="preserve"><value>Column '{0}' is declared with type '{1}', which is stored as {2}, but its recorded storage is {3}.</value></data>
   <data name="RendererDecimalTypeNameDatabase" xml:space="preserve"><value>Column '{0}' declares a decimal scale without a precision.</value></data>
   <data name="ResolveAlterColumnTypeDatabase" xml:space="preserve"><value>Column '{0}' is declared with an invalid domain type '{1}'.</value></data>
   <data name="ScriptGeneratorInvalidPayloadFailure" xml:space="preserve"><value>Migration operation '{0}' for '{1}' does not carry {2}.</value></data>
@@ -120,11 +99,21 @@
   <data name="MigrationScalarExpressionRequired" xml:space="preserve"><value>the text is not exactly one scalar expression</value></data>
   <data name="ProvisionerCanonicalDefaultDatabase" xml:space="preserve"><value>Only literal DEFAULT values are supported.</value></data>
   <data name="SequencePersistedUnsupported" xml:space="preserve"><value>Sequence operations in persisted DEFAULT, CHECK, view and SQL function expressions are not supported.</value></data>
-  <data name="ScriptPrincipalUnsupported" xml:space="preserve"><value>Cannot script principal '{0}' or its grants on '{1}'.</value></data>
   <data name="ScriptDomainUnsupported" xml:space="preserve"><value>Cannot redefine domain '{0}' under the same name.</value></data>
-  <data name="PrimaryKeyChangeRefused" xml:space="preserve"><value>Changing primary key '{0}' of table '{1}' is a destructive migration step and was refused. Call schema.AllowDestructiveChanges() in the database declaration to opt in.</value></data>
+  <data name="PrimaryKeyChangeRefused" xml:space="preserve"><value>Changing primary key '{0}' of table '{1}' is a destructive migration step and was refused. Call database.AllowDestructiveChanges() in the database declaration to opt in.</value></data>
   <data name="PrimaryKeyDropStep" xml:space="preserve"><value>drop primary key</value></data>
   <data name="ScriptColumnBackfill" xml:space="preserve"><value>Adding required column '{0}.{1}' needs a non-null literal default or a backfill.</value></data>
   <data name="ScriptDependencyCycle" xml:space="preserve"><value>Cannot order dependent migration operations for '{0}'.</value></data>
   <data name="ScriptInvalidExpression" xml:space="preserve"><value>Cannot render a single SQL expression for '{0}'. {1}</value></data>
+  <data name="DuplicateSchema" xml:space="preserve"><value>Schema '{0}' has already been declared.</value></data>
+  <data name="ConstraintKindMissing" xml:space="preserve"><value>Choose PrimaryKey, Unique, Check or ForeignKey for this constraint.</value></data>
+  <data name="ReferenceMissing" xml:space="preserve"><value>A foreign key must specify References.</value></data>
+  <data name="MissingColumnType" xml:space="preserve"><value>Choose a column type with a type verb such as IntType().</value></data>
+  <data name="DuplicateDefinition" xml:space="preserve"><value>The declaration has been specified more than once.</value></data>
+  <data name="CustomTypeBuiltIn" xml:space="preserve"><value>'{0}' is a built-in SQL type. Use the column type verbs such as IntType(), VarcharType(length) or DecimalType(precision, scale).</value></data>
+  <data name="SchemaReserved" xml:space="preserve"><value>Schema name '{0}' is reserved.</value></data>
+  <data name="SchemaUnknown" xml:space="preserve"><value>Schema '{0}' is not declared.</value></data>
+  <data name="ReferenceNeedsKey" xml:space="preserve"><value>The referenced columns of '{0}.{1}' must match a primary key or an unfiltered unique index.</value></data>
+  <data name="DefaultDoesNotFit" xml:space="preserve"><value>The default value exceeds the declared length or decimal precision and scale.</value></data>
+  <data name="UnknownStorageRequired" xml:space="preserve"><value>A custom type outside this document must leave its storage type unspecified.</value></data>
 </root>

@@ -225,17 +225,21 @@ public class DatabaseApplicationBuilderTests
         builder.AddEngine("earlier", _ => earlier);
         builder.AddSqlEngine("refusing", sql => sql.AddDatabase("orders", database => database.Schema(schema =>
         {
-            schema.Table<Order>("orders", table => table.Key(order => order.Id));
-            schema.Principal("reader", principal => principal.Grant(SqlPermission.Read, "orders"));
+            schema.Table("orders", table =>
+            {
+                table.Column("Id").IntType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            });
+            schema.Table("incomplete", table => table.Column("Id"));
         })));
 
         // Act
         var failure = Should.Throw<SqlSchemaMigrationException>(() => builder.Build());
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03101");
         failure.Message.ShouldStartWith("SQL engine 'refusing', database 'orders'", Case.Sensitive);
-        failure.Message.ShouldContain("reader", Case.Sensitive);
+        failure.Message.ShouldContain("incomplete", Case.Sensitive);
         earlier.DisposeCount.ShouldBe(1);
     }
 
@@ -261,6 +265,4 @@ public class DatabaseApplicationBuilderTests
         // Act + Assert
         Should.Throw<InvalidOperationException>(() => builder.Build());
     }
-
-    private sealed record Order(int Id);
 }

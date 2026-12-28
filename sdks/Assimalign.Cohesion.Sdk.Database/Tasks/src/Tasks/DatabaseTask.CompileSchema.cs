@@ -116,15 +116,11 @@ public sealed class CompileDatabaseSchemaTask : DatabaseTask
                 {
                     foreach (SqlSchemaValidationError error in exception.Errors)
                     {
-                        Log.LogError(
-                            null,
-                            "COHDBSDK106",
-                            null,
-                            null,
-                            0,
-                            0,
-                            0,
-                            0,
+                        var span = source.Locate(error.Declaration);
+                        string code = error.Code == SqlSchemaValidationErrorCode.DuplicateDeclaration ? "COHDBSDK105" : "COHDBSDK106";
+                        Log.LogError(null, code, null, span.Path,
+                            span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
+                            span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1,
                             $"Database '{source.Name}': {error.Code}: {error.Declaration}: {error.Message}");
                     }
                 }

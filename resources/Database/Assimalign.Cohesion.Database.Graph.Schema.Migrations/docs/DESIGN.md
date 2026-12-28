@@ -22,7 +22,10 @@ flowchart LR
 
 ## Read the database at the callback's turn
 
-A weak table keyed by database builder prevents a second registration.
+At registration, `Schema` accepts a validated `GraphSchema` or calls
+`GraphSchema.Create` with the database name and the supplied callback. This
+checks the named properties and indexes before any startup statement can
+commit. A weak table keyed by database builder prevents a second registration.
 `Schema` registers a single `Script` callback. It sees all statements committed
 by earlier callbacks and named scripts, including data repairs. The engine supplies the ordinary
 session for reading, disposes it, and either applies the list as the declaration
@@ -64,8 +67,10 @@ Changing an element's content assigns it to the declaration directly.
 
 Index drops wait until the type change succeeds. A rejected property rule
 therefore leaves the indexes alone. An owned index stays if its name and
-canonical command match. The declaration leaves the POINT extent to the
-engine and `SHOW INDEXES` omits it. A matching owned POINT index keeps its
+canonical command match. Each declaration supplies the index name explicitly.
+Changing only that name drops the owned index and creates one under the new
+name. Neither action changes the graph type. The declaration leaves the POINT
+extent to the engine and `SHOW INDEXES` omits it. A matching owned POINT index keeps its
 bounds, including bounds chosen by a script.
 
 An ad hoc index stays unless it occupies a declared name or the single exact

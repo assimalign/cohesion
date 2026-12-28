@@ -10,41 +10,42 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Graph.Language;
-using Assimalign.Cohesion.Database.Graph.Protocol;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Schema.Tests;
 
 public sealed class GraphSchemaExecutionTests
 {
-    private sealed record Article(string Title, string? Body, GraphPoint? Location, DatabaseVector? Embedding);
-    private sealed record Citation(int Weight, string Note, string? Source, GraphPoint? Location, DatabaseVector? Embedding);
-
     private static GraphSchema Articles() => GraphSchema.Create("articles", schema =>
     {
-        schema.Node<Article>("Article", node =>
+        schema.Node("Article", node =>
         {
-            node.Required(article => article.Title);
-            node.Index(article => article.Title);
-            node.TextIndex(article => article.Body);
-            node.FullTextIndex(article => article.Title, article => article.Body);
-            node.FullTextIndex("english", article => article.Body);
-            node.PointIndex(article => article.Location);
-            node.VectorIndex(article => article.Embedding, 2);
+            node.Property("Title").StringType().NotNull();
+            node.Property("Body").StringType();
+            node.Property("Location").PointType();
+            node.Property("Embedding").VectorType();
+            node.Index("Article_Title").Exact("Title");
+            node.Index("Article_Body_Text").Text("Body");
+            node.Index("Article_Title_Body_FullText").FullText("Title", "Body");
+            node.Index("Article_Body_FullText").FullText("english", ["Body"]);
+            node.Index("Article_Location_Point").Point("Location");
+            node.Index("Article_Embedding_Vector").Vector("Embedding", 2);
         });
-        schema.Edge<Citation>("CITES", "Article", "Article", edge =>
+        schema.Edge("CITES", "Article", "Article", edge =>
         {
-            edge.Property(link => link.Weight);
-            edge.Required(link => link.Note);
-            edge.FullTextIndex(link => link.Note);
-            edge.FullTextIndex("english", link => link.Source, link => link.Note);
-            edge.PointIndex(link => link.Location);
-            edge.VectorIndex(link => link.Embedding, 3, GraphVectorSimilarity.Euclidean);
+            edge.Property("Weight").Int32Type().NotNull();
+            edge.Property("Note").StringType().NotNull();
+            edge.Property("Source").StringType();
+            edge.Property("Location").PointType();
+            edge.Property("Embedding").VectorType();
+            edge.Index("CITES_Note_FullText").FullText("Note");
+            edge.Index("CITES_Source_Note_FullText").FullText("english", ["Source", "Note"]);
+            edge.Index("CITES_Location_Point").Point("Location");
+            edge.Index("CITES_Embedding_Vector").Vector("Embedding", 3, GraphVectorSimilarity.Euclidean);
         });
         schema.Edge("NEXT", "Article", "Article");
     });
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - The graph type and every index have complete, reparsable text")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Create: Should render each node and edge index in declaration order")]
     public void Create_AllIndexMethods_ShouldRenderInDeclarationOrder()
     {
         // Arrange
@@ -71,7 +72,7 @@ public sealed class GraphSchemaExecutionTests
         GraphSchemaTests.AssertRoundTrip(schema);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Edge endpoints are labels of declared nodes and keep those node types (#1878)")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - Edge: Should reference the declared endpoint labels")]
     public async Task ExecuteAsync_EdgeEndpoints_ShouldReferenceDeclaredNodes()
     {
         // Arrange
@@ -90,7 +91,7 @@ public sealed class GraphSchemaExecutionTests
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03011");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - An in-memory graph enforces the declared properties and exposes the indexes")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - ExecuteAsync: Should enforce the graph type and expose all indexes in memory")]
     public async Task ExecuteAsync_InMemory_ShouldEnforceTheDeclaration()
     {
         // Arrange
@@ -104,7 +105,7 @@ public sealed class GraphSchemaExecutionTests
         await AssertArticlesAsync(database, schema, CancellationToken.None);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - The declared graph, indexes and data survive a file restart")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema] - OpenDatabaseAsync: Should recover the graph type, indexes and data after restart")]
     public async Task OpenDatabaseAsync_Restart_ShouldRecoverTheDeclarationAndData()
     {
         // Arrange

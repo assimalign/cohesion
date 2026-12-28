@@ -20,7 +20,11 @@ builder.AddSqlEngine("orders-sql", sql =>                        // the engine n
 {
     sql.Options.RootPath = builder.Configuration["Orders:DataPath"] ?? "data";
     sql.AddDatabase("orders", database => database.Schema(schema =>
-        schema.Table<Order>("orders", table => table.Key(order => order.Id))));
+        schema.Table("orders", table =>
+        {
+            table.Column("Id").IntType().NotNull();
+            table.Constraint("PK_orders").PrimaryKey("Id");
+        }))));
     sql.AddServer(server => server.Listen(new Uri("cohesion-db://localhost:5740")));
 });
 

@@ -44,7 +44,7 @@ public sealed class MigrationSharedSourceTests
         {
             bool linked = XDocument.Load(Path.Combine(root, consumer)).Descendants("CohesionSharedSource").Any(item =>
                 (string?)item.Attribute("Include") == owner && (string?)item.Attribute("Module") == module);
-            linked.ShouldBe(module != "MigrationLowering" || !consumer.StartsWith("sdks/", StringComparison.Ordinal), consumer);
+            linked.ShouldBe(!consumer.StartsWith("sdks/", StringComparison.Ordinal), consumer);
         }
     }
 
@@ -154,7 +154,7 @@ public sealed class MigrationSharedSourceTests
                 attribute.Name.DescendantTokens().Any(token => initializers.Contains(token.ValueText))));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Migration resources: binding and task parse keys have identical owning package and SDK text")]
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Migration resources: Should use compiler resources once and match engine parser messages")]
     public void ErrorMessages_MigrationBindings_ShouldMatchEngineResources()
     {
         // Arrange
@@ -169,22 +169,26 @@ public sealed class MigrationSharedSourceTests
         var actual = XDocument.Load(Path.Combine(sdk, "Properties/ErrorMessages.resx")).Descendants("data")
             .ToDictionary(item => (string)item.Attribute("name")!, item => item.Element("value")!.Value);
 
-        // Act: inspect both consumers so a new resource reference cannot escape the contract.
-        var bindingKeys = new[] { schema, sdk }.SelectMany(directory => new[] { "SqlDefaultLiteralErrorMessages", "SqlTypeModifierErrorMessages" }
-            .SelectMany(binding => Regex.Matches(File.ReadAllText(Path.Combine(directory, "Internal", binding + ".cs")),
-                @"ModelErrorMessages\.(\w+)").Select(match => match.Groups[1].Value)));
+        // Act
+        var bindingKeys = new[] { "SqlDefaultLiteralErrorMessages", "SqlTypeModifierErrorMessages" }
+            .SelectMany(binding => Regex.Matches(File.ReadAllText(Path.Combine(schema, "Internal", binding + ".cs")),
+                @"ModelErrorMessages\.(\w+)").Select(match => match.Groups[1].Value));
         var parse = Methods(Path.Combine(sdk, "Tasks/DatabaseTask.CreateMigration.cs"))
             .Single(method => method.Identifier.ValueText == "ParseMigrationStatement");
         var parseKeys = Regex.Matches(parse.Body!.ToString(), @"ErrorMessages\.(\w+)").Select(match => match.Groups[1].Value).ToArray();
-        var keys = bindingKeys.Concat(parseKeys).Distinct().ToArray();
+        var keys = bindingKeys.Distinct().ToArray();
 
         // Assert
         parseKeys.ShouldNotBeEmpty();
         keys.ShouldNotBeEmpty();
         foreach (string key in keys)
         {
-            actual.ShouldContainKey(key);
-            actual[key].ShouldBe(parseKeys.Contains(key) ? expected[key] : portable[key], key);
+            portable.ShouldContainKey(key);
+            actual.ShouldNotContainKey(key);
+        }
+        foreach (string key in parseKeys)
+        {
+            actual[key].ShouldBe(expected[key], key);
         }
     }
 

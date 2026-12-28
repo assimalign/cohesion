@@ -1,17 +1,15 @@
 # Assimalign.Cohesion.Database.Graph.Schema
 
-Declare a graph in C# and use its GQL statements to create the schema in an
-empty database. `GraphSchema.Create` needs no running engine. Its result has
-a database name and a read-only list of commands. Each command's `ToString()`
-returns one complete statement.
+`GraphSchema.Create` takes a database name and a callback that declares the
+graph by name. The result contains the database name and an ordered, read-only
+list of GQL commands. It needs no running engine.
 
 ## Declare and run a schema
 
-Use [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md) to apply the declaration each time the engine starts.
-
-This example uses the [Graph engine](../../Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md)
-to run the statements by hand. It adds the `Person` node type and the `KNOWS`
-edge type together, then creates the `Person_Email` index.
+Use [Graph.Schema.Migrations](../../Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md)
+to apply the declaration at startup. To run it by hand in an empty database,
+execute each command once in order. This example creates both element types in
+one statement, then creates two indexes.
 
 ```csharp
 using System.Threading;
@@ -21,16 +19,14 @@ using Assimalign.Cohesion.Database.Graph.Schema;
 
 var people = GraphSchema.Create("people", schema =>
 {
-    schema.Node<Person>("Person", node =>
+    schema.Node("Person", node =>
     {
-        node.Required(person => person.Name);
-        node.Property(person => person.Email);
-        node.Index(person => person.Email);
+        node.Property("Name").StringType().NotNull();
+        node.Property("Email").StringType();
+        node.Index("Person_Email").Exact("Email");
+        node.Index("Person_Search").FullText("Name", "Email");
     });
-    schema.Edge<Knows>("KNOWS", "Person", "Person", edge =>
-    {
-        edge.Property(knows => knows.Since);
-    });
+    schema.Edge("KNOWS", "Person", "Person", edge => edge.Property("Since").Int32Type());
 });
 
 await using var engine = GraphDatabaseEngine.Create("local", new());
@@ -40,79 +36,72 @@ foreach (var statement in people.Statements)
 {
     await session.ExecuteAsync(statement.ToString(), cancellationToken: CancellationToken.None);
 }
-
-sealed record Person(string Name, string? Email);
-sealed record Knows(int Since);
 ```
 
-Run the commands once, in order. None has `IF NOT EXISTS`, so a second run
-fails at the first one. An empty declaration has no commands.
-
-An edge may name node labels that the callback declares later. For an edge
-without properties use the `Edge` overload with three names.
+The statements have no `IF NOT EXISTS`. A second run fails at the first
+statement. An empty declaration has no commands.
 
 ## Choose properties
 
-Select a field or property directly on the parameter. Its name and case carry
-over to GQL. The first mention declares the property, even in an index. Repeated
-mentions share one declaration. The same C# type can supply different selections
-for different labels.
+Names are case-sensitive. An edge names its relationship type, source label and
+target label. Both labels must identify nodes in this declaration, even if they
+come later. For an edge without properties, use `schema.Edge("KNOWS", "Person", "Person")`.
 
-| C# member type | GQL property type |
+Declare each property once on its node or edge and choose one type. A property
+permits null unless you call `NotNull()`. In the example, a Person needs a Name
+and can omit Email. A KNOWS edge can omit Since.
+
+| Property method | GQL type |
 |---|---|
-| `bool` | `BOOLEAN` |
-| `sbyte` | `INT8` |
-| `byte`, `short` | `INT16` |
-| `ushort`, `int` | `INT32` |
-| `uint`, `long` | `INT64` |
-| `ulong`, `decimal` | `DECIMAL` |
-| `float` | `FLOAT32` |
-| `double` | `FLOAT64` |
-| `string` | `STRING` |
-| `DatabaseVector` | `VECTOR` |
-| `GraphPoint` | `POINT` |
-| Enum | The mapping for its underlying integer type |
-
-A non-nullable value type declares `NOT NULL`. A nullable value type uses
-the same GQL type and permits null. All reference types permit null, including
-`string` without a nullable annotation. `Required` makes the property `NOT NULL`
-regardless of when it appears.
+| `BooleanType()` | `BOOLEAN` |
+| `Int8Type()` | `INT8` |
+| `Int16Type()` | `INT16` |
+| `Int32Type()` | `INT32` |
+| `Int64Type()` | `INT64` |
+| `Float32Type()` | `FLOAT32` |
+| `Float64Type()` | `FLOAT64` |
+| `DecimalType()` | `DECIMAL` |
+| `StringType()` | `STRING` |
+| `PointType()` | `POINT` |
+| `VectorType()` | `VECTOR` |
 
 ## Use an index by name
 
-The name starts with the label or relationship type. Full-text and vector
-queries use the generated name.
+Give each index a name unique across all nodes and edges. Use that name in
+queries and when comparing indexes at startup. An index refers to properties
+declared on the same element. The properties can appear later in its callback.
+The engine permits one exact index and one text index per label and property.
 
-| Call | Applies to | Example index name |
+| Example | Where | Property types |
 |---|---|---|
-| `Index` | Nodes | `Person_Email` |
-| `TextIndex` | Nodes | `Person_Email_Text` |
-| `FullTextIndex` | Nodes and edges | `Article_Title_Body_FullText` |
-| `PointIndex` | Nodes and edges | `Place_Location_Point` |
-| `VectorIndex` | Nodes and edges | `Article_Embedding_Vector` |
+| `node.Index("by_email").Exact("Email")` | Nodes | Boolean, numeric or string |
+| `node.Index("contains").Text("Name")` | Nodes | String |
+| `node.Index("people").FullText("Name", "Email")` | Nodes and edges | One or more strings |
+| `edge.Index("places").Point("Location")` | Nodes and edges | Point |
+| `edge.Index("similar").Vector("Embedding", 3)` | Nodes and edges | Vector |
 
-A full-text index includes every selected property name in order. Its default
-analyzer is `simple`. A vector index specifies a dimension and uses `cosine`
-unless you choose `GraphVectorSimilarity.Euclidean`. A point index leaves the
-extent to the engine.
+`FullText("Name", "Email")` searches two fields with the default `simple` analyzer.
+To choose an analyzer, pass the property names as an array, as in
+`FullText("english", ["Name", "Email"])`. Field order matters.
+A vector index takes a dimension and defaults to `GraphVectorSimilarity.Cosine`.
+Pass `GraphVectorSimilarity.Euclidean` for Euclidean distance. The engine
+chooses the extent of a point index.
 
 ## Errors
 
-A bad argument throws an argument exception at the call: null, a blank name,
-a selector that is not a member of its parameter, an empty or repeated full-text
-selection, a dimension below one or an undefined similarity.
+An invalid argument throws at the call. This includes null arguments, blank
+names, an empty full-text list, a repeated property in that list, a dimension
+below one or an undefined similarity.
 
-`Create` collects the errors of the declaration and throws them together as one
-`GraphSchemaException`. Each is a diagnostic with the code `CG03101`, in the
-order of declaration:
+`Create` reports declaration errors together in one `GraphSchemaException`.
+Each error has a `CG03101` diagnostic in declaration order.
 
-- a node label or relationship type declared twice
-- an edge whose source or target is not a declared node
-- a member whose type is not in the table, such as a character, a date, a GUID,
-  a byte array, a collection or a class
-- two indexes with the same name. The parts of a name are joined with `_`, so
-  property `A_B` of label `P` and property `B` of label `P_A` both give `P_A_B`
+- A node label, relationship type or index name occurs twice.
+- An edge names an undeclared source or target node.
+- A property is declared twice on one element or has zero or multiple types.
+- An index has zero or multiple kinds.
+- An index refers to an undeclared property or a type the index cannot use.
 
-The database checks the length of a name, the analyzer and the largest dimension
-when a statement runs. The [design](DESIGN.md) lists the parts of a graph schema
-that only GQL can express.
+The database checks name lengths, analyzer availability and the maximum vector
+dimension when it runs the commands. The [design](DESIGN.md) lists the
+definitions that need GQL.

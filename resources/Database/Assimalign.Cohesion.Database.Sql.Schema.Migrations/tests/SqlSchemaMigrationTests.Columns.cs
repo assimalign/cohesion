@@ -19,15 +19,29 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_ChangeType_ShouldConvertExistingRow(string from, string to, string value, string expected)
     {
         // Arrange
-        static SqlSchema Column(string type) => SqlSchema.Create("app", s =>
+        static SqlSchema Column(string type) => SqlSchema.Create("app", db =>
         {
-            s.AllowDestructiveChanges();
-            if (type.StartsWith("DECIMAL", StringComparison.Ordinal))
-            { s.Table<Amount>("items", t => t.Column(x => x.Val, type)); }
-            else if (type == "INT") { s.Table<Number>("items", t => t.Column(x => x.Val)); }
-            else if (type == "REAL") { s.Table<SingleRow>("items", t => t.Column(x => x.Val)); }
-            else if (type == "DOUBLE") { s.Table<DoubleRow>("items", t => t.Column(x => x.Val)); }
-            else { s.Table<Label>("items", t => t.Column(x => x.Val, type)); }
+            db.AllowDestructiveChanges();
+            db.Schema(schema => schema.Table("items", table =>
+            {
+                var column = table.Column("Val");
+                _ = type switch
+                {
+                    "VARCHAR(8)" => column.VarcharType(8),
+                    "VARCHAR(12)" => column.VarcharType(12),
+                    "VARCHAR(4)" => column.VarcharType(4),
+                    "CHAR(4)" => column.CharType(4),
+                    "CHAR(6)" => column.CharType(6),
+                    "DECIMAL(8,2)" => column.DecimalType(8, 2),
+                    "DECIMAL(10,2)" => column.DecimalType(10, 2),
+                    "DECIMAL(8,3)" => column.DecimalType(8, 3),
+                    "INT" => column.IntType(),
+                    "REAL" => column.RealType(),
+                    "DOUBLE" => column.DoubleType(),
+                    "TEXT" => column.TextType(),
+                    _ => throw new ArgumentOutOfRangeException(nameof(type)),
+                };
+            }));
         });
         await using (var seed = await ApplyAsync(Column(from)))
         { await ExecuteAsync(seed, $"INSERT INTO items (Val) VALUES ({value})"); }
@@ -44,19 +58,21 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_ChangeDefaultTypeAndNullability_ShouldRewriteThenApplyNewDefault()
     {
         // Arrange
-        var before = SqlSchema.Create("app", s => s.Table<Required>("items", t =>
+        var before = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(x => x.Id);
-            t.Default(x => x.Val, 7);
-        }));
-        var after = SqlSchema.Create("app", s =>
+            t.Column("Id").IntType();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Val").IntType().NotNull().Default(7);
+        })));
+        var after = SqlSchema.Create("app", db =>
         {
-            s.AllowDestructiveChanges();
-            s.Table<NullableWide>("items", t =>
+            db.AllowDestructiveChanges();
+            db.Schema(s => s.Table("items", t =>
             {
-                t.Key(x => x.Id);
-                t.Default(x => x.Val, 8L);
-            });
+                t.Column("Id").IntType();
+                t.Constraint("PK_items").PrimaryKey("Id");
+                t.Column("Val").BigintType().Default(8L);
+            }));
         });
         await using (var seed = await ApplyAsync(before))
         { await ExecuteAsync(seed, "INSERT INTO items (Id) VALUES (1)"); }
@@ -69,12 +85,4 @@ public sealed partial class SqlSchemaMigrationTests
         // Assert
         (await ValuesAsync(engine, "SELECT Val FROM items ORDER BY Id")).ShouldBe([7L, 8L, null]);
     }
-
-    private sealed record Amount(decimal Val);
-    private sealed record Number(int Val);
-    private sealed record Label(string Val);
-    private sealed record SingleRow(float Val);
-    private sealed record DoubleRow(double Val);
-    private sealed record Required(int Id, int Val);
-    private sealed record NullableWide(int Id, long? Val);
 }

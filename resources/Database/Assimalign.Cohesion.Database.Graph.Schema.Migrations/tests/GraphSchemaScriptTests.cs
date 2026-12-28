@@ -11,19 +11,14 @@ namespace Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests;
 
 public sealed class GraphSchemaScriptTests
 {
-    private sealed record Person(string? Name);
-    private sealed record Place(string Name);
-    private sealed record Legacy(string Age);
-    private sealed record Resident(long Age);
-
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A named repair fills missing names before validation")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should fill missing names before validation")]
     public async Task BuildAsync_FillNames_ShouldSatisfyRequiredProperty()
     {
         // Arrange / Act / Assert
         await CheckFillAsync(closed: false);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A closed graph can open for a repair and close after validation")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should reopen a closed graph for repairs and close it after validation")]
     public async Task BuildAsync_ClosedFill_ShouldRestoreClosedMode()
     {
         // Arrange / Act / Assert
@@ -37,7 +32,7 @@ public sealed class GraphSchemaScriptTests
         using var fresh = new GraphFiles();
         await using (var engine = await existing.StartAsync(database =>
         {
-            database.Schema(schema => schema.Node<Person>("Person", node => node.Property(person => person.Name)));
+            database.Schema(schema => schema.Node("Person", node => node.Property("Name").StringType()));
             if (closed) { database.Script("initial-close", "ALTER CURRENT GRAPH TYPE CLOSED"); }
         }))
         {
@@ -49,7 +44,7 @@ public sealed class GraphSchemaScriptTests
         {
             if (closed) { database.Script("open-names", "ALTER CURRENT GRAPH TYPE OPEN"); }
             database.Script("fill-names", "MATCH (n:Person) WHERE n.Name IS NULL SET n.Name = 'unknown'");
-            database.Schema(schema => schema.Node<Person>("Person", node => node.Required(person => person.Name)));
+            database.Schema(schema => schema.Node("Person", node => node.Property("Name").StringType().NotNull()));
             if (closed) { database.Script("close-names", "ALTER CURRENT GRAPH TYPE CLOSED"); }
         }
 
@@ -68,14 +63,14 @@ public sealed class GraphSchemaScriptTests
         });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A change of label keeps the typed edge and its endpoints")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should move an edge endpoint when renaming a label")]
     public async Task BuildAsync_Rename_ShouldMoveLabelAndEdgeRuleTogether()
     {
         // Arrange / Act / Assert
         await CheckRenameAsync(closed: false);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A closed graph can change a label used by an edge")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should revalidate a closed graph after renaming an endpoint")]
     public async Task BuildAsync_ClosedRename_ShouldRevalidateAndCloseTheGraph()
     {
         // Arrange / Act / Assert
@@ -91,8 +86,8 @@ public sealed class GraphSchemaScriptTests
         {
             database.Schema(schema =>
             {
-                schema.Node<Person>("Person", node => node.Required(person => person.Name));
-                schema.Node<Place>("Place", node => node.Required(place => place.Name));
+                schema.Node("Person", node => node.Property("Name").StringType().NotNull());
+                schema.Node("Place", node => node.Property("Name").StringType().NotNull());
                 schema.Edge("VISITS", "Person", "Place");
             });
             if (closed) { database.Script("initial-close", "ALTER CURRENT GRAPH TYPE CLOSED"); }
@@ -109,8 +104,8 @@ public sealed class GraphSchemaScriptTests
             database.Script("rename-place", "MATCH (n:Place) SET n:Town REMOVE n:Place");
             database.Schema(schema =>
             {
-                schema.Node<Person>("Person", node => node.Required(person => person.Name));
-                schema.Node<Place>("Town", node => node.Required(place => place.Name));
+                schema.Node("Person", node => node.Property("Name").StringType().NotNull());
+                schema.Node("Town", node => node.Property("Name").StringType().NotNull());
                 schema.Edge("VISITS", "Person", "Town");
             });
             if (closed) { database.Script("close-places", "ALTER CURRENT GRAPH TYPE CLOSED"); }
@@ -134,14 +129,14 @@ public sealed class GraphSchemaScriptTests
         });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A script casts stored strings before declaring INT64")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should cast stored strings before declaring INT64")]
     public async Task BuildAsync_ChangeType_ShouldConvertStringValues()
     {
         // Arrange
         using var existing = new GraphFiles();
         using var fresh = new GraphFiles();
         await using (var engine = await existing.StartAsync(database =>
-            database.Schema(schema => schema.Node<Legacy>("Person", node => node.Property(person => person.Age)))))
+            database.Schema(schema => schema.Node("Person", node => node.Property("Age").StringType()))))
         {
             await using var session = await GraphFiles.SessionAsync(engine);
             await session.ExecuteAsync("INSERT (:Person {Age:'42'})");
@@ -150,7 +145,7 @@ public sealed class GraphSchemaScriptTests
         {
             database.Script("release-age", "ALTER CURRENT GRAPH TYPE SET {}");
             database.Script("convert-age", "MATCH (n:Person) SET n.Age = CAST(n.Age AS INT64)");
-            database.Schema(schema => schema.Node<Resident>("Person", node => node.Property(person => person.Age)));
+            database.Schema(schema => schema.Node("Person", node => node.Property("Age").Int64Type().NotNull()));
         }
 
         // Act
@@ -166,7 +161,7 @@ public sealed class GraphSchemaScriptTests
         });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A script index survives beside the declaration on every start")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should preserve a script index across restarts")]
     public async Task BuildAsync_ScriptIndex_ShouldRemainAdHoc()
     {
         // Arrange
@@ -179,7 +174,7 @@ public sealed class GraphSchemaScriptTests
         }
         static void Configure(GraphDatabaseBuilder database) => database
             .Script("search", "CREATE INDEX by_name FOR (n:Person) ON (n.Name)")
-            .Schema(schema => schema.Node<Person>("Person", node => node.Property(person => person.Name)));
+            .Schema(schema => schema.Node("Person", node => node.Property("Name").StringType()));
 
         // Act
         await CheckStartsAsync(existing, fresh, Configure, async (session, seeded) =>

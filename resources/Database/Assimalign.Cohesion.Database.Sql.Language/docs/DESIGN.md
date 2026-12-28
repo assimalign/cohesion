@@ -125,7 +125,7 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 54 and compiled schema v13 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 54 and compiled schema v14 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
@@ -166,7 +166,8 @@ and before the optional predicate. INCLUDE is contextual. The parser shares the 
 parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
 and writes the clause in the same position. The key and key-order lists continue to
 describe only comparison keys. The index definition persists the included names in the SQL catalog.
-Compiled-schema v13 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
+Compiled-schema v14 stores the names in `IncludedColumns`.
+The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)
 
@@ -254,7 +255,7 @@ MERGE INSERT retain an explicit override enum, and sequence options retain struc
 table/column references. Renderer and capability profile cover the new forms; contextual
 names remain usable. The dialect records one identity per table, root constant sequence
 defaults, repeated-option limits and all owner choices. Catalog linkage and crash recovery
-belong to Sql; no compiled typed-schema declaration changed.
+belong to Sql. The compiled schema builder does not expose identity columns.
 
 ## User statements
 
@@ -638,7 +639,7 @@ The parser supplies length one for bare CHAR, and explicit lengths reuse the exi
 SqlTypeModifiers rule in every declaration and CAST. CS00005 and the common length ceiling remain
 unchanged. The runtime owns padding, trimming casts and comparison; DIALECT.md specifies their
 PostgreSQL anchors and the dialect differences. Schema and SDK normalization share this identity
-in the [current canonical document](../../Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#fixed-length-schema-columns-1437).
+in the [current canonical document](../../Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md#domains-storage-and-defaults).
 
 The SQL front-end (area architecture: [docs/resources/Database/DESIGN.md](../../../../docs/resources/Database/DESIGN.md)
 §3.3). The dialect is deliberately fundamental — basic SQL, declared precisely —
@@ -941,7 +942,9 @@ identifier quoting. AUTHORIZATION and nested schema elements are precisely rejec
 SQL principals and atomic multi-statement DDL are unavailable. DROP defaults to RESTRICT;
 its CASCADE gate is DropSchema, independent of the referential Cascade clause. DIALECT.md
 and both the completeness and live execution corpora define the supported subset. The shared
-stateless SqlNamespaceNames.Default supplies dbo to runtime provisioning and SDK migration SQL.
+stateless SqlNamespaceNames.Default identifies dbo. Runtime provisioning and SDK
+migration SQL qualify tables using the declared namespace. Named schemas are
+created before tables and dropped with RESTRICT after their tables.
 
 SqlQueryBodyExpression is the closed base for SELECT and SqlSetOperationExpression (#1114),
 with CommonTables and result-tail fields shared across both. All six query-bearing slots take
@@ -1075,8 +1078,8 @@ common-typed merged expressions and modifier clearing for USING. Qualified SELEC
   argument-is-precision rule); catalogs and the schema compiler must not grow
   their own copies. The mapping and modifier ranges live in the stateless internal shared source
   `SqlTypeModifiers`; `SqlTypeNames.TryResolve` refuses invalid modifiers and defaults an
-  explicit decimal precision to scale zero. SQL, Sql.Schema and Sdk.Database compile the same
-  source through `CohesionSharedSource`, with no new public seam or assembly-access grant.
+explicit decimal precision to scale zero. SQL and Sql.Schema compile the same
+source through `CohesionSharedSource`. The SDK invokes the schema compiler.
   The Semantics folder of the Types module also supplies built-in resolution, domain-name and
   automatic cast rules, the persisted expression walk and classification of literals and sequence
   references. The engine binds its table function registry and reports sequence diagnostics locally.
@@ -1109,8 +1112,8 @@ bare varying names are unbounded. This follows PostgreSQL src/backend/parser/gra
 CAST delegates its target grammar and validation to ParseDefinitionType, shared by column,
 domain and function declarations. The grammar consumes only defined contextual continuations
 (PRECISION, VARYING and time-zone suffixes), without enlarging the reserved list. The stateless
-SqlTypeModifiers mapping supplies ISO names and D1 SQL Server lexical aliases to SQL, typed
-schemas and SDK extraction. No reflection, Regex, new public type, interface or grant is needed.
+SqlTypeModifiers mapping supplies ISO names and D1 SQL Server lexical aliases to SQL.
+The schema compiler recognizes built-ins to direct callers to the corresponding type verb.
 
 MAX means unbounded only on VARCHAR, NVARCHAR and VARBINARY. NCHAR, NATIONAL CHAR and NATIONAL CHARACTER
 retain #1437's padded Character identity. Every temporal precision, including 7, and INTERVAL
@@ -1511,13 +1514,13 @@ results, with an object-specific diagnostic subject. CS00005 now covers malforme
 modifiers on every type spelling, including a domain given arguments. CS00003 remains for
 surrounding syntax errors. SqlTypeNames.TryResolve returns false for an unknown name or invalid
 modifiers; name-only resolution still distinguishes known built-ins. The shared splitter preserves
-quoted identifiers and reads at most two unsigned Int32 arguments; typed schemas admit
-identifiers and the closed built-in multi-word names, and recognize interval qualifiers for the unsupported-modifier
-diagnostic. DIALECT.md records the exact ranges and unbounded defaults.
+quoted identifiers and reads at most two unsigned Int32 arguments. The schema
+builder accepts built-in types through dedicated verbs and domain or enum names
+through `CustomType`. DIALECT.md records the exact ranges and unbounded defaults.
 
 `NormalizeScale` is the shared decimal default: an explicit precision with no scale means zero;
-a bare decimal stays unconstrained. Compiled-schema snapshots, their validation, the typed
-builders, SDK extraction and engine provisioning use this same rule as SQL and CAST resolution.
+a bare decimal stays unconstrained. The compiler applies the rule to declarations,
+including SDK inputs. SQL and CAST resolution use the same rule.
 
 FLOAT(p) admission and resolution follow PostgreSQL's `gram.y:14991-15016`: 1..24 bits selects
 Float32, 25..53 selects Float64, and bare FLOAT is Float64. The resolved type carries no length,
@@ -1696,7 +1699,7 @@ these spellings retain their canonical SQL. Including `generate_series`, there a
 and 101 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and
-compiled-schema v13 continue to read these representations.
+compiled-schema v14 continue to read these representations.
 
 ## Integer bitwise operators (#1721, SQ-O2)
 

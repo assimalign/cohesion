@@ -39,7 +39,7 @@ public sealed class SqlSchemaScriptPlannerTests
         // Arrange
         var desired = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", true,
             [new("amount_type", DatabaseType.Decimal, 9, 2)],
-            [new("items", "Row", [new("a", DatabaseType.Int32, false), new("b", DatabaseType.Int32, false)],
+            [new("items", "dbo", [new("a", DatabaseType.Int32, false), new("b", DatabaseType.Int32, false)],
                 new("pk_items", ["a", "b"]),
                 [new("ordered", ["b", "a"], true, "b > 0",
                     [CompiledSchemaIndexKeyOrder.DescendingNullsFirst, CompiledSchemaIndexKeyOrder.AscendingNullsLast])], [])], []);
@@ -80,13 +80,13 @@ public sealed class SqlSchemaScriptPlannerTests
 
         static SqlCompiledSchema Model(DatabaseType type, bool next)
         {
-            var parent = new CompiledSchemaTable("parent", "Parent", [new("id", type, false)], new("pk", ["id"]), [], []);
-            var child = new CompiledSchemaTable("child", "Child", [new("pid", type, false),
+            var parent = new CompiledSchemaTable("parent", "dbo", [new("id", type, false)], new("pk", ["id"]), [], []);
+            var child = new CompiledSchemaTable("child", "dbo", [new("pid", type, false),
                 new(next ? "new_column" : "obsolete", DatabaseType.String, true)], null,
                 next ? [] : [new("obsolete_ix", ["obsolete"])],
                 [new("fk_child", CompiledSchemaConstraintKind.Reference, ["pid"], "parent", ["id"],
-                    OnDelete: CompiledSchemaReferentialAction.Cascade, OnUpdate: CompiledSchemaReferentialAction.Restrict)]);
-            var other = new CompiledSchemaTable(next ? "fresh" : "obsolete_table", "Extra", [new("n", DatabaseType.Int32, false)],
+                    OnDelete: CompiledSchemaReferentialAction.Cascade, OnUpdate: CompiledSchemaReferentialAction.Restrict, ReferencedSchema: "dbo")]);
+            var other = new CompiledSchemaTable(next ? "fresh" : "obsolete_table", "dbo", [new("n", DatabaseType.Int32, false)],
                 null, [], next ? [new("positive", CompiledSchemaConstraintKind.Check, [], null, [], new("n > 0"))] : []);
             return Schema(parent, child, other);
         }
@@ -96,10 +96,10 @@ public sealed class SqlSchemaScriptPlannerTests
     public void PlanForScript_ReplaceUniqueIndex_ShouldRebindForeignKey()
     {
         // Arrange
-        var child = new CompiledSchemaTable("child", "Child", [new("pid", DatabaseType.Int32, false)], null, [],
-            [new("fk_child", CompiledSchemaConstraintKind.Reference, ["pid"], "parent", ["id"])]);
+        var child = new CompiledSchemaTable("child", "dbo", [new("pid", DatabaseType.Int32, false)], null, [],
+            [new("fk_child", CompiledSchemaConstraintKind.Reference, ["pid"], "parent", ["id"], ReferencedSchema: "dbo")]);
         static CompiledSchemaTable Parent(CompiledSchemaIndexKeyOrder order) =>
-            new("parent", "Parent", [new("id", DatabaseType.Int32, false)], null, [new("ux", ["id"], true, KeyOrders: [order])], []);
+            new("parent", "dbo", [new("id", DatabaseType.Int32, false)], null, [new("ux", ["id"], true, KeyOrders: [order])], []);
 
         // Act
         var plan = SqlSchemaMigrationPlanner.PlanForScript(Schema(Parent(default), child),
@@ -127,7 +127,7 @@ public sealed class SqlSchemaScriptPlannerTests
         failure.Message.ShouldContain("items.day");
     }
 
-    private static CompiledSchemaTable Table(CompiledSchemaColumn[] columns) => new("items", "Row", columns, null, [], []);
+    private static CompiledSchemaTable Table(CompiledSchemaColumn[] columns) => new("items", "dbo", columns, null, [], []);
     private static SqlCompiledSchema Schema(params CompiledSchemaTable[] tables)
         => new(SqlCompiledSchema.CurrentFormat, "app", true, [], tables, []);
 }

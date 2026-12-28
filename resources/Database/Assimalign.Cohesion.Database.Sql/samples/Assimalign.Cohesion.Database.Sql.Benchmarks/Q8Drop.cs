@@ -24,11 +24,11 @@ internal static class Q8Drop
             foreach (int count in new[] { 0, rows })
             {
                 string seed = Path.Combine(root, "seed" + count);
-                var original = SqlSchema.Create("q8d", schema => schema.Table<Item>("retired", table =>
+                var original = SqlSchema.Create("q8d", db => db.Schema(schema => schema.Table("retired", table =>
                 {
-                    table.Column(row => row.Id);
-                    table.Column(row => row.Payload);
-                }));
+                    table.Column("Id").IntType().NotNull();
+                    table.Column("Payload").TextType();
+                })));
                 var seedBuilder = SqlDatabaseEngine.CreateBuilder("q8d-seed");
                 seedBuilder.Options.RootPath = seed;
                 seedBuilder.AddDatabase(original);
@@ -84,6 +84,4 @@ internal static class Q8Drop
     }
 
     private static double Median(List<double> values) => values.Order().ElementAt(values.Count / 2);
-
-    private sealed record Item(int Id, string Payload);
 }

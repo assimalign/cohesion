@@ -181,8 +181,8 @@ public sealed class SqlTemporalAssignmentConformanceTests
     {
         // Arrange
         var schema = expected is TimeSpan interval
-            ? SqlSchema.Compile("db", builder => builder.Table<IntervalRow>("t", table => table.Default(row => row.Value, interval)))
-            : SqlSchema.Compile("db", builder => builder.Table<TimeRow>("t", table => table.Default(row => row.Value, (TimeOnly)expected)));
+            ? SqlSchema.Compile("db", db => db.Schema(builder => builder.Table("t", table => table.Column("Value").IntervalType().NotNull().Default(interval))))
+            : SqlSchema.Compile("db", db => db.Schema(builder => builder.Table("t", table => table.Column("Value").TimeType().NotNull().Default((TimeOnly)expected))));
         var storage = new CrashCaptureSqlStorageStrategy();
         await using (var engine = SqlDatabaseEngine.Create("round-trip-default", new() { StorageStrategy = storage }))
         {
@@ -212,7 +212,4 @@ public sealed class SqlTemporalAssignmentConformanceTests
         }
         count.ShouldBe(2);
     }
-
-    private sealed record IntervalRow(TimeSpan Value);
-    private sealed record TimeRow(TimeOnly Value);
 }

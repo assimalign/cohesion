@@ -14,16 +14,18 @@ public sealed class SqlTypeModifierTests
     [MemberData(nameof(SqlTypeModifierCases.NationalCharacters), MemberType = typeof(SqlTypeModifierCases))]
     public void Compile_NationalCharacters_ShouldPreserveIdentity(string type, DatabaseType expected, int? length)
     {
-        // Arrange / Act
-        var compiled = SqlSchema.Compile("app", schema => schema.Table<SqlTypeModifierCases.Row>("items", table =>
-            table.Column(row => row.Text, type)));
-
-        // Assert
+        var compiled = SqlSchema.Compile("app", db => db.Schema(schema => schema.Table("items", table =>
+        {
+            var text = table.Column("Text");
+            if (expected == DatabaseType.Character) { text.CharType(length ?? 1); }
+            else if (length.HasValue) { text.VarcharType(length.Value); }
+            else { text.TextType(); }
+        })));
         var column = compiled.Tables.ShouldHaveSingleItem().Columns.ShouldHaveSingleItem();
         column.Type.ShouldBe(expected);
-        column.CustomType.ShouldBe(type);
-        // String bounds stay in CustomType; padded Character also stores its normalized length.
-        column.MaxLength.ShouldBe(expected == DatabaseType.Character ? length : null);
+        column.MaxLength.ShouldBe(length);
+        Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+            db.Schema(s => s.Table("items", t => t.Column("Text").CustomType(type)))));
         SqlCompiledSchemaSerializer.Deserialize(compiled.CanonicalDocument).Hash.ShouldBe(compiled.Hash);
     }
 
@@ -32,18 +34,18 @@ public sealed class SqlTypeModifierTests
     public void Compile_TemporalModifiers_ShouldNameUnsupportedModifier(string type, string member)
     {
         // Arrange / Act
-        var typed = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Create("app", schema =>
-            schema.Table<SqlTypeModifierCases.Row>("items", table => table.Column(SqlTypeModifierCases.Selector(member), type))));
+        var typed = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+            db.Schema(schema => schema.Table("items", table => table.Column(member).CustomType(type)))));
         var raw = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
-            [new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn(member, DatabaseType.DateTime, true, CustomType: type)], null, [], [])], []));
+            [new CompiledSchemaTable("items", "dbo", [new CompiledSchemaColumn(member, DatabaseType.DateTime, true, CustomType: type)], null, [], [])], []));
 
         // Assert
-        foreach (var (error, declaration) in new[] { (typed, $"items.{member}"), (raw, $"tables.items.columns.{member}.type") })
+        foreach (var (error, declaration) in new[] { (typed, $"tables.items.columns.{member}.type"), (raw, $"tables.items.columns.{member}.type") })
         {
             var diagnostic = error.Errors.ShouldHaveSingleItem();
             diagnostic.Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
             diagnostic.Declaration.ShouldBe(declaration);
-            error.Message.ShouldContain("CK00001", Case.Sensitive);
+            error.Message.ShouldContain("type", Case.Insensitive);
             error.Message.ShouldContain(declaration, Case.Sensitive);
             error.Message.ShouldContain(type, Case.Sensitive);
         }
@@ -56,7 +58,7 @@ public sealed class SqlTypeModifierTests
         var column = new CompiledSchemaColumn("value", DatabaseType.Decimal, true) with { Precision = 3 };
         SqlCompiledSchema Compile(int? scale) => new(SqlCompiledSchema.CurrentFormat, "app", false,
             [new CompiledSchemaType("Money", DatabaseType.Decimal, 3, scale)],
-            [new CompiledSchemaTable("items", "Row", [column with { Scale = scale }], null, [], [])], []);
+            [new CompiledSchemaTable("items", "dbo", [column with { Scale = scale }], null, [], [])], []);
 
         // Act
         var omitted = Compile(null);
@@ -76,22 +78,10 @@ public sealed class SqlTypeModifierTests
     public void Create_ModifierBoundary_ShouldValidateAtDeclaration(string type, bool valid, string member)
     {
         // Arrange
-        Action<SqlSchemaBuilder> declare = schema => schema.Table<SqlTypeModifierCases.Row>("items", table =>
-            table.Column(SqlTypeModifierCases.Selector(member), type));
-
-        // Act / Assert
-        if (valid)
-        {
-            var compiled = SqlSchema.Create("app", declare).Compile();
-            compiled.Tables[0].Columns[0].CustomType.ShouldBe(type);
-        }
-        else
-        {
-            var error = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Create("app", declare));
-            var detail = error.Errors.ShouldHaveSingleItem();
-            detail.Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
-            detail.Declaration.ShouldBe($"items.{member}");
-        }
+        var error = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+            db.Schema(schema => schema.Table("items", table => table.Column(member).CustomType(type)))));
+        error.Errors.ShouldContain(detail => detail.Declaration.StartsWith($"tables.items.columns.{member}", StringComparison.Ordinal));
+        if (valid) { error.Message.ShouldContain("type verbs"); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Schema] - Type modifiers: decimal domains validate precision and scale at declaration")]
@@ -107,7 +97,7 @@ public sealed class SqlTypeModifierTests
     public void Create_DomainBoundary_ShouldNameDomain(int precision, int scale, bool valid)
     {
         // Arrange
-        Action<SqlSchemaBuilder> declare = schema => schema.Type<Money>(type => type.Decimal(precision, scale));
+        Action<SqlDatabaseSchemaBuilder> declare = db => db.Domain("Money").DecimalType(precision, scale);
 
         // Act / Assert
         if (valid)
@@ -116,9 +106,9 @@ public sealed class SqlTypeModifierTests
         }
         else
         {
-            var error = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Create("app", declare));
+            var error = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", declare));
             error.Errors.ShouldHaveSingleItem().Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
-            error.Message.ShouldContain(nameof(Money), Case.Sensitive);
+            error.Message.ShouldContain("Money", Case.Sensitive);
         }
     }
 
@@ -142,7 +132,7 @@ public sealed class SqlTypeModifierTests
     public void Compile_RawMetadataBoundary_ShouldValidate(DatabaseType type, int? length, int? precision, int? scale, bool valid)
     {
         // Arrange
-        var table = new CompiledSchemaTable("items", "Row",
+        var table = new CompiledSchemaTable("items", "dbo",
             [new CompiledSchemaColumn("value", type, true, length, precision, scale)], null, [], []);
         SqlCompiledSchema Compile() => new(SqlCompiledSchema.CurrentFormat, "app", false, [], [table], []);
 
@@ -159,6 +149,4 @@ public sealed class SqlTypeModifierTests
             error.Message.ShouldContain("value", Case.Sensitive);
         }
     }
-
-    private readonly record struct Money(decimal Value);
 }

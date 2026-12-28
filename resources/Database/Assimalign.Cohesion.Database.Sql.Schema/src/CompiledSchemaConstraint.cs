@@ -14,6 +14,7 @@ namespace Assimalign.Cohesion.Database.Sql.Schema;
 /// <param name="Expression">The SQL scalar-expression text for a check, when applicable.</param>
 /// <param name="OnDelete">The foreign-key delete action, defaulting to NO ACTION.</param>
 /// <param name="OnUpdate">The foreign-key update action, defaulting to NO ACTION.</param>
+/// <param name="ReferencedSchema">Target SQL schema for a reference, or null for a CHECK.</param>
 public sealed record CompiledSchemaConstraint(
     string Name,
     CompiledSchemaConstraintKind Kind,
@@ -23,7 +24,8 @@ public sealed record CompiledSchemaConstraint(
     CompiledSchemaExpression? Expression = null,
     [property: JsonRequired]
     CompiledSchemaReferentialAction OnDelete = CompiledSchemaReferentialAction.NoAction,
-    CompiledSchemaReferentialAction OnUpdate = CompiledSchemaReferentialAction.NoAction)
+    CompiledSchemaReferentialAction OnUpdate = CompiledSchemaReferentialAction.NoAction,
+    string? ReferencedSchema = null)
 {
     /// <summary>
     /// What created this object. Objects from a compiled schema are
@@ -37,4 +39,9 @@ public sealed record CompiledSchemaConstraint(
 
     /// <summary>Gets the immutable referenced columns.</summary>
     public IReadOnlyList<string> ReferencedColumns { get; } = CompiledSchemaSnapshots.Copy(ReferencedColumns);
+
+    /// <summary>Gets the schema of the referenced table, or null for a check.</summary>
+    public string? ReferencedSchema { get; init; } = ReferencedSchema is null ? null : SqlTableId.Normalize(ReferencedSchema);
+
+    internal SqlTableId Target => new(ReferencedSchema ?? string.Empty, ReferencedObject ?? string.Empty);
 }

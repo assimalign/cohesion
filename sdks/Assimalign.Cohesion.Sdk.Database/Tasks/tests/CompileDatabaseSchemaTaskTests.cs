@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public partial class CompileDatabaseSchemaTaskTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Runtime scripts cannot silently disappear from a typed schema artifact")]
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Runtime scripts cannot silently disappear from a schema artifact")]
     [InlineData(false)]
     [InlineData(true)]
     public void Execute_RuntimeScript_ShouldRefuseIncompleteArtifact(bool supplied)
@@ -33,10 +33,13 @@ public partial class CompileDatabaseSchemaTaskTests
             using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
             var builder = SqlDatabaseEngine.CreateBuilder("app");
             builder.AddDatabase("app", database => {
-                database.Schema(schema => schema.Table<Row>("rows", table => table.Key(row => row.Id)));
+                database.Schema(schema => schema.Table("rows", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_rows").PrimaryKey("Id");
+                }));
                 {{declaration}}
             });
-            public sealed class Row { public int Id { get; set; } }
             """);
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, sourcePath, "Sql", engine);
@@ -46,7 +49,7 @@ public partial class CompileDatabaseSchemaTaskTests
         success.ShouldBeFalse();
         var error = engine.Errors.ShouldHaveSingleItem();
         error.Code.ShouldBe("COHDBSDK110");
-        error.Message.ShouldNotBeNull().ShouldContain("not extracted into the typed-schema artifact", Case.Sensitive);
+        error.Message.ShouldNotBeNull().ShouldContain("runtime journaled migrations", Case.Sensitive);
         task.Schemas.ShouldBeEmpty();
     }
 
@@ -63,7 +66,7 @@ public partial class CompileDatabaseSchemaTaskTests
 
         string schemaPath = SchemaPath(task, "orders");
         SqlCompiledSchema schema = SqlCompiledSchemaSerializer.Read(schemaPath);
-        schema.Format.ShouldBe("cohesion/database-schema/v13");
+        schema.Format.ShouldBe("cohesion/database-schema/v14");
         schema.Tables.SelectMany(table => table.Indexes).SelectMany(index => index.KeyOrders)
             .ShouldAllBe(order => order == CompiledSchemaIndexKeyOrder.AscendingNullsFirst);
         schema.Name.ShouldBe("orders");
@@ -100,8 +103,8 @@ public partial class CompileDatabaseSchemaTaskTests
         task.Schemas.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: reference-pack primitives use runtime type identities")]
-    public void Execute_WithReferencePackPrimitives_ShouldUseRuntimeTypeIdentities()
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: reference-pack primitives use explicit storage types")]
+    public void Execute_WithReferencePackPrimitives_ShouldUseDeclaredStorage()
     {
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
@@ -147,15 +150,19 @@ public partial class CompileDatabaseSchemaTaskTests
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: static and runtime compilers have canonical parity")]
     public void Execute_WithSupportedSchema_ShouldMatchRuntimeCompilerDocumentAndHash()
     {
-        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("parity", database =>
+        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("parity", db =>
         {
-            database.AllowDestructiveChanges();
-            database.Table<ParityOrder>("Orders", table =>
+            db.AllowDestructiveChanges();
+            db.Schema(database =>
             {
-                table.Key(order => order.Id);
-                table.Column(order => order.Note);
-                table.Column(order => order.Total);
-                table.Index(order => order.Note);
+                database.Table("Orders", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_Orders").PrimaryKey("Id");
+                    table.Column("Note").TextType();
+                    table.Column("Total").DecimalType().NotNull();
+                    table.Index("IX_Orders_Note").BTree("Note");
+                });
             });
         });
         using var directory = new TemporaryDirectory();
@@ -175,15 +182,20 @@ public partial class CompileDatabaseSchemaTaskTests
     public void Execute_WithEngineBuilderDeclarations_ShouldWriteOneArtifactPerDatabase()
     {
         // The runtime's SqlDatabaseBuilder.Schema(declare) is SqlSchema.Create(database name, declare).
-        SqlCompiledSchema runtimeSales = SqlSchema.Compile("sales", schema =>
-            schema.Table<SalesOrder>("orders", table =>
+        SqlCompiledSchema runtimeSales = SqlSchema.Compile("sales", db => db.Schema(schema =>
+            schema.Table("orders", table =>
             {
-                table.Key(order => order.Id);
-                table.Column(order => order.Item);
-                table.Index(order => order.Item);
-            }));
-        SqlCompiledSchema runtimeReporting = SqlSchema.Compile("reporting", schema =>
-            schema.Table<DailyTotal>("daily_totals", table => table.Key(total => total.Day)));
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+                table.Column("Item").TextType();
+                table.Index("IX_orders_Item").BTree("Item");
+            })));
+        SqlCompiledSchema runtimeReporting = SqlSchema.Compile("reporting", db => db.Schema(schema =>
+            schema.Table("daily_totals", table =>
+            {
+                table.Column("Day").DateType().NotNull();
+                table.Constraint("PK_daily_totals").PrimaryKey("Day");
+            })));
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Program.cs");
         File.WriteAllText(sourcePath, engineBuilderSource);
@@ -230,39 +242,6 @@ public partial class CompileDatabaseSchemaTaskTests
         File.ReadAllText(Path.Combine(task.OutputDirectory, "schemas.manifest")).ShouldBe("ledger\nreporting\n");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a principal rejected by the migration add-on fails the build")]
-    [InlineData("""database.Principal("app", principal => principal.Grant(SqlPermission.Read, "Orders"));""", "Principal")]
-    public void Execute_WithUnprovisionableDeclaration_ShouldFailWithoutArtifacts(string declaration, string method)
-    {
-        using var directory = new TemporaryDirectory();
-        string sourcePath = directory.File("Schema.cs");
-        File.WriteAllText(sourcePath, schemaTypes + $$"""
-
-            public static class SchemaProgram
-            {
-                public static void Configure()
-                {
-                    SqlSchema.Create("orders", database =>
-                    {
-                        database.Table<Order>("Orders", table => table.Key(order => order.Id));
-                        {{declaration}}
-                    });
-                }
-            }
-            """);
-        var engine = new RecordingBuildEngine();
-        CompileDatabaseSchemaTask task = CreateTask(directory, sourcePath, "Sql", engine);
-
-        task.Execute().ShouldBeFalse();
-
-        engine.Errors.ShouldContain(error =>
-            error.Code == "COHDBSDK108" &&
-            error.Message != null &&
-            error.Message.StartsWith($"SqlSchemaBuilder.{method} requires principal and grant DDL", StringComparison.Ordinal) &&
-            error.Message.Contains("CS03105", StringComparison.Ordinal));
-        Directory.Exists(task.OutputDirectory).ShouldBeFalse();
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a column of a type SQL cannot store names the supported types")]
     public void Execute_WithColumnOfUnsupportedType_ShouldNameTheSupportedTypes()
     {
@@ -274,12 +253,13 @@ public partial class CompileDatabaseSchemaTaskTests
             {
                 public static void Configure()
                 {
-                    SqlSchema.Create("billing", database =>
-                        database.Table<Invoice>("Invoices", table =>
+                    SqlSchema.Create("billing", db => db.Schema(database =>
+                        database.Table("Invoices", table =>
                         {
-                            table.Key(invoice => invoice.Id);
-                            table.Column(invoice => invoice.Total);
-                        }));
+                            table.Column("Id").BigintType().NotNull();
+                            table.Constraint("PK_Invoices").PrimaryKey("Id");
+                            table.Column("Total").CustomType("DECIMAL(8,2)");
+                        })));
                 }
             }
             """);
@@ -290,9 +270,8 @@ public partial class CompileDatabaseSchemaTaskTests
 
         BuildErrorEventArgs error = engine.Errors.ShouldHaveSingleItem();
         error.Code.ShouldBe("COHDBSDK106");
-        error.Message.ShouldNotBeNull().ShouldContain("Column 'Invoices.Total' has type '", Case.Sensitive);
-        error.Message.ShouldContain("which is not a SQL column type", Case.Sensitive);
-        error.Message.ShouldNotContain("Type<", Case.Sensitive);
+        error.Message.ShouldNotBeNull().ShouldContain("Invoices.columns.Total", Case.Sensitive);
+        error.Message.ShouldContain("type verbs", Case.Sensitive);
     }
 
     /// <summary>
@@ -303,14 +282,15 @@ public partial class CompileDatabaseSchemaTaskTests
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a CHECK extracts as constant text in parity with the runtime, native functions included")]
     public void Execute_WithTableChecks_ShouldMatchRuntimeCompilerDocumentAndHash()
     {
-        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("checked", schema =>
-            schema.Table<SalesOrder>("orders", table =>
+        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("checked", db => db.Schema(schema =>
+            schema.Table("orders", table =>
             {
-                table.Key(order => order.Id);
-                table.Column(order => order.Item);
-                table.Check("ck_item", "LENGTH(Item) > 0 AND slugify(Item) <> ''");
-                table.Check("ck_id", "Id >= 0");
-            }));
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+                table.Column("Item").TextType();
+                table.Constraint("ck_item").Check("LENGTH(Item) > 0 AND slugify(Item) <> ''");
+                table.Constraint("ck_id").Check("Id >= 0");
+            })));
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Program.cs");
         File.WriteAllText(sourcePath, """
@@ -321,7 +301,6 @@ public partial class CompileDatabaseSchemaTaskTests
 
             namespace Assimalign.Cohesion.Sdk.Database.Tests
             {
-                public sealed record SalesOrder(long Id, string Item);
 
                 public static class CheckedProgram
                 {
@@ -333,12 +312,13 @@ public partial class CompileDatabaseSchemaTaskTests
                         sql.Functions.Add(SqlScalarFunction.Create("slugify",
                             static (string text) => text.ToLowerInvariant(), SqlFunctionVolatility.Immutable));
                         sql.AddDatabase("checked", database => database.Schema(schema =>
-                            schema.Table<SalesOrder>("orders", table =>
+                            schema.Table("orders", table =>
                             {
-                                table.Key(order => order.Id);
-                                table.Column(order => order.Item);
-                                table.Check("ck_item", ItemCheck);
-                                table.Check(sql: "Id >= 0", name: "ck_id");
+                                table.Column("Id").BigintType().NotNull();
+                                table.Constraint("PK_orders").PrimaryKey("Id");
+                                table.Column("Item").TextType();
+                                table.Constraint("ck_item").Check(ItemCheck);
+                                table.Constraint(name: "ck_id").Check(sql: "Id >= 0");
                             })));
                         return sql;
                     }
@@ -362,23 +342,23 @@ public partial class CompileDatabaseSchemaTaskTests
     }
 
     /// <summary>
-    /// <c>schema.Type&lt;T&gt;</c> extracts as a domain named for <c>T</c>, and <c>table.Column(selector,
-    /// sqlType)</c> as the constant type name, into the same document and hash the runtime compiler
-    /// writes (phase E3): a domain the engine registers is invisible to the SDK, as a native function
-    /// is, and the engine's build resolves the name.
+    /// Domain and external type names have the same representation at build time and runtime.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: domains and column SQL types extract in parity with the runtime")]
     public void Execute_WithDomainsAndColumnSqlTypes_ShouldMatchRuntimeCompilerDocumentAndHash()
     {
-        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("crm", schema =>
+        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("crm", db =>
         {
-            schema.Type<Price>(type => type.Decimal(18, 2));
-            schema.Table<CrmCustomer>("customers", table =>
+            db.Domain("Price").DecimalType(18, 2);
+            db.Schema(schema =>
             {
-                table.Column(customer => customer.Code, "CHAR(16)");
-                table.Key(customer => customer.Code);
-                table.Column(customer => customer.Email, "email");
-                table.Column(customer => customer.Balance);
+                schema.Table("customers", table =>
+                {
+                    table.Column("Code").CharType(16);
+                    table.Constraint("PK_customers").PrimaryKey("Code");
+                    table.Column("Email").CustomType("email");
+                    table.Column("Balance").CustomType("Price").NotNull();
+                });
             });
         });
         using var directory = new TemporaryDirectory();
@@ -391,8 +371,6 @@ public partial class CompileDatabaseSchemaTaskTests
 
             namespace Assimalign.Cohesion.Sdk.Database.Tests
             {
-                public readonly record struct Price(decimal Amount);
-                public sealed record CrmCustomer(string Code, string Email, Price Balance);
 
                 public static class CrmProgram
                 {
@@ -402,17 +380,18 @@ public partial class CompileDatabaseSchemaTaskTests
                     {
                         SqlDatabaseEngineBuilder sql = SqlDatabaseEngine.CreateBuilder("crm-sql");
                         sql.Types.Add(SqlType.CreateDomain("email", SqlType.VarChar(320)));
-                        sql.AddDatabase("crm", database => database.Schema(schema =>
+                        sql.AddDatabase("crm", database =>
                         {
-                            schema.Table<CrmCustomer>("customers", table =>
+                            database.Domain("Price").DecimalType(18, 2);
+                            database.Schema(schema =>
+                            schema.Table("customers", table =>
                             {
-                                table.Key(customer => customer.Code);
-                                table.Column(customer => customer.Code, "CHAR(16)");
-                                table.Column(sqlType: Email, selector: customer => customer.Email);
-                                table.Column(customer => customer.Balance);
-                            });
-                            schema.Type<Price>(type => type.Decimal(18, 2));
-                        }));
+                                table.Constraint("PK_customers").PrimaryKey("Code");
+                                table.Column("Code").CharType(16);
+                                table.Column(name: "Email").CustomType(name: Email);
+                                table.Column("Balance").CustomType("Price").NotNull();
+                            }));
+                        });
                         return sql;
                     }
                 }
@@ -428,25 +407,25 @@ public partial class CompileDatabaseSchemaTaskTests
         SqlCompiledSchema written = SqlCompiledSchemaSerializer.Read(SchemaPath(task, "crm"));
         written.Types.ShouldHaveSingleItem().ShouldBe(new CompiledSchemaType("Price", Assimalign.Cohesion.Database.Types.DatabaseType.Decimal, 18, 2));
         written.Tables.ShouldHaveSingleItem().Columns.Select(static column => (column.Name, column.CustomType))
-            .ShouldBe([("Code", "CHAR(16)"), ("Email", "email"), ("Balance", "Price")]);
+            .ShouldBe([("Code", (string?)null), ("Email", "email"), ("Balance", "Price")]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: DEFAULT literals retain exact runtime document and hash parity")]
     public void Execute_WithColumnDefaults_ShouldMatchRuntimeCompilerDocumentAndHash()
     {
         // Arrange
-        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("crm", schema =>
+        SqlCompiledSchema runtimeSchema = SqlSchema.Compile("crm", db =>
         {
-            schema.Type<Price>(type => type.Decimal(18, 2));
-            schema.Table<CrmCustomer>("customers", table =>
+            db.Domain("Price").DecimalType(18, 2);
+            db.Schema(schema =>
             {
-                table.DefaultSql(customer => customer.Code, "'guest'");
-                table.Column(customer => customer.Code, "VARCHAR(16)");
-                table.Key(customer => customer.Code);
-                table.Column(customer => customer.Email, "email");
-                table.DefaultSql(customer => customer.Email, "'a@b.test'");
-                table.DefaultSql(customer => customer.Balance, "0");
-                table.DefaultSql(customer => customer.Balance, "0");
+                schema.Table("customers", table =>
+                {
+                    table.Column("Code").DefaultSql("'guest'").VarcharType(16);
+                    table.Constraint("PK_customers").PrimaryKey("Code");
+                    table.Column("Email").CustomType("email").DefaultSql("'a@b.test'");
+                    table.Column("Balance").CustomType("Price").NotNull().DefaultSql("0");
+                });
             });
         });
         using var directory = new TemporaryDirectory();
@@ -458,8 +437,6 @@ public partial class CompileDatabaseSchemaTaskTests
 
             namespace Assimalign.Cohesion.Sdk.Database.Tests
             {
-                public readonly record struct Price(decimal Amount);
-                public sealed record CrmCustomer(string Code, string Email, Price Balance);
 
                 public static class CrmProgram
                 {
@@ -469,20 +446,18 @@ public partial class CompileDatabaseSchemaTaskTests
                     {
                         SqlDatabaseEngineBuilder sql = SqlDatabaseEngine.CreateBuilder("crm-sql");
                         sql.Types.Add(SqlType.CreateDomain("email", SqlType.VarChar(320)));
-                        sql.AddDatabase("crm", database => database.Schema(schema =>
+                        sql.AddDatabase("crm", database =>
                         {
-                            schema.Type<Price>(type => type.Decimal(18, 2));
-                            schema.Table<CrmCustomer>("customers", table =>
+                            database.Domain("Price").DecimalType(18, 2);
+                            database.Schema(schema =>
+                            schema.Table("customers", table =>
                             {
-                                table.DefaultSql(customer => customer.Code, "'guest'");
-                                table.Column(customer => customer.Code, "VARCHAR(16)");
-                                table.Key(customer => customer.Code);
-                                table.Column(customer => customer.Email, "email");
-                                table.DefaultSql(sqlLiteral: EmailDefault, selector: customer => customer.Email);
-                                table.DefaultSql(customer => customer.Balance, "0");
-                                table.DefaultSql(customer => customer.Balance, "0");
-                            });
-                        }));
+                                table.Column("Code").DefaultSql("'guest'").VarcharType(16);
+                                table.Constraint("PK_customers").PrimaryKey("Code");
+                                table.Column("Email").CustomType("email").DefaultSql(sqlLiteral: EmailDefault);
+                                table.Column("Balance").CustomType("Price").NotNull().DefaultSql("0");
+                            }));
+                        });
                         return sql;
                     }
                 }
@@ -505,10 +480,10 @@ public partial class CompileDatabaseSchemaTaskTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: DEFAULT needs constant text and one value per column")]
-    [InlineData("Environment.MachineName", "", "COHDBSDK104", "needs its DEFAULT literal as a non-empty compile-time string constant")]
-    [InlineData("\" \"", "", "COHDBSDK104", "needs its DEFAULT literal as a non-empty compile-time string constant")]
-    [InlineData("null!", "", "COHDBSDK104", "needs its DEFAULT literal as a non-empty compile-time string constant")]
-    [InlineData("\"1\"", "table.DefaultSql(order => order.Id, \"2\");", "COHDBSDK105", "already declared with DEFAULT literal '1'")]
+    [InlineData("Environment.MachineName", "", "COHDBSDK104", "compile-time string constant")]
+    [InlineData("\" \"", "", "COHDBSDK104", "compile-time string constant")]
+    [InlineData("null!", "", "COHDBSDK104", "compile-time string constant")]
+    [InlineData("\"1\"", ".DefaultSql(\"2\")", "COHDBSDK105", "DuplicateDeclaration")]
     public void Execute_WithUnreadableOrDuplicateDefault_ShouldFail(string literal, string repeated, string code, string message)
     {
         // Arrange
@@ -519,17 +494,14 @@ public partial class CompileDatabaseSchemaTaskTests
             using Assimalign.Cohesion.Database.Sql.Schema;
             using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
-            public sealed record SalesOrder(long Id, string Item);
-
             public static class Program
             {
                 public static void Configure()
                 {
-                    SqlSchema.Create("sales", schema => schema.Table<SalesOrder>("orders", table =>
+                    SqlSchema.Create("sales", db => db.Schema(schema => schema.Table("orders", table =>
                     {
-                        table.DefaultSql(order => order.Id, {{literal}});
-                        {{repeated}}
-                    }));
+                        table.Column("Id").BigintType().NotNull().DefaultSql({{literal}}){{repeated}};
+                    })));
                 }
             }
             """);
@@ -552,13 +524,13 @@ public partial class CompileDatabaseSchemaTaskTests
     /// <param name="code">The diagnostic code.</param>
     /// <param name="message">A fragment of its message.</param>
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a domain needs an identifier name and a column type a constant type name")]
-    [InlineData("""database.Type<Money?>(type => type.Decimal(18, 2));""", "COHDBSDK106", "is not a SQL identifier")]
-    [InlineData("""database.Table<Session>("Sessions", table => { table.Key(session => session.Id); table.Column(session => session.Value, Environment.MachineName); });""",
-        "COHDBSDK104", "needs its SQL type as a non-empty compile-time string constant")]
-    [InlineData("""database.Table<Session>("Sessions", table => { table.Key(session => session.Id); table.Column(session => session.Value, "text; DROP TABLE x"); });""",
-        "COHDBSDK106", "is not a SQL type name")]
-    [InlineData("""database.Table<Session>("Sessions", table => { table.Key(session => session.Id); table.Column(session => session.Value, "a"); table.Column(session => session.Value, "b"); });""",
-        "COHDBSDK105", "already declared with SQL type 'a'")]
+    [InlineData("""database.Table("Sessions", table => table.Column("Value").CustomType("Money?"));""", "COHDBSDK106", "Money?")]
+    [InlineData("""database.Table("Sessions", table => { table.Column("Id").TextType(); table.Constraint("PK_Sessions").PrimaryKey("Id"); table.Column("Value").CustomType(Environment.MachineName); });""",
+        "COHDBSDK102", "compile-time string constant")]
+    [InlineData("""database.Table("Sessions", table => { table.Column("Id").TextType(); table.Constraint("PK_Sessions").PrimaryKey("Id"); table.Column("Value").CustomType("text; DROP TABLE x"); });""",
+        "COHDBSDK106", "text; DROP TABLE x")]
+    [InlineData("""database.Table("Sessions", table => { table.Column("Id").TextType(); table.Constraint("PK_Sessions").PrimaryKey("Id"); table.Column("Value").CustomType("a"); table.Column("Value").CustomType("b"); });""",
+        "COHDBSDK105", "DuplicateDeclaration")]
     public void Execute_WithUnreadableDomainOrColumnType_ShouldFail(string declaration, string code, string message)
     {
         using var directory = new TemporaryDirectory();
@@ -569,11 +541,15 @@ public partial class CompileDatabaseSchemaTaskTests
             {
                 public static void Configure()
                 {
-                    SqlSchema.Create("orders", database =>
+                    SqlSchema.Create("orders", db => db.Schema(database =>
                     {
-                        database.Table<Order>("Orders", table => table.Key(order => order.Id));
+                        database.Table("Orders", table =>
+                        {
+                            table.Column("Id").BigintType().NotNull();
+                            table.Constraint("PK_Orders").PrimaryKey("Id");
+                        });
                         {{declaration}}
-                    });
+                    }));
                 }
             }
             """);
@@ -592,10 +568,10 @@ public partial class CompileDatabaseSchemaTaskTests
     /// <param name="code">The diagnostic code.</param>
     /// <param name="message">A fragment of its message.</param>
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a CHECK needs constant text and a name of its own")]
-    [InlineData("""table.Check("ck_item", Names.Predicate);""", "COHDBSDK104", "CHECK 'ck_item' on table 'orders' needs its SQL predicate as a non-empty compile-time string constant")]
-    [InlineData("""table.Check(Names.Check, "Id > 0");""", "COHDBSDK102", "A CHECK on table 'orders' needs a non-empty compile-time string constant for its name.")]
-    [InlineData("""table.Check("ck", "Id > 0"); table.Check("CK", "Id < 9");""", "COHDBSDK105", "Table 'orders' declares CHECK 'CK', a name another of its constraints")]
-    [InlineData("""table.Check("PK_orders", "Id > 0");""", "COHDBSDK105", "Table 'orders' declares CHECK 'PK_orders'")]
+    [InlineData("""table.Constraint("ck_item").Check(Names.Predicate);""", "COHDBSDK104", "compile-time string constant")]
+    [InlineData("""table.Constraint(Names.Check).Check("Id > 0");""", "COHDBSDK102", "compile-time string constant")]
+    [InlineData("""table.Constraint("ck").Check("Id > 0"); table.Constraint("CK").Check("Id < 9");""", "COHDBSDK105", "DuplicateDeclaration")]
+    [InlineData("""table.Constraint("PK_orders").Check("Id > 0");""", "COHDBSDK105", "PK_orders")]
     public void Execute_WithUnreadableOrDuplicateCheck_ShouldFail(string declaration, string code, string message)
     {
         using var directory = new TemporaryDirectory();
@@ -604,8 +580,6 @@ public partial class CompileDatabaseSchemaTaskTests
             using System;
             using Assimalign.Cohesion.Database.Sql.Schema;
             using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
-
-            public sealed record SalesOrder(long Id, string Item);
 
             public static class Names
             {
@@ -617,11 +591,12 @@ public partial class CompileDatabaseSchemaTaskTests
             {
                 public static void Configure()
                 {
-                    SqlSchema.Create("sales", schema => schema.Table<SalesOrder>("orders", table =>
+                    SqlSchema.Create("sales", db => db.Schema(schema => schema.Table("orders", table =>
                     {
-                        table.Key(order => order.Id);
+                        table.Column("Id").BigintType().NotNull();
+                        table.Constraint("PK_orders").PrimaryKey("Id");
                         {{declaration}}
-                    }));
+                    })));
                 }
             }
             """);
@@ -654,13 +629,17 @@ public partial class CompileDatabaseSchemaTaskTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: a database builder schema needs a constant enclosing AddDatabase name")]
-    [InlineData("""sql.AddDatabase(Names.Sales, database => database.Schema(schema => schema.Table<SalesOrder>("orders", table => table.Key(order => order.Id))));""")]
+    [InlineData("""sql.AddDatabase(Names.Sales, database => database.Schema(schema => schema.Table("orders", table => { table.Column("Id").BigintType().NotNull(); table.Constraint("PK_orders").PrimaryKey("Id"); })));""")]
     [InlineData("""
         sql.AddDatabase("sales", Declare);
         static void Declare(SqlDatabaseBuilder database)
-            => database.Schema(schema => schema.Table<SalesOrder>("orders", table => table.Key(order => order.Id)));
+            => database.Schema(schema => schema.Table("orders", table =>
+            {
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+            }));
         """)]
-    [InlineData("""sql.AddDatabase("sales", database => other.Schema(schema => schema.Table<SalesOrder>("orders", table => table.Key(order => order.Id))));""")]
+    [InlineData("""sql.AddDatabase("sales", database => other.Schema(schema => schema.Table("orders", table => { table.Column("Id").BigintType().NotNull(); table.Constraint("PK_orders").PrimaryKey("Id"); })));""")]
     public void Execute_WithUnanalyzableDatabaseName_ShouldReportNamedDiagnostic(string declaration)
     {
         using var directory = new TemporaryDirectory();
@@ -670,8 +649,6 @@ public partial class CompileDatabaseSchemaTaskTests
             using Assimalign.Cohesion.Database.Sql;
             using Assimalign.Cohesion.Database.Sql.Schema;
             using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
-
-            public sealed record SalesOrder(long Id, string Item);
 
             public static class Names
             {
@@ -694,7 +671,7 @@ public partial class CompileDatabaseSchemaTaskTests
         engine.Errors.ShouldContain(error =>
             error.Code == "COHDBSDK102" &&
             error.Message != null &&
-            error.Message.Contains("SqlDatabaseEngineBuilder.AddDatabase(name, configure)", StringComparison.Ordinal));
+            error.Message.Contains("AddDatabase", StringComparison.Ordinal));
         Directory.Exists(task.OutputDirectory).ShouldBeFalse();
     }
 
@@ -725,8 +702,8 @@ public partial class CompileDatabaseSchemaTaskTests
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, sqlSchemaSource.Replace(
-            "table.References<Order>(line => line.OrderId);",
-            "table.References<MissingOrder>(line => line.OrderId);",
+            """References("orders", "Id")""",
+            """References("missing", "Id")""",
             StringComparison.Ordinal));
         var engine = new RecordingBuildEngine();
         var task = CreateTask(directory, sourcePath, "Sql", engine);
@@ -736,7 +713,7 @@ public partial class CompileDatabaseSchemaTaskTests
         engine.Errors.ShouldContain(error =>
             error.Code == "COHDBSDK106" &&
             error.Message != null &&
-            error.Message.Contains("undeclared table", StringComparison.Ordinal));
+            error.Message.Contains("Referenced table 'dbo.missing' is not declared.", StringComparison.Ordinal));
         Directory.Exists(task.OutputDirectory).ShouldBeFalse();
     }
 
@@ -746,8 +723,8 @@ public partial class CompileDatabaseSchemaTaskTests
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
         File.WriteAllText(sourcePath, sqlSchemaSource.Replace(
-            "record OrderLine(long Id, long OrderId, decimal Total)",
-            "record OrderLine(long Id, string OrderId, decimal Total)",
+            """Column("OrderId").BigintType()""",
+            """Column("OrderId").TextType()""",
             StringComparison.Ordinal));
         var engine = new RecordingBuildEngine();
         CompileDatabaseSchemaTask task = CreateTask(directory, sourcePath, "Sql", engine);
@@ -757,7 +734,7 @@ public partial class CompileDatabaseSchemaTaskTests
         engine.Errors.ShouldContain(error =>
             error.Code == "COHDBSDK106" &&
             error.Message != null &&
-            error.Message.Contains("does not match primary key", StringComparison.Ordinal));
+            error.Message.Contains("Reference column type does not match 'dbo.Orders.Id'.", StringComparison.Ordinal));
         Directory.Exists(task.OutputDirectory).ShouldBeFalse();
     }
 
@@ -874,20 +851,24 @@ public partial class CompileDatabaseSchemaTaskTests
         {
             public static void Configure()
             {
-                SqlSchema.Compile("orders", database =>
+                SqlSchema.Compile("orders", db => db.Schema(database =>
                 {
-                    database.Table<Order>("Orders", table =>
+                    database.Table("Orders", table =>
                     {
-                        table.Key(order => order.Id);
-                        table.Index(order => order.CustomerId);
+                        table.Column("Id").BigintType().NotNull();
+                        table.Constraint("PK_Orders").PrimaryKey("Id");
+                        table.Column("CustomerId").BigintType().NotNull();
+                        table.Index("IX_Orders_CustomerId").BTree("CustomerId");
                     });
-                    database.Table<OrderLine>("OrderLines", table =>
+                    database.Table("OrderLines", table =>
                     {
-                        table.Key(line => line.Id);
-                        table.References<Order>(line => line.OrderId);
-                        table.Column(line => line.Total);
+                        table.Column("Id").BigintType().NotNull();
+                        table.Constraint("PK_OrderLines").PrimaryKey("Id");
+                        table.Column("OrderId").BigintType().NotNull();
+                        table.Constraint("FK_OrderLines_orders_OrderId").ForeignKey("OrderId").References("orders", "Id");
+                        table.Column("Total").DecimalType().NotNull();
                     });
-                });
+                }));
             }
         }
         """;
@@ -898,52 +879,34 @@ public partial class CompileDatabaseSchemaTaskTests
         using Assimalign.Cohesion.Database.Sql.Schema;
         using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
-        public sealed record Order(
-            long Id,
-            bool Boolean,
-            byte Byte,
-            sbyte SByte,
-            short Int16,
-            int Int32,
-            float Float32,
-            double Float64,
-            decimal Decimal,
-            string Text,
-            byte[] Binary,
-            DateOnly Date,
-            TimeOnly Time,
-            DateTime Timestamp,
-            DateTimeOffset Offset,
-            TimeSpan Duration,
-            Guid Identifier);
-
         public static class SchemaProgram
         {
             public static void Configure()
             {
-                SqlSchema.Create("sample", database =>
+                SqlSchema.Create("sample", db => db.Schema(database =>
                 {
-                    database.Table<Order>("Orders", table =>
+                    database.Table("Orders", table =>
                     {
-                        table.Key(order => order.Id);
-                        table.Column(order => order.Boolean);
-                        table.Column(order => order.Byte);
-                        table.Column(order => order.SByte);
-                        table.Column(order => order.Int16);
-                        table.Column(order => order.Int32);
-                        table.Column(order => order.Float32);
-                        table.Column(order => order.Float64);
-                        table.Column(order => order.Decimal);
-                        table.Column(order => order.Text);
-                        table.Column(order => order.Binary);
-                        table.Column(order => order.Date);
-                        table.Column(order => order.Time);
-                        table.Column(order => order.Timestamp);
-                        table.Column(order => order.Offset);
-                        table.Column(order => order.Duration);
-                        table.Column(order => order.Identifier);
+                        table.Column("Id").BigintType().NotNull();
+                        table.Constraint("PK_Orders").PrimaryKey("Id");
+                        table.Column("Boolean").BooleanType();
+                        table.Column("Byte").SmallintType();
+                        table.Column("SByte").TinyintType();
+                        table.Column("Int16").SmallintType();
+                        table.Column("Int32").IntType();
+                        table.Column("Float32").RealType();
+                        table.Column("Float64").DoubleType();
+                        table.Column("Decimal").DecimalType();
+                        table.Column("Text").TextType();
+                        table.Column("Binary").BlobType();
+                        table.Column("Date").DateType();
+                        table.Column("Time").TimeType();
+                        table.Column("Timestamp").TimestampType();
+                        table.Column("Offset").TimestamptzType();
+                        table.Column("Duration").IntervalType();
+                        table.Column("Identifier").UuidType();
                     });
-                });
+                }));
             }
         }
         """;
@@ -956,21 +919,24 @@ public partial class CompileDatabaseSchemaTaskTests
 
         namespace Assimalign.Cohesion.Sdk.Database.Tests
         {
-            public sealed record ParityOrder(long Id, string Note, decimal Total);
 
             public static class ParitySchemaProgram
             {
                 public static void Configure()
                 {
-                    SqlSchema.Create("parity", database =>
+                    SqlSchema.Create("parity", db =>
                     {
-                        database.AllowDestructiveChanges();
-                        database.Table<ParityOrder>("Orders", table =>
+                        db.AllowDestructiveChanges();
+                        db.Schema(database =>
                         {
-                            table.Key(order => order.Id);
-                            table.Column(order => order.Note);
-                            table.Column(order => order.Total);
-                            table.Index(order => order.Note);
+                            database.Table("Orders", table =>
+                            {
+                                table.Column("Id").BigintType().NotNull();
+                                table.Constraint("PK_Orders").PrimaryKey("Id");
+                                table.Column("Note").TextType();
+                                table.Column("Total").DecimalType().NotNull();
+                                table.Index("IX_Orders_Note").BTree("Note");
+                            });
                         });
                     });
                 }
@@ -988,8 +954,6 @@ public partial class CompileDatabaseSchemaTaskTests
 
         namespace Assimalign.Cohesion.Sdk.Database.Tests
         {
-            public sealed record SalesOrder(long Id, string Item);
-            public sealed record DailyTotal(DateOnly Day, decimal Amount);
 
             public static class EngineProgram
             {
@@ -1002,11 +966,12 @@ public partial class CompileDatabaseSchemaTaskTests
                         database.Provisioning = SqlProvisioningMode.Apply;
                         database.Schema(schema =>
                         {
-                            schema.Table<SalesOrder>("orders", table =>
+                            schema.Table("orders", table =>
                             {
-                                table.Key(order => order.Id);
-                                table.Column(order => order.Item);
-                                table.Index(order => order.Item);
+                                table.Column("Id").BigintType().NotNull();
+                                table.Constraint("PK_orders").PrimaryKey("Id");
+                                table.Column("Item").TextType();
+                                table.Index("IX_orders_Item").BTree("Item");
                             });
                         });
                     });
@@ -1018,8 +983,12 @@ public partial class CompileDatabaseSchemaTaskTests
 
             public static class ReportingSchema
             {
-                public static readonly SqlSchema Declaration = SqlSchema.Create("reporting", schema =>
-                    schema.Table<DailyTotal>("daily_totals", table => table.Key(total => total.Day)));
+                public static readonly SqlSchema Declaration = SqlSchema.Create("reporting", db => db.Schema(schema =>
+                    schema.Table("daily_totals", table =>
+                    {
+                        table.Column("Day").DateType().NotNull();
+                        table.Constraint("PK_daily_totals").PrimaryKey("Day");
+                    })));
             }
         }
         """;
@@ -1029,8 +998,6 @@ public partial class CompileDatabaseSchemaTaskTests
         using Assimalign.Cohesion.Database;
         using Assimalign.Cohesion.Database.Sql;
         using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
-
-        public sealed record SampleOrder(long Id, string Item);
 
         public static class HostedProgram
         {
@@ -1044,10 +1011,11 @@ public partial class CompileDatabaseSchemaTaskTests
                     sql.AddServer(server => { });
                     sql.AddDatabase(Database, database => database.Schema(schema =>
                     {
-                        schema.Table<SampleOrder>("orders", table =>
+                        schema.Table("orders", table =>
                         {
-                            table.Key(order => order.Id);
-                            table.Column(order => order.Item);
+                            table.Column("Id").BigintType().NotNull();
+                            table.Constraint("PK_orders").PrimaryKey("Id");
+                            table.Column("Item").TextType();
                         });
                     }));
                 });
@@ -1061,21 +1029,5 @@ public partial class CompileDatabaseSchemaTaskTests
         using Assimalign.Cohesion.Database.Sql.Schema;
         using Assimalign.Cohesion.Database.Sql.Schema.Migrations;
 
-        public sealed record Order(long Id, long CustomerId);
-        public sealed record OrderLine(long Id, long OrderId, decimal Total);
-        public sealed record MissingOrder(long Id);
-        public sealed record Session(string Id, string Value);
-        public sealed record Invoice(long Id, Money Total);
-        public readonly record struct Money(decimal Amount);
         """;
 }
-
-public sealed record ParityOrder(long Id, string Note, decimal Total);
-
-public sealed record SalesOrder(long Id, string Item);
-
-public readonly record struct Price(decimal Amount);
-
-public sealed record CrmCustomer(string Code, string Email, Price Balance);
-
-public sealed record DailyTotal(DateOnly Day, decimal Amount);

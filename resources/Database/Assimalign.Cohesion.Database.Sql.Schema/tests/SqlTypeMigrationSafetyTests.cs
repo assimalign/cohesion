@@ -42,9 +42,11 @@ public sealed class SqlTypeMigrationSafetyTests
     public void Plan_FacetConversion_ShouldProveEveryValueFits(string source, string target, bool safe)
     {
         // Arrange
-        var type = source.StartsWith("VARCHAR", System.StringComparison.Ordinal) ? DatabaseType.String : DatabaseType.Decimal;
-        var previous = Schema(new("v", type, true, CustomType: source), false);
-        var desired = Schema(new("v", type, true, CustomType: target), false);
+        static CompiledSchemaColumn Column(string type) => type.StartsWith("VARCHAR", System.StringComparison.Ordinal)
+            ? new("v", DatabaseType.String, true, MaxLength: type[8] - '0')
+            : new("v", DatabaseType.Decimal, true, Precision: type[8] - '0', Scale: type[10] - '0');
+        var previous = Schema(Column(source), false);
+        var desired = Schema(Column(target), false);
 
         // Act / Assert
         if (safe)
@@ -55,5 +57,5 @@ public sealed class SqlTypeMigrationSafetyTests
 
     private static SqlCompiledSchema Schema(CompiledSchemaColumn column, bool destructive)
         => new(SqlCompiledSchema.CurrentFormat, "typed", destructive, [],
-            [new("items", "row", [column], null, [], [])], []);
+            [new("items", "dbo", [column], null, [], [])], []);
 }

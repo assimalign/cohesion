@@ -19,8 +19,7 @@ internal sealed partial class SqlPlanExecutor
             if (plan.IfNotExists && statement.ScriptReceipt is null) { return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0); }
             throw new SqlPlanningException("CS03029", string.Format(CultureInfo.CurrentCulture, ErrorMessages.NamespaceExists, plan.Name));
         }
-        // Declared scripts retain their compiled ownership identity. It does not select the
-        // namespace of code-first tables, which continue to be provisioned exclusively in dbo.
+        // A schema that a declared script creates keeps that script's ownership identity.
         var schema = new SqlCatalogNamespace(plan.Name,
             statement.ProvisioningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema,
             statement.ProvisioningSchema);

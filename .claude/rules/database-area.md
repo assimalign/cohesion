@@ -106,9 +106,10 @@ and `IEquatable<T>` on value objects stay.
      `DatabaseInstance` has no capability member (owner decision 50 of 2026-10-09, O34a):
      schema provisioning, its one capability until then, belongs to the SQL model. The SQL
      engine provisions the databases its engine builder declares by running their scripts, and
-     `Sql.Schema.Migrations` adds `Schema(...)` and `AddDatabase(SqlSchema)` to the builders and
-     supplies each typed schema change as a script through `Scripts(...)` (owner decision of
-     2026-12-20).
+     `Sql.Schema.Migrations` adds `Schema(...)`, `Domain(...)`, `AllowDestructiveChanges()` and
+     `AddDatabase(SqlSchema)` to the builders and supplies each schema change as a script through
+     `Scripts(...)` (owner decision of 2026-12-20). Schemas are declared by name, with no row
+     types and no member selectors (owner decision of 2026-12-28).
    - a lifecycle hook behind a non-virtual public member, such as `DisposeAsyncCore` behind
      `DisposeAsync`, or a worker's trigger wait behind `Run`.
    - an observer hook. Observer hooks are `protected internal virtual` with empty bodies, so the
@@ -117,8 +118,8 @@ and `IEquatable<T>` on value objects stay.
    A virtual member whose default body falls back to another member is banned. That is the
    `DbConnection.OpenAsync` trap: the default async open calls the synchronous `Open`.
 5. **No generic virtual methods.** NativeAOT never devirtualizes them. A generic method lives
-   on a sealed type (`DatabaseConnection.ExecuteAsync<TResult>`, `SqlSchemaBuilder.Table<T>`) or
-   in a static extension member (`GetEngine<TEngine>`). A generic *type* with virtual members
+   on a sealed type (`DatabaseConnection.ExecuteAsync<TResult>`) or in a static extension member
+   (`GetEngine<TEngine>`). A generic *type* with virtual members
    (`DatabaseProtocolExchange<TResult>`) is fine.
 6. **The base owns state as fields.** Values fixed at construction (name, model, id, isolation
    level, the owning engine or database, a `Supports*` capability) are non-virtual, field-backed

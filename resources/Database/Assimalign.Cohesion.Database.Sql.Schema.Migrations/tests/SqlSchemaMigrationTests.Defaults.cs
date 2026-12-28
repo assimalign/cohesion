@@ -24,25 +24,26 @@ public sealed partial class SqlSchemaMigrationTests
         var offset = new DateTimeOffset(placed, TimeSpan.FromHours(-5));
         var duration = TimeSpan.FromDays(-2) - TimeSpan.FromTicks(1234567);
         var token = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
-        SqlSchema schema = SqlSchema.Create("app", declaration => declaration.Table<TypedDefaultRow>("orders", table =>
+        SqlSchema schema = SqlSchema.Create("app", db => db.Schema(declaration => declaration.Table("orders", table =>
         {
-            table.Key(row => row.Id);
-            table.Default(row => row.Quantity, -7);
-            table.Default(row => row.Amount, -1.2500m);
-            table.Default(row => row.Active, true);
-            table.Default(row => row.Status, "it's pending");
-            table.Default(row => row.Code, '\'');
-            table.Default(row => row.Day, day);
-            table.Default(row => row.Time, time);
-            table.Default(row => row.Placed, placed);
-            table.Default(row => row.Offset, offset);
-            table.Default(row => row.Duration, duration);
-            table.Default(row => row.Token, token);
-            table.Default(row => row.State, OrderState.Pending);
-            table.Default(row => row.Payload, new byte[] { 0, 0x7f, 0x80, 0xff });
-            table.Default(row => row.Note, (string?)null);
-            table.DefaultSql(row => row.RawDay, "'2026-01-02'");
-        }));
+            table.Column("Id").IntType().NotNull();
+            table.Constraint("PK_orders").PrimaryKey("Id");
+            table.Column("Quantity").IntType().NotNull().Default(-7);
+            table.Column("Amount").DecimalType().NotNull().Default(-1.2500m);
+            table.Column("Active").BooleanType().NotNull().Default(true);
+            table.Column("Status").TextType().Default("it's pending");
+            table.Column("Code").CharType(1).NotNull().Default('\'');
+            table.Column("Day").DateType().NotNull().Default(day);
+            table.Column("Time").TimeType().NotNull().Default(time);
+            table.Column("Placed").TimestampType().NotNull().Default(placed);
+            table.Column("Offset").TimestamptzType().NotNull().Default(offset);
+            table.Column("Duration").IntervalType().NotNull().Default(duration);
+            table.Column("Token").UuidType().NotNull().Default(token);
+            table.Column("State").IntType().NotNull().Default(OrderState.Pending);
+            table.Column("Payload").BlobType().Default(new byte[] { 0, 0x7f, 0x80, 0xff });
+            table.Column("Note").TextType().Default((string?)null);
+            table.Column("RawDay").DateType().NotNull().DefaultSql("'2026-01-02'");
+        })));
         await using (var initial = await ApplyAsync(schema)) { }
         await using var engine = await ApplyAsync(schema, SqlProvisioningMode.Verify);
         await using var listener = new InMemoryConnectionListener();
@@ -97,14 +98,14 @@ public sealed partial class SqlSchemaMigrationTests
         var builder = Builder();
         builder.Types.Add(SqlType.CreateDomain("short_code", SqlType.VarChar(3)));
         builder.Types.Add(SqlType.CreateDomain("bounded_price", SqlType.Decimal(3, 2)));
-        builder.AddDatabase(SqlSchema.Create("app", declaration => declaration.Table<BoundedDefaultRow>("orders", table =>
+        builder.AddDatabase(SqlSchema.Create("app", db => db.Schema(declaration => declaration.Table("orders", table =>
         {
-            table.Column(row => row.Id);
-            table.Column(row => row.Code, codeType);
-            table.DefaultSql(row => row.Code, codeLiteral);
-            table.Column(row => row.Amount, amountType);
-            table.DefaultSql(row => row.Amount, amountLiteral);
-        })));
+            table.Column("Id").IntType().NotNull();
+            var code = table.Column("Code").DefaultSql(codeLiteral);
+            var amount = table.Column("Amount").NotNull().DefaultSql(amountLiteral);
+            if (useDomains) { code.CustomType(codeType); amount.CustomType(amountType); }
+            else { code.VarcharType(3); amount.DecimalType(3, 2); }
+        }))));
 
         // Act
         await using var engine = await builder.BuildAsync();
@@ -125,15 +126,20 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_BinaryBackfill_ShouldIsolateStoredAndInsertedValues()
     {
         // Arrange
-        var initial = SqlSchema.Create("app", s => s.Table<BinaryDefaultRow>("items", t => t.Key(x => x.Id)));
+        var initial = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
         await using (var engine = await ApplyAsync(initial))
         { await ExecuteAsync(engine, "INSERT INTO items (Id) VALUES (1)"); }
         byte[] declared = [1, 128, 255];
-        var desired = SqlSchema.Create("app", s => s.Table<BinaryDefaultRow>("items", t =>
+        var desired = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(x => x.Id);
-            t.Default(x => x.Payload, declared);
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Payload").BlobType().Default(declared);
+        })));
 
         // Act
         await using var migrated = await ApplyAsync(desired);
@@ -152,13 +158,17 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_DefaultChanges_ShouldKeepValuesAcrossReopenAndRewrite()
     {
         // Arrange
-        static SqlSchema Declare(bool added, string? value) => SqlSchema.Create("app", s =>
+        static SqlSchema Declare(bool added, string? value) => SqlSchema.Create("app", db =>
         {
-            s.AllowDestructiveChanges();
-            s.Table<Item>("items", t =>
+            db.AllowDestructiveChanges();
+            db.Schema(s =>
             {
-                t.Key(x => x.Id);
-                if (added) { t.Default(x => x.Note, value); }
+                s.Table("items", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Constraint("PK_items").PrimaryKey("Id");
+                    if (added) { t.Column("Note").TextType().Default(value); }
+                });
             });
         });
         var empty = Declare(false, null);
@@ -193,12 +203,14 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_EnumDefault_ShouldPreserveNumericStorage(string type)
     {
         // Arrange
-        var declaration = SqlSchema.Create("app", s => s.Table<TypedDefaultRow>("orders", t =>
+        var declaration = SqlSchema.Create("app", db => db.Schema(s => s.Table("orders", t =>
         {
-            t.Key(x => x.Id);
-            t.Column(x => x.State, type);
-            t.Default(x => x.State, OrderState.Pending);
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_orders").PrimaryKey("Id");
+            var state = t.Column("State").NotNull().Default(OrderState.Pending);
+            if (type == "INTEGER") { state.IntType(); }
+            else { state.CustomType(type); }
+        })));
         var builder = Builder();
         builder.Types.Add(SqlType.CreateDomain("status_code", SqlType.Integer));
         builder.AddDatabase(declaration);
@@ -226,23 +238,32 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_InvalidDefault_ShouldLeaveTheDocumentUnapplied(string type, string literal)
     {
         // Arrange
-        var source = SqlSchema.Create("app", s => s.Table<Item>("items", t => t.Key(x => x.Id)));
-        await using (var engine = await ApplyAsync(source)) { }
-        var desired = SqlSchema.Create("app", s =>
+        var source = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            s.Table<Item>("items", t => t.Key(x => x.Id));
-            s.Table<TypedDefaultRow>("orders", t =>
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
+        await using (var engine = await ApplyAsync(source)) { }
+        var desired = SqlSchema.Create("app", db => db.Schema(s =>
+        {
+            s.Table("items", t =>
             {
-                t.Key(x => x.Id);
+                t.Column("Id").IntType().NotNull();
+                t.Constraint("PK_items").PrimaryKey("Id");
+            });
+            s.Table("orders", t =>
+            {
+                t.Column("Id").IntType().NotNull();
+                t.Constraint("PK_orders").PrimaryKey("Id");
                 switch (type)
                 {
-                    case "BINARY(2)": t.Column(x => x.Payload, type); t.DefaultSql(x => x.Payload, literal); break;
-                    case "INT": t.Column(x => x.Quantity, type); t.DefaultSql(x => x.Quantity, literal); break;
-                    case "VARCHAR(3)": t.Column(x => x.Status, type); t.DefaultSql(x => x.Status, literal); break;
-                    default: t.Column(x => x.Amount, type); t.DefaultSql(x => x.Amount, literal); break;
+                    case "BINARY(2)": t.Column("Payload").VarbinaryType(2).DefaultSql(literal); break;
+                    case "INT": t.Column("Quantity").IntType().NotNull().DefaultSql(literal); break;
+                    case "VARCHAR(3)": t.Column("Status").VarcharType(3).DefaultSql(literal); break;
+                    default: t.Column("Amount").DecimalType(3, 2).NotNull().DefaultSql(literal); break;
                 }
             });
-        });
+        }));
 
         // Act
         var refused = await Should.ThrowAsync<DatabaseException>(() => ApplyAsync(desired));
@@ -254,10 +275,5 @@ public sealed partial class SqlSchemaMigrationTests
         (await ValuesAsync(opened, revisions)).ShouldBe([source.Compile().Hash]);
     }
 
-    private sealed record BoundedDefaultRow(int Id, string Code, decimal Amount);
-    private sealed record BinaryDefaultRow(int Id, byte[] Payload);
-    private sealed record TypedDefaultRow(int Id, int Quantity, decimal Amount, bool Active, string Status, char Code,
-        DateOnly Day, TimeOnly Time, DateTime Placed, DateTimeOffset Offset, TimeSpan Duration, Guid Token,
-        OrderState State, byte[] Payload, string? Note, DateOnly RawDay);
     private enum OrderState { Pending = 7 }
 }

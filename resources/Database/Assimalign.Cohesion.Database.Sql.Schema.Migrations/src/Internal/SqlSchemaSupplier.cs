@@ -27,25 +27,17 @@ internal static class SqlSchemaSupplier
         {
             token.ThrowIfCancellationRequested();
             desired = declaration.Compile();
-            var objects = await NamesAsync(session,
-                "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo'", token).ConfigureAwait(false);
-            var history = await SqlSchemaHistory.ReadAsync(session, receipts, objects.Contains(SqlSchemaHistory.Table), token)
+            var tables = await ObjectsAsync(session,
+                "SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES", token).ConfigureAwait(false);
+            bool recorded = tables.TryGetValue("dbo", out var dbo) && dbo.Contains(SqlSchemaHistory.Table);
+            var history = await SqlSchemaHistory.ReadAsync(session, receipts, recorded, token)
                 .ConfigureAwait(false);
             source = history.Current;
             SqlSchemaHistory.CheckSize(desired);
             foreach (var table in desired.Tables)
             {
-                if (string.Equals(table.Name, SqlSchemaHistory.Table, StringComparison.OrdinalIgnoreCase))
+                if (table.Schema == "dbo" && string.Equals(table.Name, SqlSchemaHistory.Table, StringComparison.OrdinalIgnoreCase))
                 { throw SqlSchemaTransition.Failure("CS03101", ErrorMessages.SchemaReserved); }
-                foreach (var column in table.Columns)
-                {
-                    if (column.CustomType is { } type && session.Database.Engine.Types.Find(type) is { IsDomain: true } native &&
-                        native.Storage.Type != column.Type)
-                    {
-                        throw SqlSchemaTransition.Failure("CS02055", ErrorMessages.DomainStorageMismatch,
-                            table.Name, column.Name, type, native.Storage.Type, column.Type);
-                    }
-                }
             }
             foreach (var domain in desired.Types)
             {
@@ -74,11 +66,11 @@ internal static class SqlSchemaSupplier
             }
 
             var script = Compile(step, source, desired, token, out var plan);
-            if (history.Pending is null)
+            if (history.Pending is null && !plan.IsEmpty)
             {
                 // Never suppress SQL for an existing object on retry. Only the receipt decides
                 // which statements already committed.
-                await CheckNewObjectsAsync(session, objects, plan, token).ConfigureAwait(false);
+                await CheckNewObjectsAsync(session, tables, source, plan, token).ConfigureAwait(false);
             }
             return [script];
         }
@@ -121,47 +113,103 @@ internal static class SqlSchemaSupplier
         return names;
     }
 
-    private static async ValueTask CheckNewObjectsAsync(SqlDatabaseSession session, HashSet<string> tables,
-        SqlSchemaMigrationPlan plan, CancellationToken token)
+    // Catalog comparisons use identifier semantics even when the database collation is binary.
+    private static async ValueTask<Dictionary<string, HashSet<string>>> ObjectsAsync(
+        SqlDatabaseSession session, string query, CancellationToken token, string? schema = null)
     {
+        var objects = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        await using var rows = (DatabaseResultSet)await session.ExecuteAsync(query, cancellationToken: token).ConfigureAwait(false);
+        await foreach (var row in rows.GetRowsAsync(token).ConfigureAwait(false))
+        {
+            string owner = (string)row.GetValue(0)!;
+            if (schema is not null && !StringComparer.OrdinalIgnoreCase.Equals(schema, owner)) { continue; }
+            string parent = schema is null ? owner : (string)row.GetValue(1)!;
+            if (!objects.TryGetValue(parent, out var entries))
+            {
+                objects.Add(parent, entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            }
+            entries.Add((string)row.GetValue(schema is null ? 1 : 2)!);
+        }
+        return objects;
+    }
+
+    private static async ValueTask CheckNewObjectsAsync(SqlDatabaseSession session, Dictionary<string, HashSet<string>> tables,
+        SqlCompiledSchema? source, SqlSchemaMigrationPlan plan, CancellationToken token)
+    {
+        var names = StringComparer.OrdinalIgnoreCase;
         HashSet<string>? types = null;
-        Dictionary<string, HashSet<string>>? indexes = null;
+        HashSet<string>? schemas = null;
+        var indexes = new Dictionary<string, Dictionary<string, HashSet<string>>>(names);
         foreach (var op in plan.Operations)
         {
             token.ThrowIfCancellationRequested();
-            if (op.Kind == Kind.AddTable && tables.Contains(op.ObjectName)) { throw Collision(op.Kind, op.ObjectName); }
+            string schema = op.SchemaName;
+            if (op.Kind == Kind.AddSchema)
+            {
+                schemas ??= await NamesAsync(session, "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA", token).ConfigureAwait(false);
+                if (schemas.Contains(schema)) { throw Collision(op.Kind, schema); }
+                continue;
+            }
             if (op.Kind == Kind.AddDomain)
             {
                 types ??= await NamesAsync(session, "SELECT TYPE_NAME FROM COHESION_SCHEMA.TYPES", token).ConfigureAwait(false);
                 if (types.Contains(op.ObjectName)) { throw Collision(op.Kind, op.ObjectName); }
+                continue;
             }
-            if (op.Kind is not (Kind.AddIndex or Kind.AlterTable) || !tables.Contains(op.ParentName ?? op.ObjectName)) { continue; }
-            string table = op.ParentName ?? op.ObjectName;
-            string name = op.Index?.Name ?? op.Table!.PrimaryKey!.Name;
-            indexes ??= await IndexesAsync(session, token).ConfigureAwait(false);
-            if (indexes.TryGetValue(table, out var existing) && existing.Contains(name) &&
-                !plan.Operations.Any(drop => drop.Kind == Kind.DropIndex &&
-                    string.Equals(drop.ParentName, table, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(drop.ObjectName, name, StringComparison.OrdinalIgnoreCase)))
-            { throw Collision(op.Kind, $"{table}.{name}"); }
+            if (op.Kind is not (Kind.AddTable or Kind.AddIndex or Kind.AddConstraint or Kind.AlterTable or Kind.DropSchema)) { continue; }
+            tables.TryGetValue(schema, out var existing);
+            if (op.Kind == Kind.DropSchema)
+            {
+                var declared = source!.Tables.Where(table => names.Equals(table.Schema, schema))
+                    .ToDictionary(table => table.Name, names);
+                foreach (var table in existing ?? [])
+                {
+                    if (!declared.ContainsKey(table)) { throw UndeclaredObject(schema, table); }
+                }
+                var sequences = await ObjectsAsync(session,
+                    "SELECT SEQUENCE_SCHEMA, SEQUENCE_NAME FROM INFORMATION_SCHEMA.SEQUENCES", token).ConfigureAwait(false);
+                if (sequences.TryGetValue(schema, out var localSequences))
+                { throw UndeclaredObject(schema, localSequences.First()); }
+                var children = await IndexesAsync(session, schema, token).ConfigureAwait(false);
+                foreach (var (table, objects) in children)
+                {
+                    if (!declared.TryGetValue(table, out var definition)) { throw UndeclaredObject(schema, table); }
+                    foreach (var child in objects)
+                    {
+                        if (!names.Equals(child, definition.PrimaryKey?.Name) &&
+                            !definition.Indexes.Any(index => names.Equals(index.Name, child)) &&
+                            !definition.Constraints.Any(constraint => names.Equals(constraint.Name, child)))
+                        { throw UndeclaredObject(schema, $"{table}.{child}"); }
+                    }
+                }
+                continue;
+            }
+            string parent = op.ParentName ?? op.ObjectName;
+            if (existing is null || !existing.Contains(parent)) { continue; }
+            if (op.Kind == Kind.AddTable) { throw Collision(op.Kind, $"{schema}.{parent}"); }
+            string name = op.Kind == Kind.AlterTable ? op.Table!.PrimaryKey!.Name : op.ObjectName;
+            if (!indexes.TryGetValue(schema, out var local))
+            {
+                local = await IndexesAsync(session, schema, token).ConfigureAwait(false);
+                indexes.Add(schema, local);
+            }
+            if (local.TryGetValue(parent, out var entries) && entries.Contains(name) &&
+                !plan.Operations.Any(drop => drop.Kind is Kind.DropIndex or Kind.DropConstraint &&
+                    names.Equals(drop.SchemaName, schema) && names.Equals(drop.ParentName, parent) &&
+                    names.Equals(drop.ObjectName, name)))
+            { throw Collision(op.Kind, $"{schema}.{parent}.{name}"); }
         }
     }
 
-    private static async ValueTask<Dictionary<string, HashSet<string>>> IndexesAsync(SqlDatabaseSession session, CancellationToken token)
-    {
-        var indexes = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        const string query = "SELECT TABLE_NAME, INDEX_NAME FROM COHESION_SCHEMA.INDEXES WHERE TABLE_SCHEMA = 'dbo'";
-        await using var rows = (DatabaseResultSet)await session.ExecuteAsync(query, cancellationToken: token).ConfigureAwait(false);
-        await foreach (var row in rows.GetRowsAsync(token).ConfigureAwait(false))
-        {
-            string table = (string)row.GetValue(0)!;
-            if (!indexes.TryGetValue(table, out var names))
-            { indexes.Add(table, names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)); }
-            names.Add((string)row.GetValue(1)!);
-        }
-        return indexes;
-    }
+    private static ValueTask<Dictionary<string, HashSet<string>>> IndexesAsync(
+        SqlDatabaseSession session, string schema, CancellationToken token)
+        => ObjectsAsync(session, "SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME FROM COHESION_SCHEMA.INDEXES " +
+            "UNION ALL SELECT TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS",
+            token, schema);
 
     private static SqlSchemaMigrationException Collision(Kind kind, string name)
         => SqlSchemaTransition.Failure("CS03204", ErrorMessages.SchemaCollision, kind, name);
+
+    private static SqlSchemaMigrationException UndeclaredObject(string schema, string name)
+        => SqlSchemaTransition.Failure("CS03204", ErrorMessages.SchemaDropBlocked, schema, name);
 }

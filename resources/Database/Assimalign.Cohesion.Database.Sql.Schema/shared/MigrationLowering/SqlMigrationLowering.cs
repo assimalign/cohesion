@@ -41,15 +41,16 @@ internal static partial class SqlMigrationLowering
             throw InvalidPayload(operation, "the previous and desired column definitions");
         }
         RequireMatchingName(operation, column.Name, "column");
-        DatabaseTypeInfo type = ResolveColumnType(column, out string? domain);
-        DatabaseTypeInfo previousType = ResolveColumnType(previous, out string? previousDomain);
+        DatabaseTypeInfo? type = ResolveColumnType(column, out string? domain);
+        DatabaseTypeInfo? previousType = ResolveColumnType(previous, out string? previousDomain);
         bool changesDefault = !string.Equals(canonicalDefault(column.DefaultLiteral),
             canonicalDefault(previous.DefaultLiteral), StringComparison.Ordinal);
         string table = RequireParent(operation);
-        bool changesType = type.Type != previousType.Type || type.MaxLength != previousType.MaxLength ||
-            type.Precision != previousType.Precision || type.Scale != previousType.Scale ||
+        bool changesType = type?.Type != previousType?.Type || type?.MaxLength != previousType?.MaxLength ||
+            type?.Precision != previousType?.Precision || type?.Scale != previousType?.Scale ||
             !string.Equals(domain, previousDomain, StringComparison.OrdinalIgnoreCase);
-        bool rewrite = RequiresTypeRewrite(previousType, previousDomain, type, domain);
+        bool rewrite = previousType is null || type is null
+            ? changesType : RequiresTypeRewrite(previousType, previousDomain, type, domain);
         if (!rewrite && !changesDefault)
         {
             RenderAlterColumn(operation, emit, canonicalDefault);
@@ -63,7 +64,7 @@ internal static partial class SqlMigrationLowering
         var typed = column with { IsNullable = previous.IsNullable, DefaultLiteral = null };
         if (rewrite)
         {
-            if (!CanAssign(previousType, type))
+            if (previousType is not null && type is not null && !CanAssign(previousType, type))
             {
                 throw InvalidDefinition("CS02064", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.MigrationAssignmentCastMissing, column.Name,
@@ -76,15 +77,15 @@ internal static partial class SqlMigrationLowering
             if (previous.DefaultLiteral is not null)
             {
                 var drop = new SqlSchemaMigrationOperation(operation.Kind, operation.Safety,
-                    operation.ObjectName, operation.ParentName, column: previous with { DefaultLiteral = null }, previousColumn: previous);
+                    operation.ObjectName, operation.ParentName, schemaName: operation.SchemaName, column: previous with { DefaultLiteral = null }, previousColumn: previous);
                 emit(drop,
-                    SetDefault(table, previous with { DefaultLiteral = null }, canonicalDefault),
-                    SetDefault(table, previous, canonicalDefault));
+                    SetDefault(table, operation.SchemaName, previous with { DefaultLiteral = null }, canonicalDefault),
+                    SetDefault(table, operation.SchemaName, previous, canonicalDefault));
             }
             var typeOperation = new SqlSchemaMigrationOperation(operation.Kind, operation.Safety,
-                operation.ObjectName, operation.ParentName, column: typed, previousColumn: previous);
+                operation.ObjectName, operation.ParentName, schemaName: operation.SchemaName, column: typed, previousColumn: previous);
             emit(typeOperation,
-                AlterColumnType(table, column), null);
+                AlterColumnType(table, operation.SchemaName, column), null);
         }
         else if (changesType)
         {
@@ -92,7 +93,7 @@ internal static partial class SqlMigrationLowering
             // facets, including when a separate default change is also requested.
             typed = column with { IsNullable = previous.IsNullable, DefaultLiteral = previous.DefaultLiteral };
             RenderAlterColumn(new SqlSchemaMigrationOperation(operation.Kind, operation.Safety,
-                operation.ObjectName, operation.ParentName, column: typed, previousColumn: previous), emit, canonicalDefault);
+                operation.ObjectName, operation.ParentName, schemaName: operation.SchemaName, column: typed, previousColumn: previous), emit, canonicalDefault);
         }
         if (changesDefault || rewrite && column.DefaultLiteral is not null)
         {
@@ -101,17 +102,17 @@ internal static partial class SqlMigrationLowering
             // A separate existing DDL action keeps the exported statement sequence
             // faithful to that declaration.
             var defaultOperation = new SqlSchemaMigrationOperation(operation.Kind, operation.Safety,
-                operation.ObjectName, operation.ParentName, column: column with { IsNullable = previous.IsNullable }, previousColumn: typed);
-            emit(defaultOperation, SetDefault(table, column, canonicalDefault),
-                rewrite ? null : SetDefault(table, previous, canonicalDefault));
+                operation.ObjectName, operation.ParentName, schemaName: operation.SchemaName, column: column with { IsNullable = previous.IsNullable }, previousColumn: typed);
+            emit(defaultOperation, SetDefault(table, operation.SchemaName, column, canonicalDefault),
+                rewrite ? null : SetDefault(table, operation.SchemaName, previous, canonicalDefault));
         }
         if (previous.IsNullable != column.IsNullable)
         {
             var nullableOperation = new SqlSchemaMigrationOperation(operation.Kind, operation.Safety,
-                operation.ObjectName, operation.ParentName, column: column, previousColumn: column with { IsNullable = previous.IsNullable });
+                operation.ObjectName, operation.ParentName, schemaName: operation.SchemaName, column: column, previousColumn: column with { IsNullable = previous.IsNullable });
             emit(nullableOperation,
-                SetNullability(table, column),
-                SetNullability(table, typed));
+                SetNullability(table, operation.SchemaName, column),
+                SetNullability(table, operation.SchemaName, typed));
         }
     }
 
@@ -139,16 +140,16 @@ internal static partial class SqlMigrationLowering
 
     private static void RenderAlterColumn(SqlSchemaMigrationOperation operation,
         Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault)
-        => emit(operation, AlterColumn(RequireParent(operation), operation.Column!, canonicalDefault),
-            AlterColumn(RequireParent(operation), operation.PreviousColumn!, canonicalDefault));
+        => emit(operation, AlterColumn(RequireParent(operation), operation.SchemaName, operation.Column!, canonicalDefault),
+            AlterColumn(RequireParent(operation), operation.SchemaName, operation.PreviousColumn!, canonicalDefault));
 
-    internal static DatabaseTypeInfo ResolveColumnType(CompiledSchemaColumn column, out string? domain)
+    internal static DatabaseTypeInfo? ResolveColumnType(CompiledSchemaColumn column, out string? domain)
     {
         domain = null;
         RefuseUnsupportedColumn(column);
         if (column.CustomType is not { } declared)
         {
-            return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision,
+            return new DatabaseTypeInfo(column.Type!.Value, column.MaxLength, column.Precision,
                 SqlTypeModifiers.NormalizeScale(column.Type, column.Precision, column.Scale));
         }
 
@@ -168,21 +169,21 @@ internal static partial class SqlMigrationLowering
             }
             SqlTypeResolution.ValidateDomainName(name);
             domain = name;
-            return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision, column.Scale);
+            return column.Type is { } known ? new DatabaseTypeInfo(known, column.MaxLength, column.Precision, column.Scale) : null;
         }
 
         if (storage.Type != column.Type && !(storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
         {
             throw InvalidDefinition("CS02055", string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.ProvisionerResolveColumnTypeDatabase2, column.Name, declared,
-                DiagnosticTypeName(storage.Type), DiagnosticTypeName(column.Type)));
+                DiagnosticTypeName(storage.Type), DiagnosticTypeName(column.Type ?? DatabaseType.Null)));
         }
         return storage;
     }
 
-    internal static string AlterColumn(string tableName, CompiledSchemaColumn column, Func<string?, string?> canonicalDefault)
+    internal static string AlterColumn(string tableName, string schemaName, CompiledSchemaColumn column, Func<string?, string?> canonicalDefault)
     {
-        var builder = new StringBuilder($"ALTER TABLE {QualifiedTable(tableName)} ALTER COLUMN ");
+        var builder = new StringBuilder($"ALTER TABLE {QualifiedTable(tableName, schemaName)} ALTER COLUMN ");
         AppendColumn(builder, column, canonicalDefault, afterAlterColumn: true);
         return builder.Append(';').ToString();
     }
@@ -198,14 +199,14 @@ internal static partial class SqlMigrationLowering
         }
     }
 
-    internal static string AlterColumnType(string tableName, CompiledSchemaColumn column)
-        => $"ALTER TABLE {QualifiedTable(tableName)} ALTER COLUMN {Identifier(column.Name)} TYPE {TypeName(column)};";
+    internal static string AlterColumnType(string tableName, string schemaName, CompiledSchemaColumn column)
+        => $"ALTER TABLE {QualifiedTable(tableName, schemaName)} ALTER COLUMN {Identifier(column.Name)} TYPE {TypeName(column)};";
 
-    internal static string SetNullability(string tableName, CompiledSchemaColumn column)
-        => $"ALTER TABLE {QualifiedTable(tableName)} ALTER COLUMN {Identifier(column.Name)} {(column.IsNullable ? "DROP" : "SET")} NOT NULL;";
+    internal static string SetNullability(string tableName, string schemaName, CompiledSchemaColumn column)
+        => $"ALTER TABLE {QualifiedTable(tableName, schemaName)} ALTER COLUMN {Identifier(column.Name)} {(column.IsNullable ? "DROP" : "SET")} NOT NULL;";
 
-    internal static string SetDefault(string tableName, CompiledSchemaColumn column, Func<string?, string?> canonicalDefault)
-        => $"ALTER TABLE {QualifiedTable(tableName)} ALTER COLUMN {Identifier(column.Name)} " +
+    internal static string SetDefault(string tableName, string schemaName, CompiledSchemaColumn column, Func<string?, string?> canonicalDefault)
+        => $"ALTER TABLE {QualifiedTable(tableName, schemaName)} ALTER COLUMN {Identifier(column.Name)} " +
             (column.DefaultLiteral is null ? "DROP DEFAULT;" : $"SET DEFAULT {canonicalDefault(column.DefaultLiteral) ?? "NULL"};");
 
     internal static string TypeName(CompiledSchemaColumn column, bool afterAlterColumn = false)
@@ -286,8 +287,8 @@ internal static partial class SqlMigrationLowering
             ? unboundedName
             : $"{sizedName}({maxLength.Value.ToString(CultureInfo.InvariantCulture)})";
 
-    internal static string QualifiedTable(string tableName)
-        => $"{SqlNamespaceNames.Default}.{Identifier(tableName)}";
+    internal static string QualifiedTable(string tableName, string schemaName)
+        => $"{Identifier(schemaName)}.{Identifier(tableName)}";
 
     internal static string Identifier(string value)
     {

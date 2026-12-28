@@ -95,7 +95,7 @@ public sealed class SqlSchemaKeyMigrationTests
     {
         // Arrange
         var current = Schema(true, Single(new("pk_items", ["id"])));
-        var desired = Schema(true, new CompiledSchemaTable("items", "Row",
+        var desired = Schema(true, new CompiledSchemaTable("items", "dbo",
             [new("id", DatabaseType.Int32, true), new("code", DatabaseType.Int32, true)], null, [], []));
         var sql = new List<string>();
 
@@ -135,7 +135,7 @@ public sealed class SqlSchemaKeyMigrationTests
     public void PlanForScript_KeyColumnDeclaredNotNull_ShouldBeEmpty()
     {
         // Arrange
-        static CompiledSchemaTable Table(bool nullable) => new("items", "Row",
+        static CompiledSchemaTable Table(bool nullable) => new("items", "dbo",
             [new("id", DatabaseType.Int32, nullable), new("code", DatabaseType.Int32, true)], new("pk_items", ["id"]), [], []);
 
         // Act
@@ -146,19 +146,19 @@ public sealed class SqlSchemaKeyMigrationTests
     }
 
     private static CompiledSchemaTable Single(CompiledSchemaKey? key)
-        => new("items", "Row", [new("id", DatabaseType.Int32, false), new("code", DatabaseType.Int32, true)], key, [], []);
+        => new("items", "dbo", [new("id", DatabaseType.Int32, false), new("code", DatabaseType.Int32, true)], key, [], []);
 
     private static CompiledSchemaTable Items(CompiledSchemaKey key, bool idNullable, bool unique)
-        => new("items", "Row", [new("id", DatabaseType.Int32, idNullable), new("code", DatabaseType.Int32, true)], key,
+        => new("items", "dbo", [new("id", DatabaseType.Int32, idNullable), new("code", DatabaseType.Int32, true)], key,
             unique ? [new("ux_id", ["id"], true)] : [], []);
 
     private static CompiledSchemaTable Lines(string target)
-        => new("lines", "Line", [new("n", DatabaseType.Int32, false), new("item", DatabaseType.Int32, true)], new("pk_lines", ["n"]), [],
-            [new("fk_item", CompiledSchemaConstraintKind.Reference, ["item"], "items", [target])]);
+        => new("lines", "dbo", [new("n", DatabaseType.Int32, false), new("item", DatabaseType.Int32, true)], new("pk_lines", ["n"]), [],
+            [new("fk_item", CompiledSchemaConstraintKind.Reference, ["item"], "items", [target], ReferencedSchema: "dbo")]);
 
     private static CompiledSchemaTable Notes()
-        => new("notes", "Note", [new("n", DatabaseType.Int32, false), new("item", DatabaseType.Int32, true)], new("pk_notes", ["n"]), [],
-            [new("fk_note", CompiledSchemaConstraintKind.Reference, ["item"], "items", ["id"])]);
+        => new("notes", "dbo", [new("n", DatabaseType.Int32, false), new("item", DatabaseType.Int32, true)], new("pk_notes", ["n"]), [],
+            [new("fk_note", CompiledSchemaConstraintKind.Reference, ["item"], "items", ["id"], ReferencedSchema: "dbo")]);
 
     private static SqlCompiledSchema Schema(bool destructive, params CompiledSchemaTable[] tables)
         => new(SqlCompiledSchema.CurrentFormat, "app", destructive, [], tables, []);

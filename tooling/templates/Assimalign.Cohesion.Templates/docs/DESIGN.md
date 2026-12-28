@@ -137,12 +137,10 @@ server.Listen(...))` lets the model create the server (no cast to `SqlDatabaseEn
 `sql.AddDatabase("<database>", database => database.Schema(...))` declares the one database the
 engine owns and its schema. Both programs import
 `Assimalign.Cohesion.Database.Sql.Schema.Migrations` for the `Schema` extension.
-It supplies a script when the declaration changes. Application Build runs each
-statement before any server accepts connections. The templates declare no
-principals or grants because SQL has no DDL for those operations. Every record member a table stores is
-declared: `Key`, `Column`, `Index` and `References` each add the member they select as a column and
-nothing else does, so a member left out of the declaration is no column, and the first write that
-names it fails. Both programs read
+An unnamed callback declares tables in `dbo`. A named callback can declare
+another namespace in the same migration. Both templates spell out table names,
+column types and primary key names. Application Build runs the statements
+before any server accepts connections. Both programs read
 `Database:DataPath` and `Database:Endpoint` from configuration, with a local data directory and
 `cohesion-db://localhost:5740` as defaults.
 

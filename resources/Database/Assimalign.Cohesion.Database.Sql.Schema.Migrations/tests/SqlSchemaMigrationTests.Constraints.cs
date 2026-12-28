@@ -25,19 +25,23 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_CyclicReferences_ShouldEnforceBothSidesAcrossRestart()
     {
         // Arrange
-        var schema = SqlSchema.Create("app", s =>
+        var schema = SqlSchema.Create("app", db => db.Schema(s =>
         {
-            s.Table<Left>("a_left", t =>
+            s.Table("a_left", t =>
             {
-                t.Key(x => x.Id);
-                t.References<Right>(x => x.Other);
+                t.Column("Id").IntType().NotNull();
+                t.Constraint("PK_a_left").PrimaryKey("Id");
+                t.Column("Other").IntType();
+                t.Constraint("FK_a_left_z_right_Other").ForeignKey("Other").References("z_right", "Id");
             });
-            s.Table<Right>("z_right", t =>
+            s.Table("z_right", t =>
             {
-                t.Key(x => x.Id);
-                t.References<Left>(x => x.Other);
+                t.Column("Id").IntType().NotNull();
+                t.Constraint("PK_z_right").PrimaryKey("Id");
+                t.Column("Other").IntType();
+                t.Constraint("FK_z_right_a_left_Other").ForeignKey("Other").References("a_left", "Id");
             });
-        });
+        }));
         await using (var initial = await ApplyAsync(schema))
         {
             await ExecuteAsync(initial, "INSERT INTO a_left VALUES (1, NULL)");
@@ -65,14 +69,14 @@ public sealed partial class SqlSchemaMigrationTests
         static SqlCompiledSchema Declare(CompiledSchemaReferentialAction update) =>
             new(SqlCompiledSchema.CurrentFormat, "app", true, [],
             [
-                new("a_child", "Child",
+                new("a_child", "dbo",
                     [new("id", DatabaseType.Int32, false), new("parent_id", DatabaseType.Int32, false),
                      new("qty", DatabaseType.Int32, false), new("email", DatabaseType.String, false)],
                     new("pk_child", ["id"]), [new("uq_email", ["email"], true)],
                     [new("fk_parent", CompiledSchemaConstraintKind.Reference, ["parent_id"], "z_parent", ["id"],
-                         OnDelete: CompiledSchemaReferentialAction.Cascade, OnUpdate: update),
+                         OnDelete: CompiledSchemaReferentialAction.Cascade, OnUpdate: update, ReferencedSchema: "dbo"),
                      new("ck_qty", CompiledSchemaConstraintKind.Check, ["qty"], null, [], new("qty > 0"))]),
-                new("z_parent", "Parent", [new("id", DatabaseType.Int32, false)], new("pk_parent", ["id"]), [], [])
+                new("z_parent", "dbo", [new("id", DatabaseType.Int32, false)], new("pk_parent", ["id"]), [], [])
             ], []);
         var first = Declare(CompiledSchemaReferentialAction.NoAction);
         var second = Declare(CompiledSchemaReferentialAction.Cascade);
@@ -114,7 +118,7 @@ public sealed partial class SqlSchemaMigrationTests
         static SqlCompiledSchema Declare(string predicate, CompiledSchemaIndexKeyOrder order) =>
             new(SqlCompiledSchema.CurrentFormat, "app", true, [],
             [
-                new("items", "Items", [new("id", DatabaseType.Int32, false), new("part", DatabaseType.Int32, false),
+                new("items", "dbo", [new("id", DatabaseType.Int32, false), new("part", DatabaseType.Int32, false),
                     new("code", DatabaseType.String, true)],
                     new("pk_parts", ["id", "part"]), [new("ix_code", ["code"], true, predicate, [order])], [])
             ], []);
@@ -145,7 +149,7 @@ public sealed partial class SqlSchemaMigrationTests
     {
         // Arrange
         static SqlCompiledSchema Declare(int length) => new(SqlCompiledSchema.CurrentFormat, "app", true, [],
-            [new("items", "Items", [new("k", DatabaseType.Int32, true),
+            [new("items", "dbo", [new("k", DatabaseType.Int32, true),
                 new("v", DatabaseType.String, true, MaxLength: length)], null, [new("uq", ["k"], true, "v = 'yes'")], [])], []);
         var source = Declare(20);
         var target = Declare(50);
@@ -175,7 +179,7 @@ public sealed partial class SqlSchemaMigrationTests
         string[] keys = ["union", "intersect", "except", "corresponding"];
         string[] checks = ["\"union\" >= 0", "\"intersect\" >= 0", "\"except\" >= 0", "corresponding >= 0"];
         var document = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
-            [new("items", "Items", names.Select(n => new CompiledSchemaColumn(n, DatabaseType.Int32, true)).ToArray(),
+            [new("items", "dbo", names.Select(n => new CompiledSchemaColumn(n, DatabaseType.Int32, true)).ToArray(),
                 null, [], keys.Select((key, i) => new CompiledSchemaConstraint("ck_" + key, CompiledSchemaConstraintKind.Check,
                     [key], null, [], new(checks[i]))).ToArray())], []);
         await using (var seed = await ApplyDocumentAsync(document))
@@ -191,7 +195,4 @@ public sealed partial class SqlSchemaMigrationTests
         (await ValuesAsync(current, """SELECT "rank" FROM items WHERE "union" = 2""")).ShouldBe([1]);
         (await ValuesAsync(current, revisions)).ShouldBe([document.Hash]);
     }
-
-    private sealed record Left(int Id, int? Other);
-    private sealed record Right(int Id, int? Other);
 }

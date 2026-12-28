@@ -27,11 +27,12 @@ for (int attempt = 1; ; attempt++)
         // this declaration to emit obj/.../cohesion/database/sample.schema.json at build time.
         sql.AddDatabase("sample", database => database.Schema(schema =>
         {
-            schema.Table<Order>("orders", table =>
+            schema.Table("orders", table =>
             {
-                table.Key(order => order.Id);
-                table.Column(order => order.Item);
-                table.Index(order => order.Item);
+                table.Column("Id").BigintType().NotNull();
+                table.Constraint("PK_orders").PrimaryKey("Id");
+                table.Column("Item").TextType();
+                table.Index("IX_orders_Item").BTree("Item");
             });
         }));
     });

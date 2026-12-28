@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -8,17 +9,19 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
+internal enum SqlIndexKeyOption { Descending, NullsFirst, NullsLast }
+
 /// <summary>
 /// Validates the portable compiled-schema contract at every trust boundary.
 /// </summary>
 internal static class SqlCompiledSchemaValidator
 {
-    internal static void Validate(SqlCompiledSchema schema)
+    internal static void Validate(SqlCompiledSchema schema, List<SqlSchemaValidationError>? errors = null)
     {
         ArgumentNullException.ThrowIfNull(schema);
 
         ValidateFormat(schema.Format);
-        var errors = new List<SqlSchemaValidationError>();
+        errors ??= [];
 
         if (DatabaseFileNames.GetRefusalMessage(schema.Name) is { } refusal)
         {
@@ -26,11 +29,10 @@ internal static class SqlCompiledSchemaValidator
         }
 
         Dictionary<string, CompiledSchemaType> types = ValidateTypes(schema.Types, errors);
-        Dictionary<string, CompiledSchemaTable> tables = CollectTables(schema.Tables, errors);
+        var tables = CollectTables(schema, errors);
         Dictionary<CompiledSchemaTable, Dictionary<string, CompiledSchemaColumn>> tableColumns =
             ValidateTables(schema.Tables, types, errors);
         ValidateTableConstraints(schema.Tables, tables, tableColumns, errors);
-        ValidatePrincipals(schema.Principals, tables, errors);
 
         if (errors.Count > 0)
         {
@@ -78,20 +80,7 @@ internal static class SqlCompiledSchemaValidator
                 continue;
             }
 
-            // A declared type is a domain of the SQL engine, named in DDL by this name.
-            if (declaration.Name.ToUpperInvariant() is "SERIAL" or "BIGSERIAL" or "SMALLSERIAL")
-            {
-                Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path,
-                    SqlTypeModifiers.GetError(declaration.Name, null, null)!);
-                continue;
-            }
-            if (!CompiledSchemaTypeNames.IsIdentifier(declaration.Name))
-            {
-                Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaValidatorValidateTypesVoid2, declaration.Name));
-                continue;
-            }
-
+            if (!DomainName(declaration.Name, path, errors)) { continue; }
             if (!result.TryAdd(declaration.Name, declaration))
             {
                 Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, path,
@@ -110,41 +99,36 @@ internal static class SqlCompiledSchemaValidator
         return result;
     }
 
-    private static Dictionary<string, CompiledSchemaTable> CollectTables(
-        IReadOnlyList<CompiledSchemaTable> declarations,
-        List<SqlSchemaValidationError> errors)
+    private static Dictionary<SqlTableId, CompiledSchemaTable> CollectTables(
+        SqlCompiledSchema document, List<SqlSchemaValidationError> errors)
     {
-        var result = new Dictionary<string, CompiledSchemaTable>(StringComparer.OrdinalIgnoreCase);
-        var rowTypes = new HashSet<string>(StringComparer.Ordinal);
-        for (int index = 0; index < declarations.Count; index++)
+        var schemas = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dbo" };
+        foreach (string schema in document.Schemas)
         {
-            CompiledSchemaTable? table = declarations[index];
-            string path = NamedPath("tables", table?.Name, index);
-            if (table is null)
+            string path = $"schemas.{schema}";
+            if (!RequireName(schema, path, errors)) { continue; }
+            if (!schemas.Add(schema)) { SqlSchemaCompiler.Duplicate(path, errors); }
+            if (schema.Equals("INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase) ||
+                schema.Equals("COHESION_SCHEMA", StringComparison.OrdinalIgnoreCase))
             {
                 Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, path,
-                    ErrorMessages.SchemaValidatorCollectTablesVoid);
-                continue;
-            }
-
-            if (RequireName(table.Name, path, errors) && !result.TryAdd(table.Name, table))
-            {
-                Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, path,
-                    ErrorMessages.SchemaValidatorCollectTablesVoid2);
-            }
-
-            if (!RequireName(table.RowType, $"{path}.rowType", errors))
-            {
-                continue;
-            }
-
-            if (!rowTypes.Add(table.RowType))
-            {
-                Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, $"{path}.rowType",
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaValidatorCollectTablesVoid3, table.RowType));
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaReserved, schema));
             }
         }
-
+        var result = new Dictionary<SqlTableId, CompiledSchemaTable>();
+        foreach (var table in document.Tables)
+        {
+            if (!schemas.Contains(table.Schema))
+            {
+                Add(errors, SqlSchemaValidationErrorCode.UnknownReference, table.Id.Path,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaUnknown, table.Schema));
+            }
+            if (RequireName(table.Name, table.Id.Path, errors) && !result.TryAdd(table.Id, table))
+            {
+                Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, table.Id.Path,
+                    ErrorMessages.SchemaValidatorCollectTablesVoid2);
+            }
+        }
         return result;
     }
 
@@ -162,7 +146,7 @@ internal static class SqlCompiledSchemaValidator
                 continue;
             }
 
-            string path = NamedPath("tables", table.Name, index);
+            string path = table.Id.Path;
             Dictionary<string, CompiledSchemaColumn> columns =
                 ValidateColumns(table, types, $"{path}.columns", errors);
             result[table] = columns;
@@ -178,7 +162,7 @@ internal static class SqlCompiledSchemaValidator
                 ValidateKey(table.PrimaryKey, columns, $"{path}.primaryKey", errors);
             }
 
-            ValidateIndexes(table.Indexes, columns, $"{path}.indexes", errors);
+            ValidateIndexes(table, columns, types, errors);
         }
 
         return result;
@@ -186,7 +170,7 @@ internal static class SqlCompiledSchemaValidator
 
     private static void ValidateTableConstraints(
         IReadOnlyList<CompiledSchemaTable> declarations,
-        IReadOnlyDictionary<string, CompiledSchemaTable> tables,
+        IReadOnlyDictionary<SqlTableId, CompiledSchemaTable> tables,
         IReadOnlyDictionary<CompiledSchemaTable, Dictionary<string, CompiledSchemaColumn>> tableColumns,
         List<SqlSchemaValidationError> errors)
     {
@@ -198,8 +182,16 @@ internal static class SqlCompiledSchemaValidator
                 continue;
             }
 
-            string tablePath = NamedPath("tables", table.Name, tableIndex);
+            string tablePath = table.Id.Path;
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (table.PrimaryKey is { } key) { names.Add(key.Name); }
+            foreach (var index in table.Indexes)
+            {
+                if (index is not null && !names.Add(index.Name))
+                {
+                    SqlSchemaCompiler.Duplicate($"{tablePath}.indexes.{index.Name}", errors);
+                }
+            }
             for (int index = 0; index < table.Constraints.Count; index++)
             {
                 CompiledSchemaConstraint? constraint = table.Constraints[index];
@@ -224,7 +216,7 @@ internal static class SqlCompiledSchemaValidator
                     continue;
                 }
 
-                if (constraint.OnDelete is not (CompiledSchemaReferentialAction.NoAction or CompiledSchemaReferentialAction.Restrict or CompiledSchemaReferentialAction.Cascade) ||
+                if (!Enum.IsDefined(constraint.OnDelete) ||
                     (constraint.Kind == CompiledSchemaConstraintKind.Check && constraint.OnDelete != CompiledSchemaReferentialAction.NoAction))
                 {
                     Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{path}.onDelete",
@@ -244,16 +236,17 @@ internal static class SqlCompiledSchemaValidator
                 }
                 if (constraint.Kind == CompiledSchemaConstraintKind.Check)
                 {
-                    ValidateExpression(constraint.Expression, $"{path}.expression", errors);
+                    ValidateCheck(constraint.Expression, table, columns, $"{path}.expression", errors);
                     continue;
                 }
 
                 if (!RequireName(constraint.ReferencedObject, $"{path}.referencedObject", errors) ||
-                    !tables.TryGetValue(constraint.ReferencedObject!, out CompiledSchemaTable? target) ||
+                    !RequireName(constraint.ReferencedSchema, $"{path}.referencedSchema", errors) ||
+                    !tables.TryGetValue(constraint.Target, out CompiledSchemaTable? target) ||
                     !tableColumns.TryGetValue(target, out Dictionary<string, CompiledSchemaColumn>? targetColumns))
                 {
                     Add(errors, SqlSchemaValidationErrorCode.UnknownReference, $"{path}.referencedObject",
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTableConstraintsVoid5, constraint.ReferencedObject));
+                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTableConstraintsVoid5, constraint.ReferencedSchema, constraint.ReferencedObject));
                     continue;
                 }
 
@@ -269,95 +262,34 @@ internal static class SqlCompiledSchemaValidator
                     continue;
                 }
 
+                // SQL compares the set of key columns, then pairs source and target by position.
+                bool Matches(IReadOnlyList<string> key) => key.Count == constraint.ReferencedColumns.Count &&
+                    key.All(name => constraint.ReferencedColumns.Contains(name, StringComparer.OrdinalIgnoreCase));
+
+                if (constraint.Columns.Count == 0)
+                {
+                    Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, path, ErrorMessages.SchemaValidatorValidateKeyVoid);
+                }
+                else if (constraint.ReferencedColumns.All(name => name is not null && targetColumns.ContainsKey(name)) &&
+                    !(target.PrimaryKey is { } keyTarget && Matches(keyTarget.Columns)) &&
+                    !target.Indexes.Any(index => index is { IsUnique: true, Predicate: null } && Matches(index.Columns)))
+                {
+                    Add(errors, SqlSchemaValidationErrorCode.UnknownReference, $"{path}.referencedColumns",
+                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ReferenceNeedsKey, target.Schema, target.Name));
+                }
+
                 for (int columnIndex = 0; columnIndex < constraint.Columns.Count; columnIndex++)
                 {
-                    if (columns.TryGetValue(constraint.Columns[columnIndex], out CompiledSchemaColumn? source) &&
+                    if (constraint.Columns[columnIndex] is not null && constraint.ReferencedColumns[columnIndex] is not null &&
+                        columns.TryGetValue(constraint.Columns[columnIndex], out CompiledSchemaColumn? source) &&
                         targetColumns.TryGetValue(constraint.ReferencedColumns[columnIndex], out CompiledSchemaColumn? referenced) &&
                         !TypesEqual(source, referenced))
                     {
                         Add(errors, SqlSchemaValidationErrorCode.UnsupportedType,
                             $"{path}.columns.{constraint.Columns[columnIndex]}",
-                            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTableConstraintsVoid7, target.Name, referenced.Name));
+                            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTableConstraintsVoid7, target.Schema, target.Name, referenced.Name));
                     }
                 }
-            }
-        }
-    }
-
-    private static void ValidatePrincipals(
-        IReadOnlyList<CompiledSchemaPrincipal> declarations,
-        IReadOnlyDictionary<string, CompiledSchemaTable> tables,
-        List<SqlSchemaValidationError> errors)
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int index = 0; index < declarations.Count; index++)
-        {
-            CompiledSchemaPrincipal? principal = declarations[index];
-            string path = NamedPath("principals", principal?.Name, index);
-            if (principal is null)
-            {
-                Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, path,
-                    ErrorMessages.SchemaValidatorValidatePrincipalsVoid);
-                continue;
-            }
-
-            if (RequireName(principal.Name, path, errors) && !names.Add(principal.Name))
-            {
-                Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, path,
-                    ErrorMessages.SchemaValidatorValidatePrincipalsVoid2);
-            }
-
-            var grantedPermissions = new HashSet<SqlPermission>();
-            for (int grantIndex = 0; grantIndex < principal.Grants.Count; grantIndex++)
-            {
-                CompiledSchemaGrant? grant = principal.Grants[grantIndex];
-                string grantPath = $"{path}.grants[{grantIndex}]";
-                if (grant is null)
-                {
-                    Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, grantPath,
-                        ErrorMessages.SchemaValidatorValidatePrincipalsVoid3);
-                    continue;
-                }
-
-                if (!Enum.IsDefined(grant.Permission))
-                {
-                    Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{grantPath}.permission",
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaValidatorValidatePrincipalsVoid4, grant.Permission));
-                }
-                else if (!grantedPermissions.Add(grant.Permission))
-                {
-                    Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, grantPath,
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaValidatorValidatePrincipalsVoid5, grant.Permission));
-                }
-
-                if (grant.Objects.Count == 0)
-                {
-                    Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, grantPath,
-                        ErrorMessages.SchemaValidatorValidatePrincipalsVoid6);
-                }
-
-                var objects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string? objectName in grant.Objects)
-                {
-                    string objectPath = $"{grantPath}.objects";
-                    if (!RequireName(objectName, objectPath, errors))
-                    {
-                        continue;
-                    }
-
-                    if (!objects.Add(objectName!))
-                    {
-                        Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration,
-                            $"{objectPath}.{objectName}", ErrorMessages.SchemaValidatorValidatePrincipalsVoid7);
-                    }
-
-                    if (!tables.ContainsKey(objectName!))
-                    {
-                        Add(errors, SqlSchemaValidationErrorCode.UnknownReference,
-                            $"{objectPath}.{objectName}", ErrorMessages.SchemaValidatorValidatePrincipalsVoid8);
-                    }
-                }
-
             }
         }
     }
@@ -386,11 +318,16 @@ internal static class SqlCompiledSchemaValidator
                     ErrorMessages.SchemaValidatorValidateColumnsVoid2);
             }
 
-            DatabaseType storage = ValidateTypeReference(column.Type, column.CustomType, types, $"{columnPath}.type", errors);
-            ValidateStorageType(column.Type, column.MaxLength, column.Precision, column.Scale, columnPath, errors);
+            ValidateTypeReference(column, types, $"{columnPath}.type", errors);
+            if (column.Type is { } storage)
+            {
+                ValidateStorageType(storage, column.MaxLength, column.Precision, column.Scale, columnPath, errors);
+            }
             if (column.DefaultLiteral is { } text)
             {
-                ValidateDefaultLiteral(text, storage, table.Name, column.Name, $"{columnPath}.defaultLiteral", errors);
+                var effective = column.CustomType is { } name && types.TryGetValue(name, out var domain)
+                    ? domain.StorageType : column.Type;
+                ValidateDefaultLiteral(text, effective, table.Name, column.Name, $"{columnPath}.defaultLiteral", errors);
             }
         }
 
@@ -399,7 +336,7 @@ internal static class SqlCompiledSchemaValidator
 
     private static void ValidateDefaultLiteral(
         string text,
-        DatabaseType storage,
+        DatabaseType? storage,
         string table,
         string column,
         string path,
@@ -414,7 +351,7 @@ internal static class SqlCompiledSchemaValidator
 
         // Leave syntax, expression policy and value conversion to the script renderer and engine.
         if (SqlScalarExpressionReader.ParseDeclaration(text, out _) is SqlLiteralExpression literal &&
-            SqlTypedLiteral.StorageType(literal.LiteralType) is { } required && required != storage)
+            SqlTypedLiteral.StorageType(literal.LiteralType) is { } required && storage is not null && required != storage)
         {
             Add(errors, SqlSchemaValidationErrorCode.UnsupportedExpression, path,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLiteralStorageTypeMismatch,
@@ -438,13 +375,54 @@ internal static class SqlCompiledSchemaValidator
         ValidateMemberNames(key.Columns, columns, $"{path}.columns", errors);
     }
 
+    internal static CompiledSchemaIndexKeyOrder[] KeyOrders(SqlTableId table, string index, string[] keys,
+        List<(SqlIndexKeyOption Option, string Column)> options, List<SqlSchemaValidationError> errors)
+    {
+        var descending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nullsFirst = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (option, column) in options)
+        {
+            string part = option switch
+            {
+                SqlIndexKeyOption.Descending => "descending",
+                SqlIndexKeyOption.NullsFirst => "nullsFirst",
+                _ => "nullsLast",
+            };
+            string path = $"{table.Path}.indexes.{index}.{part}.{column}";
+            if (!keys.Contains(column, StringComparer.OrdinalIgnoreCase))
+            {
+                Add(errors, SqlSchemaValidationErrorCode.UnknownReference, path,
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.IndexKeyRequired, index, column, table.Schema, table.Name));
+            }
+            else if (option == SqlIndexKeyOption.Descending ? !descending.Add(column) :
+                !nullsFirst.TryAdd(column, option == SqlIndexKeyOption.NullsFirst))
+            {
+                Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, path,
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.IndexOrderRepeated, index, column, table.Schema, table.Name));
+            }
+        }
+
+        return keys.Select(key =>
+        {
+            bool desc = descending.Contains(key);
+            return (desc, nullsFirst.GetValueOrDefault(key, !desc)) switch
+            {
+                (true, true) => CompiledSchemaIndexKeyOrder.DescendingNullsFirst,
+                (true, false) => CompiledSchemaIndexKeyOrder.DescendingNullsLast,
+                (false, true) => CompiledSchemaIndexKeyOrder.AscendingNullsFirst,
+                (false, false) => CompiledSchemaIndexKeyOrder.AscendingNullsLast,
+            };
+        }).ToArray();
+    }
+
     private static void ValidateIndexes(
-        IReadOnlyList<CompiledSchemaIndex> indexes,
+        CompiledSchemaTable table,
         IReadOnlyDictionary<string, CompiledSchemaColumn> columns,
-        string path,
+        IReadOnlyDictionary<string, CompiledSchemaType> types,
         List<SqlSchemaValidationError> errors)
     {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var indexes = table.Indexes;
+        string path = $"{table.Id.Path}.indexes";
         for (int index = 0; index < indexes.Count; index++)
         {
             CompiledSchemaIndex? declaration = indexes[index];
@@ -456,24 +434,97 @@ internal static class SqlCompiledSchemaValidator
                 continue;
             }
 
-            if (RequireName(declaration.Name, indexPath, errors) && !names.Add(declaration.Name))
-            {
-                Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, indexPath,
-                    ErrorMessages.SchemaValidatorValidateIndexesVoid2);
-            }
+            RequireName(declaration.Name, indexPath, errors);
 
             if (declaration.Columns.Count == 0)
             {
-                Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, indexPath,
+                Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, $"{indexPath}.columns",
                     ErrorMessages.SchemaValidatorValidateIndexesVoid3);
             }
 
-            if (declaration.KeyOrders.Count != declaration.Columns.Count || declaration.KeyOrders.Any(order => (uint)order > 3))
+            string Message(string template, string? column = null, string? option = null)
+                => string.Format(CultureInfo.CurrentCulture, template, declaration.Name,
+                    column ?? string.Join(", ", declaration.Columns), table.Schema, table.Name, option, declaration.Method);
+
+            void Unsupported(string part) => Add(errors, SqlSchemaValidationErrorCode.InvalidDocument,
+                $"{indexPath}.{part}", Message(ErrorMessages.IndexOptionInvalid, option: part));
+
+            bool fullText = declaration.Method == CompiledSchemaIndexMethod.FullText;
+            if (fullText)
             {
-                Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{indexPath}.keyOrders",
-                    ErrorMessages.IndexKeyOrderInvalid);
+                if (declaration.IsUnique) { Unsupported("isUnique"); }
+                if (declaration.KeyOrders.Count != 0) { Unsupported("keyOrders"); }
+                if (declaration.IncludedColumns.Count != 0) { Unsupported("includedColumns"); }
+                if (declaration.Predicate is not null) { Unsupported("predicate"); }
+                if (!StringComparer.OrdinalIgnoreCase.Equals(declaration.FullTextConfiguration, "english") &&
+                    !StringComparer.OrdinalIgnoreCase.Equals(declaration.FullTextConfiguration, "simple"))
+                {
+                    Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{indexPath}.fullTextConfiguration",
+                        Message(ErrorMessages.IndexTextConfiguration));
+                }
             }
-            ValidateMemberNames(declaration.Columns, columns, $"{indexPath}.columns", errors);
+            else if (declaration.Method == CompiledSchemaIndexMethod.BTree)
+            {
+                if (declaration.FullTextConfiguration is not null) { Unsupported("fullTextConfiguration"); }
+                if (declaration.KeyOrders.Count != declaration.Columns.Count || declaration.KeyOrders.Any(order => (uint)order > 3))
+                {
+                    Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{indexPath}.keyOrders",
+                        ErrorMessages.IndexKeyOrderInvalid);
+                }
+                if (declaration.Predicate is { } text)
+                {
+                    string predicatePath = $"{indexPath}.predicate";
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, predicatePath, Message(ErrorMessages.IndexPredicateEmpty));
+                    }
+                    else
+                    {
+                        ValidatePredicateColumns(text, table, columns, predicatePath, errors, declaration.Name);
+                    }
+                }
+            }
+            else
+            {
+                Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{indexPath}.method", Message(ErrorMessages.IndexMethodInvalid));
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ValidateNames(declaration.Columns, "columns", 0);
+            ValidateNames(declaration.IncludedColumns, "includedColumns", declaration.Columns.Count);
+
+            void ValidateNames(IReadOnlyList<string> names, string part, int offset)
+            {
+                for (int i = 0; i < names.Count; i++)
+                {
+                    string name = names[i];
+                    string member = NamedPath($"{indexPath}.{part}", name, i);
+                    if (!RequireName(name, member, errors)) { continue; }
+                    if (!seen.Add(name))
+                    {
+                        Add(errors, SqlSchemaValidationErrorCode.DuplicateDeclaration, member,
+                            Message(ErrorMessages.IndexColumnRepeated, name));
+                    }
+                    // The engine limits covering and full-text indexes. Plain B-trees have no such limit.
+                    if (fullText && i == 32 || offset > 0 && i == Math.Max(0, 32 - offset))
+                    {
+                        Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, member, Message(ErrorMessages.IndexColumnLimit, name));
+                    }
+                    if (!columns.TryGetValue(name, out var column))
+                    {
+                        Add(errors, SqlSchemaValidationErrorCode.UnknownReference, member, Message(ErrorMessages.IndexColumnUnknown, name));
+                    }
+                    else if (fullText)
+                    {
+                        var storage = column.CustomType is { } type && types.TryGetValue(type, out var domain)
+                            ? domain.StorageType : column.Type;
+                        if (storage is not (null or DatabaseType.Character or DatabaseType.String))
+                        {
+                            Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, member, Message(ErrorMessages.IndexTextColumn, name));
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -507,46 +558,56 @@ internal static class SqlCompiledSchemaValidator
         }
     }
 
-    private static DatabaseType ValidateTypeReference(
-        DatabaseType type,
-        string? customType,
-        IReadOnlyDictionary<string, CompiledSchemaType> types,
-        string path,
-        List<SqlSchemaValidationError> errors)
+    private static void ValidateTypeReference(CompiledSchemaColumn column,
+        IReadOnlyDictionary<string, CompiledSchemaType> types, string path, List<SqlSchemaValidationError> errors)
     {
-        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography or DatabaseType.Array)
+        if (column.CustomType is not { } custom)
+        {
+            if (column.Type is null)
+            {
+                Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, path, ErrorMessages.MissingColumnType);
+            }
+            return;
+        }
+        if (!RequireName(custom, path, errors)) { return; }
+        int suffix = custom.IndexOf('(');
+        string candidate = suffix < 0 ? custom.Trim() : custom[..suffix].Trim();
+        if (SqlTypeModifiers.StorageType(candidate) is not null ||
+            SqlTypeModifiers.TrySplit(custom, out string name, out _, out _) && SqlTypeModifiers.StorageType(name) is not null)
         {
             Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid, type));
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CustomTypeBuiltIn, custom));
+            return;
         }
-
-        if (customType is null || !RequireName(customType, $"{path}.customType", errors))
+        if (types.TryGetValue(custom, out var domain))
         {
-            return type;
-        }
-
-        if (!types.TryGetValue(customType, out CompiledSchemaType? declaration))
-        {
-            // Not a type the schema declares: a domain the SQL engine registers, or a built-in type
-            // name. Shape and built-in modifiers are validated here; domain existence is the engine's.
-            if (!CompiledSchemaTypeNames.IsTypeName(customType))
+            if (domain.StorageType != column.Type)
             {
-                Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, $"{path}.customType",
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid2, customType));
+                Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        ErrorMessages.ValidatorValidateTypeReferenceVoid3, custom, domain.StorageType, column.Type));
             }
-            else if (SqlTypeModifiers.TrySplit(customType, out string name, out int? first, out int? second) &&
-                SqlTypeModifiers.GetError(name, first, second) is { } error)
-            {
-                Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path, error);
-            }
+            return;
         }
-        else if (declaration.StorageType != type)
+        if (!DomainName(custom, path, errors)) { return; }
+        if (column.Type is not null || column.MaxLength is not null || column.Precision is not null || column.Scale is not null)
         {
-            Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, $"{path}.customType",
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid3, customType, declaration.StorageType, type));
+            Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path, ErrorMessages.UnknownStorageRequired);
         }
+    }
 
-        return declaration?.StorageType ?? type;
+    private static bool DomainName(string name, string path, List<SqlSchemaValidationError> errors)
+    {
+        try
+        {
+            SqlTypeResolution.ValidateDomainName(name);
+            return true;
+        }
+        catch (ArgumentException exception)
+        {
+            Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path, exception.Message);
+            return false;
+        }
     }
 
     private static void ValidateStorageType(
@@ -570,8 +631,10 @@ internal static class SqlCompiledSchemaValidator
         }
     }
 
-    private static void ValidateExpression(
+    private static void ValidateCheck(
         CompiledSchemaExpression? expression,
+        CompiledSchemaTable table,
+        IReadOnlyDictionary<string, CompiledSchemaColumn> columns,
         string path,
         List<SqlSchemaValidationError> errors)
     {
@@ -579,12 +642,34 @@ internal static class SqlCompiledSchemaValidator
         {
             Add(errors, SqlSchemaValidationErrorCode.IncompleteDeclaration, path,
                 ErrorMessages.SchemaValidatorValidateExpressionVoid);
+            return;
+        }
+
+        ValidatePredicateColumns(expression.CanonicalText, table, columns, path, errors);
+    }
+
+    private static void ValidatePredicateColumns(string text, CompiledSchemaTable table,
+        IReadOnlyDictionary<string, CompiledSchemaColumn> columns, string path,
+        List<SqlSchemaValidationError> errors, string? index = null)
+    {
+        // The renderer reports syntax errors with the parser's original diagnostic.
+        if (SqlScalarExpressionReader.ParseDeclaration(text, out _) is not { } predicate) { return; }
+        foreach (var node in SqlPersistedExpressionWalk.Nodes(predicate, queries: false))
+        {
+            if (node is not SqlColumnReferenceExpression column) { continue; }
+            if (columns.ContainsKey(column.ColumnName) &&
+                (column.TableAlias is null || StringComparer.OrdinalIgnoreCase.Equals(column.TableAlias, table.Name)) &&
+                (column.SchemaName is null || StringComparer.OrdinalIgnoreCase.Equals(column.SchemaName, table.Schema))) { continue; }
+
+            Add(errors, SqlSchemaValidationErrorCode.UnknownReference, path,
+                index is null
+                    ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.CheckColumnUnknown, column.ColumnName, table.Schema, table.Name)
+                    : string.Format(CultureInfo.CurrentCulture, ErrorMessages.IndexColumnUnknown, index, column.ColumnName, table.Schema, table.Name));
         }
     }
 
     private static bool TypesEqual(CompiledSchemaColumn left, CompiledSchemaColumn right)
-        => left.Type == right.Type &&
-            string.Equals(left.CustomType, right.CustomType, StringComparison.OrdinalIgnoreCase);
+        => left.Type is null || right.Type is null || left.Type == right.Type;
 
     private static bool RequireName(
         string? value,
@@ -593,6 +678,12 @@ internal static class SqlCompiledSchemaValidator
     {
         if (!string.IsNullOrWhiteSpace(value))
         {
+            if (value.IndexOfAny(['\0', '"']) >= 0)
+            {
+                Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, declaration,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementRendererIdentifierDatabase, value));
+                return false;
+            }
             return true;
         }
 

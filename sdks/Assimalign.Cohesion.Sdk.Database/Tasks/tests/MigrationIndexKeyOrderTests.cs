@@ -16,13 +16,13 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public sealed class MigrationIndexKeyOrderTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Schema v13: migration defaults match live keys and repeat with zero operations (#1787)")]
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Schema v14: migration defaults match live keys and repeat with zero operations (#1787)")]
     public async Task Execute_DefaultOrders_ShouldMatchDatabaseAndPlanNoRebuild()
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         var desired = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", false, [],
-            [new("t", "Tests:Row", [new("id", DatabaseType.Int32, false), new("a", DatabaseType.Int32, true)],
+            [new("t", "dbo", [new("id", DatabaseType.Int32, false), new("a", DatabaseType.Int32, true)],
                 new("pk_t", ["id"]),
                 [new("uq", ["a"], true), new("plain", ["a"]), new("zero", ["a"], KeyOrders: [default]),
                  new("ix_desc", ["a"], KeyOrders: [CompiledSchemaIndexKeyOrder.DescendingNullsLast]),
@@ -64,7 +64,7 @@ public sealed class MigrationIndexKeyOrderTests
         primary.ShouldHaveSingleItem();
         primary.Select(Order).ShouldBe([CompiledSchemaIndexKeyOrder.AscendingNullsFirst]);
         var live = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "orders", false, [],
-            [new("t", "Tests:Row", desired.Tables[0].Columns, new("pk_t", primary.Select(row => (string)row[1]!).ToArray()),
+            [new("t", "dbo", desired.Tables[0].Columns, new("pk_t", primary.Select(row => (string)row[1]!).ToArray()),
                 metadata.Where(row => !Equals(row[3], "YES")).GroupBy(row => (string)row[0]!, StringComparer.Ordinal)
                     .Select(index => new CompiledSchemaIndex(index.Key, index.Select(row => (string)row[1]!).ToArray(),
                         Equals(index.First()[2], "YES"), KeyOrders: index.Select(Order).ToArray())).ToArray(), [])], []);
@@ -89,7 +89,7 @@ public sealed class MigrationIndexKeyOrderTests
         using var directory = new TemporaryDirectory();
         var build = new RecordingBuildEngine();
         SqlCompiledSchema Schema(CompiledSchemaIndexKeyOrder order) => new(SqlCompiledSchema.CurrentFormat, "orders", true, [],
-            [new("t", "Tests:Row", [new("a", DatabaseType.Int32, true), new("b", DatabaseType.Int32, true)], null,
+            [new("t", "dbo", [new("a", DatabaseType.Int32, true), new("b", DatabaseType.Int32, true)], null,
                 [new("ix", ["a", "b"], KeyOrders: [order, CompiledSchemaIndexKeyOrder.AscendingNullsFirst])], [])], []);
         var desired = Schema(CompiledSchemaIndexKeyOrder.DescendingNullsLast);
         var current = change ? Schema(CompiledSchemaIndexKeyOrder.DescendingNullsFirst) : null;
@@ -154,7 +154,7 @@ public sealed class MigrationIndexKeyOrderTests
             Directory.CreateDirectory(directory.File("migrations/orders"));
             path = directory.File("migrations/orders/0001_initial.schema.json");
         }
-        string document = schema.CanonicalDocument.Replace("database-schema/v13", "database-schema/v12", StringComparison.Ordinal);
+        string document = schema.CanonicalDocument.Replace("database-schema/v14", "database-schema/v12", StringComparison.Ordinal);
         File.WriteAllText(path, document);
         var build = new RecordingBuildEngine();
         var task = new CreateDatabaseMigrationTask

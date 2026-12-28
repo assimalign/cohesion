@@ -28,13 +28,18 @@ public sealed class SqlSchemaScriptRecoveryTests
     {
         // Arrange
         var storage = new CrashCaptureSqlStorageStrategy();
-        var initial = SqlSchema.Create("app", s => s.Table<Row>("items", t => t.Key(row => row.Id)));
-        var desired = SqlSchema.Create("app", s => s.Table<Row>("items", t =>
+        var initial = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            t.Key(row => row.Id);
-            t.Column(row => row.Text);
-            t.Index(row => row.Text);
-        }));
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
+        var desired = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Text").TextType();
+            t.Index("IX_items_Text").BTree("Text");
+        })));
         string digest = desired.Compile().Hash;
         var seed = Builder(storage);
         if (upgrade) { seed.AddDatabase(initial); }
@@ -166,7 +171,11 @@ public sealed class SqlSchemaScriptRecoveryTests
     public async Task BuildAsync_CrashBetweenReceiptRecords_ShouldRecoverThePreviousChain()
     {
         // Arrange. Start a real transition, then stop after the bootstrap DDL.
-        var desired = SqlSchema.Create("app", s => s.Table<Row>("items", t => t.Key(row => row.Id)));
+        var desired = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
+        {
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+        })));
         var storage = new CrashCaptureSqlStorageStrategy();
         using var listener = new EventSourceRecorder(SqlDatabaseEventSource.Log, EventLevel.Verbose);
         CrashCaptureSqlStorageStrategy? bootstrap = null;
@@ -253,6 +262,4 @@ public sealed class SqlSchemaScriptRecoveryTests
         await foreach (var row in rows.GetRowsAsync(token)) { values.Add(row.GetValue(0)); }
         return values;
     }
-
-    private sealed record Row(int Id, string? Text);
 }

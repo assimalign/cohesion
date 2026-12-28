@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlDefinedFunctionTests
 {
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Scripts retain their own altered tables across typed schema evolution")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Scripts retain their own altered tables across schema declaration evolution")]
     public async Task BuildAsync_ScriptAltersOwnTable_ShouldSurviveTypedEvolution()
     {
         // Arrange
@@ -25,10 +25,11 @@ public sealed partial class SqlDefinedFunctionTests
         builder.Options.StorageStrategy = storage.CaptureDurableImages();
         builder.AddDatabase("functions", database =>
         {
-            database.Schema(schema => schema.Table<EvolvedScriptRow>("typed_rows", table =>
+            database.Schema(schema => schema.Table("typed_rows", table =>
             {
-                table.Key(row => row.Id);
-                table.Column(row => row.Next);
+                table.Column("Id").IntType().NotNull();
+                table.Constraint("PK_typed_rows").PrimaryKey("Id");
+                table.Column("Next").IntType();
             }));
             database.Script("001", sql);
         });
@@ -72,10 +73,11 @@ public sealed partial class SqlDefinedFunctionTests
             builder.Options.StorageStrategy = strategy;
             builder.AddDatabase("functions", database =>
             {
-                database.Schema(schema => schema.Table<EvolvedScriptRow>("typed_rows", table =>
+                database.Schema(schema => schema.Table("typed_rows", table =>
                 {
-                    table.Key(row => row.Id);
-                    table.Column(row => row.Next);
+                    table.Column("Id").IntType().NotNull();
+                    table.Constraint("PK_typed_rows").PrimaryKey("Id");
+                    table.Column("Next").IntType();
                 }));
                 database.Script("001", create);
                 database.Script("002", alter);
@@ -100,11 +102,5 @@ public sealed partial class SqlDefinedFunctionTests
         // Assert
         (await RowsAsync(session, "SELECT Id FROM typed_rows")).ShouldBe([[3]]);
         database.Catalog.Scripts.Single(script => script.Name == "001").Objects.ShouldContain("I:\"dbo\".\"typed_rows\".\"script_ix\"");
-    }
-
-    private sealed class EvolvedScriptRow
-    {
-        public int Id { get; set; }
-        public int? Next { get; set; }
     }
 }

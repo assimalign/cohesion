@@ -75,10 +75,10 @@ public sealed class SqlTypeModifierTests
         }
 
         // Assert: typed declaration is refused before Build, and failed DDL left no objects.
-        var typedError = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", schema =>
-            schema.Table<SqlTypeModifierCases.Row>("typed", table => table.Column(SqlTypeModifierCases.Selector(member), type))));
-        typedError.Message.ShouldContain("CK00001", Case.Sensitive);
-        typedError.Message.ShouldContain($"typed.{member}", Case.Sensitive);
+        var typedError = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+            db.Schema(schema => schema.Table("typed", table => table.Column(member).CustomType(type)))));
+        typedError.Message.ShouldContain(type, Case.Sensitive);
+        typedError.Message.ShouldContain($"typed.columns.{member}", Case.Sensitive);
         database.Catalog.TryGetTable("dbo", "created", out _).ShouldBeFalse();
         database.Catalog.TryGetTable("dbo", "added", out var added).ShouldBeTrue();
         added.Columns.Count.ShouldBe(1);
@@ -236,22 +236,42 @@ public sealed class SqlTypeModifierTests
     public async Task BuildAsync_TypedModifierBoundary_ShouldValidateAtDeclaration(string type, bool valid, string member)
     {
         // Arrange
-        var builder = SqlDatabaseEngine.CreateBuilder("typed");
+        var error = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("app", db =>
+            db.Schema(schema => schema.Table("typed", table => table.Column(member).CustomType(type)))));
+        error.Errors.ShouldHaveSingleItem().Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
+        error.Message.ShouldContain($"typed.columns.{member}", Case.Sensitive);
+        if (!valid) { return; }
 
-        // Act / Assert
-        if (valid)
+        var builder = SqlDatabaseEngine.CreateBuilder("typed");
+        builder.AddDatabase("app", database => database.Schema(schema => schema.Table("typed", table =>
         {
-            builder.AddDatabase("app", database => database.Schema(schema => schema.Table<SqlTypeModifierCases.Row>("typed", table =>
-                table.Column(SqlTypeModifierCases.Selector(member), type))));
-            await using var engine = await builder.BuildAsync(CancellationToken.None);
-        }
-        else
-        {
-            var error = Should.Throw<SqlSchemaValidationException>(() => builder.AddDatabase("app", database =>
-                database.Schema(schema => schema.Table<SqlTypeModifierCases.Row>("typed", table =>
-                    table.Column(SqlTypeModifierCases.Selector(member), type)))));
-            error.Errors.ShouldHaveSingleItem().Code.ShouldBe(SqlSchemaValidationErrorCode.UnsupportedType);
-            error.Message.ShouldContain($"typed.{member}", Case.Sensitive);
-        }
+            var column = table.Column(member);
+            string[] bounds = type.TrimEnd(')').Split('(', ',');
+            int length = bounds.Length > 1 && int.TryParse(bounds[1], out var size) ? size : 0;
+            _ = member switch
+            {
+                "Amount" when length > 0 => column.DecimalType(length, bounds.Length > 2 ? int.Parse(bounds[2]) : 0),
+                "Amount" => column.DecimalType(),
+                "Bytes" when length > 0 => column.VarbinaryType(length),
+                "Bytes" => column.BlobType(),
+                "Text" when type.Contains("CHAR", StringComparison.Ordinal) && !type.Contains("VAR", StringComparison.Ordinal)
+                    => column.CharType(length == 0 ? 1 : length),
+                "Text" when length > 0 => column.VarcharType(length),
+                "Text" => column.TextType(),
+                "Number" => column.IntType(),
+                "Flag" => column.BooleanType(),
+                "Single" => column.RealType(),
+                "Double" => column.DoubleType(),
+                "Time" => column.TimeType(),
+                "Timestamp" => column.TimestampType(),
+                "TimestampTz" => column.TimestamptzType(),
+                "Duration" => column.IntervalType(),
+                _ => throw new ArgumentOutOfRangeException(nameof(member))
+            };
+        })));
+        await using var engine = await builder.BuildAsync(CancellationToken.None);
+        var database = await engine.OpenDatabaseAsync("app");
+        database.Catalog.TryGetTable("dbo", "typed", out var created).ShouldBeTrue();
+        created.Columns.ShouldHaveSingleItem().Name.ShouldBe(member);
     }
 }

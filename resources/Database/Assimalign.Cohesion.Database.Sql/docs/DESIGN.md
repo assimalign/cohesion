@@ -2328,7 +2328,7 @@ SqlValueComparer. The shared Indexing/Types encodings and page layouts are uncha
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
 format 36 introduced the default key order (#1787); current format 54 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
-schema v13 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
+schema v14 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
 LAST and bit 1 means DESC. Null and zero-filled key vectors, PRIMARY KEY and UNIQUE-constraint
 indexes use ASC NULLS FIRST. Format 36 and earlier databases and v11 and earlier artifacts are
@@ -2433,7 +2433,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 54 and compiled schema v13 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 54 and compiled schema v14 agree on the default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -2459,7 +2459,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
 extension 4. SQL format 54 requires a count of included columns, including zero.
-Compiled schema v13 records `CompiledSchemaIndex.Predicate`.
+Compiled schema v14 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
 NULL-containing keys and enforces non-NULL uniqueness only inside its predicate. Ordinary
@@ -2591,9 +2591,9 @@ unchanged. Earlier catalogs, including format 29 with foreign keys, are refused 
 existing CS06041 gate; no legacy reader or upgrade path is added. Direct unsupported table
 extensions retain CS06060 and malformed constraint metadata retains CS06059.
 
-Compiled schemas use v13. `CompiledSchemaConstraint` records both actions explicitly
-and defaults both to NO ACTION. ON UPDATE supports all five actions. ON DELETE supports
-NO ACTION, RESTRICT and CASCADE. Constraint equality includes both actions, so changing
+Compiled schema v14 records both actions explicitly. ON UPDATE and ON DELETE
+each support NO ACTION (the default), RESTRICT, CASCADE, SET NULL and SET DEFAULT.
+Constraint equality includes both actions, so changing
 either creates a drop/add migration. The SQL renderer emits both actions and the catalog
 stores them with the constraint.
 
@@ -4183,16 +4183,13 @@ are refused without an upgrade path. DIALECT.md records syntax and qualified SEL
 
 ## Type-name resolution (#1108)
 
-Column planning consumes SqlColumnDefinition.ResolvedType for built-ins, as CAST already did;
-only unresolved domain names pass through the engine catalog. Shared SqlTypeModifiers supplies
-ISO multi-word names and the D1 SQL Server lexical aliases to SQL, typed schemas and SDK
-extraction. The schema statement renderer accepts the same closed built-in name set as typed
-declarations and reconstructs arguments from validated parts.
+Column planning consumes SqlColumnDefinition.ResolvedType for built-ins, as CAST does.
+The engine catalog resolves domain names. SqlTypeModifiers supplies SQL aliases
+and validates modifiers. The schema compiler and SDK use explicit column type
+verbs for built-ins. The compiler reserves CustomType for domains and enums.
+The renderer writes SQL names from the validated column storage and modifiers.
 
-Catalog columns still store DatabaseTypeInfo without lexical aliases or new fields. Per the
-unreleased-format policy data-storage format advances 12 -> 13, refusing older files without
-an upgrade reader. Canonical schemas advance v6 -> v7 too, since an earlier NCHAR CustomType
-could name a domain stored as String and now normalizes to Character. NCHAR stores padded
+Catalog columns store DatabaseTypeInfo without lexical aliases. NCHAR stores padded
 Character and length, following #1437. DATETIME,
 DATETIME2 and DATETIMEOFFSET add no SQL Server range/rounding behavior; every temporal
 precision, 7 included, and INTERVAL field restrictions stay unsupported under #1438.
@@ -6041,7 +6038,7 @@ flowchart LR
   precision and scale, and an optional check: an `Immutable` scalar function of one argument
   that takes the base type (its storage type, an implicit widening of it, or a pseudo-type)
   and returns BOOLEAN, the rule E2 holds a CHECK's functions to (decision 64). A native registration's
-  name is an ASCII identifier, the rule the typed schema, `Sdk.Database` and the DDL renderer apply, that is
+  name is an ASCII identifier, the rule the compiled schema, `Sdk.Database` and the DDL renderer apply, that is
   not a keyword, a built-in type name or alias, or a pseudo-type's name, since a built-in name
   resolves first. Native registrations require a built-in base. SQL also
   permits a domain over an enum or a constrained spatial domain. A
@@ -6109,8 +6106,8 @@ flowchart LR
   unit/clock/ISO intervals and bare signed seconds. PostgreSQL defaults an unqualified interval
   number to seconds (src/backend/utils/adt/datetime.c:3625-3657); '12' therefore stores twelve
   seconds rather than twelve days. DATE and timestamp assignment retain SqlTemporalText.
-  Typed schema TimeSpan defaults render signed total seconds with a seconds unit through the
-  existing Sql.Schema/SDK shared renderer, preserving every tick while supplying valid text to
+  Compiled schema TimeSpan defaults render signed total seconds with a seconds unit through the
+  existing Sql.Schema renderer used by the SDK, preserving every tick while supplying valid text to
   this same assignment reader. Zone-dependent conversions follow
   the [timestamp normalization rule](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#timestamp-normalization-1110).
   Canonical output is shared with concatenation. REAL/DOUBLE to an exact type reads the shortest
@@ -6208,7 +6205,7 @@ Three SQL events specified by #1353 remain unimplemented. Adding each is open.
 
 The parser validates modifiers for columns, domain bases and function signatures before planning,
 using the same internal SqlTypeModifiers source as CAST, SqlTypeNames, SqlTypeCatalog,
-SqlType.Decimal/VarChar, Sql.Schema and Sdk.Database. This source is linked with
+SqlType.Decimal/VarChar and Sql.Schema. The SDK delegates validation to Sql.Schema. This source is linked with
 CohesionSharedSource; no public helper, interface, visibility grant or engine dependency is added
 to the schema package. TryResolveBuiltIn passes decimal's first argument once, as precision,
 so NUMERIC(p,s) no longer also carries a spurious MaxLength. Explicit precision defaults scale
@@ -6229,10 +6226,8 @@ scale resolves to scale zero. Compiled snapshots canonicalize it before hashing.
 compares the document hash with its recorded history. SQL uses the same normalization
 when binding the generated column definitions.
 
-This normalization advanced the runtime/SDK document to v5; #1437 advances it to
-`cohesion/database-schema/v6` for Character identity. A v4
-NUMERIC(3) declaration could record scale:null while applying scale zero, so rereading it must
-not silently change its hash. The schema format gate refuses every earlier document with
+The runtime and SDK use the same decimal scale and Character identity.
+The schema format gate refuses earlier documents with
 SqlSchemaValidationException (InvalidDocument, schema.format), naming both formats and the
 rebuild remedy. SQL record-space format 12
 introduced Character identity and its trimmed index keys; format 18 gates canonical
@@ -6250,8 +6245,8 @@ keeps its ParseFailure category and usable connection. See DIALECT.md for the Po
 INTERVAL field qualifiers (the six individual fields and seven PostgreSQL X TO Y ranges), with
 optional precision on SECOND, follow the same unsupported-modifier path. The parser consumes the
 complete qualifier at columns, domain bases, function signatures and CAST; shared validation
-reports CK00001 with the object and qualifier before provisioning or script execution. Typed
-SQL names and SDK extraction use that rule too. Delimited domain names remain identifiers.
+reports CK00001 with the object and qualifier before provisioning or script execution.
+The IntervalType schema verb takes no arguments. Delimited SQL domain names remain identifiers.
 
 ## Declared column bounds (#1418)
 
@@ -6371,7 +6366,9 @@ Each statement commits independently. Recovery resumes the same script after its
 committed prefix. An earlier statement can remain visible if a later one fails.
 
 The optional [schema add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
-registers a supplier. It owns the schema record, comparison, destructive-change policy and
+registers one supplier at the first schema, domain or destructive policy call on
+a database. All named schemas and the default `dbo` namespace contribute to
+the same revision. The supplier owns the record, comparison, destructive-change policy and
 SQL generation. The engine sees only script names and text. The engine references neither
 schema assembly.
 
@@ -8403,7 +8400,7 @@ the same counters. ANALYZE also uses that label if a selected covering node reco
 fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, including when it
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
-SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
+SELECT. Access selection is transient. Views store query text, and compiled-schema v14 has no
 physical scan field. SQL format 54, B-tree index extension 4, B-tree page format 3,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
@@ -10836,7 +10833,7 @@ takes 35 and 16 µs.
 ## Non-goals (current cut)
 
 Identity columns, standalone sequences, identity ALTER/RESTART, OVERRIDING, SERIAL and populated-table backfill execute. SCOPE_IDENTITY and pg_get_serial_sequence remain excluded (#1123, #1717).
-Compiled typed schemas cannot declare identity metadata; SQL scripts can create
+Compiled schemas cannot declare identity metadata; SQL scripts can create
 identity tables through the ordinary SQL executor.
 
 Direct table function, VALUES and LATERAL sources of joined DML, row-valued assignments, `Serializable`
@@ -12171,9 +12168,9 @@ restores padding and comparison semantics. String and Character both accept coll
 SQL record-space format **12** supersedes 11 because CHAR index equality now ignores trailing
 spaces. Catalog records retain their existing shapes; no old-format reader is added.
 The compiled document advanced to `cohesion/database-schema/v7` in #1108, matching Sdk.Database.
-Portable compiled documents advanced to **cohesion/database-schema/v6** in #1437, shared with the SDK;
-v5 and earlier documents were refused before hashes were compared. Rebuild artifacts and recreate
-databases. INFORMATION_SCHEMA.COLUMNS reports CHARACTER with length; the COHESION_SCHEMA type,
+Portable compiled documents advanced to **cohesion/database-schema/v6** in #1437, shared with the SDK.
+The SDK and runtime both require `cohesion/database-schema/v14`.
+INFORMATION_SCHEMA.COLUMNS reports CHARACTER with length. The COHESION_SCHEMA type,
 domain and function views expose CHAR(n) through their existing name/signature columns.
 
 The SQL model's schema authority (area architecture:
@@ -12187,7 +12184,7 @@ Format 28 introduced shared sequence definitions and format 29 added ownership.
 In the current format, kind 9 stores object id, SQL namespace, relation name, integer type, START,
 INCREMENT, MINVALUE, MAXVALUE, CACHE and CYCLE as a typed tuple. Kind 4 stores object id,
 durable endpoint and a called flag; a false flag persists an explicit restart before first use.
-Earlier database formats are refused by the existing format gate; compiled-schema v13 is current.
+Earlier database formats are refused by the existing format gate; compiled-schema v14 is current.
 All new types and sequence entry points are internal, accessible to the owning Sql test assembly.
 These sequence internals add no SQL syntax, function, session state, public API or wire message.
 
@@ -14582,13 +14579,9 @@ worker scheduling, fault semantics, public APIs, diagnostics and storage/wire fo
 
 ## Shared defaults and diagnostic resources (#1470)
 
-The Defaults shared module resolves incompatible-value text through a consuming-assembly-local
-`SqlDefaultLiteralErrorMessages` binding to the generated internal resource accessor. SQL schema
-and SDK extraction therefore retain identical ArgumentException text and the `value` parameter,
-without a resource lookup on successful rendering. SQL explanatory message fragments also use
-resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
-for language syntax and `CS03105` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
+The schema compiler and SDK use the same default renderer, type validation and
+resource messages. The compiled document format is `cohesion/database-schema/v14`.
+A destructive change without opt-in reports `CS03105`.
 
 
 The shared Types module also binds modifier-refusal templates to each consumer's own generated

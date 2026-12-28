@@ -6,17 +6,13 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Graph.Language;
-using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Schema.Migrations.Internal;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests;
 
 public sealed class GraphSchemaComparisonTests
 {
-    private sealed record Item(int Count, string Title, string Body, DatabaseVector? Vector, GraphPoint? Place);
-
-    [Theory(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - One graph type change preserves the ad hoc elements and mode")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Compare: Should preserve ad hoc elements and mode in one graph type change")]
     [InlineData(false, false, false, null)]
     [InlineData(true, false, false, """ADD {(:"A" =>)}""")]
     [InlineData(false, true, false, """ALTER {(:"B" => {"Count" :: INT32 NOT NULL})}""")]
@@ -40,14 +36,14 @@ public sealed class GraphSchemaComparisonTests
         };
         var schema = GraphSchema.Create("items", graph =>
         {
-            if (add) { graph.Node<Item>("A", _ => { }); }
-            graph.Node<Item>("B", node => { if (alter) { node.Property(item => item.Count); } });
+            if (add) { graph.Node("A", _ => { }); }
+            graph.Node("B", node => { if (alter) { node.Property("Count").Int32Type().NotNull(); } });
             if (!drop)
             {
-                graph.Node<Item>("D", _ => { });
+                graph.Node("D", _ => { });
                 graph.Edge("R", "B", "D");
             }
-            graph.Node<Item>("T", _ => { });
+            graph.Node("T", _ => { });
             graph.Edge("U", "T", "T");
         });
         string[] expected = change is null ? [] : ["ALTER CURRENT GRAPH TYPE " + change];
@@ -64,14 +60,14 @@ public sealed class GraphSchemaComparisonTests
         alreadyOwned.ShouldBe(expected);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A changed local edge becomes owned by changing its endpoint")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Compare: Should take over a local edge when its endpoint changes")]
     public void Compare_ChangedEdge_ShouldAlterItsContent()
     {
         // Arrange
         var schema = GraphSchema.Create("items", graph =>
         {
-            graph.Node<Item>("A", _ => { });
-            graph.Node<Item>("B", _ => { });
+            graph.Node("A", _ => { });
+            graph.Node("B", _ => { });
             graph.Edge("R", "A", "B");
         });
         var current = new GraphSchemaState
@@ -87,7 +83,7 @@ public sealed class GraphSchemaComparisonTests
         changes.ShouldHaveSingleItem().ShouldBe("""ALTER CURRENT GRAPH TYPE ALTER {(:"A")-[:"R" =>]->(:"B")}""");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - An edge declared with a marker or any node compares by its stored labels (#1878)")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Compare: Should match edge endpoints by their stored labels")]
     public async Task Compare_EndpointForms_ShouldCompareStoredLabels()
     {
         // Arrange
@@ -101,12 +97,12 @@ public sealed class GraphSchemaComparisonTests
         state.Owned.Add(("EDGE TYPE", "U"));
         var same = GraphSchema.Create("items", graph =>
         {
-            graph.Node<Item>("T", _ => { });
+            graph.Node("T", _ => { });
             graph.Edge("U", "T", "T");
         });
         var narrowed = GraphSchema.Create("items", graph =>
         {
-            graph.Node<Item>("T", _ => { });
+            graph.Node("T", _ => { });
             graph.Edge("U", "T", "T");
             graph.Edge("ANY", "T", "T");
         });
@@ -121,17 +117,21 @@ public sealed class GraphSchemaComparisonTests
         changed.ShouldHaveSingleItem().ShouldBe("""ALTER CURRENT GRAPH TYPE ALTER {(:"T")-[:"ANY" =>]->(:"T")}""");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Drop only obsolete, conflicting and same-name indexes before creating in order")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Compare: Should drop obsolete or conflicting indexes before creating in order")]
     public void Compare_Indexes_ShouldRespectNameKindTargetAndOwnership()
     {
         // Arrange
-        var schema = GraphSchema.Create("items", graph => graph.Node<Item>("A", node =>
+        var schema = GraphSchema.Create("items", graph => graph.Node("A", node =>
         {
-            node.TextIndex(item => item.Body);
-            node.Index(item => item.Title);
-            node.PointIndex(item => item.Place);
-            node.VectorIndex(item => item.Vector, 3);
-            node.FullTextIndex(item => item.Body, item => item.Title);
+            node.Property("Body").StringType();
+            node.Property("Title").StringType();
+            node.Property("Place").PointType();
+            node.Property("Vector").VectorType();
+            node.Index("A_Body_Text").Text("Body");
+            node.Index("A_Title").Exact("Title");
+            node.Index("A_Place_Point").Point("Place");
+            node.Index("A_Vector_Vector").Vector("Vector", 3);
+            node.Index("A_Body_Title_FullText").FullText("Body", "Title");
         }));
         var text = schema.Statements[1];
         var exact = schema.Statements[2];
@@ -173,7 +173,7 @@ public sealed class GraphSchemaComparisonTests
         });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Index option changes replace just that index")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Compare: Should replace only the index whose options changed")]
     [InlineData("english", 2, GraphVectorSimilarity.Cosine, "A_Title_FullText", """CREATE FULLTEXT INDEX "A_Title_FullText" FOR ("n":"A") ON EACH ["n"."Title"] OPTIONS {analyzer: 'english'}""")]
     [InlineData("simple", 4, GraphVectorSimilarity.Cosine, "A_Vector_Vector", """CREATE VECTOR INDEX "A_Vector_Vector" FOR ("n":"A") ON ("n"."Vector") OPTIONS {dimension: 4, similarity: 'cosine'}""")]
     [InlineData("simple", 2, GraphVectorSimilarity.Euclidean, "A_Vector_Vector", """CREATE VECTOR INDEX "A_Vector_Vector" FOR ("n":"A") ON ("n"."Vector") OPTIONS {dimension: 2, similarity: 'euclidean'}""")]
@@ -182,10 +182,12 @@ public sealed class GraphSchemaComparisonTests
     {
         // Arrange
         static GraphSchema Declare(string analyzer, int dimension, GraphVectorSimilarity similarity)
-            => GraphSchema.Create("items", graph => graph.Node<Item>("A", node =>
+            => GraphSchema.Create("items", graph => graph.Node("A", node =>
             {
-                node.FullTextIndex(analyzer, item => item.Title);
-                node.VectorIndex(item => item.Vector, dimension, similarity);
+                node.Property("Title").StringType();
+                node.Property("Vector").VectorType();
+                node.Index("A_Title_FullText").FullText(analyzer, ["Title"]);
+                node.Index("A_Vector_Vector").Vector("Vector", dimension, similarity);
             }));
         var old = Declare("simple", 2, GraphVectorSimilarity.Cosine);
         var state = new GraphSchemaState

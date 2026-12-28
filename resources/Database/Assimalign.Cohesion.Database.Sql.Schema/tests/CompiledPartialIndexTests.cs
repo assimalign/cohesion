@@ -17,7 +17,7 @@ public sealed class CompiledPartialIndexTests
         var before = Schema("active");
         var oldTable = before.Tables[0];
         var after = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", true, [],
-            [new("t", "Tests:Row", [new("k", DatabaseType.Int64, true), new("active", DatabaseType.Boolean, true)], null,
+            [new("t", "dbo", [new("k", DatabaseType.Int64, true), new("active", DatabaseType.Boolean, true)], null,
                 oldTable.Indexes, [])], []);
 
         // Act
@@ -45,10 +45,10 @@ public sealed class CompiledPartialIndexTests
         after.Hash.ShouldNotBe(before.Hash);
         plan.Operations.Count.ShouldBe(2);
         Should.Throw<SqlSchemaValidationException>(() => SqlCompiledSchemaSerializer.Deserialize(
-            before.CanonicalDocument.Replace("database-schema/v13", "database-schema/v10", StringComparison.Ordinal)));
+            before.CanonicalDocument.Replace("database-schema/v14", "database-schema/v10", StringComparison.Ordinal)));
     }
 
     private static SqlCompiledSchema Schema(string predicate) => new(SqlCompiledSchema.CurrentFormat, "app", true, [],
-        [new("t", "Tests:Row", [new("k", DatabaseType.Int32, true), new("active", DatabaseType.Boolean, true)], null,
+        [new("t", "dbo", [new("k", DatabaseType.Int32, true), new("active", DatabaseType.Boolean, true)], null,
             [new("uq", ["k"], true, predicate)], [])], []);
 }

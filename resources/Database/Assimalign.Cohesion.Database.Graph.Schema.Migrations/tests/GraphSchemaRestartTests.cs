@@ -8,19 +8,14 @@ using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
 
-using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Schema.Migrations.Internal;
 using Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Testing;
 
 namespace Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests;
 
 public sealed class GraphSchemaRestartTests
 {
-    private sealed record Person(string Name, string? Email, int Age);
-    private sealed record Document(string Title, string Body, GraphPoint? Point, DatabaseVector? V);
-
     private readonly ITestOutputHelper _output;
 
     public GraphSchemaRestartTests(ITestOutputHelper output) => _output = output;
@@ -48,23 +43,20 @@ public sealed class GraphSchemaRestartTests
         bool unused = true, string place = "Place", string target = "Person")
         => GraphSchema.Create("people", graph =>
         {
-            graph.Node<Person>("Person", node =>
+            graph.Node("Person", node =>
             {
-                if (requireEmail)
-                {
-                    node.Property(person => person.Name);
-                    node.Required(person => person.Email);
-                }
-                else { node.Index(person => person.Name); }
-                if (age) { node.Property(person => person.Age); }
+                node.Property("Name").StringType();
+                if (requireEmail) { node.Property("Email").StringType().NotNull(); }
+                else { node.Index("Person_Name").Exact("Name"); }
+                if (age) { node.Property("Age").Int32Type().NotNull(); }
             });
-            if (visitor) { graph.Node<Person>("Visitor", node => node.Property(person => person.Name)); }
-            if (unused) { graph.Node<Person>("Unused", _ => { }); }
-            graph.Node<Person>(place, _ => { });
+            if (visitor) { graph.Node("Visitor", node => node.Property("Name").StringType()); }
+            if (unused) { graph.Node("Unused", _ => { }); }
+            graph.Node(place, _ => { });
             graph.Edge("KNOWS", "Person", target);
         });
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - A second start changes no file and emits no provisioning event")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should leave files and provisioning events alone on a second start")]
     public async Task BuildAsync_SameDeclaration_ShouldLeaveTheFilesAlone()
     {
         // Arrange
@@ -94,7 +86,7 @@ public sealed class GraphSchemaRestartTests
         (await GraphFiles.RowsAsync(reader, "MATCH (n:Person) RETURN n.Name")).ShouldHaveSingleItem()[0].ShouldBe("Ada");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Changing versions validate stored data atomically and preserve nodes and edges")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should preserve nodes and edges across successful and refused type changes")]
     public async Task BuildAsync_ChangingElements_ShouldKeepTheDataAcrossVersions()
     {
         // Arrange
@@ -141,36 +133,89 @@ public sealed class GraphSchemaRestartTests
         (await GraphFiles.RowsAsync(session, "MATCH (v:Visitor) RETURN v.Name")).ShouldHaveSingleItem()[0].ShouldBe("Eve");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Compare: Should keep Person_Email by name and replace it on rename")]
+    public async Task Compare_ExistingPersonEmail_ShouldOnlyDropAndCreateForANewName()
+    {
+        // Arrange
+        using var files = new GraphFiles();
+        static GraphSchema Declare(string name) => GraphSchema.Create("people", graph =>
+            graph.Node("Person", node =>
+            {
+                node.Property("Email").StringType();
+                node.Index(name).Exact("Email");
+            }));
+        var same = Declare("Person_Email");
+        var renamed = Declare("by_email");
+
+        // Seed the owned definitions from their GQL independently of the declaration builder.
+        await using (var first = await files.StartAsync(database => database.Script((_, _) => GraphFiles.Statements(
+            """ALTER CURRENT GRAPH TYPE ADD {(:"Person" => {"Email" :: STRING})}""",
+            """CREATE INDEX "Person_Email" FOR ("n":"Person") ON ("n"."Email")"""))))
+        {
+            await using var writer = await GraphFiles.SessionAsync(first);
+            await writer.ExecuteAsync("INSERT (:Person {Email:'ada@example.org'})");
+        }
+
+        // Act
+        await using (var verified = await files.StartAsync(database =>
+        {
+            database.Provisioning = GraphProvisioningMode.Verify;
+            database.Schema(same);
+        }))
+        {
+            await using var reader = await GraphFiles.SessionAsync(verified);
+            var state = await GraphFiles.ReadAsync(reader);
+            state.Owned.ShouldContain(("INDEX", "Person_Email"));
+            GraphSchemaComparison.Compare(same, state).ShouldBeEmpty();
+            GraphSchemaComparison.Compare(renamed, state).ShouldBe(new[]
+            {
+                "DROP INDEX \"Person_Email\"",
+                """CREATE INDEX "by_email" FOR ("n":"Person") ON ("n"."Email")"""
+            });
+        }
+        await using var applied = await files.Builder().AddDatabase(renamed).BuildAsync();
+        await using var session = await GraphFiles.SessionAsync(applied);
+        var after = await GraphFiles.ReadAsync(session);
+
+        // Assert
+        after.Indexes.ShouldHaveSingleItem().Name.ShouldBe("by_email");
+        after.Owned.ShouldContain(("INDEX", "by_email"));
+        after.Owned.ShouldNotContain(("INDEX", "Person_Email"));
+        GraphSchemaComparison.Compare(renamed, after).ShouldBeEmpty();
+        (await GraphFiles.RowsAsync(session, "MATCH (p:Person {Email:'ada@example.org'}) RETURN p.Email"))
+            .ShouldHaveSingleItem()[0].ShouldBe("ada@example.org");
+    }
+
     private static GraphSchema Documents(bool indexed, string analyzer = "simple", int dimension = 2,
         GraphVectorSimilarity similarity = GraphVectorSimilarity.Cosine)
         => GraphSchema.Create("people", graph =>
         {
-            graph.Node<Document>("Doc", node =>
+            graph.Node("Doc", node =>
             {
-                node.Property(d => d.Title);
-                node.Property(d => d.Body);
-                node.Property(d => d.Point);
-                node.Property(d => d.V);
+                node.Property("Title").StringType();
+                node.Property("Body").StringType();
+                node.Property("Point").PointType();
+                node.Property("V").VectorType();
                 if (!indexed) { return; }
-                node.Index(d => d.Title);
-                node.TextIndex(d => d.Body);
-                node.FullTextIndex(analyzer, d => d.Title, d => d.Body);
-                node.PointIndex(d => d.Point);
-                node.VectorIndex(d => d.V, dimension, similarity);
+                node.Index("by_title").Exact("Title");
+                node.Index("body_text").Text("Body");
+                node.Index("documents").FullText(analyzer, ["Title", "Body"]);
+                node.Index("places").Point("Point");
+                node.Index("similar").Vector("V", dimension, similarity);
             });
-            graph.Edge<Document>("CITES", "Doc", "Doc", edge =>
+            graph.Edge("CITES", "Doc", "Doc", edge =>
             {
-                edge.Property(d => d.Title);
-                edge.Property(d => d.Point);
-                edge.Property(d => d.V);
+                edge.Property("Title").StringType();
+                edge.Property("Point").PointType();
+                edge.Property("V").VectorType();
                 if (!indexed) { return; }
-                edge.FullTextIndex(d => d.Title);
-                edge.PointIndex(d => d.Point);
-                edge.VectorIndex(d => d.V, 3);
+                edge.Index("citations").FullText("Title");
+                edge.Index("sources").Point("Point");
+                edge.Index("related").Vector("V", 3);
             });
         });
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - Every index kind survives restart and only changed options cause replacement")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Schema.Migrations] - BuildAsync: Should recover all index kinds and replace only changed options")]
     public async Task BuildAsync_IndexChanges_ShouldConvergeAfterEachStart()
     {
         // Arrange

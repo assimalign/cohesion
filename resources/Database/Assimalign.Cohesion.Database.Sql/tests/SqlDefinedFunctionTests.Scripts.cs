@@ -52,7 +52,7 @@ public sealed partial class SqlDefinedFunctionTests
     {
         // Arrange: the COHDBSDK110 workaround (design decision 82). A migrator declares the typed
         // schema and the scripts and provisions in Apply mode; the application declares the same
-        // typed schema without the scripts, so its SDK extraction can run, and starts in Verify mode.
+        // schema declaration without the scripts, so its SDK extraction can run, and starts in Verify mode.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-e4", Guid.NewGuid().ToString("N"));
         try
         {
@@ -62,7 +62,11 @@ public sealed partial class SqlDefinedFunctionTests
             application.AddDatabase("functions", database =>
             {
                 database.Provisioning = SqlProvisioningMode.Verify;
-                database.Schema(schema => schema.Table<ScriptRow>("typed_rows", table => table.Key(row => row.Id)));
+                database.Schema(schema => schema.Table("typed_rows", table =>
+                {
+                    table.Column("Id").IntType().NotNull();
+                    table.Constraint("PK_typed_rows").PrimaryKey("Id");
+                }));
             });
 
             // Act
@@ -259,11 +263,6 @@ public sealed partial class SqlDefinedFunctionTests
         (await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(reader, "DROP DOMAIN positive"))).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03302");
     }
 
-    private sealed class ScriptRow
-    {
-        public int Id { get; set; }
-    }
-
     // Keep the schema-owned table separate from the one receipt these tests inspect.
     private static async Task<CrashCaptureSqlStorageStrategy> SeedScriptStorageAsync()
     {
@@ -296,7 +295,11 @@ public sealed partial class SqlDefinedFunctionTests
         string? root = null, string sql = scriptSql)
         => FunctionsBuilder(storage, root).AddDatabase("functions", database =>
         {
-            database.Schema(schema => schema.Table<ScriptRow>("typed_rows", table => table.Key(row => row.Id)));
+            database.Schema(schema => schema.Table("typed_rows", table =>
+            {
+                table.Column("Id").IntType().NotNull();
+                table.Constraint("PK_typed_rows").PrimaryKey("Id");
+            }));
             database.Script("001", sql);
         });
 

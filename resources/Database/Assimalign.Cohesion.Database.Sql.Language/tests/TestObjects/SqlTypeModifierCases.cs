@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Linq.Expressions;
 
 using Assimalign.Cohesion.Database.Types;
 
@@ -158,36 +157,5 @@ public static class SqlTypeModifierCases
         yield return ($"CREATE FUNCTION parameter_function(value {type}) RETURNS INT RETURN 1", "parameter 'value'");
         yield return ($"CREATE FUNCTION result_function() RETURNS {type} RETURN NULL", "return type");
         yield return ($"SELECT CAST(NULL AS {type}) FROM added", "CAST target");
-    }
-
-    public static Expression<Func<Row, object?>> Selector(string member) => member switch
-    {
-        "Amount" => row => row.Amount,
-        "Text" => row => row.Text,
-        "Bytes" => row => row.Bytes,
-        "Number" => row => row.Number,
-        "Flag" => row => row.Flag,
-        "Single" => row => row.Single,
-        "Double" => row => row.Double,
-        "Time" => row => row.Time,
-        "Timestamp" => row => row.Timestamp,
-        "TimestampTz" => row => row.TimestampTz,
-        "Duration" => row => row.Duration,
-        _ => throw new ArgumentOutOfRangeException(nameof(member)),
-    };
-
-    public sealed class Row
-    {
-        public decimal Amount { get; set; }
-        public string Text { get; set; } = string.Empty;
-        public byte[] Bytes { get; set; } = [];
-        public int Number { get; set; }
-        public bool Flag { get; set; }
-        public float Single { get; set; }
-        public double Double { get; set; }
-        public TimeOnly Time { get; set; }
-        public DateTime Timestamp { get; set; }
-        public DateTimeOffset TimestampTz { get; set; }
-        public TimeSpan Duration { get; set; }
     }
 }

@@ -141,6 +141,12 @@ public sealed class MigrationAlterColumnParityTests
     {
         foreach (var item in MigrationAlterColumnCases.All())
         {
+            if (item.Desired.CustomType is "select" or "LOCALTIME" or "ANYELEMENT")
+            {
+                Should.Throw<SqlSchemaValidationException>(() => MigrationAlterColumnCases.Schema(item.Desired))
+                    .Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType);
+                continue;
+            }
             MigrationSql.VerifyFile(item.Name, MigrationAlterColumnCases.Schema(item.Previous),
                 MigrationAlterColumnCases.Schema(item.Desired));
         }
@@ -180,7 +186,7 @@ public sealed class MigrationAlterColumnParityTests
         var current = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
         var table = current.Tables[0];
         var desired = new SqlCompiledSchema(current.Format, current.Name, destructive, [],
-            [new(table.Name, table.RowType, table.Columns.Reverse().ToArray(), table.PrimaryKey, [], [])], []);
+            [new(table.Name, table.Schema, table.Columns.Reverse().ToArray(), table.PrimaryKey, [], [])], []);
         var engine = new RecordingBuildEngine();
         var task = MigrationSql.CreateTask(directory, engine, current, desired);
         SqlSchemaMigrationPlanner.PlanForScript(current, desired).IsEmpty.ShouldBeTrue();
@@ -246,7 +252,7 @@ public sealed class MigrationAlterColumnParityTests
                 var desired = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: literal));
                 var table = current.Tables[0];
                 var beforeAdd = new SqlCompiledSchema(current.Format, current.Name, true, [],
-                    [new(table.Name, table.RowType, [table.Columns[0]], table.PrimaryKey, [], [])], []);
+                    [new(table.Name, table.Schema, [table.Columns[0]], table.PrimaryKey, [], [])], []);
                 string? refusal = supported ? null : offset == 1 ? "CS03059" : "CS03074";
 
                 // Act / Assert
@@ -360,25 +366,30 @@ public sealed class MigrationAlterColumnParityTests
         return builder;
     }
 
-    private static SqlSchema Declaration(bool wide) => SqlSchema.Create("orders", schema =>
+    private static SqlSchema Declaration(bool wide) => SqlSchema.Create("orders", db =>
     {
-        schema.AllowDestructiveChanges();
-        if (wide)
+        db.AllowDestructiveChanges();
+        db.Schema(schema =>
         {
-            schema.Table<MigrationWideRow>("Orders", table =>
+            if (wide)
             {
-                table.Key(row => row.Id);
-                table.Default(row => row.Value, 2L);
-            });
-        }
-        else
-        {
-            schema.Table<MigrationNarrowRow>("Orders", table =>
+                schema.Table("Orders", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_Orders").PrimaryKey("Id");
+                    table.Column("Value").BigintType().NotNull().Default(2L);
+                });
+            }
+            else
             {
-                table.Key(row => row.Id);
-                table.Default(row => row.Value, (int?)1);
-            });
-        }
+                schema.Table("Orders", table =>
+                {
+                    table.Column("Id").BigintType().NotNull();
+                    table.Constraint("PK_Orders").PrimaryKey("Id");
+                    table.Column("Value").IntType().Default((int?)1);
+                });
+            }
+        });
     });
 
     private static async Task<string[]> RowsAsync(SqlDatabaseSession session, string query, CancellationToken cancellationToken = default)

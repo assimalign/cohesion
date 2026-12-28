@@ -57,13 +57,13 @@ public sealed partial class SqlSchemaMigrationTests
         (await ValuesAsync(reopened, "SELECT Note FROM items WHERE Id = 1")).ShouldBe(["kept"]);
     }
 
-    private static SqlSchema IndexedItems() => SqlSchema.Create("app", declaration =>
-        declaration.Table<Item>("items", table =>
+    private static SqlSchema IndexedItems() => SqlSchema.Create("app", db => db.Schema(declaration =>
+        declaration.Table("items", table =>
         {
-            table.Column(item => item.Id);
-            table.Column(item => item.Note);
-            table.Index(item => item.Id);
-        }));
+            table.Column("Id").IntType().NotNull();
+            table.Column("Note").TextType();
+            table.Index("IX_items_Id").BTree("Id");
+        })));
 
     private static async Task AssertIndexedItemsAsync(SqlDatabaseEngine engine, SqlSchema schema)
     {

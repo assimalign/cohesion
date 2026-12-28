@@ -78,8 +78,7 @@ public sealed class TypedLiteralDefaultTests
     public void Compile_DateDefaultOnInteger_ShouldReportColumnDefault()
     {
         // Arrange
-        var declaration = SqlSchema.Create("defaults", schema => schema.Table<Item>("items", table =>
-            table.DefaultSql(row => row.Value, "DATE '2026-01-02'")));
+        var declaration = SqlSchema.Create("defaults", db => db.Schema(schema => schema.Table("items", table => table.Column("Value").IntType().NotNull().DefaultSql("DATE '2026-01-02'"))));
 
         // Act
         var failure = Should.Throw<SqlSchemaValidationException>(() => declaration.Compile());
@@ -132,7 +131,5 @@ public sealed class TypedLiteralDefaultTests
 
     private static SqlCompiledSchema Schema(CompiledSchemaColumn column, params CompiledSchemaType[] types)
         => new(SqlCompiledSchema.CurrentFormat, "defaults", false, types,
-            [new CompiledSchemaTable("items", "Tests:Item", [column], null, [], [])], []);
-
-    private sealed record Item(int Value);
+            [new CompiledSchemaTable("items", "dbo", [column], null, [], [])], []);
 }

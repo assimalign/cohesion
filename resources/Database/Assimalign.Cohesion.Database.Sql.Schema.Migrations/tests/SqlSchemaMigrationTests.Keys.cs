@@ -78,8 +78,8 @@ public sealed partial class SqlSchemaMigrationTests
     {
         // Arrange
         static SqlCompiledSchema Declare(string key) => new(SqlCompiledSchema.CurrentFormat, "app", true, [],
-            [new("items", "Row", [new("id", DatabaseType.Int32, false), new("parent", DatabaseType.Int32, true)],
-                new(key, ["id"]), [], [new("fk_parent", CompiledSchemaConstraintKind.Reference, ["parent"], "items", ["id"])])], []);
+            [new("items", "dbo", [new("id", DatabaseType.Int32, false), new("parent", DatabaseType.Int32, true)],
+                new(key, ["id"]), [], [new("fk_parent", CompiledSchemaConstraintKind.Reference, ["parent"], "items", ["id"], ReferencedSchema: "dbo")])], []);
         var first = Declare("pk_old");
         var second = Declare("pk_new");
         await using (var seed = await ApplyDocumentAsync(first))
@@ -102,10 +102,10 @@ public sealed partial class SqlSchemaMigrationTests
         // Arrange
         static SqlCompiledSchema Declare(string suffix) => new(SqlCompiledSchema.CurrentFormat, "app", true, [],
         [
-            new("a", "A", [new("id", DatabaseType.Int32, false), new("b_id", DatabaseType.Int32, true)], new("pk_a" + suffix, ["id"]), [],
-                [new("fk_ab", CompiledSchemaConstraintKind.Reference, ["b_id"], "b", ["id"])]),
-            new("b", "B", [new("id", DatabaseType.Int32, false), new("a_id", DatabaseType.Int32, true)], new("pk_b" + suffix, ["id"]), [],
-                [new("fk_ba", CompiledSchemaConstraintKind.Reference, ["a_id"], "a", ["id"])]),
+            new("a", "dbo", [new("id", DatabaseType.Int32, false), new("b_id", DatabaseType.Int32, true)], new("pk_a" + suffix, ["id"]), [],
+                [new("fk_ab", CompiledSchemaConstraintKind.Reference, ["b_id"], "b", ["id"], ReferencedSchema: "dbo")]),
+            new("b", "dbo", [new("id", DatabaseType.Int32, false), new("a_id", DatabaseType.Int32, true)], new("pk_b" + suffix, ["id"]), [],
+                [new("fk_ba", CompiledSchemaConstraintKind.Reference, ["a_id"], "a", ["id"], ReferencedSchema: "dbo")]),
         ], []);
         var first = Declare("");
         var second = Declare("_new");
@@ -132,11 +132,24 @@ public sealed partial class SqlSchemaMigrationTests
     public async Task BuildAsync_ReplaceKeyOverBadData_ShouldResumeAfterRepair()
     {
         // Arrange
-        var source = SqlSchema.Create("app", s => s.Table<Item>("items", t => { t.Key(x => x.Id); t.Column(x => x.Note); }));
-        var target = SqlSchema.Create("app", s =>
+        var source = SqlSchema.Create("app", db => db.Schema(s => s.Table("items", t =>
         {
-            s.AllowDestructiveChanges();
-            s.Table<Item>("items", t => { t.Column(x => x.Id); t.Key(x => x.Note); });
+            t.Column("Id").IntType().NotNull();
+            t.Constraint("PK_items").PrimaryKey("Id");
+            t.Column("Note").TextType();
+        })));
+        var target = SqlSchema.Create("app", db =>
+        {
+            db.AllowDestructiveChanges();
+            db.Schema(s =>
+            {
+                s.Table("items", t =>
+                {
+                    t.Column("Id").IntType().NotNull();
+                    t.Column("Note").TextType();
+                    t.Constraint("PK_items").PrimaryKey("Note");
+                });
+            });
         });
         await using (var initial = await ApplyAsync(source))
         { await ExecuteAsync(initial, "INSERT INTO items VALUES (1, 'a'), (2, 'a'), (3, NULL)"); }
@@ -172,5 +185,5 @@ public sealed partial class SqlSchemaMigrationTests
 
     private static SqlCompiledSchema KeyDocument(CompiledSchemaKey? key, bool idNullable = false)
         => new(SqlCompiledSchema.CurrentFormat, "app", true, [],
-            [new("items", "Row", [new("id", DatabaseType.Int32, idNullable), new("code", DatabaseType.Int32, true)], key, [], [])], []);
+            [new("items", "dbo", [new("id", DatabaseType.Int32, idNullable), new("code", DatabaseType.Int32, true)], key, [], [])], []);
 }

@@ -8,24 +8,6 @@ namespace Assimalign.Cohesion.Database.Sql.Schema;
 /// An immutable database schema declaration made from application-owned C#: the schema of one
 /// logical database, as <see cref="Create"/> recorded it, ready to <see cref="Compile()"/>.
 /// </summary>
-/// <remarks>
-/// <para>
-/// The declaration is opaque. Its tables, types and principals are internal records the compiler
-/// reads; the public result of a declaration is the
-/// <see cref="SqlCompiledSchema"/> that <see cref="Compile()"/> returns. Most applications call
-/// <see cref="Compile(string, Action{SqlSchemaBuilder})"/>, which declares and compiles in one step.
-/// </para>
-/// <para>
-/// <b>Shape (concrete-types plan, phase 4, §6.7).</b> A public sealed class with an internal
-/// constructor. It replaced the static <c>SqlSchema</c> factory, whose <c>Create</c> returned the
-/// <c>ISqlSchema</c> interface over positional records, and the public static
-/// <c>SqlSchemaCompiler</c>, which is now internal: a public positional record cannot close its
-/// primary constructor or its <c>with</c> clone, so the declaration records stay internal
-/// behind this type. The <c>Sdk.Database</c> extractor finds <see cref="Create"/> and
-/// <see cref="Compile(string, Action{SqlSchemaBuilder})"/> calls by this type's name, which a
-/// non-static class keeps.
-/// </para>
-/// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlSchema {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Schema.SqlSchema.DebugView))]
 public sealed class SqlSchema
@@ -36,7 +18,7 @@ public sealed class SqlSchema
     /// <summary>
     /// Initializes a schema over a completed declaration.
     /// </summary>
-    /// <param name="declaration">The declaration <see cref="SqlSchemaBuilder"/> completed.</param>
+    /// <param name="declaration">The declaration <see cref="SqlDatabaseSchemaBuilder"/> completed.</param>
     internal SqlSchema(SqlSchemaDeclaration declaration)
     {
         _declaration = declaration;
@@ -62,7 +44,7 @@ public sealed class SqlSchema
 
     /// <summary>
     /// Declares and compiles a SQL schema in one step. Equivalent to calling
-    /// <see cref="Create(string, Action{SqlSchemaBuilder})"/> and compiling the result.
+    /// <see cref="Create(string, Action{SqlDatabaseSchemaBuilder})"/> and compiling the result.
     /// </summary>
     /// <param name="name">The database name the schema targets.</param>
     /// <param name="configure">The callback that declares the schema.</param>
@@ -70,7 +52,7 @@ public sealed class SqlSchema
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="configure"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> breaks the database name rule.</exception>
     /// <exception cref="SqlSchemaValidationException">The declaration is not valid.</exception>
-    public static SqlCompiledSchema Compile(string name, Action<SqlSchemaBuilder> configure)
+    public static SqlCompiledSchema Compile(string name, Action<SqlDatabaseSchemaBuilder> configure)
         => Create(name, configure).Compile();
 
     /// <summary>
@@ -81,14 +63,12 @@ public sealed class SqlSchema
     /// <returns>The completed schema declaration.</returns>
     /// <exception cref="ArgumentException">Thrown when <paramref name="name"/> breaks the database name rule.</exception>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> or <paramref name="configure"/> is null.</exception>
-    public static SqlSchema Create(string name, Action<SqlSchemaBuilder> configure)
+    public static SqlSchema Create(string name, Action<SqlDatabaseSchemaBuilder> configure)
     {
-        DatabaseFileNames.ThrowIfInvalid(name);
+        var builder = SqlDatabaseSchemaBuilder.Create(name);
         ArgumentNullException.ThrowIfNull(configure);
-
-        var builder = new SqlSchemaBuilder(name);
         configure(builder);
-        return new SqlSchema(builder.Build());
+        return builder.Build();
     }
 
     private sealed class DebugView

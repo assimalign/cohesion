@@ -7,7 +7,7 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema;
 
-/// <summary>Represents one or more typed schema compilation failures.</summary>
+/// <summary>Represents one or more schema compilation failures.</summary>
 public sealed class SqlSchemaValidationException : DatabaseException
 {
     /// <summary>Initializes the exception from validation errors.</summary>

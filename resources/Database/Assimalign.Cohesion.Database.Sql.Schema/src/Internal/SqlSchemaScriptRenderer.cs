@@ -52,9 +52,13 @@ internal static class SqlSchemaScriptRenderer
     private static string Statement(Operation op, bool dropsKey)
     {
         string name = Identifier(op.ObjectName);
-        string table = QualifiedTable(op.ParentName ?? op.ObjectName);
+        string table = QualifiedTable(op.ParentName ?? op.ObjectName, op.SchemaName);
         switch (op.Kind)
         {
+            case Kind.AddSchema:
+                return $"CREATE SCHEMA {name};";
+            case Kind.DropSchema:
+                return $"DROP SCHEMA {name} RESTRICT;";
             case Kind.AddDomain:
                 SqlTypeResolution.ValidateDomainName(op.ObjectName);
                 var type = op.Domain!;
@@ -92,6 +96,11 @@ internal static class SqlSchemaScriptRenderer
                 return $"ALTER TABLE {table} DROP COLUMN {name};";
             case Kind.AddIndex:
                 var index = op.Index!;
+                if (index.Method == CompiledSchemaIndexMethod.FullText)
+                {
+                    return $"CREATE INDEX {name} ON {table} USING FULLTEXT ({Columns(index.Columns)}) " +
+                        $"WITH (config = '{index.FullTextConfiguration}');";
+                }
                 var columns = new StringBuilder();
                 for (int i = 0; i < index.Columns.Count; i++)
                 {
@@ -104,8 +113,9 @@ internal static class SqlSchemaScriptRenderer
                         _ => "",
                     });
                 }
+                string include = index.IncludedColumns.Count == 0 ? "" : $" INCLUDE ({Columns(index.IncludedColumns)})";
                 string where = index.Predicate is null ? "" : $" WHERE {Scalar(index.Name, index.Predicate)}";
-                return $"CREATE {(index.IsUnique ? "UNIQUE " : "")}INDEX {name} ON {table} ({columns}){where};";
+                return $"CREATE {(index.IsUnique ? "UNIQUE " : "")}INDEX {name} ON {table} ({columns}){include}{where};";
             case Kind.DropIndex:
                 // The engine refuses DROP INDEX on a primary key's index and drops the key as a constraint.
                 return dropsKey ? $"ALTER TABLE {table} DROP CONSTRAINT {name};" : $"DROP INDEX {name} ON {table};";
@@ -114,7 +124,7 @@ internal static class SqlSchemaScriptRenderer
                 string prefix = $"ALTER TABLE {table} ADD CONSTRAINT {name} ";
                 return constraint.Kind == CompiledSchemaConstraintKind.Check
                     ? $"{prefix}CHECK ({Scalar(constraint.Name, constraint.Expression!.CanonicalText)});"
-                    : $"{prefix}FOREIGN KEY ({Columns(constraint.Columns)}) REFERENCES {QualifiedTable(constraint.ReferencedObject!)} " +
+                    : $"{prefix}FOREIGN KEY ({Columns(constraint.Columns)}) REFERENCES {QualifiedTable(constraint.ReferencedObject!, constraint.ReferencedSchema!)} " +
                         $"({Columns(constraint.ReferencedColumns)}) ON DELETE {ActionSql(constraint.OnDelete)} ON UPDATE {ActionSql(constraint.OnUpdate)};";
             case Kind.DropConstraint:
                 return $"ALTER TABLE {table} DROP CONSTRAINT {name};";
