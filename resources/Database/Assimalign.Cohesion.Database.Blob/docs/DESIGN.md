@@ -641,12 +641,13 @@ into a database (uploads per second, measured 2026-12-28):
 
 Differences below about 10 % are within the spread of the runs.
 
-The price is in the last two rows, and it is processor time. Several clients whose transactions hold
-many small uploads used to take turns with whole transactions. Now they take turns with every upload.
-They store as many blobs as before, but keep 2.3 cores busy in place of 0.8. Where the files cost
-nothing the hand-over still shows: on a memory file system 4 clients store 41,100 blobs per second in
-place of 55,100, and 8 clients 37,900 in place of 54,900. A client that waits behind another client's
-slow upload gains more: a small upload beside it waited for its end and now takes 2 milliseconds.
+The price is in the last two rows, and it is processor time. Several clients whose transactions
+hold many small uploads used to take turns with whole transactions. Now they take turns with every
+upload. They store as many blobs as before, but keep 2.3 cores busy in place of 0.8. Where the
+files cost nothing the hand-over still shows: on a memory file system 4 clients store 41,100 blobs
+per second in place of 55,100, and 8 clients 37,900 in place of 54,900. A client that waits behind
+another client's slow upload gains more: a small upload beside it waited for its end and now takes
+2 milliseconds.
 
 ## Sessions, concurrency and ownership
 
