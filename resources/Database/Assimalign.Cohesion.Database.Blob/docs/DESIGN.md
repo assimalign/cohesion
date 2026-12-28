@@ -609,8 +609,8 @@ itself stays on disk. File-backed storage is required when content exceeds avail
 
 ### Chunks per bracket
 
-All writers of a database share one apply gate, and a turn at a contended gate costs about 25
-microseconds more, because the next writer has to be woken. The engine therefore takes as few turns
+All writers of a database share one apply gate, and a turn at a contended gate costs more than a
+free one: the next writer spins for it or has to be woken. The engine therefore takes as few turns
 as it can:
 
 - A write call stores the chunks that it completes in brackets of up to 16
@@ -624,23 +624,28 @@ as it can:
 
 A bracket that fails leaves none of its chunks and none of their entries in the undo ledger.
 
-With this and the locks on names, measured on 4 cores in memory against the engine that let one
-writer at a time into a database (uploads per second):
+With this, the locks on names and an apply gate that a running writer may take before a sleeping
+one, measured on 4 cores with the files on a disk, against the engine that let one writer at a time
+into a database (uploads per second, measured 2026-12-28):
 
 | Load | Clients | Before | Now |
 | --- | --- | --- | --- |
-| Small uploads | 1 | 6,630 | 7,260 |
-| | 4 | 4,760 | 9,410 |
-| | 16 | 4,870 | 10,680 |
-| Uploads of 1 MiB | 1 | 125 | 150 |
-| | 4 | 125 | 147 |
-| Transactions of 50 small uploads | 1 | 41,600 | 44,700 |
-| | 4 | 42,600 | 27,100 |
-| | 8 | 38,600 | 30,100 |
+| Small uploads | 1 | 5,900 | 6,200 |
+| | 4 | 4,100 | 6,600 |
+| | 16 | 3,700 | 8,500 |
+| Uploads of 1 MiB | 1 | 143 | 149 |
+| | 4 | 142 | 139 |
+| Transactions of 50 small uploads | 1 | 38,700 | 41,600 |
+| | 4 | 35,200 | 37,600 |
+| | 8 | 34,700 | 38,100 |
 
-The last two rows are the price. Several clients whose transactions hold many small uploads used to take
-turns with whole transactions, and nothing waited in between. Now they take turns with every
-upload, and the hand-over costs more than the upload. A client that waits behind another client's
+Differences below about 10 % are within the spread of the runs.
+
+The price is in the last two rows, and it is processor time. Several clients whose transactions hold
+many small uploads used to take turns with whole transactions. Now they take turns with every upload.
+They store as many blobs as before, but keep 2.3 cores busy in place of 0.8. Where the files cost
+nothing the hand-over still shows: on a memory file system 4 clients store 41,100 blobs per second in
+place of 55,100, and 8 clients 37,900 in place of 54,900. A client that waits behind another client's
 slow upload gains more: a small upload beside it waited for its end and now takes 2 milliseconds.
 
 ## Sessions, concurrency and ownership
