@@ -105,13 +105,22 @@ public sealed class SqlJoinSearchSafetyTests
         string sql = update ? "UPDATE t SET v=a.k FROM a,b WHERE a.k=b.k" : indexed
             ? "DELETE FROM t USING a JOIN b ON a.id<=b.id WHERE a.k=b.k" : "DELETE FROM t USING a,b WHERE a.k=b.k";
         var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(sql).Statement.SqlExpression);
-        var source = update ? ((SqlUpdatePlan)written).Source! : ((SqlDeletePlan)written).Source!;
-        var associations = source.Associations;
-        // Reproduce pre-search hash eligibility; the non-equality ON retains its buffered loop.
-        var steps = associations.Steps.Select(step => step with
-        { Hash = SqlPlanner.HashKeys(step.Condition, associations.Bindings, associations.Columns, step.Binding) }).ToArray();
-        var oldSource = source with { Associations = associations with { Steps = steps } };
-        SqlPlan old = update ? ((SqlUpdatePlan)written) with { Source = oldSource } : ((SqlDeletePlan)written) with { Source = oldSource };
+        SqlPlan old;
+        if (indexed)
+        {
+            // Both conditions in ON use the index as well. Each seek returns a row of its own, and the statement keeps it.
+            old = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(sql.Replace("WHERE", "AND")).Statement.SqlExpression);
+        }
+        else
+        {
+            var source = update ? ((SqlUpdatePlan)written).Source! : ((SqlDeletePlan)written).Source!;
+            var associations = source.Associations;
+            // Reproduce pre-search hash eligibility.
+            var steps = associations.Steps.Select(step => step with
+            { Hash = SqlPlanner.HashKeys(step.Condition, associations.Bindings, associations.Columns, step.Binding) }).ToArray();
+            var oldSource = source with { Associations = associations with { Steps = steps } };
+            old = update ? ((SqlUpdatePlan)written) with { Source = oldSource } : ((SqlDeletePlan)written) with { Source = oldSource };
+        }
         long oldPeak = 0;
         for (int round = 0; round < 2; round++)
         {
@@ -247,11 +256,15 @@ public sealed class SqlJoinSearchSafetyTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: unproven hash builds keep the written loop plan with charged buffers (#1629)")]
-    [InlineData(0, 5000L, true)]
-    [InlineData(8, 5000L, true)]
-    [InlineData(0, 11904L, false)]
-    [InlineData(8, 12672L, false)]
-    public async Task ExecuteAsync_UnprovenHashBuilds_ShouldKeepOldLoopPlan(int singletonInputs, long budget, bool refuses)
+    [InlineData(0, 5000L, true, false)]
+    [InlineData(8, 5000L, true, false)]
+    [InlineData(0, 11904L, false, false)]
+    [InlineData(8, 12672L, false, false)]
+    [InlineData(0, 5000L, true, true)]
+    [InlineData(8, 5000L, true, true)]
+    [InlineData(0, 11904L, false, true)]
+    [InlineData(8, 12672L, false, true)]
+    public async Task ExecuteAsync_UnprovenHashBuilds_ShouldKeepOldLoopPlan(int singletonInputs, long budget, bool refuses, bool inWhere)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-bushy-width", new() { StatementMemoryBudget = budget });
@@ -268,30 +281,31 @@ public sealed class SqlJoinSearchSafetyTests
 
         // Act: the original 5000 B grant stops on the thirteenth row of the second
         // retained inner. Sufficient grants also preserve all sixteen output rows.
-        string sql = "SELECT a.id,b.id,c.id,d.id FROM a,b,c,d" + string.Concat(Enumerable.Range(0, singletonInputs).Select(i => $",singleton s{i}")) +
-            " WHERE a.k=c.k AND b.k=d.k AND a.v=b.v";
+        string sql = "SELECT a.id,b.id,c.id,d.id FROM " + SqlGreedyJoinSearchTests.Join(
+            new[] { "a", "b", "c", "d" }.Concat(Enumerable.Range(0, singletonInputs).Select(i => $"singleton s{i}")), ["a.k=c.k", "b.k=d.k", "a.v=b.v"], inWhere);
         if (refuses)
         {
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
             failure.Diagnostics.ShouldContain(item => item.Code == "CS05067");
-            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(4928);
+            Evidence(session.LastStatementMetrics!, 0);
+            session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(inWhere ? 4976 : 4928);
             session.LastStatementMetrics.HashMemoryBytes.ShouldBe(0);
-            session.LastStatementMetrics.RecordsExamined.ShouldBe(30);
+            // The hashes of the WHERE form do not fit either, and then the join starts again with loops.
+            session.LastStatementMetrics.RecordsExamined.ShouldBe(inWhere ? 60 : 30);
             return;
         }
         int rows = 0;
         try
         {
-            await using var result = (DatabaseResultSet)await session.ExecuteAsync(
-                "SELECT a.id,b.id,c.id,d.id FROM a,b,c,d" + string.Concat(Enumerable.Range(0, singletonInputs).Select(i => $",singleton s{i}")) +
-                " WHERE a.k=c.k AND b.k=d.k AND a.v=b.v", cancellationToken: CancellationToken.None);
+            await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
             await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { rows++; }
         }
         finally { Evidence(session.LastStatementMetrics!, rows); }
 
         // Assert
         rows.ShouldBe(16);
-        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(singletonInputs == 0 ? 11904 : 12672);
+        // The grants are what a loop at every step needs. They also hold the rows that the hashes keep.
+        session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBe(singletonInputs == 0 ? inWhere ? 11784 : 11864 : inWhere ? 12552 : 12672);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: an empty old prefix avoids activating later hash builds (#1629)")]

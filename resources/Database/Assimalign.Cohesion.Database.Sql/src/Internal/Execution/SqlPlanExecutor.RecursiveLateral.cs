@@ -90,8 +90,9 @@ internal sealed partial class SqlPlanExecutor
                                 var input = plan.Bindings[binding];
                                 Array.Copy(right, input.Offset, joined, input.Offset, input.Source.Columns.Count);
                             }
-                            await PrepareRecursiveExpressionAsync(step.Condition, joined, frame, statement, cancellationToken).ConfigureAwait(false);
-                            if (ExecutionEvaluator(frame, cancellationToken).Matches(step.Condition, joined))
+                            await PrepareRecursiveExpressionAsync(PairStep(step, joined, cancellationToken).Condition, joined, frame, statement,
+                                cancellationToken).ConfigureAwait(false);
+                            if (ExecutionEvaluator(frame, cancellationToken).Matches(PairStep(step, joined, cancellationToken).Condition, joined))
                             {
                                 matched = true;
                                 if (matchedRight is not null) { matchedRight[rightIndex] = true; }

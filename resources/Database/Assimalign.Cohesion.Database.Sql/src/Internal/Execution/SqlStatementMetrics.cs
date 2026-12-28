@@ -337,10 +337,10 @@ internal sealed class SqlStatementMetrics
     }
 
     // The nested loop that runs in place of a planned hash counts its pairs for the planned step.
-    // Every run of a correlated join shares one, so the analysis does not grow with the runs.
+    // Every run of a correlated join shares one, so what the statement holds does not grow with the runs.
     internal SqlJoinStep CompareInsteadOfHash(SqlJoinStep step)
     {
-        if ((_accessPath as JoinWork)?.Operators?.Scope is not { } scope) { return step with { Hash = null }; }
+        if ((_accessPath as JoinWork)?.Operators?.Scope is not { } scope) { return Spill?.Kept?.GetLoop(step) ?? step with { Hash = null }; }
         var policies = scope.HashPolicies ??= new(ReferenceEqualityComparer.Instance);
         policies.TryGetValue(step, out var policy);
         if (policy.Loop is null)
@@ -350,6 +350,17 @@ internal sealed class SqlStatementMetrics
             scope.Work[policy.Loop] = Analysis(step)!;
         }
         return policy.Loop;
+    }
+
+    // The step as the statement writes it counts its pairs for the planned step, too.
+    internal SqlJoinStep CompareAsWritten(SqlJoinStep step, SqlJoinStep written)
+    {
+        if ((_accessPath as JoinWork)?.Operators?.Scope is { } scope)
+        {
+            if (step.Hash is not null) { _ = CompareInsteadOfHash(step); }
+            scope.Work[written] = Analysis(step)!;
+        }
+        return written;
     }
 
     internal bool ComparedInsteadOfHash(SqlJoinStep step)
@@ -377,8 +388,12 @@ internal sealed class SqlStatementMetrics
         if ((_accessPath as JoinWork)?.Operators?.Scope is not { } scope) { return; }
         var policies = scope.HashPolicies ??= new(ReferenceEqualityComparer.Instance);
         policies.TryGetValue(operation, out var policy);
-        policies[operation] = policy with { Spilled = policy.Spilled || spilled };
+        policies[operation] = policy with { IsBuilt = true, Spilled = policy.Spilled || spilled };
     }
+
+    internal bool BuiltHash(object operation)
+        => (_accessPath as JoinWork)?.Operators?.Scope.HashPolicies is { } policies
+            && policies.TryGetValue(operation, out var policy) && policy.IsBuilt;
 
     internal bool SpilledHash(object operation)
         => (_accessPath as JoinWork)?.Operators?.Scope.HashPolicies is { } policies
@@ -590,7 +605,7 @@ internal sealed class SqlStatementMetrics
     private sealed class AnalysisScope
     {
         internal readonly Dictionary<object, SqlOperatorWork> Work = new(ReferenceEqualityComparer.Instance);
-        internal Dictionary<object, (bool Allowed, bool Spilled, SqlJoinStep? Loop)>? HashPolicies;
+        internal Dictionary<object, (bool Allowed, bool IsBuilt, bool Spilled, SqlJoinStep? Loop)>? HashPolicies;
         internal readonly Dictionary<SqlDerivedRelation, AnalysisScope> Relations = new(ReferenceEqualityComparer.Instance);
 
         private sealed class DebugView

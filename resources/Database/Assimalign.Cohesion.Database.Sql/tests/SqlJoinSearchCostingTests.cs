@@ -24,9 +24,11 @@ public sealed class SqlJoinSearchCostingTests
     public SqlJoinSearchCostingTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: identity pushdown removes the ninth-relation cliff (#1629)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Cost_WrittenGreedyOrder_ShouldPushWhereAtLastBinding(bool mixedOn)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Cost_WrittenGreedyOrder_ShouldCheckConditionsAtFirstBinding(bool mixedOn, bool inWhere)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-identity", new());
@@ -40,10 +42,10 @@ public sealed class SqlJoinSearchCostingTests
         for (int i = 1; i < 16; i++)
         {
             string table = i < 14 ? "one_row" : "tail";
-            from += mixedOn && i < 14 ? $" JOIN {table} r{i} ON r{i - 1}.k=r{i}.k" : $",{table} r{i}";
+            from += mixedOn && i < 14 ? $" JOIN {table} r{i} ON r{i - 1}.k=r{i}.k" : inWhere ? $",{table} r{i}" : i < 15 ? $" CROSS JOIN {table} r{i}" : $" JOIN {table} r{i}";
         }
-        string where = string.Join(" AND ", Enumerable.Range(mixedOn ? 14 : 1, mixedOn ? 2 : 15).Select(i => $"r{i - 1}.k=r{i}.k"));
-        var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql($"SELECT r0.id FROM {from} WHERE {where}").Statement.SqlExpression);
+        string condition = string.Join(" AND ", Enumerable.Range(mixedOn ? 14 : 1, mixedOn ? 2 : 15).Select(i => $"r{i - 1}.k=r{i}.k"));
+        var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql($"SELECT r0.id FROM {from} {(inWhere ? "WHERE" : "ON")} {condition}").Statement.SqlExpression);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {
@@ -55,28 +57,35 @@ public sealed class SqlJoinSearchCostingTests
             var selected = executor.Cost(written, after, CancellationToken.None).ShouldBeOfType<SqlHeuristicJoinPlan>();
             (await DrainAsync(executor, selected, after)).ShouldBe(await DrainAsync(executor, written, before));
 
-            // Assert
+            // Assert: the written order stays. A loop compares the forty rows of a tail for less than a hash of them
+            // costs. Each condition stands at the first step that can check it, so none is left for a WHERE.
             selected.Accepted.ShouldBeTrue();
             selected.Reordered.ShouldBeFalse();
             selected.FirstBinding.ShouldBe(0);
             selected.Steps.Select(step => step.Binding).ShouldBe(Enumerable.Range(1, 15));
             selected.Where.ShouldBeNull();
             selected.CandidateCost.ShouldBeLessThan(selected.BoundCost);
-            after.Metrics.JoinCandidatePairs.ShouldBe(93);
-            before.Metrics.JoinCandidatePairs.ShouldBe(1653);
-            _output.WriteLine($"bound={selected.BoundCost:R}; candidate={selected.CandidateCost:R}; pairs={after.Metrics.JoinCandidatePairs}; examined={after.Metrics.RecordsExamined}; peak={after.Metrics.PeakHashMemoryBytes}; order={selected.ChosenOrder}");
+            _output.WriteLine($"bound={selected.BoundCost:R}; candidate={selected.CandidateCost:R}; before={before.Metrics.JoinCandidatePairs}; pairs={after.Metrics.JoinCandidatePairs}; examined={after.Metrics.RecordsExamined}; peak={after.Metrics.PeakHashMemoryBytes}; order={selected.ChosenOrder}");
+            after.Metrics.JoinCandidatePairs.ShouldBe(54);
+            before.Metrics.JoinCandidatePairs.ShouldBe(inWhere ? 93 : 1653);
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: complete, incomplete and unknown drivers never increase retained loop buffers (#1629)")]
-    [InlineData(8, 100, true)]
-    [InlineData(9, 100, true)]
-    [InlineData(8, 100000, true)]
-    [InlineData(9, 100000, true)]
-    [InlineData(8, 100000, false)]
-    [InlineData(9, 100000, false)]
-    public async Task Cost_StreamingDriver_ShouldPreserveBufferMemory(int count, int bigRows, bool indexed)
+    [InlineData(8, 100, true, false)]
+    [InlineData(9, 100, true, false)]
+    [InlineData(8, 100000, true, false)]
+    [InlineData(9, 100000, true, false)]
+    [InlineData(8, 100000, false, false)]
+    [InlineData(9, 100000, false, false)]
+    [InlineData(8, 100, true, true)]
+    [InlineData(9, 100, true, true)]
+    [InlineData(8, 100000, true, true)]
+    [InlineData(9, 100000, true, true)]
+    [InlineData(8, 100000, false, true)]
+    [InlineData(9, 100000, false, true)]
+    public async Task Cost_StreamingDriver_ShouldPreserveBufferMemory(int count, int bigRows, bool indexed, bool inWhere)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-loop-memory", new() { StatementMemoryBudget = 5000 });
@@ -87,9 +96,9 @@ public sealed class SqlJoinSearchCostingTests
         await InsertAsync(session, "big", bigRows);
         await session.ExecuteAsync("CREATE TABLE small(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO small VALUES(1,1)", cancellationToken: CancellationToken.None);
-        string from = "big b," + string.Join(',', Enumerable.Range(1, count - 1).Select(i => $"small c{i}"));
-        string predicate = $"b.k{(count <= 8 ? "<=" : "=")}c{count - 1}.k AND " + string.Join(" AND ", Enumerable.Range(1, count - 2).Select(i => $"c{i}.k=c{i + 1}.k"));
-        var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql($"SELECT b.id FROM {from} WHERE {predicate}").Statement.SqlExpression);
+        var predicates = Enumerable.Range(1, count - 2).Select(i => $"c{i}.k=c{i + 1}.k").Prepend($"b.k{(count <= 8 ? "<=" : "=")}c{count - 1}.k");
+        var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql("SELECT b.id FROM " +
+            SqlGreedyJoinSearchTests.Join(Enumerable.Range(1, count - 1).Select(i => $"small c{i}").Prepend("big b"), predicates, inWhere)).Statement.SqlExpression);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {
@@ -116,9 +125,11 @@ public sealed class SqlJoinSearchCostingTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: lower estimated memory cannot justify buffering an unbounded driver (#1629)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Cost_UnboundedDriverWithUnknownInners_ShouldKeepStreamingEvenWhenMemoryLooksSmaller(bool indexed)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Cost_UnboundedDriverWithUnknownInners_ShouldKeepStreamingEvenWhenMemoryLooksSmaller(bool indexed, bool inWhere)
     {
         // Arrange: the three-relation BETWEEN cannot seed the connected component.
         // Unindexed singleton inners estimate 4096, above the indexed driver's 1024
@@ -131,9 +142,9 @@ public sealed class SqlJoinSearchCostingTests
         await InsertAsync(session, "big", 100000);
         await session.ExecuteAsync("CREATE TABLE small(id INT,k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO small VALUES(1,1)", cancellationToken: CancellationToken.None);
-        string from = "big b," + string.Join(',', Enumerable.Range(1, 8).Select(i => $"small c{i}"));
-        string predicate = "b.k BETWEEN c7.k AND c8.k AND " + string.Join(" AND ", Enumerable.Range(1, 7).Select(i => $"c{i}.k=c{i + 1}.k"));
-        var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql($"SELECT b.id FROM {from} WHERE {predicate}").Statement.SqlExpression);
+        var predicates = Enumerable.Range(1, 7).Select(i => $"c{i}.k=c{i + 1}.k").Prepend("b.k BETWEEN c7.k AND c8.k");
+        var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql("SELECT b.id FROM " +
+            SqlGreedyJoinSearchTests.Join(Enumerable.Range(1, 8).Select(i => $"small c{i}").Prepend("big b"), predicates, inWhere)).Statement.SqlExpression);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {
@@ -148,11 +159,14 @@ public sealed class SqlJoinSearchCostingTests
             else { selected.InputEstimates![0].ShouldBeNull(); }
             selected.InputEstimates!.Skip(1).ShouldAllBe(estimate => estimate == null);
             selected.FirstBinding.ShouldBe(0);
-            selected.Accepted.ShouldBeTrue(); // certified identity pushdown remains available
-            selected.CandidateMemory.ShouldBe(selected.BoundMemory);
+            selected.Accepted.ShouldBeTrue();
+            // The search in the WHERE form reads the two tables of the range first. In ON the certified identity pushdown is all.
+            if (inWhere) { selected.ChosenOrder.ShouldBe("((((((((b,c7),c8),c6),c5),c4),c3),c2),c1)"); }
+            else { selected.CandidateMemory.ShouldBe(selected.BoundMemory); }
             (await DrainAsync(executor, selected, context)).ShouldBe(new[] { "1" });
-            context.Metrics.JoinCandidatePairs.ShouldBe(800000);
-            context.Metrics.PeakHashMemoryBytes.ShouldBe(1184);
+            context.Metrics.JoinCandidatePairs.ShouldBe(inWhere ? 200_006 : 800_000);
+            // Eight rows are kept. In WHERE seven of them have a hash, in ON only the last one.
+            context.Metrics.PeakHashMemoryBytes.ShouldBe(inWhere ? 4264 : 1624);
             _output.WriteLine($"probe={selected.InputEstimates![0]}; retained_estimate={selected.CandidateMemory:R}; pairs={context.Metrics.JoinCandidatePairs}; examined={context.Metrics.RecordsExamined}; peak_hash={context.Metrics.PeakHashMemoryBytes}");
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }

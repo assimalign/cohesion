@@ -311,7 +311,9 @@ can vary by process. Rows, order, JoinCandidatePairs, RecordsExamined, calls and
 evaluation error retain fitting semantics.
 Residual ON terms, WHERE and projections remain in the caller. Correlated/lateral inputs,
 deferred collations, application binary build cells and joined DML retain their existing
-join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers can still spool. Probing does not encode payloads.
+join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible nested-loop buffers
+can still spool. A hash beside a nested loop or a step that reads by an index can spill as well.
+Probing does not encode payloads.
 Retained left inputs and intermediate outputs of a normalized join tree use the same
 chained row format when they spill. An application-produced binary probe cell
 still refuses CS05067 if the input must stage.
@@ -338,8 +340,9 @@ passes. Aggregation's hash_spill_batches and hash_spill_passes keep their meanin
 aggregation also spills. Fitting joins keep base representation, charges and allocations.
 Each analyzed hash build reports hash_budget=spill_on_refusal or no_spill from its executed
 permission, and hash_status=fitting, spilled or not_used (a hash on derived text or CHAR
-whose step ran as a nested loop). Plain EXPLAIN uses spill_on_refusal_if_eligible for
-configured spilling.
+whose step ran as a nested loop, or a hash that was not complete when its join started again).
+A join that started again shows its written order as `WrittenOrder`. Plain EXPLAIN uses
+spill_on_refusal_if_eligible for configured spilling.
 An unbuilt analyzed hash step still reports its executed permission; zero-candidate hash actuals remain NULL.
 Non-hash steps keep hash_budget=no_spill. Fitting descriptions keep base text apart from the hash_budget value, which reports the step's permission, and the added hash_status field. A spilled JoinPlan uses "bounded hash" in place of "bounded in-memory hash".
 
@@ -1847,7 +1850,8 @@ This deliberately differs from PostgreSQL's first-update behavior at
 `src/backend/executor/nodeModifyTable.c:2599-2608`.
 
 Joined associations keep the target outer. Safe target-only WHERE restrictions can seek the target;
-mandatory target/source equalities use source index probes or budgeted hash joins. EXPLAIN shows
+mandatory equalities between the target and a source or between two sources use index probes or
+budgeted hash joins. EXPLAIN shows
 the chosen paths and algorithms. WITH definitions and source references share one materialization,
 including volatile expressions. Failure/cancellation unwinds new statement locks after undo,
 including locks taken by WITH/subqueries, while earlier transaction grants remain held. DELETE
@@ -2191,7 +2195,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides support `binary`, `case_insensitive` and `case_accent_insensitive`. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT` and unique keys. See the collation contract below. |
-| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING unless NATURAL supplies the join keys. CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
+| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING unless NATURAL supplies the join keys. CROSS accepts neither. A WHERE condition between tables joins them as an ON does. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
 | Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Scalar subqueries execute in UPDATE SET, INSERT VALUES and LIMIT/OFFSET/FETCH/TOP counts. CHECK and DEFAULT permanently refuse subqueries with `CS01075` and `CS01076` respectively. See the subquery contract below. |
 | `TOP` / `FETCH` | Supported subset, measured | Row counts, including uncorrelated scalar queries, normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
@@ -3365,6 +3369,26 @@ INNER, LEFT, RIGHT and FULL require exactly one ON predicate or USING (column [,
 CROSS accepts neither. A missing required ON or USING reports CK00001. Malformed joins and CROSS with a condition fail
 with an error and never execute as a product. Derived comma inputs execute.
 
+The condition between two tables can stand in ON or in WHERE:
+
+```sql
+SELECT c.name, o.total
+FROM orders o, customers c
+WHERE o.customer = c.id AND c.city = 'Oslo';
+```
+
+A comma, CROSS JOIN and `ON TRUE` say which tables take part, not in which order they are read. The
+engine reads them in the order that costs least and finds the rows of each table by an index, a hash
+or a loop, as it does for a condition in ON. The rows are the same. Without ORDER BY they can come
+in another order.
+
+- A condition counts when it stands alone or below AND. Below OR it is only checked.
+- An equality that may fail for a value, such as `UPPER(a.x) = UPPER(b.y)` or `a.x + 1 = b.y`, is
+  checked for every pair of rows when it stands in WHERE. As the only condition of an ON it uses a
+  hash.
+- Beside a LEFT, RIGHT or FULL JOIN and with parentheses the tables keep their written order. The
+  condition still finds the rows of the INNER or CROSS join that brings its tables together.
+
 `LATERAL (query) [AS] alias [(column, ...)]` can start a SELECT's FROM list,
 follow a comma, or supply a join input. Its body sees its own tables first,
 then earlier inputs of the same FROM level, then enclosing query levels.
@@ -3503,7 +3527,8 @@ RIGHT swaps physical children and executes LEFT null extension; its written left
 becomes nullable, while its written right side is preserved. Written SELECT * ordinals and
 qualified references remain left-then-right. EXPLAIN identifies "normalized RIGHT to LEFT"
 and the chosen hash, index or buffered path. Grouped or RIGHT trees keep all predicates at
-their written level; safe mandatory hash keys still qualify, and a two-leaf RIGHT can seek
+their written level, except a safe WHERE condition between inputs of one INNER or CROSS join; safe
+mandatory hash keys still qualify, and a two-leaf RIGHT can seek
 into its written left input. No first-pair reorder crosses an outer boundary.
 
 FULL uses a hash join with both written inputs preserved. It requires a mandatory equality
@@ -3523,6 +3548,14 @@ Eligible root hash joins hand off to temp storage; other exhaustion retains CS05
 cancellation. Joined DML also charges retained outer/intermediate inputs and associations as
 described in the statement-memory contract below. Plain SELECT result materialization also shares that grant, as described below.
 PostgreSQL anchors: optimizer/path/joinrels.c:1157-1180, executor/nodeHashjoin.c:578-592,634-679,729-756.
+
+A SELECT over 2 to 64 stored tables with a safe condition between them in its WHERE has a join
+search of its own. It compares every order of up to eight tables, and follows the best next table
+for more. It counts the rows with the indexes of the tables and looks for an order that fits in the
+statement memory. If the estimate was wrong and the join does not fit, it starts again in the
+written order, and at last with loops only. EXPLAIN shows `chosen_order`, `reordered` and
+`join_search` as below. The next paragraph is about joins with all their conditions in ON, and about
+the sources of UPDATE, DELETE and MERGE.
 
 Three through eight eligible stored-table inputs use exact subset dynamic programming
 over INNER and CROSS joins, including bushy trees. The default exact relation limit is eight;

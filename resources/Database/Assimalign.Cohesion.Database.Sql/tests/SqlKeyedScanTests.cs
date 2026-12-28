@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
 using Xunit;
@@ -270,6 +272,109 @@ public sealed class SqlKeyedScanTests
         plan.ShouldContain(status);
         metrics.HashMemoryBytes.ShouldBe(0);
         metrics.Spill?.Kept?.Bytes.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// Joins tables whose rows do not fit in the memory of the statement. Each run reads them, and the join gets the rows of the key and no others.
+    /// </summary>
+    /// <param name="query">The FROM list and the conditions of the subquery.</param>
+    /// <param name="budget">The memory budget of a statement in bytes.</param>
+    /// <param name="pairs">The pairs of rows that the twenty runs compare.</param>
+    /// <param name="expected">The joined rows of all runs.</param>
+    /// <returns>A task representing the test.</returns>
+    [Theory(DisplayName = "Cohesion Test [Sql] - Keyed scan: Should join only the rows of the key in a run that reads the table")]
+    [InlineData("i JOIN i AS j ON j.id = i.id WHERE i.k = o.k", 262144, 100, "100")]
+    [InlineData("i, i AS j WHERE j.id = i.id AND i.k = o.k", 30000, 100, "100")]
+    [InlineData("i, i AS j WHERE j.k = i.k AND i.id = o.id AND j.k = o.k", 30000, 100, "100")]
+    [InlineData("o AS p JOIN i ON p.one = i.one WHERE i.k = o.k AND p.k = o.k", 30000, 100, "100")]
+    [InlineData("o AS p, i WHERE p.one = i.one AND i.k = o.k AND p.k = o.k", 30000, 100, "100")]
+    [InlineData("i JOIN i AS j ON j.id < i.id WHERE i.k = o.k AND j.k = o.k", 30000, 500, "200")]
+    [InlineData("i, i AS j WHERE j.id < i.id AND i.k = o.k AND j.k = o.k", 30000, 500, "200")]
+    [InlineData("o AS p LEFT JOIN i ON i.k = o.k AND p.id > i.id", 30000, 10000, "2000")]
+    public async Task Execute_JoinBeyondTheBudget_ShouldCompareTheRowsOfTheKey(string query, long budget, long pairs, string expected)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("keyed-scan", new() { StatementMemoryBudget = budget });
+        await using var session = await SeedManyAsync(engine);
+
+        // Act
+        string rows = await RowsAsync(session, $"SELECT SUM(n) FROM (SELECT (SELECT COUNT(*) FROM {query}) AS n FROM o WHERE id <= 20) AS q");
+
+        // Assert
+        rows.ShouldBe(expected);
+        session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs.ShouldBe(pairs);
+    }
+
+    /// <summary>
+    /// Joins a row whose second key is NULL. The first run reads the table, and the term behind the keys fails for that row.
+    /// </summary>
+    /// <returns>A task representing the test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sql] - Keyed scan: Should fail in the first run of a join where a check of every row fails")]
+    public async Task Execute_FailingTermOfAJoin_ShouldFailInTheFirstRun()
+    {
+        // Arrange
+        const string sql = "SELECT COUNT(*) FROM o WHERE id = 3 AND EXISTS " +
+            "(SELECT 1 FROM i JOIN i AS j ON j.id = i.id WHERE i.k = o.k AND i.unknown = o.k AND 10 / (i.id - 3) > 0)";
+        await using var engine = SqlDatabaseEngine.Create("keyed-scan", new());
+        await using var session = await SeedManyAsync(engine);
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlEvaluationException>(() => RowsAsync(session, sql));
+
+        // Assert
+        failure.Diagnostics[0].Code.ShouldBe("CS02001");
+    }
+
+    /// <summary>
+    /// Runs a join whose first run does not fit, because it keeps a wide row of its second table. It starts again at that table then,
+    /// and what the first step keeps for the other direction is not used.
+    /// </summary>
+    /// <returns>A task representing the test.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sql] - Keyed scan: Should find the same rows when a join starts again at its other table")]
+    public async Task Execute_JoinThatStartsAtItsOtherTable_ShouldFindTheSameRows()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("keyed-scan", new() { StatementMemoryBudget = 14700 });
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await session.ExecuteAsync("CREATE TABLE wide (id INT PRIMARY KEY, body TEXT, n INT)");
+        await session.ExecuteAsync("CREATE INDEX wide_n ON wide (n)");
+        await session.ExecuteAsync("INSERT INTO wide VALUES (1, RPAD('n', 1500, 'x'), 1)");
+        await session.ExecuteAsync("INSERT INTO wide VALUES (2, RPAD('n', 1500, 'x'), 2)");
+        await session.ExecuteAsync("CREATE TABLE tag (id INT PRIMARY KEY, k INT, v INT)");
+        await session.ExecuteAsync("INSERT INTO tag VALUES (1, 1, 4), (2, 2, 5), (3, 2, 6)");
+
+        // Act
+        string rows = await RowsAsync(session, "SELECT o.v, (SELECT SUM(t.id * g.n) FROM wide w, tag t, " +
+            "(SELECT DISTINCT s.n FROM GENERATE_SERIES(1, 60) AS s(n)) g WHERE w.id = o.v AND w.n = t.k) FROM (VALUES (1), (2)) o(v)");
+
+        // Assert
+        rows.ShouldBe("1,1830;2,9150");
+        session.LastStatementMetrics.ShouldNotBeNull().JoinCandidatePairs.ShouldBe(188);
+    }
+
+    /// <summary>
+    /// Asks twice for the nested loop that takes the place of a hash. Every run of a correlated join asks for it, and a step finds
+    /// what it kept by itself.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Sql] - Keyed scan: Should compare with the same loop in every run")]
+    public void CompareInsteadOfHash_EveryRun_ShouldReturnOneLoop()
+    {
+        // Arrange
+        var metrics = new SqlStatementMetrics();
+        using var kept = new SqlKeptRows(metrics, 65536);
+        metrics.BeginSpill().Kept = kept;
+        var step = new SqlJoinStep(1, SqlJoinType.Inner, null, null) { Hash = new SqlHashJoinPath([0], [0], [Collation.Binary]) };
+
+        // Act
+        var first = metrics.CompareInsteadOfHash(step);
+        var second = metrics.CompareInsteadOfHash(step);
+        var other = metrics.CompareInsteadOfHash(step with { Binding = 2 });
+
+        // Assert
+        first.ShouldBe(step with { Hash = null });
+        second.ShouldBeSameAs(first);
+        other.Binding.ShouldBe(2);
     }
 
     /// <summary>

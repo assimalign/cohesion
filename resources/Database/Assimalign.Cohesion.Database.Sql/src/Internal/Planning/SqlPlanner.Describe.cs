@@ -120,6 +120,8 @@ internal sealed partial class SqlPlanner
         Visit(plan, null);
         return DatabasePlanDescription.Create(nodes, diagnostics);
 
+        long WrittenOrderRuns(SqlJoinPlan join) => join is SqlSearchedJoinPlan { Fallback: not null } ? metrics?.Analysis(join)?.WrittenOrderRuns ?? 0 : 0;
+
         string HashPolicy(SqlJoinPlan join, SqlJoinStep step)
         {
             if (step.Hash is null) { return "; hash_budget=no_spill"; }
@@ -128,8 +130,10 @@ internal sealed partial class SqlPlanner
                 : allowHashSpill && !recursiveDemand && !join.IsDistinct
                 && join.Bindings.TrueForAll(binding => binding.Source.Derived is not { IsCorrelated: true })
                 && join.Steps.TrueForAll(candidate => candidate.Hash is not null);
+            // An order that was given up finished neither the hash that did not fit nor the ones behind it.
+            bool isUnused = metrics is not null && (metrics.ComparedInsteadOfHash(step) || WrittenOrderRuns(join) > 0 && !metrics.BuiltHash(step));
             return "; hash_budget=" + (eligible || spilled ? metrics is null ? "spill_on_refusal_if_eligible" : "spill_on_refusal" : "no_spill")
-                + (metrics is null ? "" : "; hash_status=" + (metrics.ComparedInsteadOfHash(step) ? "not_used" : spilled ? "spilled" : "fitting"));
+                + (metrics is null ? "" : "; hash_status=" + (isUnused ? "not_used" : spilled ? "spilled" : "fitting"));
         }
 
         void Visit(SqlPlan current, int? parent, SqlSubqueryBinding? subqueryBinding = null)
@@ -334,31 +338,44 @@ internal sealed partial class SqlPlanner
                         }
                         break;
                     }
-                    int first = join.FirstBinding;
-                    JoinInput(first, id);
-                    foreach (var step in join.Steps)
+                    JoinSteps(id);
+                    if (WrittenOrderRuns(join) is > 0 and var runs && join is SqlSearchedJoinPlan { Fallback: { } written })
                     {
-                        int inner = join is not SqlSearchedJoinPlan && ReferenceEquals(step, join.Steps[0]) && first == 1 ? 0 : step.Binding;
-                        var binding = join.Bindings[inner];
-                        int stepId = nodes.Count;
-                        string algorithm = !recursiveDemand && step.Hash is not null ? "HashJoin" : step.Access is not null ? "IndexNestedLoop" : "NestedLoop";
-                        long? estimated = null;
-                        if (ReferenceEquals(step, join.Steps[0]) && join.InputEstimates is { } counts &&
-                            counts[first] is { } outerCount && counts[inner] is { } innerCount)
-                        {
-                            estimated = step.Hash is not null ? Math.Min(outerCount.Count, innerCount.Count)
-                                : outerCount.Count * innerCount.Count;
-                        }
-                        Add("JoinStep", id, Target(join.Bindings[step.Binding].Source),
-                            detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}{KeptJoinDetail(metrics?.Spill?.Kept, step)}",
-                            estimated: estimated, actual: metrics?.ActualCandidates(step));
-                        if (step.Access is { } seek)
-                        {
-                            Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, JoinBounds(seek) + PartialProof(seek));
-                        }
-                        else { JoinInput(inner, stepId); }
+                        Add("WrittenOrder", id, null, detail: $"runs={runs}; reason=memory");
+                        join = written;
+                        JoinSteps(nodes.Count - 1);
                     }
                     break;
+
+                    void JoinSteps(int above)
+                    {
+                        int first = join.FirstBinding;
+                        JoinInput(first, above);
+                        foreach (var step in join.Steps)
+                        {
+                            int inner = join is not SqlSearchedJoinPlan && ReferenceEquals(step, join.Steps[0]) && first == 1 ? 0 : step.Binding;
+                            var binding = join.Bindings[inner];
+                            int stepId = nodes.Count;
+                            string algorithm = !recursiveDemand && step.Hash is not null ? "HashJoin"
+                                : step.Access is not null ? "IndexNestedLoop" : "NestedLoop";
+                            long? estimated = null;
+                            if (ReferenceEquals(step, join.Steps[0]) && join.InputEstimates is { } counts &&
+                                counts[first] is { } outerCount && counts[inner] is { } innerCount)
+                            {
+                                estimated = step.Hash is not null ? Math.Min(outerCount.Count, innerCount.Count)
+                                    : outerCount.Count * innerCount.Count;
+                            }
+                            Add("JoinStep", above, Target(join.Bindings[step.Binding].Source),
+                                detail: $"{step.Kind}; {algorithm}; estimate_kind=heuristic{HashPolicy(join, step)}" +
+                                    KeptJoinDetail(metrics?.Spill?.Kept, step),
+                                estimated: estimated, actual: metrics?.ActualCandidates(step));
+                            if (step.Access is { } seek)
+                            {
+                                Add("IndexSeek", stepId, Target(binding.Source), seek.Index.Name, JoinBounds(seek) + PartialProof(seek));
+                            }
+                            else { JoinInput(inner, stepId); }
+                        }
+                    }
 
                     void JoinInput(int binding, int parentId)
                     {

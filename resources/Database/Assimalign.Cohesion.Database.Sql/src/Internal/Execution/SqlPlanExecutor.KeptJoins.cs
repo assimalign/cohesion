@@ -49,7 +49,7 @@ internal sealed partial class SqlPlanExecutor
     {
         if (FindKeptJoin(plan, 0, statement) is not { Driver: { } path, Keys: { } keys }) { return null; }
         var kept = statement.Metrics.Spill!.Kept!;
-        // A second input that is not kept gives each run its whole table, and this list of partners has no limit.
+        // Nothing limits the rows of a second input that is not kept, and the list of partners is not charged to the statement.
         if (plan.Inputs[InnerBinding(plan, 0)].Access is SqlKeyedRowsPath partners && kept.Find(partners)?.IsRefused == true)
         {
             kept.Find(path)?.Refuse();
@@ -76,18 +76,19 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlLockJoinPlan || !HasOuterKey(plan)) { return null; }
         var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
         var step = plan.Steps[level];
-        if (kept.FindJoin(step) is { } known) { return known; }
-
         int inner = InnerBinding(plan, level);
-        var keys = step.Hash ?? (level == 0 ? SqlPlanner.HashKeys(step.Condition, plan.Bindings, plan.Columns, inner) : null);
-        if (keys is null || keys.Computed) { return kept.AddJoin(step, new SqlKeptJoin(null, null, null)); }
-        // A step that seeks an index reads no more than it needs.
-        var build = step.Hash is not null && IsWholeScan(inner) ? Path(inner, keys.InnerOrdinals, plan.Bindings[inner].Offset) : null;
-        var driver = level == 0 && step.Kind == SqlJoinType.Inner && IsWholeScan(plan.FirstBinding) && IsOuterKey(plan.Inputs[inner].Access)
-            ? Path(plan.FirstBinding, keys.OuterOrdinals, 0) : null;
-        return kept.AddJoin(step, new SqlKeptJoin(keys, build, driver));
+        // A run that starts again at the other table turns the first step around, and what the step keeps is not made for that.
+        if (kept.FindJoin(step) is { } known) { return known.Binding == inner ? known : null; }
 
-        bool IsWholeScan(int binding) => plan.Bindings[binding].Source.Table is not null && plan.Inputs[binding].Access is SqlScanPath and not SqlKeyedRowsPath;
+        var keys = step.Hash ?? (level == 0 ? SqlPlanner.HashKeys(step.Condition, plan.Bindings, plan.Columns, inner) : null);
+        if (keys is null || keys.Computed) { return kept.AddJoin(step, new SqlKeptJoin(null, null, null, inner)); }
+        // A step that seeks an index reads no more than it needs.
+        var build = step.Hash is not null && IsWholeTable(inner) ? Path(inner, keys.InnerOrdinals, plan.Bindings[inner].Offset) : null;
+        var driver = level == 0 && step.Kind == SqlJoinType.Inner && IsWholeTable(plan.FirstBinding) && IsOuterKey(plan.Inputs[inner].Access)
+            ? Path(plan.FirstBinding, keys.OuterOrdinals, 0) : null;
+        return kept.AddJoin(step, new SqlKeptJoin(keys, build, driver, inner));
+
+        bool IsWholeTable(int binding) => plan.Bindings[binding].Source.Table is not null && IsWholeScan(plan.Inputs[binding].Access);
 
         SqlKeyedRowsPath Path(int binding, int[] ordinals, int offset)
         {
@@ -108,6 +109,9 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static bool IsOuterKey(SqlAccessPath access) => access is SqlKeyedRowsPath or SqlOuterSeekPath;
+
+    // A table whose rows a run finds by a key of the outer row is not read whole.
+    private static bool IsWholeScan(SqlAccessPath access) => access is SqlScanPath && !IsOuterKey(access);
 
     // The first step of two inputs reads them in either order.
     private static int InnerBinding(SqlJoinPlan plan, int level)

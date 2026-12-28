@@ -6,19 +6,15 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanExecutor
 {
     private bool CanSpillNestedLoopRows(SqlJoinPlan plan, SqlDatabaseSession? owner)
-    {
-        if (owner?.Database.Engine.TempSpace is null || !CanPipelineSelectRetention() || !CanSpillValues
-            || HasOperatorSpillCorrelation(plan)) { return false; }
-        foreach (var binding in plan.Bindings)
-        { if (binding.Source.Derived is { IsCorrelated: true }) { return false; } }
-        foreach (var step in plan.Steps)
-        { if (step.Hash is null && step.Access is null) { return true; } }
-        return false;
-    }
+        => CanSpillKeptRows(plan, owner) && plan.Steps.Exists(static step => step.Hash is null && step.Access is null);
 
-    // A normalized hash parent may also consume a nested-loop subtree.
+    // A hash may stand beside a nested loop, also above one in a tree, and beside a step that reads its rows from an index.
     private bool CanSpillMixedJoinBuild(SqlJoinPlan plan, SqlDatabaseSession? owner)
-        => CanSpillJoinRows(plan, owner) || !plan.IsDistinct && CanSpillNestedLoopRows(plan, owner);
+        => CanSpillJoinRows(plan, owner) || !plan.IsDistinct && CanSpillKeptRows(plan, owner);
+
+    private bool CanSpillKeptRows(SqlJoinPlan plan, SqlDatabaseSession? owner)
+        => owner?.Database.Engine.TempSpace is not null && CanPipelineSelectRetention() && CanSpillValues &&
+            !HasOperatorSpillCorrelation(plan) && !plan.Bindings.Exists(static binding => binding.Source.Derived is { IsCorrelated: true });
 
     private void RetainNestedLoopInner(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
         SqlJoinPlan plan, SqlDatabaseSession? owner, CancellationToken token)

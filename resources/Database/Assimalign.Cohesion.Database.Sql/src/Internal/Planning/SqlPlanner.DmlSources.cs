@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -86,40 +85,9 @@ internal sealed partial class SqlPlanner
     }
 
     // The target must remain outer: its original decoded array identifies the packed row
-    // location through join clones. Safe WHERE equalities can prune a Cross step while the
-    // complete residual retains volatile calls, errors and nullable-source semantics.
+    // location through join clones.
     private SqlJoinPlan PlanDmlAssociations(SqlJoinPlan plan, SqlBoundExpression? where)
-    {
-        var steps = plan.Steps.CopyToArray();
-        for (int i = 0; i < steps.Length; i++)
-        {
-            var step = steps[i];
-            if (step.Kind != SqlJoinType.Cross) { continue; }
-            var binding = plan.Bindings[step.Binding];
-            int end = binding.Offset + binding.Source.Columns.Count;
-            var terms = new List<SqlBoundBinary>();
-            var equalities = new List<(int Left, int Right, Collation Collation)>();
-            foreach (var conjunct in SqlPredicateImplication.Conjuncts(where))
-            {
-                if (conjunct is SqlBoundBinary { Operator: SqlBinaryOperator.Equal, Left: SqlBoundColumn left, Right: SqlBoundColumn right } term &&
-                    left.Ordinal < end && right.Ordinal < end &&
-                    (left.Ordinal >= binding.Offset) != (right.Ordinal >= binding.Offset) &&
-                    JoinRestrictionColumns(term, new HashSet<int>(), plan.Columns))
-                {
-                    terms.Add(term);
-                    equalities.Add((left.Ordinal, right.Ordinal, term.Collation.Resolve(null)));
-                }
-            }
-            if (terms.Count == 0) { continue; }
-            steps[i] = step with
-            {
-                Kind = SqlJoinType.Inner,
-                Condition = terms.Count == 1 ? terms[0] : new SqlBoundLogical(false, terms.ToArray()),
-                Access = SelectJoinAccessPath(plan.Bindings, plan.Columns, equalities, step.Binding, false),
-            };
-        }
-        return PushJoinPredicates(plan with { Steps = steps, Where = where }, pinFirst: true);
-    }
+        => PushJoinPredicates(plan with { Where = where }, pinFirst: true);
 
     private SqlExpressionEvaluator DmlEvaluator(IReadOnlyList<SqlCatalogColumn> columns,
         IReadOnlyList<SqlRelationBinding>? bindings, SqlTableReference target, bool foldConstants = true)

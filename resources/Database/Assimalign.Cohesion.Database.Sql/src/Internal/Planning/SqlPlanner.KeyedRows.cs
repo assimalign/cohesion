@@ -124,7 +124,7 @@ internal sealed partial class SqlPlanner
 
     // A comparison of both rows that is no key, such as a range. Text of a derived table, an enclosing
     // one included, can be invalid, and then its comparison fails.
-    private static bool CannotFail(SqlBoundExpression term, IReadOnlyList<SqlCatalogColumn> columns, Func<int, bool>? canFail)
+    internal static bool CannotFail(SqlBoundExpression term, IReadOnlyList<SqlCatalogColumn> columns, Func<int, bool>? canFail)
     {
         return term switch
         {

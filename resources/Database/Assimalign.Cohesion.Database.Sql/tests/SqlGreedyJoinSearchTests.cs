@@ -26,12 +26,18 @@ public sealed class SqlGreedyJoinSearchTests
     public static IEnumerable<object[]> MeasurementCases()
     {
         foreach (int count in new[] { 2, 8, 16, 64, 65 })
-        { foreach (string shape in new[] { "chain", "star", "clique", "disconnected" }) { yield return [count, shape]; } }
+        {
+            foreach (string shape in new[] { "chain", "star", "clique", "disconnected" })
+            {
+                yield return [count, shape, false];
+                yield return [count, shape, true];
+            }
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: planning work and allocation obey polynomial ceilings (#1629)")]
     [MemberData(nameof(MeasurementCases))]
-    public async Task Cost_RepresentativeGraphs_ShouldBoundWorkAndAllocation(int count, string shape)
+    public async Task Cost_RepresentativeGraphs_ShouldBoundWorkAndAllocation(int count, string shape, bool inWhere)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("greedy-measure", new());
@@ -39,10 +45,9 @@ public sealed class SqlGreedyJoinSearchTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES(1,1)", cancellationToken: CancellationToken.None);
-        string from = string.Join(" CROSS JOIN ", Enumerable.Range(0, count).Select(i => $"t r{i}"));
         string[] predicates = Edges(count, shape).Select(edge => $"r{edge.Left}.k=r{edge.Right}.k").ToArray();
         var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(
-            "SELECT r0.id FROM " + from + (predicates.Length == 0 ? "" : " WHERE " + string.Join(" AND ", predicates))).Statement.SqlExpression);
+            "SELECT r0.id FROM " + Join(Enumerable.Range(0, count).Select(i => $"t r{i}"), predicates, inWhere)).Statement.SqlExpression);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {
@@ -72,28 +77,46 @@ public sealed class SqlGreedyJoinSearchTests
             if (count > 64)
             {
                 selected.ShouldNotBeOfType<SqlSearchedJoinPlan>();
-                probes.ShouldBe(0);
+                // A hash asks how many rows its table has. In ON only the last table gets one.
+                probes.ShouldBe(!inWhere ? 1 : shape == "disconnected" ? count - 1 : count);
             }
             else if (count > 8)
             {
                 var heuristic = selected.ShouldBeOfType<SqlHeuristicJoinPlan>();
                 pairs = heuristic.ComponentPairs; evaluations = heuristic.CostEvaluations; states = heuristic.States;
-                pairs.ShouldBe((long)(count - 1) * (3 * count - 2) / 2);
-                evaluations.ShouldBe(pairs + 2 * (count - 1));
-                states.ShouldBe(2 * count - 1);
                 probes.ShouldBe(count);
-                heuristic.Accepted.ShouldBeTrue(); // identity pushdown is safe, including equal work.
+                if (inWhere)
+                {
+                    // Two orders from each of six first tables, and then every table is tried at every other place.
+                    pairs.ShouldBe(12 + count + 8L * count * (count - 1));
+                    evaluations.ShouldBe(pairs);
+                    states.ShouldBe(12 * count - 11); // the later orders end one step early, they are not cheaper
+                    heuristic.Accepted.ShouldBeFalse(); // no order of equal tables is better than the written one
+                }
+                else
+                {
+                    pairs.ShouldBe((long)(count - 1) * (3 * count - 2) / 2);
+                    evaluations.ShouldBe(pairs + 2 * (count - 1));
+                    states.ShouldBe(2 * count - 1);
+                    heuristic.Accepted.ShouldBeTrue(); // identity pushdown is safe, including equal work.
+                }
             }
             else if (count == 8)
             {
                 var exact = selected.ShouldBeOfType<SqlSearchedJoinPlan>();
                 states = exact.States; evaluations = exact.Partitions;
-                states.ShouldBe(255); evaluations.ShouldBe(6050);
+                states.ShouldBe(255); evaluations.ShouldBe(inWhere && predicates.Length != 0 ? 1016 : 6050);
+            }
+            else if (inWhere && predicates.Length != 0)
+            {
+                var exact = selected.ShouldBeOfType<SqlSearchedJoinPlan>();
+                states = exact.States; evaluations = exact.Partitions;
+                states.ShouldBe(3); evaluations.ShouldBe(2);
             }
             else
             {
-                // Production's two-input path is intentionally unchanged. Also report
-                // the exact kernel's historical 3 states / 2 partitions at this size.
+                // Two inputs with their condition in ON are never searched. Also report the
+                // exact kernel's historical 3 states / 2 partitions at this size.
                 var kernel = SqlJoinSearch.Find(2, _ => 1, (_, _) => (new(1, SqlJoinType.Inner, null, null), 1), CancellationToken.None);
                 kernel.States.ShouldBe(3); kernel.Partitions.ShouldBe(2);
                 states = kernel.States; evaluations = kernel.Partitions;
@@ -109,22 +132,25 @@ public sealed class SqlGreedyJoinSearchTests
 #else
                 long ceiling = shape switch { "chain" => 973_304, "star" => 874_872, "clique" => 2_201_384, _ => 880_840 };
 #endif
-                minimumBytes.ShouldBeLessThanOrEqualTo(ceiling);
+                minimumBytes.ShouldBeLessThanOrEqualTo(!inWhere ? ceiling : shape == "clique" ? 44_000 : 27_000);
             }
             else
             { minimumBytes.ShouldBeLessThanOrEqualTo(32_768L + 8192L * evaluations + 4096L * predicates.Length); }
-            _output.WriteLine($"relations={count}; shape={shape}; states={states}; pairs={pairs}; evaluations={evaluations}; probes={probes}; planning_bytes={minimumBytes}");
+            _output.WriteLine($"relations={count}; shape={shape}; where={inWhere}; states={states}; pairs={pairs}; evaluations={evaluations}; probes={probes}; planning_bytes={minimumBytes}");
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Join search: skewed chain and star reduce execution work and repeat deterministically (#1629)")]
-    [InlineData(16, "chain")]
-    [InlineData(16, "star")]
-    [InlineData(64, "chain")]
-    public async Task Cost_SkewedLargeGraph_ShouldChooseCheaperOrder(int count, string shape)
+    [InlineData(16, "chain", false)]
+    [InlineData(16, "star", false)]
+    [InlineData(64, "chain", false)]
+    [InlineData(16, "chain", true)]
+    [InlineData(16, "star", true)]
+    [InlineData(64, "chain", true)]
+    public async Task Cost_SkewedLargeGraph_ShouldChooseCheaperOrder(int count, string shape, bool inWhere)
     {
-        // Arrange: WHERE edges leave the old loop plan without a new budgeted hash.
+        // Arrange: the two tables that are not small stand first.
         await using var engine = SqlDatabaseEngine.Create("greedy-skew", new());
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
@@ -134,9 +160,8 @@ public sealed class SqlGreedyJoinSearchTests
             int rows = i < 2 ? 40 : 1;
             await session.ExecuteAsync($"INSERT INTO t{i} VALUES" + string.Join(',', Enumerable.Range(1, rows).Select(id => $"({id},{id})")), cancellationToken: CancellationToken.None);
         }
-        string sql = "SELECT t0.id FROM " + string.Join(',', Enumerable.Range(0, count).Select(i => $"t{i}")) + " WHERE " +
-            string.Join(" AND ", Edges(count, shape).Select(edge => $"t{edge.Left}.k=t{edge.Right}.k"));
-        if (count > 64) { sql += " AND t64.id=1"; }
+        string sql = "SELECT t0.id FROM " + Join(Enumerable.Range(0, count).Select(i => $"t{i}"),
+            Edges(count, shape).Select(edge => $"t{edge.Left}.k=t{edge.Right}.k"), inWhere);
         var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(sql).Statement.SqlExpression);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
@@ -152,9 +177,10 @@ public sealed class SqlGreedyJoinSearchTests
 
             // Assert
             actual.ShouldBe(expected); actual.ShouldNotBeEmpty();
-            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBe(shape == "star");
+            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBe(inWhere || shape == "star");
             selected.CandidateCost.ShouldBeLessThan(selected.BoundCost);
-            selected.CandidateMemory.ShouldBeLessThanOrEqualTo(selected.BoundMemory);
+            // A join with its conditions in WHERE may keep more rows, as long as half of the memory stays free.
+            if (!inWhere) { selected.CandidateMemory.ShouldBeLessThanOrEqualTo(selected.BoundMemory); }
             after.Metrics.JoinCandidatePairs.ShouldBeLessThan(before.Metrics.JoinCandidatePairs);
             for (int repeat = 0; repeat < 5; repeat++)
             {
@@ -163,13 +189,15 @@ public sealed class SqlGreedyJoinSearchTests
                 again.SearchCost.ShouldBe(selected.SearchCost);
                 again.ComponentPairs.ShouldBe(selected.ComponentPairs);
             }
-            _output.WriteLine($"shape={shape}; bound_cost={selected.BoundCost}; chosen_cost={selected.CandidateCost}; before_pairs={before.Metrics.JoinCandidatePairs}; after_pairs={after.Metrics.JoinCandidatePairs}; order={selected.ChosenOrder}");
+            _output.WriteLine($"shape={shape}; where={inWhere}; bound_cost={selected.BoundCost}; chosen_cost={selected.CandidateCost}; before_pairs={before.Metrics.JoinCandidatePairs}; after_pairs={after.Metrics.JoinCandidatePairs}; order={selected.ChosenOrder}");
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: identity pushdown escapes a greedy connected trap (#1629)")]
-    public async Task Cost_GreedyTrap_ShouldChooseIdentityPushdown()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: identity pushdown or another first table escapes a greedy connected trap (#1629)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cost_GreedyTrap_ShouldChooseCheaperOrder(bool inWhere)
     {
         // Arrange: connecting the small 1/4/8 component first is a local minimum.
         int[] counts = [20, 1, 10, 10, 10, 2, 2, 3, 10];
@@ -181,8 +209,9 @@ public sealed class SqlGreedyJoinSearchTests
             await session.ExecuteAsync($"CREATE TABLE t{i}(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
             await session.ExecuteAsync($"INSERT INTO t{i} VALUES" + string.Join(',', Enumerable.Range(1, counts[i]).Select(id => $"({id},{id})")), cancellationToken: CancellationToken.None);
         }
+        string[] predicates = ["t0.k=t2.k", "t0.k=t3.k", "t2.k<t3.k", "t1.k<t4.k", "t0.k<t7.k", "t2.k=t7.k", "t4.k<t8.k"];
         var written = new SqlPlanner(database.Catalog, null).Plan(SqlQueryRequest.FromSql(
-            "SELECT t0.id FROM t0,t1,t2,t3,t4,t5,t6,t7,t8 WHERE t0.k=t2.k AND t0.k=t3.k AND t2.k<t3.k AND t1.k<t4.k AND t0.k<t7.k AND t2.k=t7.k AND t4.k<t8.k").Statement.SqlExpression);
+            "SELECT t0.id FROM " + Join(Enumerable.Range(0, 9).Select(i => $"t{i}"), predicates, inWhere)).Statement.SqlExpression);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {
@@ -195,13 +224,19 @@ public sealed class SqlGreedyJoinSearchTests
             (await RowsAsync(executor, selected, after)).ShouldBe(await RowsAsync(executor, written, before));
 
             // Assert
+            _output.WriteLine($"where={inWhere}; bound_cost={selected.BoundCost}; chosen_cost={selected.CandidateCost}; before_pairs={before.Metrics.JoinCandidatePairs}; after_pairs={after.Metrics.JoinCandidatePairs}; examined={after.Metrics.RecordsExamined}; peak={after.Metrics.PeakHashMemoryBytes}; order={selected.ChosenOrder}");
             selected.CandidateCost.ShouldBeLessThan(selected.BoundCost);
-            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBeFalse();
+            selected.Accepted.ShouldBeTrue(); selected.Reordered.ShouldBe(inWhere);
+            if (inWhere)
+            {
+                after.Metrics.JoinCandidatePairs.ShouldBeLessThan(before.Metrics.JoinCandidatePairs);
+                after.Metrics.JoinCandidatePairs.ShouldBeLessThanOrEqualTo(320);
+                return;
+            }
             before.Metrics.JoinCandidatePairs.ShouldBe(2_782_220);
             after.Metrics.JoinCandidatePairs.ShouldBe(320);
             selected.FirstBinding.ShouldBe(0);
             selected.Steps.Select(step => step.Binding).ShouldBe(Enumerable.Range(1, 8));
-            _output.WriteLine($"bound_cost={selected.BoundCost}; chosen_cost={selected.CandidateCost}; before_pairs={before.Metrics.JoinCandidatePairs}; after_pairs={after.Metrics.JoinCandidatePairs}; examined={after.Metrics.RecordsExamined}; peak={after.Metrics.PeakHashMemoryBytes}");
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
@@ -454,6 +489,16 @@ public sealed class SqlGreedyJoinSearchTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Greedy join search: a lateral input follows both dependencies (#1792)")]
     public Task Cost_GreedyLateralGraph_ShouldPreserveDependencyOrder()
         => SqlLateralOracleTests.AssertDependencyOrderAsync(9);
+
+    // The ON of the last join holds the same conditions as the WHERE. Only those of a WHERE are free from the start.
+    internal static string Join(IEnumerable<string> tables, IEnumerable<string> predicates, bool inWhere)
+    {
+        string[] names = tables.ToArray();
+        string condition = string.Join(" AND ", predicates);
+        return condition.Length == 0 ? string.Join(" CROSS JOIN ", names)
+            : inWhere ? string.Join(',', names) + " WHERE " + condition
+            : string.Join(" CROSS JOIN ", names[..^1]) + $" JOIN {names[^1]} ON {condition}";
+    }
 
     private static IEnumerable<(int Left, int Right)> Edges(int count, string shape)
     {

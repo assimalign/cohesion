@@ -187,8 +187,8 @@ internal sealed partial class SqlPlanExecutor
         (int Binding, IReadOnlyList<object?[]> Rows)? dmlTarget = null, bool streamRoot = false, SqlDatabaseSession? spillOwner = null)
     {
         plan = CheckDerivedText(plan, statement, derivedRows, cancellationToken);
-        return HasTextHash(plan)
-            ? EnumerateTextJoinRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, dmlTarget, streamRoot, spillOwner)
+        return CanStartAgain(plan)
+            ? EnumerateJoinRowsWithRestartAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, dmlTarget, streamRoot, spillOwner)
             : EnumerateJoinPlanRowsAsync(plan, statement, sharedColumns, cancellationToken, derivedRows, dmlTarget, streamRoot, spillOwner);
     }
 
@@ -409,7 +409,7 @@ internal sealed partial class SqlPlanExecutor
                     : plan.Inputs[binding].Access is SqlOuterSeekPath outer
                     ? RowValues(ReadOuterSeek(source.Table!, outer, _subqueryValues, statement, cancellationToken))
                     : plan.Inputs[binding].Access is SqlKeyedRowsPath keyed
-                    ? RowValues(ReadKeyedRows(source.Table!, keyed, _subqueryValues, statement, cancellationToken))
+                    ? RowValues(ReadKeyedRows(source.Table!, keyed, true, _subqueryValues, statement, cancellationToken))
                     : plan.Inputs[binding].Access is SqlJoinKeysPath keys
                     ? RowValues(JoinKeyRows(source.Table!, keys, statement, cancellationToken))
                     : ReadRelation(source, statement, cancellationToken, derivedRows);

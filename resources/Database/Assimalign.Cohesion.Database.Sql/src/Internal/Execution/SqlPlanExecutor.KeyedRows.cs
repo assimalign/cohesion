@@ -12,21 +12,23 @@ internal sealed partial class SqlPlanExecutor
     // Rows whose key is NULL while a later term of the condition may still fail. Every lookup gets them.
     private const int unknownKey = 0;
 
+    // A join compares the rows of its inputs with each other, or keeps them. So it gets only the rows of the key,
+    // also in a run that reads the table. A table on its own passes all rows, and the condition is their first check.
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadKeyedRows(SqlCatalogTable table,
-        SqlKeyedRowsPath path, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
+        SqlKeyedRowsPath path, bool isJoined, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
     {
         var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
-        if (kept.Begin(path, table) is not { } scan)
+        if (kept.Begin(path, table) is { } scan)
         {
-            statement.Metrics.AccessPath = "scan";
-            return Scan(table, statement, token);
+            statement.Metrics.AccessPath = "rows-by-key";
+            return LookUpRows(scan, true, isJoined, frame, statement, token);
         }
-        statement.Metrics.AccessPath = "rows-by-key";
-        return LookUpRows(scan, frame, statement, token);
+        statement.Metrics.AccessPath = "scan";
+        return isJoined && kept.Find(path) is { } unread ? LookUpRows(unread, false, true, frame, statement, token) : Scan(table, statement, token);
     }
 
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> LookUpRows(SqlKeptScan scan,
-        SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> LookUpRows(SqlKeptScan scan, bool isKept,
+        bool isJoined, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
     {
         // A frame remembers what the condition computed for its row. A term is computed here for other
         // rows, so the evaluator of the kept rows has no frame.
@@ -35,9 +37,9 @@ internal sealed partial class SqlPlanExecutor
         if (TryHashOuterKey(scan.Path, ExecutionEvaluator(frame, token), token, out int? key))
         {
             if (key is not { } hash) { yield break; }
-            var rows = scan.Open(Scan(scan.Table, statement, token));
+            var rows = isKept ? scan.Open(Scan(scan.Table, statement, token)) : null;
             int match = -1, unknown = -1;
-            while (ReferenceEquals(scan.Rows, rows))
+            while (rows is not null && ReferenceEquals(scan.Rows, rows))
             {
                 token.ThrowIfCancellationRequested();
                 int nextMatch = Next(rows, hash, match);
@@ -53,15 +55,29 @@ internal sealed partial class SqlPlanExecutor
             }
         }
 
-        // The key gives no lookup, or the kept rows were dropped. The scan passes the rows that were
-        // kept up to the last one this run returned, and goes on with all that follow.
+        // The key gives no lookup, or no rows are kept, or they were dropped. The scan passes the rows that
+        // were kept up to the last one this run returned, and goes on with those that follow.
         foreach (var row in Scan(scan.Table, statement, token))
         {
-            if (passed == 0) { yield return row; }
-            else if (TryHashRow(scan, row.Values, evaluator, out _)) { passed--; }
+            if (passed != 0) { passed -= TryHashRow(scan, row.Values, evaluator, out _) ? 1 : 0; }
+            else if (!isJoined || key is not { } hash || CanMatch(scan, row.Values, hash, evaluator)) { yield return row; }
         }
 
         static int Next(SqlKeyedRows rows, int hash, int entry) => entry < 0 ? rows.First(hash) : rows.Next(entry);
+    }
+
+    // Whether a lookup in the kept rows would find a row.
+    private static bool CanMatch(SqlKeptScan scan, object?[] row, int hash, SqlExpressionEvaluator evaluator)
+    {
+        try
+        {
+            return TryHashRow(scan, row, evaluator, out int key) && (key == hash || key == unknownKey && !scan.Path.IsWholeCondition);
+        }
+        catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
+        {
+            // The planner admits no term that can fail. Should one fail, the condition reports it.
+            return true;
+        }
     }
 
     // Reads on until a row came that the lookup returns, or the whole table without a hash. False at

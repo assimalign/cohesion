@@ -22,17 +22,22 @@ public sealed class SqlPlanCacheAllocationTests
     public SqlPlanCacheAllocationTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Cached planning bounds allocation, probes and search work per SELECT (#1780)")]
-    [InlineData(8, false)]
-    [InlineData(8, true)]
-    [InlineData(64, true)]
-    public Task ExecuteAsync_RepeatedJoin_ShouldBoundPlanning(int count, bool clique)
-        => CheckPlanningAsync(count, clique, parameterized: false);
+    [InlineData(8, false, false)]
+    [InlineData(8, true, false)]
+    [InlineData(64, true, false)]
+    [InlineData(8, false, true)]
+    [InlineData(8, true, true)]
+    [InlineData(64, true, true)]
+    public Task ExecuteAsync_RepeatedJoin_ShouldBoundPlanning(int count, bool clique, bool inWhere)
+        => CheckPlanningAsync(count, clique, inWhere, parameterized: false);
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Parameterized planning bounds allocation while reconsidering join order")]
-    private Task ExecuteAsync_ParameterizedJoin_ShouldBoundPlanning()
-        => CheckPlanningAsync(8, clique: false, parameterized: true);
+    [Theory(DisplayName = "Cohesion Test [Sql] - Parameterized planning bounds allocation while reconsidering join order")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ExecuteAsync_ParameterizedJoin_ShouldBoundPlanning(bool inWhere)
+        => CheckPlanningAsync(8, clique: false, inWhere, parameterized: true);
 
-    private async Task CheckPlanningAsync(int count, bool clique, bool parameterized)
+    private async Task CheckPlanningAsync(int count, bool clique, bool inWhere, bool parameterized)
     {
         // Arrange. Same relation, edges and data as SqlGreedyJoinSearchTests.
         await using var engine = SqlDatabaseEngine.Create("cache-cost", new());
@@ -40,17 +45,16 @@ public sealed class SqlPlanCacheAllocationTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY,k INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES(1,1)", cancellationToken: CancellationToken.None);
-        string from = string.Join(" CROSS JOIN ", Enumerable.Range(0, count).Select(i => $"t r{i}"));
         var edges = from right in Enumerable.Range(1, count - 1)
                     from left in Enumerable.Range(clique ? 0 : right - 1, clique ? right : 1)
                     select $"r{left}.k=r{right}.k";
-        string sql = "SELECT r0.id FROM " + from + " WHERE " + string.Join(" AND ", edges);
         Dictionary<string, object?>? parameters = null;
         if (parameterized)
         {
-            sql += " AND r0.id=@id";
+            edges = edges.Append("r0.id=@id");
             parameters = new() { ["id"] = 1 };
         }
+        string sql = "SELECT r0.id FROM " + SqlGreedyJoinSearchTests.Join(Enumerable.Range(0, count).Select(i => $"t r{i}"), edges, inWhere);
         var cache = database.PlanCache;
         int probes = 0, states = 0, thread = 0;
         long start = 0, sample = 0, work = 0, pairs = 0;
@@ -82,14 +86,16 @@ public sealed class SqlPlanCacheAllocationTests
 
             // Assert. Before caching the same binding + physical planning interval
             // used 998176, 2262976 and 5699528 bytes on .NET 11 linux-x64.
-            _output.WriteLine($"relations={count} clique={clique} parameterized={parameterized} cold={cold} warm={warm} probes={probes} weight={cache.Weight}");
+            _output.WriteLine($"relations={count} clique={clique} where={inWhere} parameterized={parameterized} cold={cold} warm={warm} probes={probes} weight={cache.Weight}");
             if (parameterized)
             {
                 warm.ShouldBeLessThan(cold);
-                warm.ShouldBeLessThanOrEqualTo(980_488);
+                warm.ShouldBeLessThanOrEqualTo(inWhere ? 46_000 : 980_488);
                 return;
             }
-            cold.ShouldBeLessThanOrEqualTo(count == 64 ? 5_730_528 : clique ? 2_267_096 : 1_002_344);
+            // Only the join search of a WHERE does without the plans of all orders.
+            cold.ShouldBeLessThanOrEqualTo(count == 64 ? inWhere ? 5_650_000 : 5_900_000 :
+                clique ? inWhere ? 110_000 : 2_267_096 : inWhere ? 54_000 : 1_002_344);
             warm.ShouldBeLessThanOrEqualTo(count == 64 ? 3_152 : 464);
         }
         finally
@@ -114,9 +120,9 @@ public sealed class SqlPlanCacheAllocationTests
                 sample.ShouldBePositive();
                 reused.ShouldBe(warm);
                 probes.ShouldBe(parameterized ? count - 1 : count);
-                states.ShouldBe(warm && !parameterized ? 0 : count == 64 ? 127 : 255);
-                work.ShouldBe(warm && !parameterized ? 0 : count == 64 ? 6111 : 6050);
-                pairs.ShouldBe(!warm && count == 64 ? 5985 : 0);
+                states.ShouldBe(warm && !parameterized ? 0 : count != 64 ? 255 : inWhere ? 757 : 127);
+                work.ShouldBe(warm && !parameterized ? 0 : count == 64 ? inWhere ? 32_332 : 6111 : inWhere ? 1016 : 6050);
+                pairs.ShouldBe(warm || count != 64 ? 0 : inWhere ? 32_332 : 5985);
                 if (round > 0) { minimum = Math.Min(minimum, sample); }
             }
             return minimum;
