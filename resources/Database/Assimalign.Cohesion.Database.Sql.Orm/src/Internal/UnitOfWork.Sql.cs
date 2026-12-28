@@ -56,7 +56,10 @@ internal sealed partial class UnitOfWork
                     (current, isLast) = (statement, !isTransaction);
                     if (await connection.ExecuteAsync(statement.CreateCommand(), cancellationToken).ConfigureAwait(false) < statement.ExpectedCount)
                     {
-                        throw SaveException.CreateNotFound(statement);
+                        // The statement changed nothing, so nothing is open when the next one fails.
+                        isLast = false;
+                        throw SaveException.CreateMissing(statement, isOutdated: statement.Row.Versions.Count > 0
+                            && await connection.QueryAsync(statement.CreateFindCommand(), cancellationToken).ConfigureAwait(false) is { Count: > 0 });
                     }
                 }
 

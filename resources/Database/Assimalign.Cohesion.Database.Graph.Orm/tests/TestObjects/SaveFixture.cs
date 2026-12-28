@@ -16,7 +16,8 @@ public sealed class SaveFixture : SaveData
     internal override Action<string>? Sending { get => Database.Sending; set => Database.Sending = value; }
 
     public override async Task InitializeAsync()
-        => Database = await GraphTestDatabase.CreateAsync([.. ShopContext.Statements, .. CrewContext.Statements, .. PersonContext.Statements, "CREATE INDEX FOR (n:Sample) ON (n.id)"]);
+        => Database = await GraphTestDatabase.CreateAsync([.. ShopContext.Statements, .. CrewContext.Statements, .. PersonContext.Statements, .. DraftContext.Statements,
+            "CREATE INDEX FOR (n:Sample) ON (n.id)"]);
 
     public override async Task DisposeAsync() => await Database.DisposeAsync();
 
@@ -27,6 +28,8 @@ public sealed class SaveFixture : SaveData
     internal override PersonContext CreatePeople() => new(Database.Client);
 
     internal override SampleContext CreateSamples() => new(Database.Client);
+
+    internal override DraftContext CreateDrafts() => new(Database.Client);
 
     internal override Task<Func<Task>> CompeteAsync() => CompeteAsync("MATCH (n:Person {id: 1}) SET n.name = 'Rival'");
 

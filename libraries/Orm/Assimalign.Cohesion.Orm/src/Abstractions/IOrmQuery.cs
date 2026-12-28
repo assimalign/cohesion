@@ -11,9 +11,9 @@ namespace Assimalign.Cohesion.Orm;
 /// </summary>
 /// <typeparam name="T">The type of each result.</typeparam>
 /// <remarks>
-/// Nothing is sent until <see cref="ToListAsync"/>, <see cref="FirstOrDefaultAsync"/> or enumeration of
-/// <see cref="AsAsyncEnumerable"/>. C# query syntax binds <c>from</c>, <c>where</c>, <c>orderby</c> and
-/// <c>select</c> to these methods. The query implements neither <c>IQueryable&lt;T&gt;</c> nor
+/// Nothing is sent until <see cref="ToListAsync"/>, <see cref="FirstOrDefaultAsync"/>, <see cref="CountAsync"/>,
+/// <see cref="AnyAsync"/> or enumeration of <see cref="AsAsyncEnumerable"/>. C# query syntax binds <c>from</c>,
+/// <c>where</c>, <c>orderby</c> and <c>select</c> to these methods. The query implements neither <c>IQueryable&lt;T&gt;</c> nor
 /// <c>IAsyncEnumerable&lt;T&gt;</c> so unsupported operators fail to compile. An expression the database
 /// cannot evaluate throws <see cref="NotSupportedException"/> when the query is sent. It never runs in memory.
 /// When the database refuses a query, the exception of its client reaches the caller.
@@ -104,6 +104,31 @@ public interface IOrmQuery<T>
     /// <exception cref="InvalidOperationException">The context is saving, or a stored value does not fit its property.</exception>
     /// <exception cref="OperationCanceledException">The query was cancelled.</exception>
     ValueTask<T?> FirstOrDefaultAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Executes the query for the number of its results, without returning them.
+    /// </summary>
+    /// <remarks>
+    /// Conditions and pages change the number. Orderings, projections and related entities do not, so the database does
+    /// not evaluate them.
+    /// </remarks>
+    /// <param name="cancellationToken">A token to cancel the query.</param>
+    /// <returns>The number of results that <see cref="ToListAsync"/> would return.</returns>
+    /// <exception cref="NotSupportedException">The database cannot evaluate an expression in the query.</exception>
+    /// <exception cref="InvalidOperationException">The context is saving.</exception>
+    /// <exception cref="OverflowException">The number is larger than <see cref="int.MaxValue"/>.</exception>
+    /// <exception cref="OperationCanceledException">The query was cancelled.</exception>
+    ValueTask<int> CountAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Executes the query to find out whether it has a result, without returning one.
+    /// </summary>
+    /// <param name="cancellationToken">A token to cancel the query.</param>
+    /// <returns><see langword="true"/> if there is at least one result; otherwise, <see langword="false"/>.</returns>
+    /// <exception cref="NotSupportedException">The database cannot evaluate an expression in the query.</exception>
+    /// <exception cref="InvalidOperationException">The context is saving.</exception>
+    /// <exception cref="OperationCanceledException">The query was cancelled.</exception>
+    ValueTask<bool> AnyAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends the query when the returned sequence is enumerated and yields the results one at a time.

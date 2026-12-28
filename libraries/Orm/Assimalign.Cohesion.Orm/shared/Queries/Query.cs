@@ -67,6 +67,12 @@ internal class Query<T> : IOrmQuery<T>
     public async ValueTask<T?> FirstOrDefaultAsync(CancellationToken cancellationToken = default)
         => (await Work.QueryAsync<T>(Map, Continue(new QueryStep.Take(Expression.Constant(1))).Steps, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
 
+    public async ValueTask<int> CountAsync(CancellationToken cancellationToken = default)
+        => checked((int)await Work.CountAsync(Map, Steps, cancellationToken).ConfigureAwait(false));
+
+    public async ValueTask<bool> AnyAsync(CancellationToken cancellationToken = default)
+        => await Work.CountAsync(Map, Continue(new QueryStep.Take(Expression.Constant(1))).Steps, cancellationToken).ConfigureAwait(false) > 0;
+
     public IAsyncEnumerable<T> AsAsyncEnumerable() => EnumerateAsync();
 
     /// <summary>

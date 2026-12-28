@@ -17,6 +17,11 @@ namespace Assimalign.Cohesion.Database.Documents.Orm.Internal;
 internal sealed record DocumentRow(EntityMap Map, string? Action, object?[] Values)
 {
     /// <summary>
+    /// Gets where <see cref="Values"/> has the version that the document has to have, if there is one.
+    /// </summary>
+    public int? Version { get; private init; }
+
+    /// <summary>
     /// Finds what a save does with the document of an entity.
     /// </summary>
     /// <param name="change">The change of the entity.</param>
@@ -26,12 +31,15 @@ internal sealed record DocumentRow(EntityMap Map, string? Action, object?[] Valu
     {
         // A property for the ids is written like any other.
         var ids = pairs.Where(pair => !change.HasKeys(pair.Link)).ToLookup(pair => pair.Link);
-        return change.State switch
+        DocumentRow? row = change.State switch
         {
             EntityState.Removed => change.Entry.Key is null ? null : new DocumentRow(change.Map, "DELETE", [change.Id]),
             EntityState.Added => new DocumentRow(change.Map, Action: null, [change.Id, CreateDocument(change, ids)]),
             _ => CreateUpdate(change, ids)
         };
+        return row is not null && change.Map.Version is { } version && (change.State == EntityState.Removed || change.Written.Contains(version))
+            && change.State != EntityState.Added
+            ? row with { Values = [.. row.Values, change.Map.Slots[version].Mapping.ToSent(change.ExpectedVersion)], Version = row.Values.Length } : row;
     }
 
     /// <summary>

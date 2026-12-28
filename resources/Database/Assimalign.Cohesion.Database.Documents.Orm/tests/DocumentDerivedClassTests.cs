@@ -61,6 +61,17 @@ public class DocumentDerivedClassTests : IAsyncLifetime
         (await context.Texts.Where(t => t.Id == 10).ToListAsync()).ShouldBeEmpty();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Derived classes: Should only count the documents of the class")]
+    public async Task CountAsync_BaseOrDerivedClass_CountsItsDocuments()
+    {
+        await using AlertContext context = new(_database.Client);
+
+        (await context.Alerts.CountAsync()).ShouldBe(3);
+        (await context.Mails.CountAsync()).ShouldBe(2);
+        (await context.Texts.AnyAsync()).ShouldBeTrue();
+        (await context.Texts.Where(t => t.Id == 10).AnyAsync()).ShouldBeFalse();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Orm.Documents] - Derived classes: Should not find a document of another class by its key")]
     public async Task FindAsync_DocumentOfAnotherClass_ReturnsNull()
     {

@@ -89,6 +89,36 @@ public class OrmEntityBuilder<TEntity, TRelationship>
     }
 
     /// <summary>
+    /// Selects the value that counts the changes of an entity, as in <c>user.HasVersion(u => u.Version)</c>. A save then fails
+    /// with <see cref="OrmErrorCode.Outdated"/> instead of overwriting a change that another save made in the meantime.
+    /// </summary>
+    /// <remarks>
+    /// The save writes the number, and the entity has it afterwards: 1 for a new entity, and one more with every change. The
+    /// save compares the number that the entity has with the stored one, so an application can send it to its client and set
+    /// the property to what comes back. A changed list of related entities is no change of the entity itself.
+    /// </remarks>
+    /// <param name="version">
+    /// A property with a setter that is stored as <see cref="int"/> or <see cref="long"/> and cannot be null.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="version"/> is null.</exception>
+    /// <exception cref="ArgumentException">The selector does not select such a value declared by this entity.</exception>
+    /// <exception cref="InvalidOperationException">The entity is stored with its base class, which has the version, or the model is already built.</exception>
+    public void HasVersion(Expression<Func<TEntity, object?>> version)
+    {
+        IOrmTypeMember value = GetValues(version, nameof(version), single: true)[0];
+        if (Entity.BaseType is not null)
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.VersionInherited,
+                typeof(TEntity).Name, _entity.Root.Type.Name));
+        }
+
+        // A save sets the property, and a part of a value object cannot be set on its own.
+        bool isNumber = ((IOrmScalarType)value.Type).StoredType is { } type && (type == typeof(int) || type == typeof(long));
+        _entity.Version = isNumber && value.IsRequired && !value.Name.Contains('.') ? value
+            : throw new ArgumentException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.VersionInvalid, typeof(TEntity).Name, value.Name), nameof(version));
+    }
+
+    /// <summary>
     /// Selects one stored value to name it.
     /// </summary>
     /// <param name="member">A direct value or a value inside a value object.</param>

@@ -92,6 +92,8 @@ internal sealed class SqlRowPlan
                 {
                     change.MainRow.Values[map.Slots[slot].Column] = null;
                 }
+
+                AddVersion(change);
             }
 
             return;
@@ -108,6 +110,17 @@ internal sealed class SqlRowPlan
             {
                 change.MainRow.Values[map.Slots[slot].Column] = change.GetSent(slot);
             }
+
+            AddVersion(change);
+        }
+    }
+
+    private static void AddVersion(EntityChange change)
+    {
+        if (change.Map.Version is { } version && change.State != EntityState.Added)
+        {
+            EntitySlot slot = change.Map.Slots[version];
+            change.MainRow!.Versions.Add((slot.Column, slot.Mapping.Stored.ToSent(change.ExpectedVersion)));
         }
     }
 

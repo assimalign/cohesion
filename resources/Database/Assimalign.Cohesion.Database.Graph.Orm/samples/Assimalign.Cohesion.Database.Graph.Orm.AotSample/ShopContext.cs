@@ -52,6 +52,7 @@ internal sealed class ShopContext : GraphContext
         model.Node<ProductEntity>(product =>
         {
             product.HasKey(p => p.Sku);
+            product.HasVersion(p => p.Version);
             product.HasMany(p => p.Categories).WithMany();
         });
         model.Node<CategoryEntity>();

@@ -20,6 +20,7 @@ internal sealed partial class EntityChange
         Entry = entry;
         State = entry.State;
         Row = Map.Read(Entity);
+        ExpectedVersion = Map.Version is { } version ? Row[version] : null;
         // Without a property, a foreign key stays as it is stored until the relationship changes.
         for (int slot = Map.Accessor.Values.Count; slot < Row.Length; slot++)
         {
@@ -46,6 +47,11 @@ internal sealed partial class EntityChange
     public EntityKey Key { get; private set; }
 
     /// <summary>
+    /// Gets the version that the entity was read with. The database has to have it before a change or removal.
+    /// </summary>
+    public object? ExpectedVersion { get; }
+
+    /// <summary>
     /// Gets the indexes of the values to write.
     /// </summary>
     public IReadOnlyList<int> Written { get; private set; } = [];
@@ -59,7 +65,7 @@ internal sealed partial class EntityChange
     /// <summary>
     /// Gets whether the save has anything to do for the entity. A changed many-to-many list alone does not count.
     /// </summary>
-    public bool IsChanged => State != EntityState.Loaded || Written.Count > 0 || References.Count > 0;
+    public bool IsChanged => State != EntityState.Loaded || Written.Count > 0 || References.Count > 0 || _assigned.Count > 0;
 
     /// <summary>
     /// Gets the value that the row has before the save.
@@ -143,6 +149,7 @@ internal sealed partial class EntityChange
                 Row[slot] = part;
             }
 
+            EnsureVersion();
             return;
         }
 
@@ -160,6 +167,10 @@ internal sealed partial class EntityChange
             EntityState.Loaded => !StoredType.AreEqual(Row[slot], Entry.Row![slot]),
             _ => !Map.Key.Contains(slot) && (_assigned.Contains(slot) || slot < Map.Accessor.Values.Count && Map.Accessor.HasValue(Entity, slot))
         })];
+        if (Map.Version is { } version)
+        {
+            CountChange(version);
+        }
     }
 
     /// <summary>
@@ -203,6 +214,45 @@ internal sealed partial class EntityChange
     private object? GetKeyPart(int slot)
         => References.FirstOrDefault(reference => reference.Key.SourceSlots[0] == slot) is { Key: { } reference, Value: { } related }
             ? GetReference(reference, related.GetKeyPart) : Row[slot];
+
+    // A change gets the next number. Without one the property gets back what is stored.
+    private void CountChange(int version)
+    {
+        bool isWritten = Written.Any(slot => slot != version);
+        if (isWritten)
+        {
+            EnsureVersion();
+            long number = State == EntityState.Added ? 0 : Convert.ToInt64(ExpectedVersion, CultureInfo.InvariantCulture);
+            Assign(version, Convert.ChangeType(number + 1, Map.Slots[version].Mapping.Stored.Type, CultureInfo.InvariantCulture));
+        }
+        else if (State == EntityState.Loaded && Written.Count > 0)
+        {
+            Assign(version, Entry.Row![version]);
+        }
+
+        Written = isWritten ? [.. Written.Union([version]).Order()] : [];
+    }
+
+    // An entity that was converted from a model does not have the version when the model has none. A loaded one can have
+    // another version from a client, which then saw other values than the ones that its values are compared with here.
+    private void EnsureVersion()
+    {
+        if (Map.Version is not { } version || Entry.Key is null)
+        {
+            return;
+        }
+
+        string name = Map.Accessor.Type.Name;
+        if (Entry.Row is null && !Map.Accessor.HasValue(Entity, version))
+        {
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.VersionUnknown, name, Map.Slots[version].Path));
+        }
+
+        if (Entry.Row is { } row && !StoredType.AreEqual(ExpectedVersion, row[version]))
+        {
+            throw new SaveException(OrmErrorCode.Outdated, string.Format(CultureInfo.CurrentCulture, ErrorMessages.EntityOutdated, name));
+        }
+    }
 
     private void Assign(int slot, object? value)
     {

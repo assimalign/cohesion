@@ -22,7 +22,10 @@ internal sealed partial class EntityMap
         Slots = slots;
         Root = this;
         Key = [.. entity.Key.Select(part => part is IOrmEntityNavigation reference ? FindForeignKey(reference)
-            : slots.Index().First(slot => slot.Item.Path == part.Name).Index)];
+            : FindValue(part))];
+        Version = entity.Version is { } version ? FindValue(version) : null;
+
+        int FindValue(IOrmTypeMember value) => slots.Index().First(slot => slot.Item.Path == value.Name).Index;
     }
 
     public IOrmEntityType Entity { get; }
@@ -32,6 +35,11 @@ internal sealed partial class EntityMap
     public IReadOnlyList<EntitySlot> Slots { get; }
 
     public IReadOnlyList<int> Key { get; }
+
+    /// <summary>
+    /// Gets the index of the value that counts the changes, if there is one.
+    /// </summary>
+    public int? Version { get; }
 
     /// <summary>
     /// Gets the relationships in both directions, properties first and in the order of their indexes.

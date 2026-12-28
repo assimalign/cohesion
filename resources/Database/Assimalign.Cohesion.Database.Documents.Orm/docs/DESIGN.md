@@ -281,12 +281,27 @@ One transaction writes at a time in the whole database, and the others wait. One
 document changed since it began. The save repeats itself then, up to ten times. When eight contexts changed the same
 customers without a pause, 13 of 400 saves failed after five attempts, and none after ten.
 
+### A version is a part of the condition
+
+```sql
+MERGE INTO "users" AS t USING @p0 AS s ON META(t).id = s[0]
+WHEN MATCHED THEN UPDATE SET t."info"."surname" = s[1], t."version" = s[2] WHERE t."version" = s[3]
+```
+
+[What a version is](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#a-version-is-a-number-that-the-save-writes)
+does not depend on the database. When the statement changed too few documents, the save looks for them, to tell
+`Outdated` from `NotFound`. Several classes in one collection share the version of their base.
+
+The engine has a version of its own for each document, `META(t).version`. The context does not use it, because a save
+would have to read the new one back. It would notice the changes of programs that do not count, which the number of the
+ORM does not.
+
 ### Which error says what
 
 | The answer of the engine | `Code` |
 | --- | --- |
 | A document has the id already, or the value of a unique index (`CD03012`, `CD03020`) | `AlreadyExists` |
-| Fewer documents were changed or removed than the save has | `NotFound` |
+| Fewer documents were changed or removed than the save has | `NotFound`, or `Outdated` when all of them are there |
 | Another transaction changed the same document, at every attempt (`CD04102`) | `Conflict` |
 | It refuses the connection or the statement, or cannot be reached | `Unavailable` |
 | The connection broke during the last statement, or the commit was not confirmed (`CD06102`) | `OutcomeUnknown` |
@@ -351,8 +366,6 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
 
 ## Not here yet
 
-- **A check whether somebody else changed a document** since it was loaded. The engine has a version of each document,
-  so a save could compare it.
 - **An enum that is stored by its name.** It is a number, and the builder has no verb for anything else.
 - **A condition on the class**, as in `Where(n => n is EmailNotificationEntity)`.
 - **The count of a list behind a reference, for thousands of documents**, as in `o.Customer!.Orders!.Count`. The engine
@@ -363,7 +376,7 @@ NativeAOT, where every trim or AOT warning is an error, and runs it.
   refused, because it would be the same field, unless `HasField` gives the reference another name. Leave them out of the
   class until then.
 - What a context for SQL [cannot do either](../../Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md#not-here-yet):
-  keys that the database generates, a transaction around several saves, functions of a whole query, and a list in a
-  `Select`.
+  keys that the database generates, a transaction around several saves, functions of a whole query such as `Max`, and a
+  list in a `Select`.
 - Everything in the ["Not here yet" list of the
   base](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/DESIGN.md#not-here-yet).

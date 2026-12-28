@@ -129,7 +129,8 @@ IOrmModel built = model.Build();
 ```
 
 The key of this edge is its two ends, so one person follows another once. An edge class with an `Id` can have several
-edges between the same two nodes.
+edges between the same two nodes. `HasVersion` works for an edge
+[as for any entity](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md#changes-by-others).
 
 An edge class is an entity like any other. It has a set, and `Include` loads its ends:
 

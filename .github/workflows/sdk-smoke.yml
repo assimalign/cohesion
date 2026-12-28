@@ -22,6 +22,7 @@ on:
       - "libraries/IdentityModel/**"
       - "libraries/ObjectMapping/**"
       - "libraries/ObjectValidation/**"
+      - "libraries/Orm/**"
       - "libraries/Security/Assimalign.Cohesion.Security.DataProtection/**"
       - "resources/*/Assimalign.Cohesion.*.Refs/**"
       - "resources/*/Assimalign.Cohesion.*.Runtime/**"
@@ -68,6 +69,7 @@ on:
       - "libraries/IdentityModel/**"
       - "libraries/ObjectMapping/**"
       - "libraries/ObjectValidation/**"
+      - "libraries/Orm/**"
       - "libraries/Security/Assimalign.Cohesion.Security.DataProtection/**"
       - "resources/*/Assimalign.Cohesion.*.Refs/**"
       - "resources/*/Assimalign.Cohesion.*.Runtime/**"
@@ -172,25 +174,32 @@ jobs:
               -SkipLibraries
 
           # PackageOutputPath must be absolute: MSBuild resolves a relative one against each
-          # project's own directory, which packed these two under their src/ folders instead.
+          # project's own directory, which packed these under their src/ folders instead.
           $packageDirectory = Join-Path (Get-Location).Path '_out/release/packages'
 
-          dotnet pack `
-              ./libraries/Core/Assimalign.Cohesion.Core/src/Assimalign.Cohesion.Core.csproj `
-              --configuration Release `
-              --nologo `
-              "-p:PackageOutputPath=$packageDirectory"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Packing Assimalign.Cohesion.Core failed with exit code $LASTEXITCODE."
-          }
-
-          dotnet pack `
-              ./libraries/ObjectMapping/Assimalign.Cohesion.ObjectMapping/src/Assimalign.Cohesion.ObjectMapping.csproj `
-              --configuration Release `
-              --nologo `
-              "-p:PackageOutputPath=$packageDirectory"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Packing Assimalign.Cohesion.ObjectMapping failed with exit code $LASTEXITCODE."
+          # What the Analyzer and Orm consumers reference as ordinary packages, dependencies included.
+          $projects = @(
+              'libraries/Connections/Assimalign.Cohesion.Connections'
+              'libraries/Core/Assimalign.Cohesion.Core'
+              'libraries/ObjectMapping/Assimalign.Cohesion.ObjectMapping'
+              'libraries/Orm/Assimalign.Cohesion.Orm'
+              'resources/Database/Assimalign.Cohesion.Database.Client'
+              'resources/Database/Assimalign.Cohesion.Database.Protocol'
+              'resources/Database/Assimalign.Cohesion.Database.Sql.Client'
+              'resources/Database/Assimalign.Cohesion.Database.Sql.Orm'
+              'resources/Database/Assimalign.Cohesion.Database.Sql.Protocol'
+              'resources/Database/Assimalign.Cohesion.Database.Types'
+          )
+          foreach ($project in $projects) {
+            $name = Split-Path -Leaf $project
+            dotnet pack `
+                "./$project/src/$name.csproj" `
+                --configuration Release `
+                --nologo `
+                "-p:PackageOutputPath=$packageDirectory"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Packing $name failed with exit code $LASTEXITCODE."
+            }
           }
 
       - name: Run framework manifest tests

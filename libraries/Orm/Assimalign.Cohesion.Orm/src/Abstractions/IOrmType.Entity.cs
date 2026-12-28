@@ -32,6 +32,12 @@ public interface IOrmEntityType : IOrmComplexType
     IReadOnlyList<IOrmTypeMember> Key { get; }
 
     /// <summary>
+    /// Gets the item of <see cref="Values"/> that counts the changes of an entity, or <see langword="null"/> when nothing
+    /// counts them. It is a required value, stored as <see cref="int"/> or <see cref="long"/>.
+    /// </summary>
+    IOrmTypeMember? Version { get; }
+
+    /// <summary>
     /// Gets the navigations in both directions, with properties in class order followed by navigations without a property.
     /// </summary>
     IReadOnlyList<IOrmEntityNavigation> Navigations { get; }

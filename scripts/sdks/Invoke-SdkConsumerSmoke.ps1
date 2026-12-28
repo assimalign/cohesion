@@ -5,9 +5,11 @@
 
 .DESCRIPTION
     Copies package-only consumers for the base, Web, and Database SDKs plus an analyzer-bearing
-    base-SDK profile. Each consumer is built, published self-contained for the supplied runtime
-    identifier, and run. The analyzer profile also proves that an ordinary ObjectMapping package
-    reference delivers its generator after ObjectMapping leaves the App hosting kernel.
+    base-SDK profile and one for the ORM. Each consumer is built, published self-contained for the
+    supplied runtime identifier, and run. The analyzer profile also proves that an ordinary
+    ObjectMapping package reference delivers its generator after ObjectMapping leaves the App
+    hosting kernel. The ORM profile references the ORM package of one database and proves that the
+    generator arrives with it, although the package of the ORM base carries it.
 
 .PARAMETER PackageDirectory
     Directory containing the Cohesion SDK and framework .nupkg files to validate.
@@ -79,6 +81,8 @@ $requiredPackageId = @(
     'Assimalign.Cohesion.Sdk.Database'
     'Assimalign.Cohesion.Core'
     'Assimalign.Cohesion.ObjectMapping'
+    'Assimalign.Cohesion.Orm'
+    'Assimalign.Cohesion.Database.Sql.Orm'
     'Assimalign.Cohesion.App.Ref'
     "Assimalign.Cohesion.App.Runtime.$RuntimeIdentifier"
     'Assimalign.Cohesion.App.Web.Ref'
@@ -149,6 +153,11 @@ $profiles = @(
         Name = 'SdkSmoke.Analyzer'
         ExpectedOutput = 'Cohesion SDK smoke: Analyzer:UserMapper'
         Analyzer = $true
+    }
+    [pscustomobject]@{
+        Name = 'SdkSmoke.Orm'
+        ExpectedOutput = 'Cohesion SDK smoke: Orm:User (Id, Name) key (Id)'
+        Analyzer = $false
     }
 )
 

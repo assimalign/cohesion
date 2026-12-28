@@ -29,6 +29,12 @@ internal sealed class OrmEntityType : OrmComplexType, IOrmEntityType
 
     public IReadOnlyList<IOrmTypeMember> Key { get; set; } = [];
 
+    public IOrmTypeMember? Version
+    {
+        get => BaseType is { } parent ? parent.Version : field;
+        set;
+    }
+
     public IReadOnlyList<IOrmEntityNavigation> Navigations { get; private set; } = [];
 
     public IReadOnlyList<string> NavigationNames { get; }

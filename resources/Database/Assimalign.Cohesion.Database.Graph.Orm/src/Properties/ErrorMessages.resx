@@ -33,11 +33,13 @@
   <data name="RelationshipContradicts" xml:space="preserve"><value>This {0} got two different objects of {1} for one relationship. Set the relationship on one side only, or the same on both.</value></data>
   <data name="RelationshipRequired" xml:space="preserve"><value>{0}.{2} needs a value, and this {0} was taken away from its {1} without getting another one. Remove it, or give it another one.</value></data>
   <data name="KeyChanged" xml:space="preserve"><value>The key of a stored {0} changed, and a key cannot change. Add a new {0} with the other key, and remove this one.</value></data>
+  <data name="VersionUnknown" xml:space="preserve"><value>The version of this {0} is not known, so nothing can tell whether another save changed it. Set {1} to the one that was read, or load the {0} first.</value></data>
   <data name="RelatedEntityUnknown" xml:space="preserve"><value>{0} leads to a {1} that this context has neither loaded nor noted, so it cannot tell whether that one is new. Add it if it is new, or load it first.</value></data>
   <data name="RelatedListUnknown" xml:space="preserve"><value>{0} has changes, but this context has not loaded the list and cannot tell what to store. Load it with Include before changing it.</value></data>
   <data name="RequiredValueMissing" xml:space="preserve"><value>{0}.{1} needs a value and has none.</value></data>
   <data name="EntityAlreadyExists" xml:space="preserve"><value>{0} cannot be saved, because its key, or its place in a one-to-one relationship, is taken.</value></data>
   <data name="EntityNotFound" xml:space="preserve"><value>{0} cannot be saved, because its node or edge is not in the database any more.</value></data>
+  <data name="EntityOutdated" xml:space="preserve"><value>{0} cannot be saved, because its node or edge changed after this version of it was read. Read it again before saving.</value></data>
   <data name="EntityStillReferenced" xml:space="preserve"><value>{0} cannot be removed, because other nodes still have edges to it. Remove them as well, or load the relationships and take it out of them.</value></data>
   <data name="ReferenceNotFound" xml:space="preserve"><value>{0} cannot be saved, because it refers to a node that is not in the database.</value></data>
   <data name="SaveRefused" xml:space="preserve"><value>The database refused the changes, so nothing was saved. The inner exception has its answer.</value></data>

@@ -14,7 +14,7 @@ internal sealed class ShopContext : SqlContext
         CREATE TABLE "Order" ("Id" INT PRIMARY KEY, "Total" DECIMAL(18, 2) NOT NULL, "PlacedAt" TIMESTAMPTZ NOT NULL, "Delivery" INTERVAL,
             "CustomerId" UUID REFERENCES "Customer" ("Id"));
         CREATE TABLE "Product" ("Sku" VARCHAR(20) PRIMARY KEY, "Weight" DOUBLE PRECISION NOT NULL, "Sizes" CHAR(1)[] NOT NULL, "Ratings" INT[] NOT NULL,
-            "Levels" VARCHAR(10)[] NOT NULL);
+            "Levels" VARCHAR(10)[] NOT NULL, "Version" BIGINT NOT NULL);
         CREATE TABLE "OrderLine" ("OrderId" INT NOT NULL REFERENCES "Order" ("Id"), "Number" SMALLINT NOT NULL, "Quantity" INT NOT NULL,
             "ProductSku" VARCHAR(20) REFERENCES "Product" ("Sku"), PRIMARY KEY ("OrderId", "Number"));
         CREATE TABLE "Category" ("Id" INT PRIMARY KEY, "Name" VARCHAR(100) NOT NULL);
@@ -54,6 +54,7 @@ internal sealed class ShopContext : SqlContext
         model.Table<ProductEntity>(product =>
         {
             product.HasKey(p => p.Sku);
+            product.HasVersion(p => p.Version);
             product.Column(p => p.Levels, "VARCHAR(10)[]");
             product.HasMany(p => p.Categories).WithMany();
         });

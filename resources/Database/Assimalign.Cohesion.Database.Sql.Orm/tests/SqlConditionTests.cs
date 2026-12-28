@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -33,6 +34,20 @@ public class SqlConditionTests : ShopConditionTests, IClassFixture<ShopFixture>
         await RefuseAsync(shop => shop.Customers.Where(c => c.Level > CustomerLevel.Basic), "(Convert(entity.Level, Int32) > 0) orders");
         await RefuseAsync(shop => shop.Customers.Where(c => c.Referred!.Max(r => r.Level) == CustomerLevel.Gold), "item.Level orders");
         await RefuseAsync(shop => shop.Customers.OrderBy(c => c.Level), "entity.Level orders");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should refuse to calculate with an enum that is stored by its name")]
+    public async Task Where_SumOrAverageOfEnumNames_Refuses()
+    {
+        await using ShopContext shop = _shop.CreateShop();
+
+        foreach (Expression<Func<CustomerEntity, bool>> condition in (Expression<Func<CustomerEntity, bool>>[])[
+            c => c.Referred!.Sum(r => (int)r.Level) > 1, c => c.Referred!.Average(r => (int)r.Level) > 1])
+        {
+            NotSupportedException error = await Should.ThrowAsync<NotSupportedException>(async () => await shop.Customers.Where(condition).ToListAsync());
+
+            error.Message.ShouldStartWith("SQL cannot evaluate Convert(item.Level, Int32).");
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Orm.Sql] - Condition: Should compare the flags of an enum as C# does")]

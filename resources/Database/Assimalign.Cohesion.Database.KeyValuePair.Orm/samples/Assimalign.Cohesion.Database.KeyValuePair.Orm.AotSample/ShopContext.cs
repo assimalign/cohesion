@@ -24,6 +24,7 @@ internal sealed class ShopContext : KeyValueContext
     {
         model.Entry<CustomerEntity>(customer =>
         {
+            customer.HasVersion(c => c.Version);
             customer.HasOne(c => c.Profile).WithOne(p => p.Customer).HasSegment<ProfileEntity>("profile");
             customer.HasMany(c => c.Carts).WithOne(c => c.Customer);
         });

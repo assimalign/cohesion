@@ -153,6 +153,11 @@ public sealed class SqlModelBuilder : OrmModelBuilder
                 throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitKeySelected, type, selected.Name, split.Name));
             }
 
+            if (entity.Version is { } version && split.Values.Contains(version))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.SplitVersionSelected, type, version.Name, split.Name));
+            }
+
             IReadOnlyList<string> key = split.KeyColumns.Count > 0 ? split.KeyColumns
                 : [.. entity.Key.Select(value => GetReferenceColumnName(entity.Name, GetColumnName(value.Name)))];
             if (key.Count != entity.Key.Count)

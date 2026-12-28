@@ -16,7 +16,7 @@ public sealed class SaveFixture : SaveData
     internal override Action<string>? Sending { get => Database.Sending; set => Database.Sending = value; }
 
     public override async Task InitializeAsync() => Database = await SqlTestDatabase.CreateAsync(ShopContext.Script, ShopContext.Rows, CrewContext.Script, CrewContext.Rows,
-        PersonContext.Script, SampleContext.Script);
+        PersonContext.Script, DraftContext.Script, SampleContext.Script);
 
     public override async Task DisposeAsync() => await Database.DisposeAsync();
 
@@ -27,6 +27,8 @@ public sealed class SaveFixture : SaveData
     internal override PersonContext CreatePeople() => new(Database.Client);
 
     internal override SampleContext CreateSamples() => new(Database.Client);
+
+    internal override DraftContext CreateDrafts() => new(Database.Client);
 
     internal override async Task<Func<Task>> CompeteAsync()
     {

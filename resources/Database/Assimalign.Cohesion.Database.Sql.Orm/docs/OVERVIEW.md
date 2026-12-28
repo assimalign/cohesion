@@ -122,10 +122,13 @@ at all. The order of the calls does not matter: the save sorts the rows so that 
 - **A relationship can be changed on either side**, through the reference, the list or the property of the foreign key.
   Afterwards both sides show it.
 - **An entity that is taken out of a list loses its reference.** When the reference is part of its key, it is deleted.
-  When the reference is required, the save is refused, and `Remove` says that it is meant.
+  When the reference is required, the save is refused, and `Remove` says that it is meant. It is required when the
+  entity also has a property for the foreign key that cannot be `null`, as a `UserId UserId` beside its `User`.
 - **Removing an entity does not remove what refers to it.** The `ON DELETE` of the foreign key does that, and without one
   the save fails with `StillReferenced`. The context does not hear about what the database removed.
-- **The last save wins.** Nothing checks yet whether somebody else changed a row after it was loaded.
+- **The last save wins, unless the entity has a version.** With
+  [`HasVersion`](../../../../libraries/Orm/Assimalign.Cohesion.Orm/docs/OVERVIEW.md#changes-by-others) a save notices
+  that somebody else changed the row in the meantime.
 
 ### When a save fails
 
@@ -136,6 +139,7 @@ exception has the answer of the database:
 | --- | --- |
 | `AlreadyExists` | A new entity has a key, or another unique value, that is taken |
 | `NotFound` | The row of a changed or removed entity is gone |
+| `Outdated` | The entity has a version, and its row has another one by now |
 | `StillReferenced` | Another row refers to a removed entity |
 | `ReferenceNotFound` | An entity refers to a row that does not exist |
 | `ValueMissing` | A value is required and `null` |
@@ -152,13 +156,14 @@ the entity and save again. A query that fails throws the `SqlClientException` of
 | Entity Framework | Here |
 | --- | --- |
 | `AddDbContext`, `IDbContextFactory<T>`, `AddPooledDbContextFactory` | One `SqlClient`, and `new UserContext(client)` |
-| `DbSet<T>` is an `IQueryable<T>` | `IOrmQuerySet<T>` with a LINQ of its own. `Count`, `Any`, `First`, `join` and `group` of a whole query are not here yet |
+| `DbSet<T>` is an `IQueryable<T>` | `IOrmQuerySet<T>` with a LINQ of its own. `Max`, `Sum`, `First`, `join` and `group` of a whole query are not here yet |
+| `CountAsync(condition)`, `AnyAsync(condition)` | `Where(condition)`, and then `CountAsync()` or `AnyAsync()` |
 | The filter of an included list can be repeated | It is given once, and other calls name the list alone |
 | Lazy loading, `Load` | `Include`, or a query for the related entities |
 | Relationships are found by convention | Each is declared once |
 | One query at a time in a context | Queries of one context can run together, but not with a save |
 | Keys and default values that the database generates | The application sets them |
-| `RowVersion` and other concurrency tokens | Not here yet |
+| `IsRowVersion`, `IsConcurrencyToken` | `HasVersion`: a number that the save counts. It compares what the property has, so there is no `OriginalValue` to set |
 | A removed entity takes along the loaded ones that need it | The database decides, with `ON DELETE` |
 | `AsNoTracking` | `Select` into a record. An entity is always tracked |
 | `FromSql`, `ExecuteUpdate`, `ExecuteDelete` | A statement of your own through the `SqlClient` |

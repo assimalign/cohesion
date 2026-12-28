@@ -25,6 +25,12 @@ internal sealed record EntryWrite(string Key, EntityChange? Removed, EntityChang
     public EntityEntry? Current => (Removed ?? (Written!.State == EntityState.Added ? null : Written))?.Entry;
 
     /// <summary>
+    /// Gets whether the entry has another version than the entity was read with.
+    /// </summary>
+    public bool IsOutdated => (Removed ?? Written) is { Map: { Version: { } version } map, State: not EntityState.Added } change
+        && !StoredType.AreEqual(map.Read(change.Key, change.Entry.Stored!.Value)[version], change.ExpectedVersion);
+
+    /// <summary>
     /// Gets the key of the entry that this one is under.
     /// </summary>
     public string? Parent => field ??= Map.Parent?.Target.WriteKey(Map.GetParentKey((Written ?? Removed)!.Key));

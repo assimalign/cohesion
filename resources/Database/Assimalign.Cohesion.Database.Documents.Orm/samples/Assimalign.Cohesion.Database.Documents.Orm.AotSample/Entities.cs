@@ -129,6 +129,8 @@ internal sealed partial class ProductEntity
 
     public CustomerLevel[] Levels { get; set; } = [];
 
+    public long Version { get; set; }
+
     public List<CategoryEntity>? Categories { get; set; }
 }
 

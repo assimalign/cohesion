@@ -107,6 +107,7 @@ public class EntityBuilderTests
         model.Build();
 
         Reject(() => cart.HasKey(c => c.Id));
+        Reject(() => item.HasVersion(i => i.Quantity));
         Reject(() => cart.Member(c => c.Id));
         Reject(() => cart.HasMany(c => c.Items));
         Reject(() => item.HasOne(i => i.Cart));

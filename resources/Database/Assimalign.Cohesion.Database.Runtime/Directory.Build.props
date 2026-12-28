@@ -99,6 +99,8 @@
               Security projects were removed when these concerns folded into the engines.
             - Documents.Client and Graph.Client - shipped as NuGet-only client packages, never members
               of the App.Database shared framework (resource-areas.md).
+            - Sql.Orm, Documents.Orm, Graph.Orm and KeyValuePair.Orm - NuGet-only as well. The
+              application that uses a database references one, not the program that is the database.
             - Database.Memory - empty in-memory-strategy placeholder (no sources).
 
             Private implementation dependencies. Shipped in App.Database's Runtime

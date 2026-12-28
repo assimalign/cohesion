@@ -44,6 +44,7 @@ internal sealed partial class SaveException
         {
             OrmErrorCode.AlreadyExists => ErrorMessages.EntityAlreadyExists,
             OrmErrorCode.NotFound => ErrorMessages.EntityNotFound,
+            OrmErrorCode.Outdated => ErrorMessages.EntityOutdated,
             OrmErrorCode.StillReferenced => ErrorMessages.EntityStillReferenced,
             OrmErrorCode.ReferenceNotFound => ErrorMessages.ReferenceNotFound,
             OrmErrorCode.Conflict => ErrorMessages.SaveConflict,

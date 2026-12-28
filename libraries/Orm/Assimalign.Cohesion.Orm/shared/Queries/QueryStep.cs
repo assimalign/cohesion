@@ -23,6 +23,11 @@ internal abstract record QueryStep
     internal sealed record Select(LambdaExpression Selector) : QueryStep;
 
     /// <summary>
+    /// Returns the number of results instead of them. It comes last.
+    /// </summary>
+    internal sealed record CountResults : QueryStep;
+
+    /// <summary>
     /// Loads a relationship.
     /// </summary>
     /// <param name="Path">The relationships that lead from the entity of the query to the related one.</param>

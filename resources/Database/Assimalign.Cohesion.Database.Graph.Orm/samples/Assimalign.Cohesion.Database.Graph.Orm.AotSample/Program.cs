@@ -188,6 +188,12 @@ internal static class Program
             "9789900000017, 0, 18446744073709551615",
             "Category { Id = 1, Name = Reading }, Category { Id = 2, Name = Writing }"
         ]);
+        Check("count: all results, a page of them, and whether there is one",
+        [
+            $"{await shop.Orders.CountAsync()} {await shop.Orders.OrderBy(o => o.Id).Skip(1).Take(5).CountAsync()}",
+            $"{await shop.Orders.Where(o => o.Total > 50).AnyAsync()} {await shop.Orders.Where(o => o.Total > 500).AnyAsync()}"
+        ],
+        ["3 2", "True False"]);
     }
 
     private static async Task CheckRelatedEntitiesAsync(GraphClient client)
@@ -236,7 +242,7 @@ internal static class Program
         grace.Home = new Address("3 Navy Rd", null);
         book.Categories!.RemoveAll(category => category.Id == 1);
         shop.Orders.Remove((await shop.Orders.FindAsync([12]))!);
-        shop.Products.Update(new ProductEntity { Sku = "MUG", Weight = 0.3, Size = 'S', Barcode = 7 });
+        shop.Products.Update(new ProductEntity { Sku = "MUG", Weight = 0.3, Size = 'S', Barcode = 7, Version = 1 });
         int saved = await shop.SaveChangesAsync();
         int again = await shop.SaveChangesAsync();
 
@@ -264,6 +270,14 @@ internal static class Program
         shop.Categories.Add(new Category(1, "Again"));
         Check("refused: a key that is taken", [await RefuseAsync(async () => await shop.SaveChangesAsync())],
             ["AlreadyExists: CategoryEntity cannot be saved, because its key, or its place in a one-to-one relationship, is taken."]);
+        await using ShopContext first = new(client);
+        await using ShopContext second = new(client);
+        ProductEntity pen = new() { Sku = "PEN", Weight = 0.2, Version = 1 };
+        first.Products.Update(pen);
+        await first.SaveChangesAsync();
+        second.Products.Update(new ProductEntity { Sku = "PEN", Weight = 0.3, Version = 1 });
+        Check("refused: a change of a product that another save changed first", [$"{pen.Version}", await RefuseAsync(async () => await second.SaveChangesAsync())],
+            ["2", "Outdated: ProductEntity cannot be saved, because its node or edge changed after this version of it was read. Read it again before saving."]);
         await using ShopContext other = new(client);
         other.Products.Add(new ProductEntity { Sku = "DUST", Weight = double.NaN });
         Check("refused: a number that a graph cannot have", [await RefuseAsync(async () => await other.SaveChangesAsync())],

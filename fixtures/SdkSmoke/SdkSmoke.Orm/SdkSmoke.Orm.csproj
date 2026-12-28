@@ -1,0 +1,12 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+  <PropertyGroup>
+    <RootNamespace>SdkSmoke.Orm</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- Only the package of the database: the generator is in the package of the base, which comes along. -->
+  <ItemGroup>
+    <CohesionPackageReference Include="Assimalign.Cohesion.Database.Sql.Orm" Version="$(CohesionVersion)" />
+  </ItemGroup>
+</Project>

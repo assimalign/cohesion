@@ -44,6 +44,16 @@ internal static class GraphSaveText
         => $"{Merge(name, map, first)}ON CREATE SET {name}.{GetName(map, map.Key[0])} = {Fail(missing)} ";
 
     /// <summary>
+    /// Changes a value of a node or an edge.
+    /// </summary>
+    /// <param name="property">The property.</param>
+    /// <param name="value">The new value.</param>
+    /// <param name="isCurrent">What is true when no other save came in between, or <see langword="null"/> when that does not matter.</param>
+    /// <returns>An item of a SET.</returns>
+    public static string Set(string property, string value, string? isCurrent = null)
+        => $"{property} = {(isCurrent is null ? value : $"CASE WHEN {isCurrent} THEN {value} ELSE {Fail(OrmErrorCode.Outdated)} END")}";
+
+    /// <summary>
     /// Describes the edge between two entities.
     /// </summary>
     /// <param name="source">The node of the entity that has the relationship.</param>

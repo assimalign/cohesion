@@ -6,7 +6,9 @@ so both runtime and reference packs consume this inventory, and an SDK consumer 
 public Database family without adding model package references by hand.
 
 `Documents.Client` and `Graph.Client` ship as NuGet-only packages. Consumers add those clients
-explicitly; neither belongs to the shared framework's member list. The Documents engine and
+explicitly; neither belongs to the shared framework's member list. The four ORM packages,
+`Database.Sql.Orm` and its siblings, are NuGet-only too: the application that uses a database
+references one, not the program that is the database. The Documents engine and
 wire server remain framework members through `Database.Documents`. Future model-specific security
 belongs in that engine assembly; the empty Security satellite has been removed. The installer release inventory and Database CI matrix include the delivered
 client packages independently of framework membership.

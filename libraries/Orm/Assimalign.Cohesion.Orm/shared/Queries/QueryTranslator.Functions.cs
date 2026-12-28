@@ -314,7 +314,7 @@ internal sealed partial class QueryTranslator
             return FindItem(items.Select, keys, isThere: name == "Any");
         }
 
-        ValueNode? value = isFilter ? null : name is "Min" or "Max" ? items.TranslateOrder(argument!) : items.TranslateValue(argument!);
+        ValueNode? value = isFilter ? null : name is "Min" or "Max" ? items.TranslateOrder(argument!) : items.TranslateNumber(argument!);
         int column = items.Select.AddColumn(name switch
         {
             "Sum" => (value!.Mapping.Stored.IsInteger ? Format("SumWhole", value.Text) : null) ?? $"SUM({value.Text})",

@@ -126,5 +126,7 @@ internal sealed partial class ProductEntity
 
     public ulong Barcode { get; set; }
 
+    public long Version { get; set; }
+
     public List<CategoryEntity>? Categories { get; set; }
 }

@@ -298,8 +298,10 @@ public abstract class ShopSelectTests
             await using IOrmContext shop = _shop.CreateShop();
 
             List<T> found = await query(shop).Select(selector).ToListAsync();
+            int count = await query(shop).Select(selector).CountAsync();
 
             Show(found).ShouldBe(Show(known.Select(selector.Compile())), selector.ToString());
+            count.ShouldBe(known.Count, selector.ToString());
         }
     }
 

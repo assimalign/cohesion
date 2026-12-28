@@ -235,6 +235,33 @@ silently. The designs of the contexts for
 [Key-Value](../../../../resources/Database/Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/DESIGN.md#saving) say what
 is different without foreign keys.
 
+### A version is a number that the save writes
+
+Without a version the last save wins, as in Entity Framework. `HasVersion` names a property that counts the changes of
+an entity, and a save compares it before it changes or removes the entity.
+
+- **The ORM counts, and not the database.** A save only needs one more condition for it, so it works in every database
+  in the same way, and reads nothing back. Documents and Key-Value have a number of their own for each document and
+  entry, but SQL and Graph have none. The price is that every other program has to count as well.
+- **What the property has is compared, and not what was loaded.** In Entity Framework,
+  `user.Version = version` on a loaded entity changes nothing about the check. It compares with the version that was
+  loaded a moment ago, unless the application also sets the original value of the property. Such a check finds nothing,
+  and nothing says so.
+- **A loaded entity with another number is refused without asking the database.** The save finds the changes by
+  comparing with the loaded values, and a client that has seen another version did not start from these. When nothing
+  else changed, there is nothing to save, and the property gets the loaded number back.
+- **An entity that was converted from a model without the property is refused as well**, until the application sets the
+  number. A check that is left out silently would be worse than none.
+- **`Outdated` is neither `NotFound` nor `Conflict`.** An application can show its user what others changed, but not
+  when the entity is gone. Saving again helps after a `Conflict`, and never after `Outdated`.
+- **After `OutcomeUnknown`, saving again can end with `Outdated`**, because the first save can have stored its changes.
+- **Only values and references of the entity count**, as in Entity Framework. Related lists do not, and neither do the
+  pairs of a many-to-many relationship.
+- **The model names the property, and not an attribute**, because it can be one of the application model.
+
+It has to be a property of the entity itself, because a save sets it, and a part of a value object cannot be set alone.
+It is stored as an `int` or a `long`. A class that is stored with its base has the version of the base.
+
 ### Our own LINQ, and not `IQueryable<T>`
 
 `IOrmQuery<T>` has methods with the names that C# query syntax looks for, so `from`, `where`, `orderby` and
@@ -243,13 +270,24 @@ is different without foreign keys.
 - **Why not `IQueryable<T>`.** It has every operator of LINQ, and which of them a database cannot do shows up
   when the query runs. Here an operator that is missing does not compile. There is no `join` and no `group`
   so far.
-- **It is not an `IAsyncEnumerable<T>` either.** .NET has the whole of LINQ for those. A `CountAsync` would
-  compile, read every row and count them in memory. `AsAsyncEnumerable()` gives the results one at a time, for
+- **It is not an `IAsyncEnumerable<T>` either.** .NET has the whole of LINQ for those. A `MaxAsync` would
+  compile, read every row and compare them in memory. `AsAsyncEnumerable()` gives the results one at a time, for
   `await foreach`. What follows it runs in memory, and the call says so.
 - **Nothing falls back to memory.** An expression that the database cannot evaluate is refused when the query is
   sent.
 - **The cost.** A library that works on an `IQueryable<T>`, such as the projections of HotChocolate, needs an
   adapter.
+
+### A count leaves out what does not change it
+
+`CountAsync` counts the results of the query as it stands, so a `Skip` or a `Take` in it counts too, as in LINQ. The
+statement returns one number.
+
+- **The order, the `Select` and the `Include` are left out**, and so are the joins that only they need. A page before a
+  condition keeps its order, which says what the condition gets to see.
+- **`AnyAsync` counts with one more `Take(1)`**, so a database can stop at the first result.
+- **Neither takes a condition**, as they do in LINQ. `Where` already says it.
+- **The number is an `int`**, as in LINQ. A larger one throws an `OverflowException`.
 
 ### `Include` has an interface of its own
 
@@ -322,6 +360,8 @@ An entity describes what it holds in four lists:
 | `Values` | The same values as one flat list. A value inside a value object is named by its path, such as `Info.GivenName` |
 | `Key` | The parts of the key: items of `Values`, or navigations whose reference this entity holds |
 | `Navigations` | Every direction in which a relationship leads away from the entity: the properties in class order, then those without a property |
+
+`Version` is the item of `Values` that counts the changes, when there is one.
 
 A database attaches its columns, fields and properties to the items of `Values`, because that list has exactly what the
 class stores. `Members` is for code that builds or reads an object.
@@ -477,8 +517,8 @@ model to its entity and back. A database with a context has a sample of its own,
 
 ## Not here yet
 
-- **More of LINQ:** `Count`, `Any`, `First`, `join` and `group`. The compiler refuses them today, and for some it
-  names a method of another type that does not help.
+- **More of LINQ:** `Max`, `Sum` and the other functions of a whole query, `First`, `join` and `group`. The compiler
+  refuses them today, and for some it names a method of another type that does not help.
 - **A check of the model against the database.** A column that the schema renamed shows up at the first
   query.
 - **Leaving a property out.** A property with a setter is always stored.

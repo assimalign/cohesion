@@ -52,7 +52,7 @@ public abstract class ShopData : IAsyncLifetime
     internal abstract IOrmContext CreateShop();
 
     /// <summary>
-    /// Compares what the database finds with what C# finds for the same condition.
+    /// Compares what the database finds and counts with what C# finds for the same condition.
     /// </summary>
     /// <typeparam name="T">The entity class.</typeparam>
     /// <param name="query">The query for all entities in the order of <paramref name="known"/>.</param>
@@ -66,13 +66,21 @@ public abstract class ShopData : IAsyncLifetime
         {
             await using IOrmContext shop = CreateShop();
             Func<T, bool> match = condition.Compile();
-            string expected = Name(known.Where(item => Match(match, item)));
+            T[] matches = [.. known.Where(item => Match(match, item))];
+            string expected = Name(matches);
 
             string found = Name(await query(shop).Where(condition).ToListAsync());
 
             if (found != expected)
             {
                 differences.Add($"{condition} finds {found}, and C# finds {expected}: {Statements[^1]}");
+            }
+
+            int count = await query(shop).Where(condition).CountAsync();
+
+            if (count != matches.Length)
+            {
+                differences.Add($"{condition} counts {count}, and C# counts {matches.Length}: {Statements[^1]}");
             }
         }
 

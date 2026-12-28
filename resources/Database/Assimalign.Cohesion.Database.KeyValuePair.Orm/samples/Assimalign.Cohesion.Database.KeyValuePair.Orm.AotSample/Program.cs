@@ -72,7 +72,7 @@ internal static class Program
         await using ShopContext shop = new(client);
         Check("model: a key and the values for each class", shop.Model.ToString()!.Split('\n').Select(line => line.TrimEnd()).Where(line => line.Length > 0),
         [
-            "customers/{id} = { id, name, email, homeStreet, homeCity, level, channels, labels }",
+            "customers/{id} = { id, name, email, homeStreet, homeCity, level, channels, labels, version }",
             "customers/{id}/profile = { biography, birthDate, photo }",
             "customers/{id}/carts/{day}/{number} = { day, number, discount, reserved }",
             "customers/{id}/carts/{day}/{number}/items/{sku} = { sku, quantity, weight }",
@@ -88,13 +88,13 @@ internal static class Program
         [
             "8",
             """categories/1 {"id":1,"name":"Reading"}""",
-            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","name":"Ada","email":"ada@example.org","homeStreet":"1 Main_St","homeCity":"London","level":1,"channels":3,"labels":["first","vip"]}""",
+            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","name":"Ada","email":"ada@example.org","homeStreet":"1 Main_St","homeCity":"London","level":1,"channels":3,"labels":["first","vip"],"version":1}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/carts/2026-01-10/1 {"day":"2026-01-10","number":1,"discount":2.50,"reserved":1080000000000}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/carts/2026-01-10/1/items/BOOK~12 {"sku":"BOOK/2","quantity":1,"weight":1.5}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/carts/2026-01-10/1/items/PEN {"sku":"PEN","quantity":3,"weight":0.1}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/carts/2026-01-10/2 {"day":"2026-01-10","number":2}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/profile {"biography":"Wrote the first program.","birthDate":"1815-12-10","photo":"AQL/"}""",
-            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02","name":"Grace","level":0,"channels":0,"labels":[]}"""
+            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02","name":"Grace","level":0,"channels":0,"labels":[],"version":1}"""
         ]);
     }
 
@@ -151,13 +151,13 @@ internal static class Program
         [
             "8 0",
             """categories/1 {"id":1,"name":"Books"}""",
-            """customers/00000000-0000-0000-0000-000000000000 {"id":"00000000-0000-0000-0000-000000000000","name":"Linus","level":0,"channels":0,"labels":[]}""",
+            """customers/00000000-0000-0000-0000-000000000000 {"id":"00000000-0000-0000-0000-000000000000","name":"Linus","level":0,"channels":0,"labels":[],"version":1}""",
             """customers/00000000-0000-0000-0000-000000000000/carts/2026-01-10/3 {"day":"2026-01-10","number":3}""",
-            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","name":"Ada Lovelace","homeStreet":"2 Main St","level":1,"channels":3,"labels":["first","vip","changed"]}""",
+            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01","name":"Ada Lovelace","homeStreet":"2 Main St","level":1,"channels":3,"labels":["first","vip","changed"],"version":2}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/carts/2026-01-10/1 {"day":"2026-01-10","number":1,"discount":2.50,"reserved":1080000000000}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/carts/2026-01-10/1/items/BOOK~12 {"sku":"BOOK/2","quantity":1,"weight":1.5}""",
             """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a01/carts/2026-01-10/1/items/MUG {"sku":"MUG","quantity":7,"weight":0.4}""",
-            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02","name":"Grace","level":0,"channels":0,"labels":[]}"""
+            """customers/6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02 {"id":"6b0a4d8e-5a0b-4f0e-9d49-2f1f5c1f3a02","name":"Grace","level":0,"channels":0,"labels":[],"version":1}"""
         ]);
     }
 
@@ -167,7 +167,8 @@ internal static class Program
         Check("refused: saves that the entries do not allow",
         [
             await RefuseAsync(client, shop => shop.Categories.Add(new Category(1, "Again"))),
-            await RefuseAsync(client, shop => shop.Customers.Remove(new CustomerEntity { Id = _ada })),
+            await RefuseAsync(client, shop => shop.Customers.Remove(new CustomerEntity { Id = _ada, Version = 2 })),
+            await RefuseAsync(client, shop => shop.Customers.Update(new CustomerEntity { Id = _ada, Name = "Late", Version = 1 })),
             await RefuseAsync(client, shop => shop.Categories.Update(new Category(9, "Gone"))),
             await RefuseAsync(client, shop => shop.Categories.Add(new Category(2, new string('x', 9_000)))),
             await RefuseAsync(client, shop => shop.Items.Add(new CartItemEntity(null, "PEN", 1, 0.1))),
@@ -176,6 +177,7 @@ internal static class Program
         [
             "AlreadyExists: CategoryEntity cannot be saved, because its key is taken.",
             "StillReferenced: CustomerEntity cannot be removed, because other entries are stored under it. Load them with FindWithChildrenAsync and remove them as well.",
+            "Outdated: CustomerEntity cannot be saved, because its entry changed after this version of it was read. Read it again before saving.",
             "NotFound: CategoryEntity cannot be saved, because its entry is not in the database any more.",
             "Unknown: CategoryEntity cannot be saved, because its entry is too large. The inner exception has the size and the limit.",
             "ValueMissing: The key of CartItemEntity has no value.",
