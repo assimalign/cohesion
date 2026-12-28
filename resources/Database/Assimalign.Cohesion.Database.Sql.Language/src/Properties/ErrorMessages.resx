@@ -105,7 +105,6 @@
   <data name="SqlQueryParserParseNiladicVoid" xml:space="preserve"><value>The precision argument of {0} is not supported.</value></data>
   <data name="SqlQueryParserParseNiladicVoid2" xml:space="preserve"><value>{0} is written without parentheses.</value></data>
   <data name="SqlQueryParserParseStandardFormVoid" xml:space="preserve"><value>Unknown EXTRACT field '{0}'.</value></data>
-  <data name="SqlQueryParserExpectWordVoid" xml:space="preserve"><value>Expected {0} in the function form.</value></data>
   <data name="SqlQueryParserParseSingleValueRowVoid" xml:space="preserve"><value>Expected a value in the VALUES row; an empty row is not allowed.</value></data>
   <data name="QueryParserMakeTypedLiteralDiagnostic" xml:space="preserve"><value>Invalid {0} literal: {1}</value></data>
   <data name="QueryParserTryParseTypedLiteralVoid" xml:space="preserve"><value>The {0}'...' SQL literal form is not supported.</value></data>
@@ -249,4 +248,9 @@
   <data name="RulesValidateSqlDomainNameArgument2" xml:space="preserve"><value>'{0}' is reserved by the SQL dialect and cannot name a domain.</value></data>
   <data name="RulesValidateSqlDomainNameArgument3" xml:space="preserve"><value>'{0}' is a pseudo-type's name and cannot name a domain.</value></data>
   <data name="RulesValidateSqlDomainNameArgument4" xml:space="preserve"><value>'{0}' is a built-in SQL type name and cannot name a domain.</value></data>
+  <data name="UserTokenInvalid" xml:space="preserve"><value>Invalid token in a user statement.</value></data>
+  <data name="UserTokenHidden" xml:space="preserve"><value>a token in a user statement</value></data>
+  <data name="UserPasswordExpected" xml:space="preserve"><value>Expected a quoted password or an @parameter.</value></data>
+  <data name="UserOriginExpected" xml:space="preserve"><value>Expected a string literal for the external identity.</value></data>
+  <data name="UserRoleExpected" xml:space="preserve"><value>Expected READER, WRITER or OWNER.</value></data>
 </root>

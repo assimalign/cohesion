@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Threading;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
@@ -39,6 +41,9 @@ internal sealed partial class SqlPlanExecutor
         var snapshot = statement.RequireCatalogSnapshot();
         return view.Schema == "COHESION_SCHEMA" ? view.Name switch
         {
+            "USERS" => EnumerateUserRows(statement.AuthorizationSession
+                ?? throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.AuthorizationSessionMissing),
+                cancellationToken),
             "OBJECT_OWNERSHIP" => EnumerateOwnershipRows(snapshot, statement.DatabaseName, cancellationToken),
             SqlSystemViews.FunctionsView => EnumerateFunctionRows(_definitions.Functions.Catalog, snapshot),
             "TYPES" => EnumerateTypeRows(false, snapshot),
@@ -46,6 +51,23 @@ internal sealed partial class SqlPlanExecutor
             "DOMAINS" => EnumerateTypeRows(true, snapshot),
             _ => EnumerateSystemViewRows(view, statement, cancellationToken),
         } : EnumerateSystemViewRows(view, statement, cancellationToken);
+    }
+
+    private static IEnumerable<object?[]> EnumerateUserRows(SqlDatabaseSession session, CancellationToken cancellationToken)
+    {
+        session.RequireRole?.Invoke(DatabaseRole.Owner);
+        var image = session.Database.Principals.Current;
+        foreach (var entry in image.Entries.Values.OrderBy(item => item.Principal.Name.Value, StringComparer.OrdinalIgnoreCase))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var principal = entry.Principal;
+            var origin = principal.Origin;
+            bool group = origin?.Kind == DatabasePrincipalOriginKind.ExternalGroup;
+            yield return [principal.Name.Value, principal.Role.ToString().ToUpperInvariant(),
+                origin is null ? "PASSWORD" : group ? "GROUP" : "SUBJECT", origin?.Issuer,
+                group ? null : origin?.Value, group ? origin?.Value : null,
+                image.Declared.Contains(principal.Name) ? "YES" : "NO"];
+        }
     }
 
     private IEnumerable<object?[]> EnumerateSystemViewRows(

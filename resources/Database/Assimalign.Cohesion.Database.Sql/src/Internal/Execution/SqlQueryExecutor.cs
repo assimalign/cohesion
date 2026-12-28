@@ -181,7 +181,12 @@ internal sealed partial class SqlQueryExecutor
     internal async Task<DatabaseResult> ExecuteSequencesAsync(SqlPlanExecutor executor, SqlPlan plan, SqlStatementContext statement,
         SqlDatabaseSession? session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null, Location? rootLocation = null)
     {
-        using var sequences = await SqlSequenceExecution.OpenAsync(_catalog, statement, session?.SequenceState ?? new SqlSequenceSessionState(), cancellationToken, usage ?? plan.SequenceUsage).ConfigureAwait(false);
+        if (session is null)
+        {
+            throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.AuthorizationSessionMissing);
+        }
+        using var sequences = await SqlSequenceExecution.OpenAsync(_catalog, statement, session,
+            cancellationToken, usage ?? plan.SequenceUsage).ConfigureAwait(false);
         sequences.Enter();
         return await executor.ExecuteRootAsync(plan, statement, cancellationToken, session, rootLocation).ConfigureAwait(false);
     }

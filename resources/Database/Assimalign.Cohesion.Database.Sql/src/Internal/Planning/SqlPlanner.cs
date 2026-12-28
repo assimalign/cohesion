@@ -219,6 +219,9 @@ internal sealed partial class SqlPlanner
         ValidateFunctionCalls(expression);
         return expression switch
         {
+            SqlCreateUserExpression create => new SqlUserPlan("CreateUser", create.Name),
+            SqlAlterUserExpression alter => new SqlUserPlan("AlterUser", alter.Name),
+            SqlDropUserExpression drop => new SqlUserPlan("DropUser", drop.Name),
             SqlCreateSequenceExpression or SqlAlterSequenceExpression or SqlDropSequenceExpression => new SqlSequencePlan(expression),
             SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
                 or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression

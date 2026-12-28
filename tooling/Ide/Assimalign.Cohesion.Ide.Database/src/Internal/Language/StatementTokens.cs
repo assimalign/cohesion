@@ -26,8 +26,12 @@ internal sealed class StatementTokens
 {
     private static readonly HashSet<string> _sqlReserved = new(SqlLanguageProfile.RecognizedUnsupportedVocabulary,
         StringComparer.OrdinalIgnoreCase);
-    // The SQL parser accepts SCHEMA contextually in CREATE and DROP.
-    private static readonly string[] _sqlKeywords = [.. SqlLanguageProfile.Instance.Keywords, "SCHEMA"];
+    // SQL treats SCHEMA and the user DDL vocabulary as contextual words.
+    private static readonly string[] _sqlKeywords =
+    [
+        .. SqlLanguageProfile.Instance.Keywords, "SCHEMA", "USER", "ROLE", "PASSWORD", "ISSUER",
+        "SUBJECT", "EXTERNAL", "PROVIDER", "READER", "WRITER", "OWNER"
+    ];
     // The OQL parser recognizes DML and join verbs contextually, outside Profile.Keywords.
     private static readonly string[] _oqlKeywords =
     [

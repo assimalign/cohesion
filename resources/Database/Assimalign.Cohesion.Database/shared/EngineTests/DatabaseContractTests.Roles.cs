@@ -17,10 +17,13 @@ namespace Assimalign.Cohesion.Database.Tests;
 
 public sealed partial class DatabaseContractTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database] - A session with less than the owner's role is refused every request and executes none")]
+    // A model that admits lower roles specifies the requests it grants them.
+    static partial void RequiredRole(ProtocolFrame request, ref DatabaseRole required);
+
+    [Theory(DisplayName = "Cohesion Test [Database] - Each request requires the role its model specifies")]
     [InlineData(DatabaseRole.Reader)]
     [InlineData(DatabaseRole.Writer)]
-    public async Task Request_LowerRole_ShouldBeRefused(DatabaseRole role)
+    public async Task Request_LowerRole_ShouldNeedTheRoleOfItsModel(DatabaseRole role)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -44,12 +47,20 @@ public sealed partial class DatabaseContractTests
         {
             await TestWire.ConnectAsync(listener, "Sales", async channel =>
             {
-                // Act: the refusal answers the first frame, so nothing after it is sent.
-                var failure = FindFailure(await SendRequestAsync(channel, [request[0]], token));
+                var required = DatabaseRole.Owner;
+                RequiredRole(request[0], ref required);
+
+                // Act: a refusal answers the first frame.
+                var failure = FindFailure(await SendRequestAsync(channel, role >= required ? request : [request[0]], token));
 
                 // Assert
+                if (role >= required)
+                {
+                    failure.ShouldBeNull();
+                    return;
+                }
                 failure.ShouldBe((ProtocolErrorCode.ExecutionFailure, "CK07106",
-                    $"The request needs the role Owner, and principal 'tester' has the role {role}."));
+                    $"The request needs the role {required}, and principal 'tester' has the role {role}."));
                 if (EndsAfterFailure)
                 {
                     (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();

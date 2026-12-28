@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
@@ -69,6 +70,10 @@ namespace Assimalign.Cohesion.Database.Sql;
 public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQueryRequest>
 {
     private SqlSequenceSessionState? _sequenceState;
+    private SqlUserChange? _userChange;
+    // Only a server session supplies a role check. Embedded code owns the database.
+    internal Action<DatabaseRole>? RequireRole { get; set; }
+
     internal SqlSequenceSessionState SequenceState => _sequenceState ??= new SqlSequenceSessionState();
 
     internal bool HasRetainedState => _sequenceState is { Values.Count: > 0 } ||
@@ -309,6 +314,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private ValueTask<DatabaseResult> ExecuteRequestAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt = null)
     {
         if (_database.IsClosed) { ThrowIfFencedDatabaseDisposed(); }
+        if (request.Statement.FirstError is null)
+        {
+            RequireRole?.Invoke(SqlStatementRole.Of(request.Statement.SqlExpression));
+        }
         // Refuse before a competing request can replace the active export's timer state.
         // The export's own internal request still uses the ordinary execution pipeline.
         if (Volatile.Read(ref _copyOperation) is { } copy && !ReferenceEquals(copy.Request, request))
@@ -384,6 +393,13 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         {
             if (IsSelfCommitting(request) && CurrentTransaction is null)
             {
+                // Derive a verifier before acquiring any DDL lease, definition lock or storage
+                // admission. Only this execution owns it, even for a reusable typed request.
+                if (request.Statement.FirstError is null &&
+                    request.Statement.SqlExpression is SqlCreateUserExpression or SqlAlterUserExpression or SqlDropUserExpression)
+                {
+                    _userChange = SqlUserChange.Bind(request);
+                }
                 // Wait before taking any DDL lease or object grant. Keep the
                 // pause awaiter out of the state saved by every suspended query.
                 var admission = _database.Catalog.WaitForAdmissionAsync(cancellationToken);
@@ -455,6 +471,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             }
             finally
             {
+                if (!IsTransactionControl(request)) { _userChange = null; }
                 ReleaseStatementResources(_lastStatementMetrics);
                 try { _database.TableReclamation.ExitStatement(readerEpoch); }
                 finally { ExitExecution(request); }
@@ -741,7 +758,8 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                     // snapshot must see writers that committed while the statement waited for a lock
                     // (a cascade's index deletes did, until #1370 matched them by stamps).
                     var scope = new SqlStatementContext(transaction.Context, _coordinator, _provisioningSchema,
-                        _database.Name.ToString(), transaction.CatalogSnapshot, transactionStart: transaction.TransactionStart, resultPreparation: ResultPreparation);
+                        _database.Name.ToString(), transaction.CatalogSnapshot, transactionStart: transaction.TransactionStart,
+                        resultPreparation: ResultPreparation, authorizationSession: this);
                     scope.Metrics.IsInTransaction = true;
                     _lastStatementMetrics = scope.Metrics;
                     var result = request.Statement.SqlExpression is SqlCreateFunctionExpression replacement
@@ -838,7 +856,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             // A statement that began again keeps its transaction, whose own snapshot is the one of the first try.
             var scope = new SqlStatementContext(context, _coordinator, _provisioningSchema,
                 _database.Name.ToString(), null, _ddlLockOwner, ProvisioningProgress, scriptReceipt, transactionStart, ResultPreparation,
-                _tries == 0 ? null : context.CaptureCommittedSnapshot());
+                _tries == 0 ? null : context.CaptureCommittedSnapshot(), authorizationSession: this);
             _lastStatementMetrics = scope.Metrics;
             var cache = request.IsSessionText && _provisioningSchema is null && scriptReceipt is null
                 ? _database.PlanCache : null;
@@ -996,6 +1014,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
     private Task<DatabaseResult> ExecuteDataOrExplainCoreAsync(SqlQueryRequest request, SqlStatementContext scope, CancellationToken cancellationToken,
         SqlPlanCache? cache = null)
     {
+        if (_userChange is { } change)
+        {
+            return change.ExecuteAsync(_database.Principals, scope, cancellationToken);
+        }
         if (request.Statement.SqlExpression is not SqlExplainExpression explain)
         {
             if (ResultPreparation is not null && IsSelfCommitting(request))

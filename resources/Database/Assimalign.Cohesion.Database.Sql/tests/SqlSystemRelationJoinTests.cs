@@ -35,6 +35,7 @@ public sealed class SqlSystemRelationJoinTests
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
         await SeedAsync(session);
         await session.ExecuteAsync("CREATE TABLE collections(a INT[], b TEXT[])", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE USER app FROM EXTERNAL PROVIDER ISSUER 'org' SUBJECT 'app' ROLE reader", cancellationToken: CancellationToken.None);
         var source = await RowsAsync(session, $"SELECT {key} FROM {schema}.{name}");
         source.ShouldNotBeEmpty();
         var keys = source.Select(row => (string)row[0]!).Distinct().OrderBy(value => value, StringComparer.Ordinal).ToArray();

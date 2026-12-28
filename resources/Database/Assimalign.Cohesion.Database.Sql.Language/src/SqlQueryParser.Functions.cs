@@ -121,6 +121,6 @@ public sealed partial class SqlQueryParser
     private void ExpectWord(ref TokenLexer lexer, string word)
     {
         if (IsWord(ref lexer, word)) { Advance(ref lexer); }
-        else { AddSyntaxDiagnostic(ref lexer, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlQueryParserExpectWordVoid, word)); }
+        else { AddExpectedDiagnostic(ref lexer, word); }
     }
 }

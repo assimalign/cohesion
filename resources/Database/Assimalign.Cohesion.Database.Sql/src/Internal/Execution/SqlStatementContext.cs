@@ -22,9 +22,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal readonly struct SqlStatementContext
 {
     private readonly long _transactionStartTicks;
-    // Root execution can attach its session in the existing database-name identity slot.
-    // Provisioning still shares its name pair. Neither contexts nor name pairs grow;
-    // explicitly permitted nested SELECTs inherit that identity.
+    // Only roots that can spill attach an execution session in the database-name slot.
+    // Keep the receipt with the other provisioning data so the separate authorization
+    // session fits in the same statement footprint.
     private readonly object _names;
 
     internal SqlStatementContext(
@@ -38,10 +38,12 @@ internal readonly struct SqlStatementContext
         SqlCatalogScriptPublication? scriptReceipt = null,
         DateTimeOffset? transactionStart = null,
         SqlResultPreparation? resultPreparation = null,
-        TransactionSnapshot? snapshot = null)
+        TransactionSnapshot? snapshot = null,
+        SqlDatabaseSession? authorizationSession = null)
     {
         _transactionStartTicks = (transactionStart ?? DateTimeOffset.UtcNow).UtcTicks;
-        _names = provisioningSchema is null ? databaseName : new ProvisioningNames(provisioningSchema, databaseName);
+        _names = provisioningSchema is null && scriptReceipt is null ? databaseName
+            : new ProvisioningNames(provisioningSchema, databaseName, scriptReceipt);
         Transaction = transaction;
         Coordinator = coordinator;
         Snapshot = snapshot ?? transaction.Snapshot;
@@ -49,7 +51,7 @@ internal readonly struct SqlStatementContext
         Metrics.CatalogSnapshot = catalogSnapshot;
         DdlLockOwner = ddlLockOwner ?? transaction.Sequence;
         ProvisioningProgress = provisioningProgress;
-        ScriptReceipt = scriptReceipt;
+        AuthorizationSession = authorizationSession;
         Metrics.ResultPreparation = resultPreparation;
     }
 
@@ -71,7 +73,12 @@ internal readonly struct SqlStatementContext
     internal Action<long, long?>? ProvisioningProgress { get; }
 
     /// <summary>Gets the receipt published only by this statement's explicit commit.</summary>
-    internal SqlCatalogScriptPublication? ScriptReceipt { get; }
+    internal SqlCatalogScriptPublication? ScriptReceipt => (_names as ProvisioningNames)?.Receipt;
+
+    /// <summary>
+    /// Gets the session responsible for permission checks, independent of spill eligibility.
+    /// </summary>
+    internal SqlDatabaseSession? AuthorizationSession { get; }
 
     /// <summary>
     /// Gets the database's transaction coordinator.
@@ -162,12 +169,14 @@ internal readonly struct SqlStatementContext
     [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlStatementContext.ProvisioningNames.DebugView))]
     private sealed class ProvisioningNames
     {
-        internal ProvisioningNames(string? schema, object database)
+        internal ProvisioningNames(string? schema, object database, SqlCatalogScriptPublication? receipt)
         {
             Schema = schema;
             Database = database;
+            Receipt = receipt;
         }
 
+        internal SqlCatalogScriptPublication? Receipt { get; }
         internal string? Schema { get; }
         internal object Database { get; private set; }
         internal void AttachSession(SqlDatabaseSession session) => Database = session;

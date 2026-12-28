@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Protocol;
-using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Sql.Protocol;
@@ -301,6 +300,16 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseModelServerSess
             }
             _lateCopyAcknowledgment = 0;
 
+            if (frame.Value.Type is (ProtocolMessageType)SqlProtocolMessageType.Execute or (ProtocolMessageType)SqlProtocolMessageType.CopyTo
+                && !LoginIsCurrent(_databaseSession!.Database.Principals))
+            {
+                _closeReason = SqlDatabaseEventSource.CloseReason.LoginExpired;
+                string message = ErrorMessages.LoginExpired;
+                await TryWriteErrorAsync(ProtocolErrorCode.NotAuthorized, message,
+                    DatabaseWire.ErrorDiagnostic("CK07110", message)).ConfigureAwait(false);
+                return;
+            }
+
             switch (frame.Value.Type)
             {
                 case (ProtocolMessageType)SqlProtocolMessageType.CopyTo:
@@ -393,8 +402,6 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseModelServerSess
 
         try
         {
-            // Every request needs the owner: no statement says yet which lower role may send it.
-            ThrowIfNotPermitted(DatabaseRole.Owner);
             if (tooLarge) { throw SqlExecutionException.RequestMemory(RequestMemoryLimit); }
             ThrowIfBlank(message.Statement, ErrorMessages.StatementMissing);
             result = await _databaseSession.ExecuteAsync(message.Statement, parameters, cancellationToken).ConfigureAwait(false);
@@ -599,7 +606,11 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseModelServerSess
 
     /// <inheritdoc />
     protected override async ValueTask CreateDatabaseSessionAsync(SqlDatabase database, CancellationToken cancellationToken)
-        => _databaseSession = await database.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+    {
+        var session = await database.CreateSessionAsync(cancellationToken).ConfigureAwait(false);
+        session.RequireRole = ThrowIfNotPermitted;
+        _databaseSession = session;
+    }
 
     /// <inheritdoc />
     protected override void ReportPeerClosed() => _closeReason = SqlDatabaseEventSource.CloseReason.PeerClosed;

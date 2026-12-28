@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Security;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Transactions;
@@ -18,6 +19,7 @@ internal sealed class SqlSequenceExecution : IDisposable
     private static readonly AsyncLocal<SqlSequenceExecution?> _current = new();
     private static readonly string _transactionEnded = ErrorMessages.SequenceTransactionEnded;
     private readonly SqlCatalog _catalog;
+    private readonly Action<DatabaseRole>? _requireRole;
     private readonly SqlSequenceSessionState _session;
     private readonly IReadOnlyList<SqlCatalogSequence> _sequences;
     private readonly SqlSequenceExecution? _previous;
@@ -27,9 +29,12 @@ internal sealed class SqlSequenceExecution : IDisposable
     private SqlCatalogSequence? _lastResolved;
     private readonly CancellationToken _cancellationToken;
 
-    private SqlSequenceExecution(SqlCatalog catalog, SqlSequenceSessionState session,
+    private SqlSequenceExecution(SqlCatalog catalog, SqlDatabaseSession session,
         IReadOnlyList<SqlCatalogSequence> sequences, CancellationToken cancellationToken)
-    { _catalog = catalog; _session = session; _sequences = sequences; _previous = Current; _cancellationToken = cancellationToken; }
+    {
+        _requireRole = session.RequireRole;
+        _catalog = catalog; _session = session.SequenceState; _sequences = sequences; _previous = Current; _cancellationToken = cancellationToken;
+    }
 
     internal static SqlSequenceExecution? Current => _current.Value;
     internal static Action<TransactionContext>? AfterSequenceGrant { get; set; }
@@ -75,7 +80,7 @@ internal sealed class SqlSequenceExecution : IDisposable
     // Grants belong to that owner, including failed statements, cancellation and disposal;
     // the session/coordinator's existing commit/rollback/timeout cleanup releases them.
     internal static async ValueTask<SqlSequenceExecution> OpenAsync(SqlCatalog catalog, SqlStatementContext statement,
-        SqlSequenceSessionState session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null)
+        SqlDatabaseSession session, CancellationToken cancellationToken, SqlSequenceUsage? usage = null)
     {
         // Identity/default binding pins an object id. One immutable incarnation needs no
         // temporary directory, ordering buffer or copied singleton collection.
@@ -91,7 +96,7 @@ internal sealed class SqlSequenceExecution : IDisposable
             }
             return new SqlSequenceExecution(catalog, session, sequence?.Singleton ?? Array.Empty<SqlCatalogSequence>(), cancellationToken);
         }
-        var captured = new List<SqlCatalogSequence>(usage is null || usage.DynamicNames ? catalog.Sequences : ResolveNames(catalog, session, usage));
+        var captured = new List<SqlCatalogSequence>(usage is null || usage.DynamicNames ? catalog.Sequences : ResolveNames(catalog, session.SequenceState, usage));
         captured.Sort(static (left, right) => left.ObjectId.CompareTo(right.ObjectId));
         var current = new List<SqlCatalogSequence>(captured.Count);
         for (int i = 0; i < captured.Count; i++)
@@ -176,6 +181,7 @@ internal sealed class SqlSequenceExecution : IDisposable
             { throw new SqlPlanningException("CS04068", ErrorMessages.SequenceCurrentUndefined); }
             return last;
         }
+        _requireRole?.Invoke(DatabaseRole.Writer);
         if (operation == "SETVAL")
         {
             if (value is not (sbyte or short or int or long) || isCalled is not bool called)

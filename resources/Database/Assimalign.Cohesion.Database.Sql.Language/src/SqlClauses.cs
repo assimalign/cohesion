@@ -45,6 +45,21 @@ public static class SqlClauses
     /// <summary>A <c>CREATE SCHEMA</c> SQL namespace definition.</summary>
     public const string CreateSchema = "CREATE SCHEMA";
 
+    /// <summary>
+    /// The <c>CREATE USER</c> statement.
+    /// </summary>
+    public const string CreateUser = "CREATE USER";
+
+    /// <summary>
+    /// The <c>ALTER USER</c> statement.
+    /// </summary>
+    public const string AlterUser = "ALTER USER";
+
+    /// <summary>
+    /// The <c>DROP USER</c> statement.
+    /// </summary>
+    public const string DropUser = "DROP USER";
+
     /// <summary>Creates a standalone sequence.</summary>
     public const string CreateSequence = "CREATE SEQUENCE";
 

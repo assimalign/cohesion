@@ -280,7 +280,7 @@ public sealed class SqlSequenceSqlTests
         await Exec(session, "CREATE SEQUENCE s");
         await using var transaction = await session.BeginTransactionAsync(CancellationToken.None);
         using var execution = await SqlSequenceExecution.OpenAsync(database.Catalog, new SqlStatementContext(transaction.Context, database.Coordinator),
-            session.SequenceState, CancellationToken.None);
+            session, CancellationToken.None);
         execution.Enter();
         var evaluator = SqlExpressionEvaluator.ForExecution(null);
         var call = new SqlBoundSequence("NEXTVAL", [new SqlBoundConstant("s")]);
