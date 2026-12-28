@@ -5,40 +5,116 @@
 		<Platform Name="x86" />
 	</Configurations>
 	<Folder Name="/Database/">
-		<File Path="../../docs/resources/Database/DESIGN.md" />
 		<File Path="Directory.Build.props" />
 		<File Path="Directory.Build.targets" />
+		<File Path="FormatProbeTests.targets" />
 		<File Path="ModelArchitecture.targets" />
 		<File Path="README.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/docs/">
+		<File Path="Assimalign.Cohesion.Database/docs/CONVENTIONS.md" />
 		<File Path="Assimalign.Cohesion.Database/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database/docs/ERROR-CODES.md" />
 		<File Path="Assimalign.Cohesion.Database/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/sharedNameTests/">
+		<File Path="Assimalign.Cohesion.Database/shared/DatabaseNameTests/DatabaseNameCases.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/shared/Engine/">
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseCheckpointWorker.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseCreation.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseDeclarations.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseEngineBuilderState.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseEngineOptionChecks.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseExceptionExtensions.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseFailure.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseFileLease.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseFileNames.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseFiles.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseLaneWorker.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseLoginPolicy.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseMaintenanceWorker.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseMemoryFiles.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseModelServerSession.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePasswordLogin.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePasswordVerifier.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePrincipal.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePrincipalDeclarations.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePrincipalOrigin.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePrincipalOriginKind.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePrincipalStore.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabasePurgeResult.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseRecoveryPreflight.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseRequestMemory.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseRootDirectory.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseServerAcceptLoop.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseServerOpens.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseStatementCache.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseStatementEntry.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseTempSpace.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseVersionPurgeWorker.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseWire.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseWorkerLanes.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseWorkerLimits.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseWorkerPass.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseWriteResult.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/Engine/DatabaseWriteWorker.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/shared/EngineTests/">
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.ClosedDatabase.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Damage.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Failures.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Handshake.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.HandshakeRecord.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Header.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.IndexWorkers.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Links.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Listener.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Opens.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Ownership.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Passwords.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Principals.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Recovery.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.Roles.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.SideBySide.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.UndoSpill.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseContractTests.VersionPurge.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseStatementCacheTests.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/DatabaseWireFailureTests.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/HeapProcess.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/HeldEnd.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/HeldFile.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/LinkTheoryAttribute.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/PoolTrimLedger.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/ReadOnlyFileFactAttribute.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/SpillRoot.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/TestWire.cs" />
+		<File Path="Assimalign.Cohesion.Database/shared/EngineTests/UnixFactAttribute.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/shared/EventThrottle/">
+		<File Path="Assimalign.Cohesion.Database/shared/EventThrottle/DatabaseEventThrottle.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/shared/EventThrottleTests/">
+		<File Path="Assimalign.Cohesion.Database/shared/EventThrottleTests/EventThrottleAssertions.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/src/">
 		<Project Path="Assimalign.Cohesion.Database/src/Assimalign.Cohesion.Database.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database/tests/">
 		<Project Path="Assimalign.Cohesion.Database/tests/Assimalign.Cohesion.Database.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/docs/">
-		<File Path="Assimalign.Cohesion.Database.Testing/docs/DESIGN.md" />
-		<File Path="Assimalign.Cohesion.Database.Testing/docs/OVERVIEW.md" />
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/">
+		<File Path="Assimalign.Cohesion.Database.Blob/README.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/">
-		<Project Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/Assimalign.Cohesion.Database.SampleHost.csproj" />
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/docs/">
+		<File Path="Assimalign.Cohesion.Database.Blob/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Blob/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/src/">
-		<Project Path="Assimalign.Cohesion.Database.Testing/src/Assimalign.Cohesion.Database.Testing.csproj" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/tests/">
-		<Project Path="Assimalign.Cohesion.Database.Testing/tests/Assimalign.Cohesion.Database.Testing.Tests.csproj" />
-		<Project Path="Assimalign.Cohesion.Database.Testing/tests/Assimalign.Cohesion.Database.Testing.TestHost.csproj" />
-	</Folder>
-	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/" />
-	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/fixtures/">
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/fixtures/" />
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/fixtures/Assimalign.Cohesion.Database.Blob.StreamingFixture/">
 		<Project Path="Assimalign.Cohesion.Database.Blob/fixtures/Assimalign.Cohesion.Database.Blob.StreamingFixture/Assimalign.Cohesion.Database.Blob.StreamingFixture.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/src/">
@@ -47,12 +123,15 @@
 	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Blob/tests/Assimalign.Cohesion.Database.Blob.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/" />
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/">
+		<File Path="Assimalign.Cohesion.Database.Blob.Client/README.md" />
+	</Folder>
 	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/docs/">
 		<File Path="Assimalign.Cohesion.Database.Blob.Client/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Blob.Client/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/fixtures/">
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/fixtures/" />
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/fixtures/Assimalign.Cohesion.Database.Blob.Client.StreamingFixture/">
 		<Project Path="Assimalign.Cohesion.Database.Blob.Client/fixtures/Assimalign.Cohesion.Database.Blob.Client.StreamingFixture/Assimalign.Cohesion.Database.Blob.Client.StreamingFixture.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/src/">
@@ -61,8 +140,23 @@
 	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Client/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Blob.Client/tests/Assimalign.Cohesion.Database.Blob.Client.Tests.csproj" />
 	</Folder>
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/" />
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/docs/">
+		<File Path="Assimalign.Cohesion.Database.Blob.Protocol/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Blob.Protocol/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/src/">
+		<Project Path="Assimalign.Cohesion.Database.Blob.Protocol/src/Assimalign.Cohesion.Database.Blob.Protocol.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Blob.Protocol/tests/Assimalign.Cohesion.Database.Blob.Protocol.Tests.csproj" />
+	</Folder>
 	<Folder Name="/Database/Models/Cache/Assimalign.Cohesion.Database.Cache/">
 		<File Path="Assimalign.Cohesion.Database.Cache/README.md" />
+	</Folder>
+	<Folder Name="/Database/Models/Cache/Assimalign.Cohesion.Database.Cache/docs/">
+		<File Path="Assimalign.Cohesion.Database.Cache/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Cache/docs/OVERVIEW.md" />
 	</Folder>
 	<Folder Name="/Database/Models/Cache/Assimalign.Cohesion.Database.Cache/src/">
 		<Project Path="Assimalign.Cohesion.Database.Cache/src/Assimalign.Cohesion.Database.Cache.csproj" />
@@ -84,24 +178,41 @@
 	<Folder Name="/Database/Models/Cache/Assimalign.Cohesion.Database.Cache.Language/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Cache.Language/tests/Assimalign.Cohesion.Database.Cache.Language.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Client/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Client/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/docs/">
 		<File Path="Assimalign.Cohesion.Database.Client/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Client/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Client/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/samples/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample/">
+		<Project Path="Assimalign.Cohesion.Database.Client/samples/Assimalign.Cohesion.Database.Client.AotSample/Assimalign.Cohesion.Database.Client.AotSample.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/shared/Diagnostics/">
+		<File Path="Assimalign.Cohesion.Database.Client/shared/Diagnostics/ClientDiagnostics.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/src/">
 		<Project Path="Assimalign.Cohesion.Database.Client/src/Assimalign.Cohesion.Database.Client.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Client/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Client/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Client/tests/Assimalign.Cohesion.Database.Client.Tests.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents/" />
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents/docs/">
-		<File Path="Assimalign.Cohesion.Database.Documents/docs/OVERVIEW.md" />
 		<File Path="Assimalign.Cohesion.Database.Documents/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Documents/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents/fixtures/" />
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents/fixtures/Assimalign.Cohesion.Database.Documents.RecoveryFixture/">
 		<Project Path="Assimalign.Cohesion.Database.Documents/fixtures/Assimalign.Cohesion.Database.Documents.RecoveryFixture/Assimalign.Cohesion.Database.Documents.RecoveryFixture.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents/shared/" />
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents/shared/SearchTests/">
+		<File Path="Assimalign.Cohesion.Database.Documents/shared/SearchTests/DocumentGeoOracle.cs" />
+		<File Path="Assimalign.Cohesion.Database.Documents/shared/SearchTests/DocumentNumberOracle.cs" />
+		<File Path="Assimalign.Cohesion.Database.Documents/shared/SearchTests/DocumentPlanarOracle.cs" />
+		<File Path="Assimalign.Cohesion.Database.Documents/shared/SearchTests/DocumentSearchOracle.cs" />
+		<File Path="Assimalign.Cohesion.Database.Documents/shared/SearchTests/DocumentVectorOracle.cs" />
 	</Folder>
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents/src/">
 		<Project Path="Assimalign.Cohesion.Database.Documents/src/Assimalign.Cohesion.Database.Documents.csproj" />
@@ -111,13 +222,13 @@
 	</Folder>
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Client/" />
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Client/docs/">
-		<File Path="Assimalign.Cohesion.Database.Documents.Client/docs/OVERVIEW.md" />
 		<File Path="Assimalign.Cohesion.Database.Documents.Client/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Documents.Client/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Client/samples/">
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Client/samples/" />
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Client/samples/Assimalign.Cohesion.Database.Documents.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Documents.Client/samples/Assimalign.Cohesion.Database.Documents.AotSample/Assimalign.Cohesion.Database.Documents.AotSample.csproj" />
 	</Folder>
-
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Client/src/">
 		<Project Path="Assimalign.Cohesion.Database.Documents.Client/src/Assimalign.Cohesion.Database.Documents.Client.csproj" />
 	</Folder>
@@ -127,6 +238,7 @@
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Language/" />
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Language/docs/">
 		<File Path="Assimalign.Cohesion.Database.Documents.Language/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md" />
 		<File Path="Assimalign.Cohesion.Database.Documents.Language/docs/OVERVIEW.md" />
 	</Folder>
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Language/src/">
@@ -140,7 +252,8 @@
 		<File Path="Assimalign.Cohesion.Database.Documents.Orm/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Documents.Orm/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Orm/samples/">
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Orm/samples/" />
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Orm/samples/Assimalign.Cohesion.Database.Documents.Orm.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Documents.Orm/samples/Assimalign.Cohesion.Database.Documents.Orm.AotSample/Assimalign.Cohesion.Database.Documents.Orm.AotSample.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Orm/src/">
@@ -149,28 +262,46 @@
 	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Orm/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Documents.Orm/tests/Assimalign.Cohesion.Database.Documents.Orm.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Embedded/">
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/" />
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/docs/">
+		<File Path="Assimalign.Cohesion.Database.Documents.Protocol/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Documents.Protocol/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/src/">
+		<Project Path="Assimalign.Cohesion.Database.Documents.Protocol/src/Assimalign.Cohesion.Database.Documents.Protocol.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Documents.Protocol/tests/Assimalign.Cohesion.Database.Documents.Protocol.Tests.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Embedded/">
 		<File Path="Assimalign.Cohesion.Database.Embedded/README.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Embedded/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Embedded/docs/">
 		<File Path="Assimalign.Cohesion.Database.Embedded/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Embedded/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Embedded/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Embedded/src/">
 		<Project Path="Assimalign.Cohesion.Database.Embedded/src/Assimalign.Cohesion.Database.Embedded.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Embedded/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Embedded/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Embedded/tests/Assimalign.Cohesion.Database.Embedded.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Execution/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Execution/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Execution/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Execution/docs/">
 		<File Path="Assimalign.Cohesion.Database.Execution/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Execution/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Execution/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Execution/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Execution/shared/Parameters/">
+		<File Path="Assimalign.Cohesion.Database.Execution/shared/Parameters/ParameterBindings.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Execution/shared/Parameters/Internal/">
+		<File Path="Assimalign.Cohesion.Database.Execution/shared/Parameters/Internal/ParameterBindings.Normalize.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Execution/src/">
 		<Project Path="Assimalign.Cohesion.Database.Execution/src/Assimalign.Cohesion.Database.Execution.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Execution/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Execution/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Execution/tests/Assimalign.Cohesion.Database.Execution.Tests.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph/" />
@@ -178,9 +309,11 @@
 		<File Path="Assimalign.Cohesion.Database.Graph/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph/fixtures/" />
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/">
 		<Project Path="Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/Assimalign.Cohesion.Database.Graph.RecoveryFixture.csproj" />
 	</Folder>
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph/samples/" />
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph/samples/Assimalign.Cohesion.Database.Graph.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Graph/samples/Assimalign.Cohesion.Database.Graph.AotSample/Assimalign.Cohesion.Database.Graph.AotSample.csproj" />
 	</Folder>
@@ -203,8 +336,9 @@
 	</Folder>
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Language/" />
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Language/docs/">
-		<File Path="Assimalign.Cohesion.Database.Graph.Language/docs/OVERVIEW.md" />
 		<File Path="Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md" />
+		<File Path="Assimalign.Cohesion.Database.Graph.Language/docs/OVERVIEW.md" />
 	</Folder>
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Language/src/">
 		<Project Path="Assimalign.Cohesion.Database.Graph.Language/src/Assimalign.Cohesion.Database.Graph.Language.csproj" />
@@ -217,7 +351,8 @@
 		<File Path="Assimalign.Cohesion.Database.Graph.Orm/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Graph.Orm/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Orm/samples/">
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Orm/samples/" />
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Orm/samples/Assimalign.Cohesion.Database.Graph.Orm.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Graph.Orm/samples/Assimalign.Cohesion.Database.Graph.Orm.AotSample/Assimalign.Cohesion.Database.Graph.Orm.AotSample.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Orm/src/">
@@ -225,6 +360,25 @@
 	</Folder>
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Orm/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Graph.Orm/tests/Assimalign.Cohesion.Database.Graph.Orm.Tests.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/" />
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/docs/">
+		<File Path="Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Graph.Protocol/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/shared/" />
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/shared/Encoding/">
+		<File Path="Assimalign.Cohesion.Database.Graph.Protocol/shared/Encoding/GraphMeasuredSize.cs" />
+		<File Path="Assimalign.Cohesion.Database.Graph.Protocol/shared/Encoding/GraphTypedEncoding.cs" />
+		<File Path="Assimalign.Cohesion.Database.Graph.Protocol/shared/Encoding/GraphValueEncoding.cs" />
+		<File Path="Assimalign.Cohesion.Database.Graph.Protocol/shared/Encoding/IGraphEncodingMessages.cs" />
+		<File Path="Assimalign.Cohesion.Database.Graph.Protocol/shared/Encoding/IGraphMeasuredValues.cs" />
+	</Folder>
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/src/">
+		<Project Path="Assimalign.Cohesion.Database.Graph.Protocol/src/Assimalign.Cohesion.Database.Graph.Protocol.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Graph.Protocol/tests/Assimalign.Cohesion.Database.Graph.Protocol.Tests.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Schema/" />
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Schema/docs/">
@@ -237,6 +391,7 @@
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Schema/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Graph.Schema/tests/Assimalign.Cohesion.Database.Graph.Schema.Tests.csproj" />
 	</Folder>
+	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Schema.Migrations/" />
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/">
 		<File Path="Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Graph.Schema.Migrations/docs/OVERVIEW.md" />
@@ -247,28 +402,43 @@
 	<Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Schema.Migrations/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Graph.Schema.Migrations/tests/Assimalign.Cohesion.Database.Graph.Schema.Migrations.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Hosting/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Hosting/">
 		<File Path="Assimalign.Cohesion.Database.Hosting/README.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Hosting/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Hosting/docs/">
 		<File Path="Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Hosting/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Hosting/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Hosting/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Hosting/sharedDevelopmentFiles/">
+		<File Path="Assimalign.Cohesion.Database.Hosting/shared/DatabaseDevelopmentFiles/DatabaseDevelopmentFile.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Hosting/src/">
 		<Project Path="Assimalign.Cohesion.Database.Hosting/src/Assimalign.Cohesion.Database.Hosting.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Hosting/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Hosting/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Hosting/tests/Assimalign.Cohesion.Database.Hosting.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Indexing/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Indexing/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Indexing/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Indexing/docs/">
 		<File Path="Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Indexing/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Indexing/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Indexing/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Indexing/shared/Build/">
+		<File Path="Assimalign.Cohesion.Database.Indexing/shared/Build/IndexBuildBudget.cs" />
+		<File Path="Assimalign.Cohesion.Database.Indexing/shared/Build/IndexBuildLoop.cs" />
+		<File Path="Assimalign.Cohesion.Database.Indexing/shared/Build/IndexEntryRun.cs" />
+		<File Path="Assimalign.Cohesion.Database.Indexing/shared/Build/IndexRetirement.cs" />
+		<File Path="Assimalign.Cohesion.Database.Indexing/shared/Build/PostingBuildInput.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Indexing/shared/Maintenance/">
+		<File Path="Assimalign.Cohesion.Database.Indexing/shared/Maintenance/DatabaseIndexMaintenanceWorker.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Indexing/src/">
 		<Project Path="Assimalign.Cohesion.Database.Indexing/src/Assimalign.Cohesion.Database.Indexing.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Indexing/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Indexing/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Indexing/tests/Assimalign.Cohesion.Database.Indexing.Tests.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair/" />
@@ -276,6 +446,7 @@
 		<File Path="Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md" />
 		<File Path="Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.KeyValuePair/docs/OVERVIEW.md" />
+		<File Path="Assimalign.Cohesion.Database.KeyValuePair/docs/WIRE-PROTOCOL.md" />
 	</Folder>
 	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair/src/">
 		<Project Path="Assimalign.Cohesion.Database.KeyValuePair/src/Assimalign.Cohesion.Database.KeyValuePair.csproj" />
@@ -299,7 +470,8 @@
 		<File Path="Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.KeyValuePair.Orm/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Orm/samples/">
+	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Orm/samples/" />
+	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Orm/samples/Assimalign.Cohesion.Database.KeyValuePair.Orm.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.KeyValuePair.Orm/samples/Assimalign.Cohesion.Database.KeyValuePair.Orm.AotSample/Assimalign.Cohesion.Database.KeyValuePair.Orm.AotSample.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Orm/src/">
@@ -308,54 +480,147 @@
 	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Orm/tests/">
 		<Project Path="Assimalign.Cohesion.Database.KeyValuePair.Orm/tests/Assimalign.Cohesion.Database.KeyValuePair.Orm.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Language/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Language/docs/">
-		<File Path="Assimalign.Cohesion.Database.Language/docs/DESIGN.md" />
+	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/" />
+	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/docs/">
+		<File Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Language/src/">
+	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/src/">
+		<Project Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/src/Assimalign.Cohesion.Database.KeyValuePair.Protocol.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/tests/">
+		<Project Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/tests/Assimalign.Cohesion.Database.KeyValuePair.Protocol.Tests.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Language/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Language/docs/">
+		<File Path="Assimalign.Cohesion.Database.Language/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Language/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Language/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Language/shared/ParseMemory/">
+		<File Path="Assimalign.Cohesion.Database.Language/shared/ParseMemory/ParseMemory.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Language/shared/ParseMemoryTests/">
+		<File Path="Assimalign.Cohesion.Database.Language/shared/ParseMemoryTests/ParseMemorySweep.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Language/src/">
 		<Project Path="Assimalign.Cohesion.Database.Language/src/Assimalign.Cohesion.Database.Language.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Language/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Language/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Language/tests/Assimalign.Cohesion.Database.Language.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Memory/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Memory/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Memory/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Memory/src/">
 		<Project Path="Assimalign.Cohesion.Database.Memory/src/Assimalign.Cohesion.Database.Memory.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Memory/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Memory/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Memory/tests/Assimalign.Cohesion.Database.Memory.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Protocol/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Protocol/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Protocol/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Protocol/docs/">
 		<File Path="Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Protocol/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Protocol/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Protocol/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Protocol/shared/Login/">
+		<File Path="Assimalign.Cohesion.Database.Protocol/shared/Login/LoginMethods.cs" />
+		<File Path="Assimalign.Cohesion.Database.Protocol/shared/Login/ScramSha256.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Protocol/src/">
 		<Project Path="Assimalign.Cohesion.Database.Protocol/src/Assimalign.Cohesion.Database.Protocol.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Protocol/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Protocol/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Protocol/tests/Assimalign.Cohesion.Database.Protocol.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Security/">
+	<Folder Name="/Database/Runtime/Assimalign.Cohesion.Database.Refs/">
+		<File Path="Assimalign.Cohesion.Database.Refs/Directory.Build.props" />
+	</Folder>
+	<Folder Name="/Database/Runtime/Assimalign.Cohesion.Database.Refs/src/">
+		<Project Path="Assimalign.Cohesion.Database.Refs/src/Assimalign.Cohesion.Database.Refs.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/bin/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/bin/Debug/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/">
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.Core.dll" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.Core.pdb" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.Database.Replication.deps.json" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.Database.Replication.dll" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.Database.Replication.pdb" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.Database.Storage.dll" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.Database.Storage.pdb" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.FileSystem.dll" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.FileSystem.pdb" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.FileSystem.Physical.dll" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/bin/Debug/net10.0/Assimalign.Cohesion.FileSystem.Physical.pdb" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/obj/">
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Assimalign.Cohesion.Database.Replication.csproj.nuget.dgspec.json" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Assimalign.Cohesion.Database.Replication.csproj.nuget.g.props" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Assimalign.Cohesion.Database.Replication.csproj.nuget.g.targets" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/project.assets.json" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/project.nuget.cache" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/obj/Debug/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/">
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.cs" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimali.F6DF39C2.Up2Date" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.AssemblyInfo.cs" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.AssemblyInfoInputs.cache" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.assets.cache" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.csproj.AssemblyReference.cache" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.csproj.CoreCompileInputs.cache" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.csproj.FileListAbsolute.txt" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.dll" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.GeneratedMSBuildEditorConfig.editorconfig" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.pdb" />
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/Assimalign.Cohesion.Database.Replication.sourcelink.json" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/ref/">
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/ref/Assimalign.Cohesion.Database.Replication.dll" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/refint/">
+		<File Path="Assimalign.Cohesion.Database.Replication/src/obj/Debug/net10.0/refint/Assimalign.Cohesion.Database.Replication.dll" />
+	</Folder>
+	<Folder Name="/Database/Runtime/Assimalign.Cohesion.Database.Runtime/">
+		<File Path="Assimalign.Cohesion.Database.Runtime/Directory.Build.props" />
+	</Folder>
+	<Folder Name="/Database/Runtime/Assimalign.Cohesion.Database.Runtime/docs/">
+		<File Path="Assimalign.Cohesion.Database.Runtime/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Runtime/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Runtime/Assimalign.Cohesion.Database.Runtime/src/">
+		<Project Path="Assimalign.Cohesion.Database.Runtime/src/Assimalign.Cohesion.Database.Runtime.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Security/">
 		<File Path="Assimalign.Cohesion.Database.Security/README.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Security/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Security/docs/">
 		<File Path="Assimalign.Cohesion.Database.Security/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Security/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Security/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Security/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Security/shared/CallerClaims/">
+		<File Path="Assimalign.Cohesion.Database.Security/shared/CallerClaims/CallerClaims.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Security/src/">
 		<Project Path="Assimalign.Cohesion.Database.Security/src/Assimalign.Cohesion.Database.Security.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Security/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Security/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Security/tests/Assimalign.Cohesion.Database.Security.Tests.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql/" />
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql/docs/">
 		<File Path="Assimalign.Cohesion.Database.Sql/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Sql/docs/OVERVIEW.md" />
+		<File Path="Assimalign.Cohesion.Database.Sql/docs/WIRE-PROTOCOL.md" />
 	</Folder>
-	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql/samples/">
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql/samples/" />
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql/samples/Assimalign.Cohesion.Database.Sql.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Sql/samples/Assimalign.Cohesion.Database.Sql.AotSample/Assimalign.Cohesion.Database.Sql.AotSample.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql/samples/Assimalign.Cohesion.Database.Sql.Benchmarks/">
 		<Project Path="Assimalign.Cohesion.Database.Sql/samples/Assimalign.Cohesion.Database.Sql.Benchmarks/Assimalign.Cohesion.Database.Sql.Benchmarks.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql/src/">
@@ -381,6 +646,22 @@
 		<File Path="Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md" />
 		<File Path="Assimalign.Cohesion.Database.Sql.Language/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Language/shared/" />
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Language/shared/Types/">
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/SqlNamespaceNames.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/SqlScalarExpressionReader.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/SqlTargetListLimits.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/SqlTemporalReader.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/SqlTemporalReadException.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/SqlTypedLiteral.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/SqlTypeModifiers.cs" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Language/shared/Types/Semantics/">
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/Semantics/SqlBuiltInCastRules.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/Semantics/SqlPersistedExpressionRules.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/Semantics/SqlPersistedExpressionWalk.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Language/shared/Types/Semantics/SqlTypeResolution.cs" />
+	</Folder>
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Language/src/">
 		<Project Path="Assimalign.Cohesion.Database.Sql.Language/src/Assimalign.Cohesion.Database.Sql.Language.csproj" />
 	</Folder>
@@ -392,7 +673,8 @@
 		<File Path="Assimalign.Cohesion.Database.Sql.Orm/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Sql.Orm/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Orm/samples/">
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Orm/samples/" />
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Orm/samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Sql.Orm/samples/Assimalign.Cohesion.Database.Sql.Orm.AotSample/Assimalign.Cohesion.Database.Sql.Orm.AotSample.csproj" />
 	</Folder>
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Orm/src/">
@@ -401,10 +683,32 @@
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Orm/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Sql.Orm/tests/Assimalign.Cohesion.Database.Sql.Orm.Tests.csproj" />
 	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/" />
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/docs/">
+		<File Path="Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Protocol/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/src/">
+		<Project Path="Assimalign.Cohesion.Database.Sql.Protocol/src/Assimalign.Cohesion.Database.Sql.Protocol.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Sql.Protocol/tests/Assimalign.Cohesion.Database.Sql.Protocol.Tests.csproj" />
+	</Folder>
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/" />
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/docs/">
 		<File Path="Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Sql.Schema/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/shared/" />
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/shared/Defaults/">
+		<File Path="Assimalign.Cohesion.Database.Sql.Schema/shared/Defaults/SqlDefaultLiteralRenderer.cs" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/shared/MigrationLowering/">
+		<File Path="Assimalign.Cohesion.Database.Sql.Schema/shared/MigrationLowering/SqlMigrationDefaultLiteral.cs" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Schema/shared/MigrationLowering/SqlMigrationLowering.cs" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/shared/MigrationLowering/Internal/">
+		<File Path="Assimalign.Cohesion.Database.Sql.Schema/shared/MigrationLowering/Internal/SqlMigrationLowering.Vector.cs" />
 	</Folder>
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/src/">
 		<Project Path="Assimalign.Cohesion.Database.Sql.Schema/src/Assimalign.Cohesion.Database.Sql.Schema.csproj" />
@@ -423,181 +727,175 @@
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema.Migrations/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Sql.Schema.Migrations/tests/Assimalign.Cohesion.Database.Sql.Schema.Migrations.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Storage/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/">
 		<File Path="Assimalign.Cohesion.Database.Storage/README.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Storage/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/docs/">
 		<File Path="Assimalign.Cohesion.Database.Storage/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Storage/docs/OVERVIEW.md" />
+		<File Path="Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Storage/fixtures/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/fixtures/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/fixtures/Assimalign.Cohesion.Database.Storage.FormatProbeFixture/">
 		<Project Path="Assimalign.Cohesion.Database.Storage/fixtures/Assimalign.Cohesion.Database.Storage.FormatProbeFixture/Assimalign.Cohesion.Database.Storage.FormatProbeFixture.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/fixtures/Assimalign.Cohesion.Database.Storage.TempFixture/">
 		<Project Path="Assimalign.Cohesion.Database.Storage/fixtures/Assimalign.Cohesion.Database.Storage.TempFixture/Assimalign.Cohesion.Database.Storage.TempFixture.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Storage/fixtures/Assimalign.Cohesion.Database.Storage.TempFixture/docs/">
-		<File Path="Assimalign.Cohesion.Database.Storage/fixtures/Assimalign.Cohesion.Database.Storage.TempFixture/docs/DESIGN.md" />
-		<File Path="Assimalign.Cohesion.Database.Storage/fixtures/Assimalign.Cohesion.Database.Storage.TempFixture/docs/OVERVIEW.md" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/">
+		<File Path="Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs" />
+		<File Path="Assimalign.Cohesion.Database.Storage/shared/JournalFormat/StorageHeaderSlotFormat.cs" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Storage/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/src/">
 		<Project Path="Assimalign.Cohesion.Database.Storage/src/Assimalign.Cohesion.Database.Storage.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Storage/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Storage/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Storage/tests/Assimalign.Cohesion.Database.Storage.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Transactions/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Transactions/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Tcp/">
+		<File Path="Assimalign.Cohesion.Database.Tcp/README.md" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Tcp/docs/">
+		<File Path="Assimalign.Cohesion.Database.Tcp/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Tcp/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Tcp/samples/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Tcp/samples/Assimalign.Cohesion.Database.Tcp.AotSample/">
+		<Project Path="Assimalign.Cohesion.Database.Tcp/samples/Assimalign.Cohesion.Database.Tcp.AotSample/Assimalign.Cohesion.Database.Tcp.AotSample.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Tcp/src/">
+		<Project Path="Assimalign.Cohesion.Database.Tcp/src/Assimalign.Cohesion.Database.Tcp.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Tcp/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Tcp/tests/Assimalign.Cohesion.Database.Tcp.Tests.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Testing/">
+		<File Path="Assimalign.Cohesion.Database.Testing/README.md" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Testing/docs/">
+		<File Path="Assimalign.Cohesion.Database.Testing/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Testing/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Testing/fixtures/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/">
+		<Project Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/Assimalign.Cohesion.Database.SampleHost.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/">
+		<Project Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/Assimalign.Cohesion.Database.TcpSdkHost.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Testing/src/">
+		<Project Path="Assimalign.Cohesion.Database.Testing/src/Assimalign.Cohesion.Database.Testing.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Testing/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Testing/tests/Assimalign.Cohesion.Database.Testing.TestHost.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Transactions/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Transactions/docs/">
 		<File Path="Assimalign.Cohesion.Database.Transactions/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Transactions/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Transactions/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Transactions/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/">
+		<File Path="Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/RecordDirectory.cs" />
+		<File Path="Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/RecordHistory.cs" />
+		<File Path="Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/RecordNameRange.cs" />
+		<File Path="Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/RecordNames.cs" />
+		<File Path="Assimalign.Cohesion.Database.Transactions/shared/RecordDirectory/RecordVersion.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Transactions/src/">
 		<Project Path="Assimalign.Cohesion.Database.Transactions/src/Assimalign.Cohesion.Database.Transactions.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Transactions/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Transactions/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Transactions/tests/Assimalign.Cohesion.Database.Transactions.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/docs/">
 		<File Path="Assimalign.Cohesion.Database.Types/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Types/docs/OVERVIEW.md" />
+		<File Path="Assimalign.Cohesion.Database.Types/docs/UNICODE_LICENSE.txt" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types/src/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/shared/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/shared/Arrays/">
+		<File Path="Assimalign.Cohesion.Database.Types/shared/Arrays/ArrayElements.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/shared/Collation/">
+		<File Path="Assimalign.Cohesion.Database.Types/shared/Collation/CollationUnicodeData.cs" />
+		<File Path="Assimalign.Cohesion.Database.Types/shared/Collation/CollationUnicodeData.Generated.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/sharedNames/">
+		<File Path="Assimalign.Cohesion.Database.Types/shared/DatabaseNames/DatabaseFileNames.Rule.cs" />
+		<File Path="Assimalign.Cohesion.Database.Types/shared/DatabaseNames/DatabaseNameMessages.resx" />
+		<File Path="Assimalign.Cohesion.Database.Types/shared/DatabaseNames/DatabaseNames.targets" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/shared/Numbers/">
+		<File Path="Assimalign.Cohesion.Database.Types/shared/Numbers/ApproximateNumber.cs" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/src/">
 		<Project Path="Assimalign.Cohesion.Database.Types/src/Assimalign.Cohesion.Database.Types.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types/tests/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Types/tests/Assimalign.Cohesion.Database.Types.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Spatial/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Spatial/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Spatial/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Spatial/docs/">
 		<File Path="Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Types.Spatial/docs/OVERVIEW.md" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Spatial/src/">
-		<Project Path="Assimalign.Cohesion.Database.Types.Spatial/src/Assimalign.Cohesion.Database.Types.Spatial.csproj" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Spatial/tests/">
-		<Project Path="Assimalign.Cohesion.Database.Types.Spatial/tests/Assimalign.Cohesion.Database.Types.Spatial.Tests.csproj" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Spatial/samples/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Spatial/samples/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Spatial/samples/Assimalign.Cohesion.Database.Types.Spatial.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Types.Spatial/samples/Assimalign.Cohesion.Database.Types.Spatial.AotSample/Assimalign.Cohesion.Database.Types.Spatial.AotSample.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Text/" />
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Text/docs/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Spatial/src/">
+		<Project Path="Assimalign.Cohesion.Database.Types.Spatial/src/Assimalign.Cohesion.Database.Types.Spatial.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Spatial/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Types.Spatial/tests/Assimalign.Cohesion.Database.Types.Spatial.Tests.csproj" />
+	</Folder>
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Text/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Text/docs/">
 		<File Path="Assimalign.Cohesion.Database.Types.Text/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Types.Text/docs/OVERVIEW.md" />
+		<File Path="Assimalign.Cohesion.Database.Types.Text/docs/POSTGRESQL_LICENSE.txt" />
+		<File Path="Assimalign.Cohesion.Database.Types.Text/docs/SNOWBALL_LICENSE.txt" />
+		<File Path="Assimalign.Cohesion.Database.Types.Text/docs/UNICODE_LICENSE.txt" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Text/src/">
-		<Project Path="Assimalign.Cohesion.Database.Types.Text/src/Assimalign.Cohesion.Database.Types.Text.csproj" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Text/tests/">
-		<Project Path="Assimalign.Cohesion.Database.Types.Text/tests/Assimalign.Cohesion.Database.Types.Text.Tests.csproj" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Types.Text/samples/">
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Text/samples/" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Text/samples/Assimalign.Cohesion.Database.Types.Text.AotSample/">
 		<Project Path="Assimalign.Cohesion.Database.Types.Text/samples/Assimalign.Cohesion.Database.Types.Text.AotSample/Assimalign.Cohesion.Database.Types.Text.AotSample.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Refs/">
-		<File Path="Assimalign.Cohesion.Database.Refs/Directory.Build.props" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Text/src/">
+		<Project Path="Assimalign.Cohesion.Database.Types.Text/src/Assimalign.Cohesion.Database.Types.Text.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Refs/src/">
-		<Project Path="Assimalign.Cohesion.Database.Refs/src/Assimalign.Cohesion.Database.Refs.csproj" />
+	<Folder Name="/Database/Kernal/Assimalign.Cohesion.Database.Types.Text/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Types.Text/tests/Assimalign.Cohesion.Database.Types.Text.Tests.csproj" />
 	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Runtime/">
-		<File Path="Assimalign.Cohesion.Database.Runtime/Directory.Build.props" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Runtime/docs/">
-		<File Path="Assimalign.Cohesion.Database.Runtime/docs/DESIGN.md" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Runtime/src/">
-		<Project Path="Assimalign.Cohesion.Database.Runtime/src/Assimalign.Cohesion.Database.Runtime.csproj" />
-	</Folder>
-	<Folder Name="/Database/refs/" >
+	<Folder Name="/Database/.Refs/" >
 		<Project Path="../../libraries/Core/Assimalign.Cohesion.Core/src/Assimalign.Cohesion.Core.csproj" />
-		<Project Path="../../libraries/Connections/Assimalign.Cohesion.Connections.Tcp/src/Assimalign.Cohesion.Connections.Tcp.csproj" />
 		<Project Path="../../libraries/Connections/Assimalign.Cohesion.Connections/src/Assimalign.Cohesion.Connections.csproj" />
-		<Project Path="../../libraries/Hosting/Assimalign.Cohesion.Hosting/src/Assimalign.Cohesion.Hosting.csproj" />
 		<Project Path="../../libraries/Connections/Assimalign.Cohesion.Connections.InMemory/src/Assimalign.Cohesion.Connections.InMemory.csproj" />
-	</Folder>
-  <Folder Name="/Database/Kernel/Assimalign.Cohesion.Database.Tcp/src/">
-    <Project Path="Assimalign.Cohesion.Database.Tcp/src/Assimalign.Cohesion.Database.Tcp.csproj" />
-  </Folder>
-	<Folder Name="/Database/analyzers/Assimalign.Cohesion.CodeFixes.Database/src/">
-		<Project Path="../../analyzers/Assimalign.Cohesion.CodeFixes.Database/src/Assimalign.Cohesion.CodeFixes.Database.csproj" />
-	</Folder>
-	<Folder Name="/Database/analyzers/Assimalign.Cohesion.CodeFixes.Database/tests/">
-		<Project Path="../../analyzers/Assimalign.Cohesion.CodeFixes.Database/tests/Assimalign.Cohesion.CodeFixes.Database.Tests.csproj" />
-	</Folder>
-	<Folder Name="/Database/analyzers/Assimalign.Cohesion.SourceGeneration.Database/src/">
-		<Project Path="../../analyzers/Assimalign.Cohesion.SourceGeneration.Database/src/Assimalign.Cohesion.SourceGeneration.Database.csproj" />
-	</Folder>
-	<Folder Name="/Database/analyzers/Assimalign.Cohesion.SourceGeneration.Database/tests/">
-		<Project Path="../../analyzers/Assimalign.Cohesion.SourceGeneration.Database/tests/Assimalign.Cohesion.SourceGeneration.Database.Tests.csproj" />
-	</Folder>
-    <Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/" />
-    <Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/docs/">
-        <File Path="Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md" />
-        <File Path="Assimalign.Cohesion.Database.Sql.Protocol/docs/OVERVIEW.md" />
-    </Folder>
-    <Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/src/">
-        <Project Path="Assimalign.Cohesion.Database.Sql.Protocol/src/Assimalign.Cohesion.Database.Sql.Protocol.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Protocol/tests/">
-        <Project Path="Assimalign.Cohesion.Database.Sql.Protocol/tests/Assimalign.Cohesion.Database.Sql.Protocol.Tests.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/" />
-    <Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/docs/">
-        <File Path="Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md" />
-        <File Path="Assimalign.Cohesion.Database.Graph.Protocol/docs/OVERVIEW.md" />
-    </Folder>
-    <Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/src/">
-        <Project Path="Assimalign.Cohesion.Database.Graph.Protocol/src/Assimalign.Cohesion.Database.Graph.Protocol.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/Graph/Assimalign.Cohesion.Database.Graph.Protocol/tests/">
-        <Project Path="Assimalign.Cohesion.Database.Graph.Protocol/tests/Assimalign.Cohesion.Database.Graph.Protocol.Tests.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/" />
-    <Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/docs/">
-        <File Path="Assimalign.Cohesion.Database.Documents.Protocol/docs/DESIGN.md" />
-        <File Path="Assimalign.Cohesion.Database.Documents.Protocol/docs/OVERVIEW.md" />
-    </Folder>
-    <Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/src/">
-        <Project Path="Assimalign.Cohesion.Database.Documents.Protocol/src/Assimalign.Cohesion.Database.Documents.Protocol.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/Documents/Assimalign.Cohesion.Database.Documents.Protocol/tests/">
-        <Project Path="Assimalign.Cohesion.Database.Documents.Protocol/tests/Assimalign.Cohesion.Database.Documents.Protocol.Tests.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/" />
-    <Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/docs/">
-        <File Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/docs/DESIGN.md" />
-        <File Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/docs/OVERVIEW.md" />
-    </Folder>
-    <Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/src/">
-        <Project Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/src/Assimalign.Cohesion.Database.KeyValuePair.Protocol.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/KeyValuePair/Assimalign.Cohesion.Database.KeyValuePair.Protocol/tests/">
-        <Project Path="Assimalign.Cohesion.Database.KeyValuePair.Protocol/tests/Assimalign.Cohesion.Database.KeyValuePair.Protocol.Tests.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/" />
-    <Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/docs/">
-        <File Path="Assimalign.Cohesion.Database.Blob.Protocol/docs/DESIGN.md" />
-        <File Path="Assimalign.Cohesion.Database.Blob.Protocol/docs/OVERVIEW.md" />
-    </Folder>
-    <Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/src/">
-        <Project Path="Assimalign.Cohesion.Database.Blob.Protocol/src/Assimalign.Cohesion.Database.Blob.Protocol.csproj" />
-    </Folder>
-    <Folder Name="/Database/Models/Blob/Assimalign.Cohesion.Database.Blob.Protocol/tests/">
-        <Project Path="Assimalign.Cohesion.Database.Blob.Protocol/tests/Assimalign.Cohesion.Database.Blob.Protocol.Tests.csproj" />
-    </Folder>
-  <Folder Name="/Database/Kernel/Assimalign.Cohesion.Database.Tcp/tests/">
-    <Project Path="Assimalign.Cohesion.Database.Tcp/tests/Assimalign.Cohesion.Database.Tcp.Tests.csproj" />
-  </Folder>
-  <Folder Name="/Database/Kernel/Assimalign.Cohesion.Database.Tcp/samples/">
-    <Project Path="Assimalign.Cohesion.Database.Tcp/samples/Assimalign.Cohesion.Database.Tcp.AotSample/Assimalign.Cohesion.Database.Tcp.AotSample.csproj" />
-  </Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/">
-		<Project Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/Assimalign.Cohesion.Database.TcpSdkHost.csproj" />
-		<File Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/README.md" />
-	</Folder>
-	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/docs/">
-		<File Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/docs/DESIGN.md" />
-		<File Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.TcpSdkHost/docs/OVERVIEW.md" />
+		<Project Path="../../libraries/Connections/Assimalign.Cohesion.Connections.StreamAbort/src/Assimalign.Cohesion.Connections.StreamAbort.csproj" />
+		<Project Path="../../libraries/Connections/Assimalign.Cohesion.Connections.Tcp/src/Assimalign.Cohesion.Connections.Tcp.csproj" />
+		<Project Path="../../libraries/Connections/Assimalign.Cohesion.Connections.Security/src/Assimalign.Cohesion.Connections.Security.csproj" />
+		<Project Path="../../libraries/Connections/Assimalign.Cohesion.Connections.Tls/src/Assimalign.Cohesion.Connections.Tls.csproj" />
+		<Project Path="../../libraries/Orm/Assimalign.Cohesion.Orm/src/Assimalign.Cohesion.Orm.csproj" />
+		<Project Path="../../libraries/DependencyInjection/Assimalign.Cohesion.DependencyInjection/src/Assimalign.Cohesion.DependencyInjection.csproj" />
+		<Project Path="../../libraries/Configuration/Assimalign.Cohesion.Configuration/src/Assimalign.Cohesion.Configuration.csproj" />
+		<Project Path="../../libraries/Configuration/Assimalign.Cohesion.Configuration.Json/src/Assimalign.Cohesion.Configuration.Json.csproj" />
+		<Project Path="../../libraries/Configuration/Assimalign.Cohesion.Configuration.FileSystem/src/Assimalign.Cohesion.Configuration.FileSystem.csproj" />
+		<Project Path="../../libraries/FileSystem/Assimalign.Cohesion.FileSystem/src/Assimalign.Cohesion.FileSystem.csproj" />
+		<Project Path="../../libraries/Configuration/Assimalign.Cohesion.Configuration.EnvironmentVariables/src/Assimalign.Cohesion.Configuration.EnvironmentVariables.csproj" />
+		<Project Path="../../libraries/Configuration/Assimalign.Cohesion.Configuration.CommandLine/src/Assimalign.Cohesion.Configuration.CommandLine.csproj" />
+		<Project Path="../../libraries/FileSystem/Assimalign.Cohesion.FileSystem.Physical/src/Assimalign.Cohesion.FileSystem.Physical.csproj" />
+		<Project Path="../../libraries/Hosting/Assimalign.Cohesion.Hosting/src/Assimalign.Cohesion.Hosting.csproj" />
+		<Project Path="../../libraries/Logging/Assimalign.Cohesion.Logging/src/Assimalign.Cohesion.Logging.csproj" />
+		<Project Path="../../libraries/JsonSchema/Assimalign.Cohesion.JsonSchema/src/Assimalign.Cohesion.JsonSchema.csproj" />
+		<Project Path="../../libraries/IdentityModel/Assimalign.Cohesion.IdentityModel.Token.JsonWebToken/src/Assimalign.Cohesion.IdentityModel.Token.JsonWebToken.csproj" />
+		<Project Path="../../libraries/IdentityModel/Assimalign.Cohesion.IdentityModel.Token/src/Assimalign.Cohesion.IdentityModel.Token.csproj" />
+		<Project Path="../../libraries/IdentityModel/Assimalign.Cohesion.IdentityModel/src/Assimalign.Cohesion.IdentityModel.csproj" />
+		<Project Path="../Web/Assimalign.Cohesion.Web.Health/src/Assimalign.Cohesion.Web.Health.csproj" />
+		<Project Path="../Web/Assimalign.Cohesion.Web/src/Assimalign.Cohesion.Web.csproj" />
+		<Project Path="../../libraries/Http/Assimalign.Cohesion.Http/src/Assimalign.Cohesion.Http.csproj" />
+		<Project Path="../../libraries/FileSystem/Assimalign.Cohesion.FileSystem.InMemory/src/Assimalign.Cohesion.FileSystem.InMemory.csproj" />
 	</Folder>
 </Solution>
