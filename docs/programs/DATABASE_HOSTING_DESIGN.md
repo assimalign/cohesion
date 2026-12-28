@@ -1204,7 +1204,11 @@ builder.AddSqlEngine("orders", sql =>
 {
     sql.Options.RootPath = FileSystemPath.Parse("./data/orders");
     sql.AddDatabase("sales", database => database.Schema(schema =>
-        schema.Table<Order>("orders", table => table.Key(order => order.Id))));
+        schema.Table("orders", table =>
+        {
+            table.Column("id").UuidType().NotNull();
+            table.Constraint("pk_orders").PrimaryKey("id");
+        })));
     sql.AddServer(server => server.Listen(new Uri("tcp://127.0.0.1:5439")));
 });
 builder.AddDocumentsEngine("catalog", _ => { });
