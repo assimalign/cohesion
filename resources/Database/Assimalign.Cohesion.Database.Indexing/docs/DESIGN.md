@@ -2653,8 +2653,17 @@ and changes to the oldest keys of a range fill only its first leaves. The estima
 pages on each level, whatever the size of the range. It includes the entries that wait for pruning.
 It is exact when at most eight nodes of each level lie between the two paths.
 
-Both hold the tree latch for reading, as every other read does, and change neither the page format
-nor any page.
+`BTreeIndex.TrySampleKey(double, out IndexKey)` copies the key of one entry near a place in the
+order of the index, from 0 for the first entry to 1 for the last one. It is one descent that takes
+all children of a node for equally large. The index keeps no statistics of its keys, and a write
+would have to maintain them. A planner samples a few places instead, cuts each key behind its
+leading columns, and asks `EstimateRange` how many entries begin that way. The index knows bytes
+and no columns, so the caller finds the end of a column. An entry that waits for pruning can be
+sampled as well. Pruning frees the leaves that it empties except the last one, so an empty leaf
+is rare; the answer is then false, and the caller goes on with the other places.
+
+All three hold the tree latch for reading, as every other read does, and change neither the page
+format nor any page.
 
 ## Error and construction conventions (#1470)
 

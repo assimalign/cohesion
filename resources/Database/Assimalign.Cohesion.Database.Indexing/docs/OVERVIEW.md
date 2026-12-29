@@ -102,7 +102,10 @@ sees another entry of the key. That is possible in a unique index too: for a sna
 the index, and for a transaction that inserted a key it still sees as another row.
 BTreeIndex.EstimateRange(IndexKeyRange) estimates the entries of a range from at most ten pages on
 each level of the tree, for ranges that CountRange cannot count within its page limit. The caller
-keeps its snapshot pinned for a lookup.
+keeps its snapshot pinned for a lookup. BTreeIndex.TrySampleKey(double place, out IndexKey key)
+copies the key of one entry near a place between the first entry (0) and the last one (1). With
+EstimateRange over the first part of a few such keys a planner learns how many entries share one
+value of the leading columns.
 
 ## Error and construction conventions (#1470)
 

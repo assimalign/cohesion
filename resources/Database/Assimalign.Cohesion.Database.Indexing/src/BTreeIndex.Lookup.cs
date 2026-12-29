@@ -291,4 +291,47 @@ public sealed partial class BTreeIndex
             return node.GetChildAt(Math.Min((int)(share * (node.EntryCount + 1)), node.EntryCount) - 1);
         }
     }
+
+    /// <summary>
+    /// Reads the key of one entry at a place in the order of the index.
+    /// </summary>
+    /// <remarks>
+    /// One descent finds the place. It takes all children of a node for equally large, so the place is
+    /// near the asked one and not exact. Dead entries count. A few keys, each with
+    /// <see cref="EstimateRange"/> over its first part, tell how many entries have this part in common.
+    /// </remarks>
+    /// <param name="place">The place, from 0 for the first entry to 1 for the last one.</param>
+    /// <param name="key">A copy of the key, or the default when no entry was found.</param>
+    /// <returns>False when the leaf at this place holds no entry.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> is not between 0 and 1.</exception>
+    /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
+    public bool TrySampleKey(double place, out IndexKey key)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(place, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(place, 1);
+        key = default;
+        _latch.EnterRead();
+        try
+        {
+            DescentStarted?.Invoke();
+            long page = RootPageId;
+            while (true)
+            {
+                using var handle = _storage.PageManager.GetPage((PageId)page);
+                var node = OpenNode(handle.Page.AsBodySpan(), page);
+                int count = node.EntryCount + (node.IsLeaf ? 0 : 1);
+                if (count == 0) { return false; }
+                place *= count;
+                int index = Math.Min((int)place, count - 1);
+                if (node.IsLeaf)
+                {
+                    key = new IndexKey(node.GetKey(index).ToArray());
+                    return true;
+                }
+                place -= index;
+                page = node.GetChildAt(index - 1);
+            }
+        }
+        finally { _latch.ExitRead(); }
+    }
 }
