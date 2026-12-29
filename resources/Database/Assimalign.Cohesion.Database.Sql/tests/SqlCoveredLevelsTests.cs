@@ -195,6 +195,47 @@ public sealed class SqlCoveredLevelsTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - A comparison needs the key alone, whatever the type of its other side")]
+    [InlineData("f=0", 1)]
+    [InlineData("3>f", 2)]
+    [InlineData("f BETWEEN 0 AND 3", 2)]
+    [InlineData("f IS DISTINCT FROM 0", 2)]
+    [InlineData("f IN (0,7)", 1)]
+    [InlineData("f NOT IN (SELECT i FROM k)", 1)]
+    [InlineData("f>=ALL(SELECT i FROM k)", 2)]
+    [InlineData("f<>ANY(ARRAY[0,0])", 1)]
+    [InlineData("n=CAST(1.5 AS DOUBLE PRECISION)", 1)]
+    [InlineData("t=DATE '2020-01-02'", 1)]
+    [InlineData("t=z", 1)]
+    [InlineData("z IN (TIMESTAMP '2020-01-02 00:00:00',DATE '2020-01-03')", 2)]
+    public async Task ExecuteAsync_ComparisonAcrossTypes_ShouldReadTheKeyAlone(string condition, long expected)
+    {
+        // Arrange: no key gives back the sign of the zero, the scale of 1.50 or the offset.
+        await using var engine = SqlDatabaseEngine.Create("across", new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        await Execute(session, "CREATE TABLE x(f DOUBLE PRECISION,n NUMERIC,t TIMESTAMP,z TIMESTAMPTZ,pad TEXT)");
+        await Execute(session, "CREATE INDEX ix ON x(f,n,t,z)");
+        await Execute(session, "INSERT INTO x VALUES" +
+            "(CAST('-0' AS DOUBLE PRECISION),1.50,TIMESTAMP '2020-01-02 00:00:00',TIMESTAMPTZ '2020-01-02 02:00:00+02:00','a')," +
+            "(2.5,7,TIMESTAMP '2020-01-05 00:00:00',TIMESTAMPTZ '2020-01-02 22:00:00-02:00','b'),(NULL,NULL,NULL,NULL,'c')");
+        await Execute(session, "CREATE TABLE k(i INT PRIMARY KEY)");
+        await Execute(session, "INSERT INTO k VALUES(0)");
+        string sql = "SELECT COUNT(*) FROM x WHERE " + condition;
+
+        // Act
+        var leaf = await Rows(session, sql);
+        var work = session.LastStatementMetrics!;
+        session.ForceHeapForCoveredReads = true;
+        var heap = await Rows(session, sql);
+
+        // Assert
+        leaf.Single()[0].ShouldBe(expected);
+        heap.Single()[0].ShouldBe(expected);
+        work.IndexEntriesRead.ShouldBeGreaterThan(0);
+        work.BaseRowsFetched.ShouldBe(0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - A binary fixed-width value and an enum round trip through the key")]
     public async Task ExecuteAsync_PaddedAndEnumKey_ShouldReturnStoredValues()
     {

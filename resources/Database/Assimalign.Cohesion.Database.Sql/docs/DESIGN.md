@@ -982,16 +982,50 @@ its writer, and inners sample both writing and rereading. Live ledger assertions
 
 ## Membership subqueries and recursive tables (#1789)
 
-A membership slot first attempts the materialized child result and vector under the existing statement grant.
-When admission refuses, the slot takes the evaluated prefix and continues the same enumeration.
-An independent slot lives for the statement. Its registration frame charges the completed
-vector once, including when a window input first populates it. The reservation survives
-window resets and leaves less room for each sort and partition. A deferred slot first
-read in a window expression shares the window's payload accounting until the stage ends.
-Each such slot then takes a statement reservation or spills to an index if eligible.
-A correlated slot belongs to its outer row. A window expression takes the completed value
-into its own ledger. An aggregate can keep that value until its partition ends.
-Equality probes (IN, NOT IN, = ANY and <> ALL) use the SQL comparison hash for the resolved collation.
+A membership test keeps the original list in input order. The key range builder can read every
+candidate, including duplicates and NULLs. The scalar evaluator reads the operand once for a
+nonempty list. Empty IN and ANY give FALSE and empty ALL gives TRUE, even for a NULL operand.
+A deciding comparison wins over any NULL. Without one, a NULL candidate makes the answer unknown.
+
+`SqlMembershipSet` stores a hash and a one-based list position in each eight-byte slot. Zero
+marks an empty slot. Linear probing keeps one position per distinct value and a load of at most
+two thirds. The set records NULLs and the first non-NULL position separately. Probing compares
+that first value even on a hash miss so incompatible types raise their usual error. A large
+value stays a marker in its list. CHAR comparands use their space-trimmed identity. For
+binary strings a 64-bit mask records the candidate lengths modulo 64. An absent length rules
+out a match without allocating a sort key. Lengths that share a bit still use the full hash.
+Other collations can equate strings of different lengths and omit this check.
+
+IN, NOT IN, = ANY and <> ALL search by the SQL equality hash under the resolved collation.
+Ordered comparisons need only the minimum and maximum. The two extrema also decide = ALL and
+<> ANY, which ask whether every non-NULL value equals the operand. A quantified array with a
+REAL or DOUBLE PRECISION operand or element uses double precision on both sides for comparison
+and hashing, with NaN last. Subqueries and IN use the ordinary SQL order, with NaN first.
+
+The evaluator walks lists of at most four entries, lists with row-dependent or differing
+collations, and mixed comparison families. Computed candidates and arrays read from a row
+also use this walk. A fixed IN list or fixed array belongs to the bound expression. Its second
+use builds the lookup and atomically publishes one immutable reference for concurrent sessions.
+The list and lookup are outside the statement execution grant.
+
+An independent subquery builds its lookup when the executor admits the vector. All nested
+frames sharing that vector share one lookup, which lasts until the owning frame exits. The
+lookups of a statement may take a sixteenth of its budget beside the budget. With the default
+of 64 MiB that is 4 MiB, enough for a list of 174,762 values. A lookup that fits there always
+stays, so a large sort or join in the same statement does not make every row walk the vector.
+A larger lookup takes a statement reservation instead. A later operator can reclaim it and
+leave the vector for linear search.
+
+A window shares payload accounting for a deferred vector until the stage ends. The lookup owns
+no payload, so it spans the window handoff. The vector then takes a statement reservation or
+spills. A correlated slot belongs to its outer row and gets no in-memory lookup. A window
+aggregate may retain its value to the partition end.
+
+If the reservation of a larger lookup exceeds the grant, the executor tries to build a
+temporary index while keeping the admitted vector available. A quota or workspace refusal
+leaves the vector usable.
+If the vector itself exceeds the grant, an eligible slot transfers the evaluated prefix to a
+file and continues the same enumeration. Equality probes use the following disk index.
 The low three hash bits select a partition in an on-disk index of hashes and row positions.
 During the index build, a bounded table compares values under the probe collation.
 A repeat found in the table needs no index entry or temp read. The table charges its array
@@ -1004,10 +1038,9 @@ value, so duplicate keys and collisions cannot force an outer row to rescan the 
 Ordered comparisons retain the extrema required by their quantifier. An empty vector and a vector
 containing NULL carry distinct truth values, including for a NULL probe.
 
-An aggregate or GROUP BY directly over a subquery-filtered source still materializes the passing
-rows. Its row collector can refuse with CS05067 after the membership child has spilled and been
-read in full. A COUNT(*) over a derived table containing the same filter can stream the passing
-rows and complete at the same grant.
+An aggregate or GROUP BY consumes its input row by row when each subquery of its SELECT has
+its value in memory. With a list in a file the input stays staged. Its collector can then
+refuse with CS05067 after the list was read in full.
 
 Recursive execution appends rows in producer order. An indexed result run serves the previous
 iteration's working range and each consumer's independent read position. A reader sees only the
@@ -1032,7 +1065,33 @@ Internal runs use no client-result slot.
 EXPLAIN ANALYZE adds spilled_bytes, spill_partitions and spill_passes to the child subquery
 or RecursiveUnion that wrote to temp.
 
-### Membership and recursion timings
+### Membership timings
+
+The Linux x64 worker `vm` runs the Release engine on .NET 11 with SDK 11.0.100, tiered
+compilation and ReadyToRun disabled, an in-memory database, local temporary files and a 2 GiB
+statement temp quota. Each cell is the median elapsed time in milliseconds of three executions
+after one warm-up, including reading and disposing the result.
+
+Each predicate follows `SELECT COUNT(*) FROM probes WHERE`. The 200,000 rows of
+`big(i BIGINT, c BIGINT, s VARCHAR(20))` have consecutive `i` from zero, `c = (i * 7919) % 200`
+and `s` equal to the letter c followed by the decimal category. The 1,000 keys in
+`probes(k BIGINT)` are `3 * n` starting at zero.
+
+| Membership predicate | 1 GiB | 16 MiB | 256 KiB |
+| --- | ---: | ---: | ---: |
+| `k IN (SELECT i FROM big)` | 105.2 | 377.5 | 355.6 |
+| `k IN (SELECT c FROM big)` | 84.0 | 221.3 | 110.3 |
+| `CAST(k AS VARCHAR(20)) IN (SELECT s FROM big)` | 182.5 | 340.0 | 173.0 |
+| `k NOT IN (SELECT c FROM big)` | 81.6 | 133.7 | 123.3 |
+| `k > ALL (SELECT c FROM big)` | 87.3 | 122.2 | 88.2 |
+
+A separate `EXPLAIN ANALYZE` run shows no spill at 1 GiB. At both smaller grants the
+repeated categories use eight partitions and two passes. The owning subquery reports
+7,258,112 bytes for numeric input and 7,028,736 bytes for text, including materialization.
+The distinct integer list writes 14,082,048 bytes in six passes at 16 MiB and fourteen at
+256 KiB. The ordered test takes one pass and 3,620,864 bytes at either spilling grant.
+
+### Recursion timings
 
 Times are median elapsed milliseconds on Windows ARM64, Release, SDK 11.0.100 and .NET 11.0.1,
 with tiered compilation disabled. The in-memory engine used a local temp directory and a 2 GiB
@@ -1040,18 +1099,15 @@ statement temp quota. Each statement ran once to warm it, then three times for t
 including result enumeration and disposal.
 EXPLAIN ANALYZE ran separately.
 
-The membership query is `SELECT COUNT(*) FROM probes WHERE` followed by the predicate in the
-table. The 200,000 rows of `big(i BIGINT, c BIGINT, s VARCHAR(20))` have unique `i` starting
-at zero, `c = (i * 7919) % 200` and `s` equal to the letter c followed by the decimal category.
-The 1,000 probe keys are `3 * n` starting at zero. The recursive chains use the row limit and
-union operator shown in the table. Both graph queries use a one-column table, `g2(v BIGINT)`
+The recursive chains use the row limit and union operator shown in the table.
+Both graph queries use a one-column table, `g2(v BIGINT)`
 with rows `(0),(1)` or `g8(v BIGINT)` with that pair inserted four times. Each graph reaches
 100,000 distinct vertices. The recursive term produces 200,000 candidates with g2 and 800,000
 with g8. The grouped query replaces `g2 g` with `(SELECT v FROM g8 GROUP BY v) g`,
 giving it the same two edges per vertex as g2. Its control uses g2 directly and both
-return `COUNT(*), SUM(n)`. A new candidate ruled out by the filter costs zero probe reads. In the 65,280-key
-integer test, 1,000 dispersed duplicate probes read at most two pages each at 16 MiB for the
-payload and nine each at 256 KiB for the index and payload together.
+return `COUNT(*), SUM(n)`. A new candidate ruled out by the filter costs zero probe reads.
+In the 65,280-key integer test, 1,000 dispersed duplicate probes read at most two pages each
+at 16 MiB for the payload and nine each at 256 KiB for the index and payload together.
 
 ```sql
 WITH RECURSIVE r(n) AS (
@@ -1067,13 +1123,8 @@ WITH RECURSIVE r(n) AS (
 ) SELECT COUNT(*) FROM r
 ```
 
-| Membership predicate or recursive CTE | 1 GiB | 16 MiB | 256 KiB |
+| Recursive CTE | 1 GiB | 16 MiB | 256 KiB |
 | --- | ---: | ---: | ---: |
-| `k IN (SELECT i FROM big)` | 221 | 369 | 558 |
-| `k IN (SELECT c FROM big)` | 3,988 | 229 | 172 |
-| `CAST(k AS VARCHAR(20)) IN (SELECT s FROM big)` | 8,323 | 248 | 179 |
-| `k NOT IN (SELECT c FROM big)` | 3,867 | 219 | 171 |
-| `k > ALL (SELECT c FROM big)` | 4,077 | 159 | 127 |
 | Recursive `UNION`, 20,000-row chain | 118 | 87 | 390 |
 | Recursive `UNION`, 100,000-row chain | 533 | 1,115 | 2,165 |
 | Recursive `UNION ALL`, 100,000-row chain | 344 | 351 | 344 |
@@ -1081,11 +1132,6 @@ WITH RECURSIVE r(n) AS (
 | Recursive `UNION`, g8 graph (dup8) | 1,668 | 4,769 | 7,428 |
 | Recursive `UNION`, g2 graph with `COUNT(*), SUM(n)` | 731 | 1,861 | 3,385 |
 | Recursive `UNION`, grouped g8 graph with `COUNT(*), SUM(n)` | 1,554 | 3,110 | 4,344 |
-
-The 1 GiB cases used the fitting path. At both spilling grants, the duplicate numeric and text
-indexes held 200 entries each. On their owning subqueries, EXPLAIN ANALYZE reported eight hash
-partitions and two passes, with 7,258,112 bytes for the numeric input and 7,028,736 bytes for
-the text input, including child materialization.
 
 ## Retained SELECT output spooling (#1789; #1838)
 
@@ -1675,7 +1721,7 @@ such groups without temp space.
 | Direct window-over-group owners | The group streams or stages its input and charges group state. Eligible hash groups can spill. The window takes only completed output rows in encounter order. |
 | Grouping sets, correlated/deferred frames | Grouping sets charge their staged input, groups, ordered aggregate rows and completed matches. Independent nested relation bodies can spool their SELECT output. |
 | DML source queries | Join buffers share the grant and eligible joins spill. Selected writes stay in memory. |
-| Subquery-bearing group inputs/expressions or unproved MIN/MAX argument families | Existing refusal; hash eligibility remains conservative |
+| A grouping with subqueries in a frame that prepares them row by row or keeps a list in a file, or unproved MIN/MAX argument families | Existing refusal; hash eligibility remains conservative |
 | Deferred collation, second key family, application-binary cells, unsupported cells or insufficient working memory | CS05067; no approximate key, state or result |
 
 Group order is the original first-seen order, including without ORDER BY. On handoff,
@@ -4406,15 +4452,19 @@ fixed collations keeps the first projected occurrence in input order. It still c
 before pagination. CHAR cells cross the same output/input normalization as a materialized row, and
 retained binary cells are detached from reusable producers.
 
-A window input uses the same pipeline as its SELECT. Recursive evaluation, DML sources,
-a frame with correlated or deferred queries and subqueries in an operator's expressions
-can require materialization. Statements using arrays, SQL/JSON or regular expressions
-without memory set aside for them stage input to avoid overlapping scalar grants with a
-live hash build. Retained output and sort buffers can overlap scalar grants. A plain
-buffer that exhausts the grant reports CS05067. A window or SQL/JSON operation that
-exceeds the grant even with plain bytes excluded reports CS05079 or CS05094.
-Grouping also checks keys, arguments, FILTER, inner ordering, HAVING and output expressions,
-and keeps deferred key/aggregate collations on the original path.
+A window input uses the same pipeline as its SELECT. Recursive evaluation, DML sources and
+a frame with correlated or deferred queries can require materialization. An independent
+subquery has its value before the input starts, so each stage reads it like a constant, and a
+grouping, a join output or a DISTINCT beside it streams and spills like any other. A subquery
+waits for its rows when it is correlated, when it is deferred until an operand is reached, or
+when its list is in a file. A statement with such a query and with subqueries in its own
+expressions (keys, arguments, FILTER, inner ordering, HAVING and output included) stays staged.
+Statements using arrays, SQL/JSON or regular expressions without memory set aside for them
+stage input to avoid overlapping scalar grants with a live hash build. Retained output and
+sort buffers can overlap scalar grants. A plain buffer that exhausts the grant reports
+CS05067. A window or SQL/JSON operation that exceeds the grant even with plain bytes excluded
+reports CS05079 or CS05094. Grouping keeps deferred key/aggregate collations on the original
+path.
 Application aggregates, volatile/sequence group transitions and join outputs keep the staged path: a later input error
 must not observe consumer calls that base never reached. Consumer failures drain remaining
 input predicates before surfacing, preserving their calls and work. Statement memory refusal
@@ -4426,7 +4476,7 @@ Bounded bodies and plain DISTINCT also fall back when both input and output are 
 preserving the staged call order.
 DISTINCT hash/collation failures preserve all preceding projection-stage evaluation before surfacing.
 Ordered and grouped DISTINCT and deferred collations keep their original collectors. A DISTINCT
-whose own frame has correlated queries or whose expressions contain a subquery stays on base.
+whose own frame has correlated queries stays on base.
 A DISTINCT in the body of a correlated subquery runs once per invocation and may pipeline;
 results match either way. Independent volatile ordered join projections
 keep the full source sort, which is required to evaluate those projections in sorted order.
@@ -5627,13 +5677,22 @@ flowchart LR
   `IsCastFailure` is the local precedent and now shares the function predicate.
 - **Folding.** An `Immutable` call whose arguments are all constants or parameters is
   computed while binding with the operation's token and replaced by its value (`evaluate_function`,
-  `src/backend/optimizer/util/clauses.c`); one that throws is kept and fails when a row
+  `src/backend/optimizer/util/clauses.c`). A call that throws fails only when a row
   reaches it. A sign over a constant binds as the constant it spells (part 2), as
   PostgreSQL's grammar reads `-5` as the constant -5 (`doNegate`, `src/backend/parser/gram.y`),
-  so `ABS(-5)` folds too; a sign that fails over its constant (`-(-9223372036854775808)`)
-  is kept and fails per row, over an empty table not at all, as before. `Stable` and
+  so `ABS(-5)` folds too. A sign that fails over its constant (`-(-9223372036854775808)`)
+  stays executable and fails only when a row reaches it. `Stable` and
   `Volatile` calls run per row. An index seek is never bounded by a comparand that calls a
   `Volatile` function, whose value could change between the plan and a row.
+  When constant folding is enabled, a fixed ARRAY constructor and a built-in CAST of a
+  constant or parameter also bind as values. Failed conversions remain executable nodes with
+  their source locations. Array element conversions follow the same rules. The selected
+  application cast and a domain CHECK run at evaluation. An enum target keeps its dedicated
+  literal binding. Parameter-dependent values retain `SqlBoundParameterConstant` through nested
+  folds. The original syntax supplies output type and collation. Structural index proofs and
+  predicate rendering can also read the original bound expression. Checks for literal
+  patterns, date truncation fields and text search configurations distinguish a typed CAST
+  from a literal, so they keep their validation phases.
   Shared SQL bodies (including each cached collation) and domain/table CHECKs fold with the
   token of the declaring statement, opening operation or first use that binds them. Column
   DEFAULTs fold only during declaration; catalog loading binds their trees without evaluation.
@@ -6409,6 +6468,29 @@ Each part of the engine has one rule for it:
 | Index keys, hash keys and comparisons | Equal numbers are equal, whatever their scale. The key form omits trailing zeros. |
 | A read that takes a decimal from its index key | `SqlIndexKeyEncoding.DecodeCoveredKey` restores the declared scale. A column without one is read from its row. |
 | ON UPDATE actions | `ReferencedKeyChanged` compares the stored form. A key that changes from `1.5` to `1.50` runs the action, and RESTRICT refuses it, as in PostgreSQL. |
+
+The numeric comparer orders represented values exactly. Signed integers of different widths
+compare as BIGINT. A binary value and a decimal outside the conversion error interval compare
+by the sign of their difference. Inside it, cancelling powers of two leaves an exact comparison
+of the binary significand times five to the decimal scale against the decimal coefficient,
+with a binary shift. The product uses at most 119 bits. The shift can decide the order by
+width alone. All NaNs form one class below negative infinity and both zeros are equal.
+
+The hash uses three forms so equal numbers share a hash across storage types.
+
+- A whole number uses its signed value, including both zeros. The wide path uses 128 bits
+  for integers beyond BIGINT and decimal coefficients wider than 64 bits.
+- A reduced binary fraction uses its signed odd numerator and the exponent of its denominator.
+  Removing trailing decimal zeros and then cancelling all factors of five gives the same
+  pair for a decimal that has an exact binary representation.
+- Other decimals use their signed coefficient without trailing zeros and their scale.
+  A remaining factor of five in the denominator excludes equality with any binary float.
+
+A double of magnitude at least 2^96 exceeds the decimal range and uses its bits, with a single
+NaN pattern. The SplitMix64 finalizer mixes the signed limbs and tagged exponent or scale
+without a process seed. Its low bits serve both hash tables and the three fresh partition
+bits at each spill level. Binary data and JSONB comparison keys mix eight bytes at a time.
+Text uses the comparison collation's hash.
 
 A changed scale in ALTER COLUMN rewrites the rows, so every stored value of a column has the scale
 that the catalog declares. The covered read depends on this. A wider precision with the same scale
@@ -8452,8 +8534,10 @@ shows the live INCLUDE definition.
 
 ### Covered SELECT access
 
-Binding records two kinds of use. A bare operand of a same-type equality or ordered
-comparison, BETWEEN, IN, IS DISTINCT FROM or IS NULL needs only the comparison identity.
+Binding records two kinds of use. A bare operand of an equality or ordered comparison,
+BETWEEN, IN, ANY, ALL, IS DISTINCT FROM or IS NULL needs only the comparison identity. The
+type of the other side does not matter: numbers compare by their exact value and instants by
+their ticks, and a key keeps both.
 The same holds for a bare ordering, grouping or partition key and the argument of COUNT.
 Giving out the column, including through a group slot, requires the stored value. Expressions
 such as a cast or a function bind their own operands. The stronger requirement always wins.

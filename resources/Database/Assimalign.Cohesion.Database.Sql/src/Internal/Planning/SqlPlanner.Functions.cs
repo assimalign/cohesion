@@ -258,7 +258,7 @@ internal sealed partial class SqlPlanner
         { throw new SqlPlanningException("CS05076", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WindowRequiresOver, bare.FunctionName), expression.Location); }
         RecordSequenceUsage(expression);
         _containsLike |= expression is SqlLikeExpression;
-        if (expression is SqlLikeExpression { IsSimilar: true } or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
+        if (expression is SqlLikeExpression { IsSimilar: true } or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression ||
             expression is SqlBinaryExpression binary && (SqlBoundRegex.IsOperator(binary.Operator) ||
                 SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.DoubleAmpersand) ||
             expression is SqlFunctionCallExpression arrayCall && SqlArrayFunction.IsName(arrayCall.FunctionName))

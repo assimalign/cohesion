@@ -72,7 +72,8 @@ internal sealed partial class SqlExpressionEvaluator
     }
 
     // Comparison permission applies to a direct column only. A cast, function or
-    // other scalar binds its own operands in the ordinary value context.
+    // other scalar binds its own operands in the ordinary value context. The type of
+    // the other side does not matter, because every pair of types compares by value.
     internal SqlBoundExpression BindKey(SqlExpression expression, out SqlBoundCollation collation)
     {
         var bound = Bind(expression, out SqlCollationCandidate candidate, comparison: true);
@@ -84,9 +85,6 @@ internal sealed partial class SqlExpressionEvaluator
     // earlier comparison to a value read. Its scalar binding decides that.
     internal SqlBoundExpression BindComparisonColumn(SqlColumnReferenceExpression column)
         => Bind(column, out SqlCollationCandidate _, comparison: true);
-
-    private bool SameComparisonType(SqlExpression operand, SqlExpression other)
-        => operand is SqlColumnReferenceExpression && StaticTypeOf(operand) == StaticTypeOf(other);
 
     /// <summary>Retains collation provenance for projected expressions without resolving deferred terms early.</summary>
     internal SqlBoundExpression Bind(SqlExpression expression, out SqlBoundCollation collation, out SqlCollationCandidate candidate)
@@ -275,9 +273,9 @@ internal sealed partial class SqlExpressionEvaluator
         bool compare = binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
             or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual;
         var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput,
-            comparison: compare && SameComparisonType(binary.Left, binary.Right));
+            comparison: compare);
         var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput,
-            comparison: compare && SameComparisonType(binary.Right, binary.Left));
+            comparison: compare);
         if (binary.Operator is SqlBinaryOperator.QueryPhrase or SqlBinaryOperator.DoubleAmpersand)
         {
             var first = StaticTypeOf(binary.Left);
@@ -448,10 +446,8 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindDistinct(SqlDistinctExpression distinct, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var left = Bind(distinct.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput,
-            comparison: SameComparisonType(distinct.Left, distinct.Right));
-        var right = Bind(distinct.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput,
-            comparison: SameComparisonType(distinct.Right, distinct.Left));
+        var left = Bind(distinct.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput, comparison: true);
+        var right = Bind(distinct.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput, comparison: true);
         left = BindCharacterComparand(distinct.Left, left, distinct.Right);
         right = BindCharacterComparand(distinct.Right, right, distinct.Left);
         collation = default;
@@ -483,12 +479,9 @@ internal sealed partial class SqlExpressionEvaluator
     [MethodImpl(MethodImplOptions.NoInlining)]
     private SqlBoundExpression BindBetween(SqlBetweenExpression between, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var operand = Bind(between.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput,
-            comparison: SameComparisonType(between.Operand, between.Low) && SameComparisonType(between.Operand, between.High));
-        var low = Bind(between.Low, out SqlCollationCandidate lowCollation, statisticsInput: statisticsInput,
-            comparison: SameComparisonType(between.Low, between.Operand));
-        var high = Bind(between.High, out SqlCollationCandidate highCollation, statisticsInput: statisticsInput,
-            comparison: SameComparisonType(between.High, between.Operand));
+        var operand = Bind(between.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput, comparison: true);
+        var low = Bind(between.Low, out SqlCollationCandidate lowCollation, statisticsInput: statisticsInput, comparison: true);
+        var high = Bind(between.High, out SqlCollationCandidate highCollation, statisticsInput: statisticsInput, comparison: true);
         // PostgreSQL parse_expr.c:1325-1333 binds the two comparisons separately.
         // Neither bound may change the value used to compare against the other.
         var lowOperand = BindCharacterComparand(between.Operand, operand, between.Low);
@@ -545,7 +538,8 @@ internal sealed partial class SqlExpressionEvaluator
         RuntimeHelpers.EnsureSufficientExecutionStack();
         switch (expression)
         {
-            case SqlBoundConstant constant: value = constant.Value; return true;
+            // A typed CAST pattern is validated only when a row reaches LIKE.
+            case SqlBoundConstant { FoldedFrom: null } constant: value = constant.Value; return true;
             case SqlBoundParameter parameter: value = parameter.Value; return true;
             case SqlBoundBinary { Operator: SqlBinaryOperator.DoublePipe } concat
                 when TryLikeConstant(concat.Left, out var left) && TryLikeConstant(concat.Right, out var right):
@@ -621,7 +615,16 @@ internal sealed partial class SqlExpressionEvaluator
             object? value = Evaluate(bound, []);
             return operand is SqlBoundParameterConstant ? new SqlBoundParameterConstant(value) : new SqlBoundConstant(value);
         }
-        return bound;
+        return FoldCast(bound);
+    }
+
+    private SqlBoundExpression FoldCast(SqlBoundCast cast)
+    {
+        if (!_foldConstants || _validatingIgnoredIdentityInput ||
+            cast.Operand is not (SqlBoundConstant or SqlBoundParameter)) { return cast; }
+        var value = cast.Operand is SqlBoundConstant constant ? constant.Value : ((SqlBoundParameter)cast.Operand).Value;
+        return SqlCastConverter.UsesBuiltin(cast, value)
+            ? Fold(cast, cast.Operand is SqlBoundParameter or SqlBoundParameterConstant) : cast;
     }
 
     private SqlCast?[] ResolveExpressionCasts(SqlExpression operand, SqlType? source, SqlType target, Location? location = null)
@@ -838,8 +841,7 @@ internal sealed partial class SqlExpressionEvaluator
     {
         try
         {
-            object? value = Evaluate(sign, []);
-            return sign.Operand is SqlBoundParameterConstant ? new SqlBoundParameterConstant(value) : new SqlBoundConstant(value);
+            return Folded(Evaluate(sign, []), sign, sign.Operand is SqlBoundParameterConstant);
         }
         catch (Exception exception) when (!_validatingIgnoredIdentityInput && IsDeferrable(exception))
         {
@@ -868,7 +870,7 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundExpression BindQuantifiedComparison(SqlQuantifiedComparisonExpression expression,
         out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var operand = Bind(expression.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
+        var operand = Bind(expression.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput, comparison: true);
         collation = default; // The predicate produces BOOLEAN; collation belongs to its comparison.
         if (_subquerySlots is null || !_subquerySlots.TryGetValue(expression, out var slot))
         {
@@ -885,17 +887,7 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundExpression BindIn(SqlInExpression membership, out SqlCollationCandidate collation, bool statisticsInput)
     {
         var values = membership.Values;
-        bool comparison = membership.Operand is SqlColumnReferenceExpression && values is not null;
-        if (comparison)
-        {
-            for (int i = 0; i < values!.Count; i++)
-            { if (!SameComparisonType(membership.Operand, values[i])) { comparison = false; break; } }
-        }
-        else if (membership.Operand is SqlColumnReferenceExpression && membership.Subquery is not null &&
-            _subquerySlots is not null && _subquerySlots.TryGetValue(membership, out var compared))
-        { comparison = StaticTypeOf(membership.Operand) == compared.Type; }
-        var operand = Bind(membership.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput,
-            comparison: comparison);
+        var operand = Bind(membership.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput, comparison: true);
         collation = default;
         if (membership.Subquery is not null)
         {
@@ -922,8 +914,7 @@ internal sealed partial class SqlExpressionEvaluator
         DatabaseType comparisonType = InComparisonType(membership.Operand);
         for (int index = 0; index < candidates.Length; index++)
         {
-            candidates[index] = Bind(values[index], out SqlCollationCandidate candidate, statisticsInput: statisticsInput,
-                comparison: SameComparisonType(values[index], membership.Operand));
+            candidates[index] = Bind(values[index], out SqlCollationCandidate candidate, statisticsInput: statisticsInput, comparison: true);
             comparisons[index] = SqlBoundCollation.Of(operandCollation.Comparand, candidate.Comparand, _defaultCollation);
             referencesColumn[index] = ReferencesTableColumn(values[index]);
             if (!referencesColumn[index])
@@ -1290,21 +1281,42 @@ internal sealed partial class SqlExpressionEvaluator
     }
 
     /// <summary>
-    /// Computes an immutable call over fixed arguments once, so no row calls it again. A call that
-    /// fails is kept, and fails, as before folding existed, only when a row reaches it.
+    /// Computes an immutable expression over fixed inputs once. A failure stays
+    /// on the original node and is raised only when evaluation reaches it.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private SqlBoundExpression Fold(SqlBoundCall call, bool parameterDependent)
+    private SqlBoundExpression Fold(SqlBoundExpression expression, bool parameterDependent)
     {
         try
         {
-            object? value = EvaluateCall(call, []);
-            return parameterDependent ? new SqlBoundParameterConstant(value) : new SqlBoundConstant(value);
+            return Folded(EvaluateCore(expression, []), expression, parameterDependent);
         }
         catch (Exception exception) when (!_validatingIgnoredIdentityInput && IsDeferrable(exception))
         {
-            return call;
+            return expression;
         }
+    }
+
+    /// <summary>
+    /// The constant that replaces an expression over fixed inputs. A call or a sign over literals
+    /// becomes a literal. Where a CAST or an array gave an input its type, the constant keeps the
+    /// expression.
+    /// </summary>
+    private static SqlBoundConstant Folded(object? value, SqlBoundExpression expression, bool parameterDependent)
+    {
+        var source = IsTyped(expression) ? expression : null;
+        if (parameterDependent) { return new SqlBoundParameterConstant(value, source); }
+        return source is null ? new SqlBoundConstant(value) : new SqlBoundConstant.Folded(value, source);
+
+        static bool IsTyped(SqlBoundExpression input) => input switch
+        {
+            SqlBoundConstant constant => constant.FoldedFrom is not null,
+            SqlBoundParameter => false,
+            SqlBoundCall call => Array.Exists(call.Arguments, IsTyped),
+            SqlBoundUnary sign => IsTyped(sign.Operand),
+            SqlBoundDomainArgument argument => IsTyped(argument.Operand),
+            _ => true,
+        };
     }
 
     /// <summary>

@@ -193,11 +193,8 @@ public sealed partial class SqlSortSpillConformanceTests
     [Fact(DisplayName = "Cohesion Test [Sql] - Computed key collisions still require value equality (#1850)")]
     public async Task ExecuteAsync_ComputedJoinCollision_ShouldRejectDifferentValues()
     {
-        // TIMESTAMP hashes fold the high and low halves of the tick count.
-        var first = new DateTime(0);
-        var second = new DateTime(TimeSpan.TicksPerSecond * 0x100000001L);
-        SqlValueComparer.GetHashCode(first, Collation.Binary)
-            .ShouldBe(SqlValueComparer.GetHashCode(second, Collation.Binary));
+        // Arrange
+        var (first, second) = CollidingTimestamps();
         foreach (long grant in new long[] { 67108864, 262144 })
         {
             await using var engine = await Create("collision-" + grant, grant);
@@ -261,9 +258,7 @@ public sealed partial class SqlSortSpillConformanceTests
     {
         // Arrange. Three UTF-8 bytes per character exceed both a fragment and
         // the decoded row charge. The cache must fall back to headers here.
-        var first = new DateTime(0);
-        var collision = new DateTime(TimeSpan.TicksPerSecond * 0x100000001L);
-        SqlValueComparer.GetHashCode(first, Collation.Binary).ShouldBe(SqlValueComparer.GetHashCode(collision, Collation.Binary));
+        var (first, collision) = CollidingTimestamps();
         await using var fit = await Create("chain-fit", 67108864);
         await using var spill = await Create("chain-spill", 524288);
         await using var a = await (await fit.CreateDatabaseAsync("db")).CreateSessionAsync();
@@ -306,6 +301,19 @@ public sealed partial class SqlSortSpillConformanceTests
             metrics.HashMemoryBytes.ShouldBe(0);
         }
         TempBytes(spill.TempSpace!).ShouldBe(0); Files(spill).ShouldBe(0);
+    }
+
+    // Two different timestamps with one hash code. A hundred thousand values hold such a pair.
+    private static (DateTime First, DateTime Second) CollidingTimestamps()
+    {
+        var found = new Dictionary<int, DateTime>();
+        for (int second = 0; second < 1_000_000; second++)
+        {
+            var value = new DateTime(second * TimeSpan.TicksPerSecond);
+            int hash = SqlValueComparer.GetHashCode(value, Collation.Binary);
+            if (!found.TryAdd(hash, value)) { return (found[hash], value); }
+        }
+        throw new InvalidOperationException("No two timestamps share a hash code.");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Computed hash joins report statement quota exhaustion at the first page (#1850)")]

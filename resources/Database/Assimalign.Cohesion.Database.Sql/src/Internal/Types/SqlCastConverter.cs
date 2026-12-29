@@ -16,6 +16,25 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </summary>
 internal static class SqlCastConverter
 {
+    // Mirror runtime dispatch for a fixed input. The registry can also contain
+    // application casts for unrelated source types. Parsing array text uses none.
+    internal static bool UsesBuiltin(SqlBoundCast cast, object? value)
+    {
+        if (cast.Target.IsDomain || cast.Target.Enum is not null || value is SqlEnumValue) { return false; }
+        if (value is null) { return true; }
+        DatabaseType source;
+        if (cast.Target.Storage.ElementType is { } element)
+        {
+            if (value is not SqlArray array || array.Element.Type == element.Type) { return true; }
+            source = array.Element.Type;
+        }
+        else
+        {
+            source = DispatchType(cast.SourceType, value is SqlArray ? DatabaseType.String : StorageTypeOf(value));
+        }
+        return cast.Casts[(int)source] is not { } conversion || SqlStandardCasts.Contains(conversion);
+    }
+
     /// <summary>Converts a scalar, preserving null and rejecting a value no registered cast converts.</summary>
     /// <param name="value">The operand's value.</param>
     /// <param name="cast">The bound CAST.</param>

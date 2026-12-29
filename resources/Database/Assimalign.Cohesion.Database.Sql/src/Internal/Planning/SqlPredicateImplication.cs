@@ -168,6 +168,8 @@ internal static class SqlPredicateImplication
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (query is SqlBoundParameterConstant || predicate is SqlBoundParameterConstant) { return false; }
+        if (query is SqlBoundConstant { FoldedFrom: { } originalQuery }) { query = originalQuery; }
+        if (predicate is SqlBoundConstant { FoldedFrom: { } originalPredicate }) { predicate = originalPredicate; }
         if (query is not SqlBoundCast { Target.Storage.Type: DatabaseType.Array } &&
             predicate is not SqlBoundCast { Target.Storage.Type: DatabaseType.Array } &&
             Constant(query, out var qvalue) && Constant(predicate, out var pvalue))
@@ -364,6 +366,7 @@ internal static class SqlPredicateImplication
             SqlBoundColumn column => columns[column.Ordinal - offset].Name,
             SqlBoundDomainArgument domain => Render(domain.Operand),
             SqlBoundLogical logical => "(" + string.Join(" AND ", logical.Operands.MapToArray(Render)) + ")",
+            SqlBoundConstant { FoldedFrom: { } original } => Render(original),
             SqlBoundConstant constant => constant.Value switch
             {
                 null => "NULL", true => "TRUE", false => "FALSE",

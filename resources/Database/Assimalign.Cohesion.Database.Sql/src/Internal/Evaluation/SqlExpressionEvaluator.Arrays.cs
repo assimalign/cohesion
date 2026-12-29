@@ -65,12 +65,14 @@ internal sealed partial class SqlExpressionEvaluator
                 { throw SqlEvaluationException.CannotCast(SqlType.NameOf(source), scalar); }
                 if (_bindingContext == SqlBindingContext.IndexPredicate || IsVirtualGeneration)
                 { SqlPartialIndexPredicate.ValidateConversions(conversions, scalar, syntax, this, syntax.Location); }
-                items[i] = new SqlBoundCast(items[i], scalar.Name, scalar, conversions, _functions.Database,
-                    _defaultCollation, syntax.Location, source, syntax: syntax, scope: this);
+                items[i] = FoldCast(new SqlBoundCast(items[i], scalar.Name, scalar, conversions, _functions.Database,
+                    _defaultCollation, syntax.Location, source, syntax: syntax, scope: this));
             }
             if (IsArrayText(element.Type)) { collation = SqlCollationCandidate.Fold(collation, candidate); }
         }
-        return new SqlBoundArray(element, items, target is not null);
+        var bound = new SqlBoundArray(element, items, target is not null);
+        return _foldConstants && !_validatingIgnoredIdentityInput && AreFixed(items, out bool parameterDependent)
+            ? Fold(bound, parameterDependent) : bound;
     }
 
     private SqlArray EvaluateArray(SqlBoundArray array, object?[] row)
@@ -163,8 +165,8 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundExpression CastArrayArgument(SqlBoundExpression value, SqlExpression syntax, DatabaseTypeInfo storage, DatabaseType source)
     {
         var type = SqlType.ForStorage(storage);
-        return new SqlBoundCast(value, type.Name, type, ResolveExpressionCasts(syntax, null, type, syntax.Location),
-            _functions.Database, _defaultCollation, syntax.Location, source);
+        return FoldCast(new SqlBoundCast(value, type.Name, type, ResolveExpressionCasts(syntax, null, type, syntax.Location),
+            _functions.Database, _defaultCollation, syntax.Location, source));
     }
 
     private SqlBoundArraySubscript BindArraySubscript(SqlArraySubscriptExpression syntax, out SqlCollationCandidate collation)
@@ -196,7 +198,7 @@ internal sealed partial class SqlExpressionEvaluator
         // A string literal takes its array element type from the comparison operand.
         if (syntax.Array is SqlLiteralExpression { LiteralType: SqlLiteralType.String }) { SqlSpatial.RequireComparable(type); }
         var element = RequireArray(syntax.Array, new DatabaseTypeInfo(type == DatabaseType.Null ? DatabaseType.String : type));
-        var operand = Bind(syntax.Operand, out SqlCollationCandidate leftCollation);
+        var operand = Bind(syntax.Operand, out SqlCollationCandidate leftCollation, comparison: true);
         var array = ApplyArrayType(syntax.Array, Bind(syntax.Array, out SqlCollationCandidate rightCollation), element);
         if (_functions.Types.HasEnums && EnumType(syntax.Operand) is not null)
         { throw SqlEnumOperations.Mismatch().At(syntax.Operand.Location); }
@@ -393,15 +395,20 @@ internal sealed partial class SqlExpressionEvaluator
         if (array.Values.Length == 0) { return Box(all); }
         if (value is null) { return null; }
         var collation = expression.Collation.Resolve(_subqueryValues);
-        var work = SqlJsonPathExecution.ForExpression(_cancellationToken);
+        var token = SqlJsonPathExecution.ExpressionToken(_cancellationToken);
         // Scalar operators with one exact and one approximate numeric input
         // select double-precision comparison in PostgreSQL's operator lattice.
         bool approximate = value is float or double || array.Element.Type is DatabaseType.Float32 or DatabaseType.Float64;
+        if (expression.Lookup(array, all, approximate, token) is { } set)
+        {
+            var result = set.Probe(value, expression.Operator, all, token);
+            return result is bool hit ? Box(hit) : null;
+        }
         double number = approximate ? Convert.ToDouble(value, CultureInfo.InvariantCulture) : 0;
         bool unknown = false;
         foreach (var candidate in array.Values)
         {
-            work.CheckCancellation();
+            token.ThrowIfCancellationRequested();
             if (candidate is null) { unknown = true; continue; }
             int order = approximate ? CompareApproximate(number, Convert.ToDouble(candidate, CultureInfo.InvariantCulture))
                 : SqlArray.CompareElements(value, candidate, collation);
@@ -411,6 +418,6 @@ internal sealed partial class SqlExpressionEvaluator
         return unknown ? null : Box(all);
     }
 
-    private static int CompareApproximate(double left, double right)
+    internal static int CompareApproximate(double left, double right)
         => double.IsNaN(left) ? double.IsNaN(right) ? 0 : 1 : double.IsNaN(right) ? -1 : left.CompareTo(right);
 }

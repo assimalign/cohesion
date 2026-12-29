@@ -50,6 +50,8 @@ public sealed partial class SqlSelectWideMemoryTests
             "SELECT @p,@p,@p FROM t ORDER BY k,@p",
             "SELECT b.doc FROM t CROSS JOIN b ORDER BY t.k,b.doc",
             "SELECT doc FROM equal_text ORDER BY k,doc",
+            // Separate CHAR objects per row and one shared fixed CHAR exercise both identities.
+            "SELECT CAST(CASE WHEN k > 0 THEN @p ELSE @p END AS CHAR(200)) FROM t ORDER BY k",
             "SELECT CAST(@p AS CHAR(200)) FROM t ORDER BY k",
         ];
         long[][] peaks =
@@ -79,6 +81,7 @@ public sealed partial class SqlSelectWideMemoryTests
             [1448, 1312, 1696, 1560],
             [1872, 1248, 1872, 1248],
             [3216, 2144, 3216, 2144],
+            [1328, 1200, 1328, 1200],
         ];
         for (int i = 0; i < queries.Length; i++)
         {

@@ -23,6 +23,21 @@ internal class SqlBoundConstant : SqlBoundExpression
     /// <summary>Gets the value every evaluation returns.</summary>
     internal object? Value { get; }
 
+    // Structural index proofs and predicate rendering still need the typed expression.
+    internal virtual SqlBoundExpression? FoldedFrom => null;
+
+    // Keep the extra reference off ordinary literals.
+    internal sealed class Folded : SqlBoundConstant
+    {
+        internal Folded(object? value, SqlBoundExpression source)
+            : base(value)
+        {
+            FoldedFrom = source;
+        }
+
+        internal override SqlBoundExpression FoldedFrom { get; }
+    }
+
     // An immutable DEFAULT can be folded when the table is declared.
     internal SqlStatementUsage DefaultStatementUsage { get; init; }
 

@@ -127,7 +127,8 @@ internal sealed partial class SqlExpressionEvaluator
             if (arguments.Length == 2)
             {
                 // A folded enum literal still has a named type, even when its label is a valid configuration.
-                if (arguments[0] is not SqlBoundConstant constant || _functions.Types.HasEnums && EnumType(call.Arguments[0]) is not null)
+                if (arguments[0] is not SqlBoundConstant { FoldedFrom: null } constant ||
+                    _functions.Types.HasEnums && EnumType(call.Arguments[0]) is not null)
                 { throw new SqlPlanningException("CS05102", ErrorMessages.TextConfigConstant, call.Location); }
                 if (constant.Value is string config) { SqlTextSearch.Analyzer(config); }
             }

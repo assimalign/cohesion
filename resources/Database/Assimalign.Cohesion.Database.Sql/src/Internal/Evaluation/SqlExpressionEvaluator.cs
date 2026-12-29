@@ -1171,9 +1171,15 @@ internal sealed partial class SqlExpressionEvaluator
             return null;
         }
 
+        if (expression.Lookup(_cancellationToken) is { } set)
+        {
+            var result = set.Probe(value, SqlBinaryOperator.Equal, false, _cancellationToken);
+            return result is bool hit ? Box(hit != expression.IsNegated) : null;
+        }
         bool hasUnknown = false;
         for (int index = 0; index < candidates.Length; index++)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             object? candidateValue = SqlCharacter.Input(EvaluateCore(candidates[index], row), expression.ComparisonType);
 
             if (candidateValue is null)
@@ -1198,6 +1204,11 @@ internal sealed partial class SqlExpressionEvaluator
         if (candidates.Length == 0) { return Box(expression.All); }
         object? value = EvaluateCore(expression.Operand, row);
         if (value is null) { return null; }
+        if (_subqueryValues!.StatementValues.Membership(candidates) is { } set)
+        {
+            var result = set.Probe(value, expression.Operator, expression.All, _cancellationToken);
+            return result is bool hit ? Box(hit) : null;
+        }
         if (SqlMembershipVector.For(candidates) is { } vector)
         { return vector.Probe(value, expression.Collation, _subqueryValues, expression.Operator, expression.All); }
         bool unknown = false;
@@ -1212,7 +1223,7 @@ internal sealed partial class SqlExpressionEvaluator
         return unknown ? null : Box(expression.All);
     }
 
-    private static bool ComparisonMatches(SqlBinaryOperator op, int comparison, Location? location) => op switch
+    internal static bool ComparisonMatches(SqlBinaryOperator op, int comparison, Location? location) => op switch
     {
         SqlBinaryOperator.Equal => comparison == 0,
         SqlBinaryOperator.NotEqual => comparison != 0,
@@ -1244,6 +1255,11 @@ internal sealed partial class SqlExpressionEvaluator
             return null;
         }
 
+        if (_subqueryValues!.StatementValues.Membership(candidates) is { } set)
+        {
+            var result = set.Probe(value, SqlBinaryOperator.Equal, false, _cancellationToken);
+            return result is bool hit ? Box(hit != expression.IsNegated) : null;
+        }
         if (SqlMembershipVector.For(candidates) is { } vector)
         {
             var match = vector.Probe(value, expression.Collation, _subqueryValues, SqlBinaryOperator.Equal, false);
@@ -1252,6 +1268,7 @@ internal sealed partial class SqlExpressionEvaluator
         bool hasUnknown = false;
         foreach (object? candidateValue in candidates)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             if (candidateValue is null)
             {
                 hasUnknown = true;

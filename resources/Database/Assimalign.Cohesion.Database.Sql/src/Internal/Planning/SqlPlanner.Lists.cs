@@ -21,7 +21,8 @@ internal sealed partial class SqlPlanner
             case SqlBoundUnary unary: return ListColumn(unary.Operand, frame);
             case SqlBoundBooleanTest test: return ListColumn(test.Operand, frame);
             case SqlBoundIn { Candidates.Length: > 16, Operand: SqlBoundColumn key }: return key.Ordinal;
-            case SqlBoundQuantifiedArrayComparison { Operand: SqlBoundColumn key, Array: SqlBoundArray { Items.Length: > 16 } }:
+            case SqlBoundQuantifiedArrayComparison { Operand: SqlBoundColumn key, Array: SqlBoundArray { Items.Length: > 16 }
+                or SqlBoundConstant { Value: SqlArray { Values.Length: > 16 } } }:
                 return key.Ordinal;
             case SqlBoundInSubquery { Operand: SqlBoundColumn key } when frame is not null: return key.Ordinal;
             case SqlBoundQuantifiedComparison { Operand: SqlBoundColumn key } when frame is not null: return key.Ordinal;

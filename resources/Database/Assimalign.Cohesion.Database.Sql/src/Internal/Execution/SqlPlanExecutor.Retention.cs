@@ -97,46 +97,36 @@ internal sealed partial class SqlPlanExecutor
                 input is SqlJoinPlan join && join.Bindings.Exists(binding => binding.Source.Derived?.Query is SqlRowScanPlan { JsonTable: not null }))
             && _subqueryValues is not { HasCorrelatedQueries: true }; // Row preparation must remain staged.
 
+    // Every bound subquery runs within a frame. Ordinary plans need no walk to find one, and neither
+    // does a frame that holds each value: its rows need no preparation, whatever stage reads them.
+    private bool PreparesSubqueries => _subqueryValues is { HoldsEveryValue: false };
+
     private bool InspectGroupInput(SqlGroupPlan plan)
     {
         try
         {
-            // Every bound subquery runs within a frame. Ordinary plans need no subquery walk.
-            bool inspectSubqueries = _subqueryValues is not null;
-            // Subqueries retain their own staged setup, cache and lazy-branch preparation.
-            if (!IsPlainRetentionInput(plan.Input) ||
-                inspectSubqueries && (HasRetentionSubquery(plan.Input) || HasRetentionSubquery(plan.Having))) { return false; }
+            // Other subqueries retain their own staged setup, cache and lazy-branch preparation.
+            if (!IsPlainRetentionInput(plan.Input) || PreparesSubqueries && HasRetentionSubquery(plan)) { return false; }
             bool downstreamVolatile = false;
             foreach (var key in plan.Keys)
             {
-                if (!key.Collation.IsFixed || inspectSubqueries && HasRetentionSubquery(key.Value)) { return false; }
+                if (!key.Collation.IsFixed) { return false; }
                 downstreamVolatile |= RetentionHasVolatileCall(key.Value);
             }
             foreach (var aggregate in plan.Aggregates)
             {
                 // Resolving a deferred collation must remain after complete input evaluation.
-                if (!aggregate.Collation.IsFixed || inspectSubqueries && HasRetentionSubquery(aggregate.Filter)) { return false; }
+                if (!aggregate.Collation.IsFixed) { return false; }
                 for (int i = 0; i < aggregate.ArgumentCollations.Count; i++)
                 { if (!aggregate.ArgumentCollations[i].IsFixed) { return false; } }
                 downstreamVolatile |= RetentionHasVolatileCall(aggregate.Filter) || aggregate.Function is not
                     (SqlCountFunction or SqlSumFunction or SqlExtremumFunction or SqlStringAggregateFunction or SqlStatisticsFunction);
-                foreach (var argument in aggregate.Arguments)
-                {
-                    if (inspectSubqueries && HasRetentionSubquery(argument)) { return false; }
-                    downstreamVolatile |= RetentionHasVolatileCall(argument);
-                }
+                foreach (var argument in aggregate.Arguments) { downstreamVolatile |= RetentionHasVolatileCall(argument); }
                 foreach (var order in aggregate.OrderBy)
                 {
-                    if (!order.Collation.IsFixed || inspectSubqueries && HasRetentionSubquery(order.Key)) { return false; }
+                    if (!order.Collation.IsFixed) { return false; }
                     downstreamVolatile |= RetentionHasVolatileCall(order.Key);
                 }
-            }
-            if (inspectSubqueries)
-            {
-                foreach (var projection in plan.Projections)
-                { if (HasRetentionSubquery(projection.Value)) { return false; } }
-                foreach (var order in plan.OrderBy)
-                { if (HasRetentionSubquery(order.Key)) { return false; } }
             }
             // Materialization used to finish all predicates before aggregate transitions.
             // A later input error must not observe consumer calls that base never reached.
@@ -153,9 +143,9 @@ internal sealed partial class SqlPlanExecutor
     {
         try
         {
-            if (!plan.IsDistinct && plan.OrderBy.Count == 0 && HasStreamingFunction(plan) &&
-                (_subqueryValues is null || !HasRetentionSubquery(plan))) { return true; }
-            return (_subqueryValues is null || !HasRetentionSubquery(plan)) && CanStreamRetentionTree(plan)
+            if (PreparesSubqueries && HasRetentionSubquery(plan)) { return false; }
+            if (!plan.IsDistinct && plan.OrderBy.Count == 0 && HasStreamingFunction(plan)) { return true; }
+            return CanStreamRetentionTree(plan)
                 // Finish input before volatile outputs/keys, even when a later input row fails.
                 && !RetentionOutputIsVolatile(plan)
                 // Ordered DISTINCT must choose its representative after the stable sort.
@@ -196,7 +186,7 @@ internal sealed partial class SqlPlanExecutor
         foreach (var projection in projections)
         {
             // Deferred collations use the last qualifying row, after all projections ran.
-            if (!projection.Collation.IsFixed || HasRetentionSubquery(projection.Value)) { return false; }
+            if (!projection.Collation.IsFixed) { return false; }
         }
         return true;
     }
@@ -212,7 +202,7 @@ internal sealed partial class SqlPlanExecutor
                 SqlConstantPlan p => p.IsDistinct,
                 _ => false
             })
-                && plan is SqlRelationPlan relation && !HasRetentionSubquery(plan)
+                && plan is SqlRelationPlan relation && !(PreparesSubqueries && HasRetentionSubquery(plan))
                 && !(RetentionInputIsVolatile(plan) && relation.OutputProjections.Exists(projection => RetentionHasVolatileCall(projection.Value)))
                 && plan switch
                 {
@@ -269,6 +259,10 @@ internal sealed partial class SqlPlanExecutor
             SqlSystemViewPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Exists(order => HasRetentionSubquery(order.Key)),
             SqlJoinPlan p => HasRetentionSubquery(p.Where) || p.OrderBy.Exists(order => HasRetentionSubquery(order.Key)) ||
                 p.Steps.Exists(step => HasRetentionSubquery(step.Condition)) || p.Inputs.Exists(input => HasRetentionSubquery(input.Filter)),
+            SqlGroupPlan p => HasRetentionSubquery(p.Input) || HasRetentionSubquery(p.Having) ||
+                p.Keys.Exists(key => HasRetentionSubquery(key.Value)) || p.OrderBy.Exists(order => HasRetentionSubquery(order.Key)) ||
+                p.Aggregates.Exists(aggregate => HasRetentionSubquery(aggregate.Filter) || aggregate.Arguments.Exists(HasRetentionSubquery) ||
+                    aggregate.OrderBy.Exists(order => HasRetentionSubquery(order.Key))),
             _ => true,
         };
     }

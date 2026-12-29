@@ -81,11 +81,13 @@ public sealed partial class SqlSortSpillConformanceTests
                 // a staged match list can fill. The small membership child at 4 KiB
                 // refuses its own allocation before the window receives any row. The window
                 // of shape 12 cannot start again, so it asks for all its memory at once. One
-                // byte below the peak it fits, and the rest of the statement does not.
+                // byte below the peak it fits, and the rest of the statement does not. The join
+                // of shape 19 has the values of its subqueries, so it keeps no list beside the
+                // window's rows, and the window is what the smaller grants refuse.
                 string Refusal(string code) => (shape, grant, zero) switch
                 {
                     (10, 4096 or 65536, _) or (10, 131072 or 196608 or 262144 or 393216 or 524288, true)
-                        or (12, 524288, true) or (16 or 17, 196608, false) or (19, 786432, true) => "CS05079",
+                        or (12, 524288, true) or (16 or 17, 196608, false) or (19, 524288 or 786432, true) => "CS05079",
                     (12, 786432 or 821511, true) or (19, 4096, _) => "CS05067",
                     _ => code,
                 };

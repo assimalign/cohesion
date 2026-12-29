@@ -1,3 +1,5 @@
+using System.Threading;
+
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
 
@@ -23,4 +25,10 @@ internal sealed class SqlBoundQuantifiedArrayComparison : SqlBoundExpression
     internal SqlComparisonQuantifier Quantifier { get; }
     internal SqlBoundCollation Collation { get; }
     internal Location? Location { get; }
+
+    private object? _lookup;
+
+    internal SqlMembershipSet? Lookup(SqlArray array, bool all, bool approximate, CancellationToken token)
+        => array.Values.Length <= SqlMembershipSet.LinearLimit || Array is not (SqlBoundConstant or SqlBoundParameter)
+            ? null : SqlMembershipSet.Fixed(ref _lookup, array.Values, Collation, Operator, all, approximate, token);
 }

@@ -187,6 +187,13 @@ internal sealed class SqlMembershipVector : IDisposable
         catch (Exception failure) when (IsSpillFailure(failure)) { Refuse(failure); throw; }
     }
 
+    // An optional migration must finish every fallible build step before
+    // discarding an admitted vector. Mandatory spills can build on first use.
+    internal void PrepareIndex()
+    {
+        if (_usesIndex && _representative is not null) { Index(_fixedCollation!); }
+    }
+
     internal object? Probe(object value, SqlBoundCollation bound, SqlSubqueryValues? frame, SqlBinaryOperator op, bool all)
     {
         if (_representative is null) { return null; }

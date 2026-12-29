@@ -74,8 +74,10 @@ public sealed partial class SqlSortSpillConformanceTests
                     await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql)) { }
                     long after = readHeap(), measured = peak - Math.Min(before, after);
                     _output.WriteLine($"WINDOW_CACHE_HEAP|rows={count}|peak={measured}|floor={floor}|before={before}|after={after}|cached={cached}|resets={resets}|drains={drains}");
-                    // Assert: the floor includes the cache plus the sort's remaining workspace.
-                    resets.ShouldBe(1); drains.ShouldBeGreaterThan(0); cached.ShouldBe(327832L);
+                    // Assert: the floor includes the cache plus the sort's remaining workspace. The smaller
+                    // input fits while the join runs, and the window's own stage moves it. The larger one
+                    // moves to a file while the join still runs.
+                    resets.ShouldBe(1); (drains > 0).ShouldBe(count == 65536); cached.ShouldBe(327832L);
                     session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
                     TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
                     return measured;
