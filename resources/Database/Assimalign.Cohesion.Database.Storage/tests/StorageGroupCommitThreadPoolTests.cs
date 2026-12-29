@@ -1,3 +1,7 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
 using Shouldly;
 using Xunit;
 
@@ -31,5 +35,56 @@ public sealed class StorageGroupCommitThreadPoolTests
         // Assert: nothing queued to the pool since the saturation began has run, so the scenario
         // passed without it.
         saturation.HasHeld.ShouldBeTrue();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Journal handoff: synchronous force, checkpoint and close make progress with the pool held")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task EnsureDurableAsync_PoolHeld_ShouldAllowBlockingCallersAndClose(int action)
+    {
+        var faults = new DeviceFaults();
+        using var medium = new CrashSimulationStream();
+        using var journal = StorageJournal.Create(faults.WrapJournal(medium));
+        long first = journal.AppendCommit(1);
+        faults.StallJournalFlushes();
+        ValueTask pending;
+        using (var pool = ThreadPoolSaturation.Start())
+        {
+            var leader = DedicatedTestTask.Run(() => journal.EnsureDurableAsync(first).GetAwaiter().GetResult());
+            try
+            {
+                SpinWait.SpinUntil(() => faults.StalledJournalFlushes == 1, TimeSpan.FromSeconds(10)).ShouldBeTrue();
+                long later = journal.AppendCommit(2);
+                pending = journal.EnsureDurableAsync(later);
+                faults.ReleaseJournalFlushes();
+                SpinWait.SpinUntil(() => leader.IsCompleted, TimeSpan.FromSeconds(10)).ShouldBeTrue();
+                await leader;
+                pending.IsCompleted.ShouldBeFalse();
+                if (action == 1) { journal.EnsureDurable(later); }
+                if (action == 2) { journal.Checkpoint([]); }
+                if (action == 3)
+                {
+                    journal.Dispose();
+                    pending.IsFaulted.ShouldBeTrue();
+                    journal.EnsureDurableAsync(first).IsCompletedSuccessfully.ShouldBeTrue();
+                    Should.Throw<ObjectDisposedException>(() => { _ = journal.EnsureDurableAsync(later); });
+                }
+                if (action is 1 or 2) { journal.EnsureDurableAsync(later).IsCompletedSuccessfully.ShouldBeTrue(); }
+                pool.HasHeld.ShouldBeTrue();
+            }
+            finally { faults.Clear(); }
+        }
+
+        if (action == 3)
+        {
+            await Should.ThrowAsync<ObjectDisposedException>(pending.AsTask());
+        }
+        else
+        {
+            await pending.AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            medium.FlushCount.ShouldBe(2);
+        }
     }
 }

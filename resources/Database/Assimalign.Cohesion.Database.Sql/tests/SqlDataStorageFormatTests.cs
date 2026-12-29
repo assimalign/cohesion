@@ -411,7 +411,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         refusal.Message.ShouldStartWith(
             $"Database '{testDatabase}' cannot be opened: its files were refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
-        refusal.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+        refusal.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 6", Case.Sensitive);
         refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
         engine.TryGetDatabase(testDatabase, out _).ShouldBeFalse();
         AssertUnchanged(before);

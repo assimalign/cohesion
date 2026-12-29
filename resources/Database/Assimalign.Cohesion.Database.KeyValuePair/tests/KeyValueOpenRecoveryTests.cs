@@ -34,7 +34,7 @@ public sealed class KeyValueOpenRecoveryTests
 
         // Assert: one pass verifies and applies the records, one finds the records of each page, and the
         // check reads those of the catalog pages. A second replay would add at least one pass.
-        strategy.JournalReadsAtOpen.ShouldBeLessThan(3L * image.Journal.Length);
+        strategy.JournalReadsAtOpen.ShouldBeLessThan(CountingMemoryStream.JournalReadBytes(image.Journal, 3));
         await AssertEntriesAsync(database, token);
     }
 
@@ -50,11 +50,12 @@ public sealed class KeyValueOpenRecoveryTests
         var strategy = new ImageStorageStrategy(image);
         await using var engine = KeyValueDatabaseEngine.Create("cancel", new() { StorageStrategy = strategy });
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        long boundary = CountingMemoryStream.JournalReadBytes(image.Journal, passes);
         int late = 0;
         strategy.JournalReading = () =>
         {
             if (cancellation.IsCancellationRequested) { late++; }
-            else if (strategy.Journal!.BytesRead >= (long)passes * image.Journal.Length) { cancellation.Cancel(); }
+            else if (strategy.Journal!.BytesRead >= boundary) { cancellation.Cancel(); }
         };
 
         // Act
@@ -217,7 +218,7 @@ public sealed class KeyValueOpenRecoveryTests
         var database = await engine.OpenDatabaseAsync(name, token);
         await PutAsync(database, round: 2, token);
         var image = strategy.Capture(name);
-        image.Journal.Length.ShouldBeGreaterThan(8 * Page.Size);
+        JournalFrames.UsedLength(image.Journal).ShouldBeGreaterThan(8L * Page.Size);
         return (image.Data, image.Journal);
     }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -181,6 +182,7 @@ internal sealed class DocumentOperation
         return DatabaseFailure.ReportEnd(Ended(), error);
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask CompleteAsync()
     {
         await _completionGate.WaitAsync().ConfigureAwait(false);

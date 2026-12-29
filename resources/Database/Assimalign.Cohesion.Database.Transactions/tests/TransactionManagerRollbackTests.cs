@@ -571,7 +571,7 @@ public class TransactionManagerRollbackTests
             return default;
         }
 
-        public override ValueTask AppendCommitAsync(TransactionSequence sequence, CancellationToken cancellationToken = default)
+        public override ValueTask AppendCommitAsync(TransactionSequence sequence, bool blocking, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Interlocked.Increment(ref _commitAttempts);

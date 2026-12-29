@@ -18,8 +18,9 @@ internal static class RecoveryJournalScenario
         long lsn = 0;
         void Add(long sequence, JournalRecordType type, long pageId = 0)
         {
-            // File order, rather than LSN comparison, must decide the last applicable record.
-            lsn = !ordered && random.Next(5) == 0 ? random.Next(1, 12) : lsn + 1;
+            // Gaps exercise raised floors. Leave a number for each optional spacer.
+            lsn += !ordered && random.Next(5) == 0 ? random.Next(1, 12) : 1;
+            if (replayMode == 1) { lsn++; }
             records.Add(new JournalRecord(lsn, sequence, type, (PageId)pageId, default));
         }
 
@@ -119,7 +120,7 @@ internal static class RecoveryJournalScenario
 
             byte[] frame = new byte[38 + payload.Length];
             BinaryPrimitives.WriteInt32LittleEndian(frame, 26 + payload.Length);
-            BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), 0x324C4157);
+            BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), seed);
             var body = frame.AsSpan(8, 26 + payload.Length);
             body[0] = StorageRecoveryJournal.currentVersion;
             BinaryPrimitives.WriteInt64LittleEndian(body[1..], record.Lsn);
@@ -127,18 +128,19 @@ internal static class RecoveryJournalScenario
             body[17] = (byte)record.Type;
             BinaryPrimitives.WriteInt64LittleEndian(body[18..], pageId);
             payload.CopyTo(body[26..]);
-            BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(frame.Length - sizeof(uint)), Crc32C.Compute(body));
+            BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(frame.Length - sizeof(uint)), Crc32C.Compute(frame.AsSpan(0, frame.Length - sizeof(uint))));
             encoded.Write(frame);
             if (replayMode == 1)
             {
                 // More than 4 KiB between relevant frames forces exact single-frame reads.
                 byte[] gap = new byte[5038];
                 BinaryPrimitives.WriteInt32LittleEndian(gap, gap.Length - 12);
-                BinaryPrimitives.WriteInt32LittleEndian(gap.AsSpan(4), 0x324C4157);
+                BinaryPrimitives.WriteInt32LittleEndian(gap.AsSpan(4), seed);
                 frame.AsSpan(8, 26).CopyTo(gap.AsSpan(8));
+                BinaryPrimitives.WriteInt64LittleEndian(gap.AsSpan(9), record.Lsn + 1);
                 gap[25] = (byte)JournalRecordType.Operation;
                 BinaryPrimitives.WriteInt64LittleEndian(gap.AsSpan(26), 0);
-                BinaryPrimitives.WriteUInt32LittleEndian(gap.AsSpan(gap.Length - 4), Crc32C.Compute(gap.AsSpan(8, gap.Length - 12)));
+                BinaryPrimitives.WriteUInt32LittleEndian(gap.AsSpan(gap.Length - 4), Crc32C.Compute(gap.AsSpan(0, gap.Length - 4)));
                 encoded.Write(gap);
             }
         }

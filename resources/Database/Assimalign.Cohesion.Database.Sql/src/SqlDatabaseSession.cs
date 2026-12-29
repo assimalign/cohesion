@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -648,6 +649,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression
                 or SqlCreateSchemaExpression or SqlDropSchemaExpression or SqlCreateViewExpression or SqlDropViewExpression;
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<DatabaseResult> ExecuteStatementCoreAsync(SqlQueryRequest request, CancellationToken cancellationToken, SqlCatalogScriptPublication? scriptReceipt)
     {
         if (request.Statement.SqlExpression is not SqlTransactionExpression { CommandType: SqlQueryCommandType.Rollback or SqlQueryCommandType.RollbackToSavepoint }

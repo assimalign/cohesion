@@ -446,7 +446,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
         failure.Message.ShouldStartWith(
             $"Database 'kv' cannot be opened: its files were refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
-        failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+        failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 6", Case.Sensitive);
         failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
         reopened.TryGetDatabase("kv", out _).ShouldBeFalse();
         Directory.GetFiles(_rootPath, "*", SearchOption.AllDirectories).Length.ShouldBe(before.Count);

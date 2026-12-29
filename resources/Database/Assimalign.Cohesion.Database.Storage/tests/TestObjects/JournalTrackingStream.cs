@@ -11,6 +11,7 @@ internal class JournalTrackingStream : MemoryStream
 {
     private readonly object _counterGate = new();
     private JournalCounters _counters;
+    internal long UsedLength { get; private set; }
 
     internal JournalCounters Counters { get { lock (_counterGate) { return _counters; } } }
 
@@ -18,12 +19,18 @@ internal class JournalTrackingStream : MemoryStream
     {
         lock (_counterGate)
         {
-            long previous = Length;
+            long start = Position;
             base.Write(buffer, offset, count);
+            // A zero fill reserves capacity, without advancing the end of the
+            // log. A write at zero restarts a retained file without SetLength.
+            if (count >= 65536 && buffer.AsSpan(offset, count).IndexOfAnyExcept((byte)0) < 0) { return; }
+            bool restart = start == 0 && UsedLength != 0;
+            UsedLength = start + count;
             _counters = _counters with
             {
-                Written = _counters.Written + Math.Max(0, Length - previous),
-                Largest = Math.Max(_counters.Largest, Length),
+                Written = _counters.Written + count,
+                Truncations = _counters.Truncations + (restart ? 1 : 0),
+                Largest = Math.Max(_counters.Largest, UsedLength),
             };
         }
     }
@@ -37,12 +44,13 @@ internal class JournalTrackingStream : MemoryStream
     {
         lock (_counterGate)
         {
-            long previous = Length;
+            long previous = UsedLength;
             base.SetLength(value);
+            UsedLength = Math.Min(UsedLength, value);
             _counters = _counters with
             {
                 Truncations = _counters.Truncations + (value < previous ? 1 : 0),
-                Largest = Math.Max(_counters.Largest, value),
+                Largest = Math.Max(_counters.Largest, UsedLength),
             };
         }
     }

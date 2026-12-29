@@ -38,7 +38,9 @@ public sealed class KeyValueRecoveryFenceTests
         {
             var (writer, leaf, records) = await CaptureCrashAsync(root.FullName, token);
             string journal = Path.Combine(root.FullName, "kv", "keyvalue.log");
-            var evidence = File.ReadAllBytes(journal);
+            // Recovery may reuse all bytes after the last verified frame.
+            byte[] image = File.ReadAllBytes(journal);
+            byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
             evidence.ShouldNotBeEmpty();
             var secondFault = new InvalidOperationException();
             var files = new FailingIndexPurgeStorageStrategy(root.FullName, leaf)
@@ -94,7 +96,9 @@ public sealed class KeyValueRecoveryFenceTests
         {
             var (writer, leaf, records) = await CaptureCrashAsync(root.FullName, token);
             string journal = Path.Combine(root.FullName, "kv", "keyvalue.log");
-            var evidence = File.ReadAllBytes(journal);
+            // Recovery may reuse all bytes after the last verified frame.
+            byte[] image = File.ReadAllBytes(journal);
+            byte[] evidence = image[..checked((int)JournalFrames.UsedLength(image))];
             evidence.ShouldNotBeEmpty();
             var lastFault = new InvalidOperationException();
             var files = new FailingIndexPurgeStorageStrategy(root.FullName, leaf)

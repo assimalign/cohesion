@@ -9,7 +9,7 @@ an allocation failure cannot orphan a marker. Kernel creation also unwinds its m
 or model registration fails. This is the common kernel consumer surface for all models. Existing internal marker identities remain internal. GetUndoFailureCode supplies their
 structured CK04 identity without message parsing, and IsPartialUndoPending reads the shared
 lifecycle's existing flag without taking another monitor. The root transaction supplies names
-and the session read fence. Markers remain in memory. Storage uses format 5.
+and the session read fence. Markers remain in memory. Storage uses format 6.
 
 Linked model probes now call this surface instead of UnsafeAccessor for create/release/undo and
 failure classification. Only physical-batch fault/reader observation remains a test-only accessor.
@@ -385,7 +385,7 @@ Markers have no durable identities. Partial undo uses the existing physical WAL 
 root-writer stamps. A later root commit makes the remaining prefix and preceding undo durable
 in journal order; without a root commit, recovery scrubs every remaining effect of that writer,
 including after a crash mid-undo or checkpoint truncation. The substrate needs no format
-change: storage stays at format 5. Record, page, WAL, journal-frame and recovery layouts are
+change: storage stays at format 6. Record, page, WAL, journal-frame and recovery layouts are
 unchanged; markers and ledger positions exist only in memory.
 
 The internal structured `TransactionUndoException.Code` carries these substrate conditions
@@ -672,12 +672,29 @@ the storage that closes next.
 
 ### A commit record that was written but not made durable
 
-The log's `AppendCommitAsync` appends the commit record and then flushes it. When the
-append succeeds and only the flush fails, the journal-bound logs throw
-`TransactionCommitUnconfirmedException`, and the manager ends the transaction as
-**committed**: it leaves the active table, its state becomes `Committed`, its locks are
-released, and the exception reaches the caller. Any other failure of `AppendCommitAsync`
-still means the record was not written, and the transaction aborts as above.
+Both journal logs append a commit record, then wait for its confirmation. The gated log
+removes the writer under the log monitor and releases that monitor before the wait.
+`Storage.EnsureCommitDurableAsync` applies the selected policy. The standalone journal log
+calls `StorageJournal.EnsureDurableAsync` directly. A single client forces inline. During
+another force a client leaves its LSN with the journal and suspends. The next force covers
+the whole waiting batch. A checkpoint between append and confirmation already covered the
+commit. The manager keeps the writer active and holds its logical locks until the outcome.
+
+A caller that synchronously waits on the transaction marks `TransactionContext.BlockingCaller`.
+The owning context and its statement views share this bit. Statement admission then uses the
+blocking interlock entry, and the same log append path selects blocking confirmation. This
+lets a synchronous stream close or key-value bootstrap make progress even when every pool
+worker is busy. No log monitor or statement permit crosses the confirmation wait. The
+continuation may run on a different thread. Completed waits take the direct return path.
+Suspended commits reuse pooled async state machines where only engine code awaits them. The
+commit methods of this package are such methods: their task is awaited once, and a caller that
+has to block converts it with `AsTask()` first. What an engine hands to the developer is an
+ordinary task (root `DESIGN.md`, "A result can be blocked on").
+
+After append there is no cancellation. An inline failure and a failed continuation both
+produce `TransactionCommitUnconfirmedException`. The manager ends the transaction as
+**committed**, removes it from the active table, releases its locks and reports the exception.
+An append failure before the record was written still aborts the transaction.
 
 A written commit record cannot be taken back. Recovery classifies a writer as committed
 whenever its commit record is in the journal, and the gated log drops the writer from the
@@ -918,14 +935,10 @@ the retry can touch the same pages. A failure that is a journal write takes the 
 offline since #1252 ("The append buffer" there): the retry is then refused like every other
 write, and the reopen's recovery scrubs the writer.
 
-Each of those checkpoints truncates the journal, the writer's begin record with it, while
-the writer's versions stay in the data pages, so the writer's classification at the next
-open rests on the checkpoint's own list of writers. The journal's copy of that
-list is appended after the truncation, and an append that fails there, or a crash between
-the truncation and the record's flush, would leave the journal empty and the writer
-unnamed: recovery would then read its versions as committed (#1226 integration review). The
-storage therefore also writes the list into its file header before the truncation, and makes
-that header generation durable first (`Database.Storage` DESIGN.md, "Checkpoints").
+Each checkpoint restarts the journal. The old begin record can disappear while a writer's
+versions remain in the data pages. A torn first frame may leave no verifiable list of active
+writers. The storage first makes the same list durable in its header generation, so recovery
+can still classify those writers (Storage DESIGN.md, "Checkpoints").
 `AnalyzeAndScrub` adds that anchor to the journal's classification, so the writer is aborted
 and scrubbed at the next open whether the checkpoint record survived or not. The same holds
 for any writer still in flight at a checkpoint, deferred or not.
@@ -958,14 +971,14 @@ under one), retries every deferred undo once more, and rethrows an undo that sti
 fails after everything else is done. That writer's versions survive the close, and only
 the next open's recovery can remove them, which it does only if the journal still
 classifies the writer at that open. A storage's clean close would not keep it so: an
-idle storage closes with a checkpoint that truncates the journal and lists no active
+idle storage closes with a checkpoint that restarts the journal and lists no active
 transaction, which erases the writer's begin record and every checkpoint entry carrying
 it. So the coordinator, before it rethrows, begins one storage bracket per such writer
 under the writer's own sequence (`Storage.BeginTransaction(long)`, which writes
 nothing). The writer is then in flight at the physical layer as well, the storage's
 close takes its non-idle path (flush pages and journal, no truncation), and the next
 open finds the writer without a commit record, classifies it as aborted and scrubs it,
-exactly as after a crash. When an earlier checkpoint already truncated the writer's begin
+exactly as after a crash. When an earlier checkpoint already retired the writer's begin
 record and lost its own record, the journal no longer names the writer at all; the
 storage's checkpoint anchor still does, and the non-idle close leaves the anchor as that
 checkpoint wrote it. Every engine closes its storage whether or not the
@@ -1440,7 +1453,7 @@ lock-retention and #1268 abandon tests gate the change.
 
 ## The WAL binding
 
-Storage owns the physical journal (`Database.Storage`); the transaction log is the *logical* seam: begin/commit/abort records with the write-ahead rule (commit acknowledges only after durability). Group commit is an implementation freedom, not a contract change. This split lets the transaction manager be tested against an in-memory log (`TransactionLog.CreateInMemory()`) while the real one rides the storage journal (`TransactionLog.CreateJournalBound(StorageJournal)` — commit appends and calls `EnsureDurable`, so concurrent commits naturally share fsyncs). `TransactionRecovery.Analyze(journal)` is the restart-side counterpart: a sequence committed iff its commit record is durable; everything else is aborted and must be purged from version stores.
+Storage owns the physical journal (`Database.Storage`); the transaction log is the *logical* seam: begin/commit/abort records with the write-ahead rule (commit acknowledges only after durability). Group commit is an implementation freedom, not a contract change. This split lets the transaction manager be tested against an in-memory log (`TransactionLog.CreateInMemory()`) while the real one rides the storage journal (`TransactionLog.CreateJournalBound(StorageJournal)`: commit appends and calls `EnsureDurableAsync`, so concurrent commits share flushes). `TransactionRecovery.Analyze(journal)` is the restart-side counterpart: a sequence committed iff its commit record is durable; everything else is aborted and must be purged from version stores.
 
 **The log is internal (#1257).** `TransactionLog` is an `internal abstract` class in `Internal/`, and its two factories are internal statics on it: every variant (the in-memory log, the journal-bound log, the coordinator's gated journal log) lives in this assembly, and the only other derivations are this package's own fault-injecting test doubles, which reach it through the assembly's `InternalsVisibleTo` grant. The public `ITransactionLog` interface and the `public static class TransactionLog` factory are gone; only tests ever called the factories.
 
@@ -1484,7 +1497,7 @@ work items under #862). The integration kept this package exactly as shaped:
   resolving a context's current statement bracket. Recovery drives the
   version store's aborted-writer purge from `TransactionRecovery.Analyze` at
   every database open. The journal summary includes checkpoint-listed writers, so
-  classification survives journal truncation beneath in-flight transactions.
+  classification survives journal restart beneath in-flight transactions.
 - The shared `RecordSpaceVersionStore` derives from `VersionStore` over the engine's
   record access adapter (the in-memory store remains for tests and
   embedded working state): row versions live in data pages as stamped records,
@@ -1958,7 +1971,7 @@ crosses the assembly boundary for classification. After an append, checkpoint or
 unrelated read, Storage scans the current journal with its borrowed reader, including
 buffered appends after draining and only the surviving medium if offline.
 
-**The scrub writes on top of redo-only physical recovery (storage format 5).** Step 1's
+**The scrub writes on top of redo-only physical recovery (storage format 6).** Step 1's
 physical recovery replays each page from its full page image and the committed deltas after it,
 overwriting every stolen write of a bracket that never committed, and writes each rebuilt page
 with the LSN of the last record it applied (`Database.Storage` DESIGN.md, "Recovery replay
@@ -1976,10 +1989,14 @@ committed version, and that the scrub's records are deltas based on the recovere
 image.
 
 During normal operation, writer enrollment, commit/abort appends and changes to the log's
-writer set share one monitor with checkpoint capture and truncation. The storage writes the
-writer list twice: into a new generation of its file header, made durable before truncation,
-and into the checkpoint record appended after it. The header copy survives a lost checkpoint
-record and holds any number of sequences (Storage DESIGN.md, "Checkpoints").
+writer set share one monitor with checkpoint capture and restart. The storage forces the header
+anchor before starting a new journal cycle. The checkpoint frame carries the same list.
+The first sector of a multi-sector frame is forced before its remainder. Only after the frame
+is durable may the journal shrink or accept later appends. Recovery sees the whole completed
+cycle or the new one, possibly with no valid frames. The writer anchor survives either outcome.
+The first scrub append after open must durably cut any unverified suffix before filling a hole
+in the old cycle. A checkpoint as the first write instead starts a fresh cycle. See Storage
+DESIGN.md, "The journal (write-ahead log)" and "Checkpoints".
 
 **Lazy enrollment and read-only ends (#1280).** Begin reserves a storage-counter sequence,
 captures the snapshot and inserts the context into the manager's active table under its begin
@@ -2030,9 +2047,9 @@ I/O releases the monitor, and eviction waits on a frame lease with that monitor 
 Manager and context locks never wait on the checkpoint gates and are released before enrollment. If its begin append
 fails, admission is released before the error escapes, so end and disposal can still drain.
 Commit appends and removes its writer under the log monitor, then waits for durability outside
-it; a checkpoint that truncates first has already durably flushed the outcome. The manager keeps
-the writer active until durability completes, or ends it as committed when the flush fails after
-the append ("A commit record that was written but not made durable", above).
+it; a checkpoint that restarts the journal first has already durably flushed the outcome. The
+manager keeps the writer active until durability completes, or ends it as committed when the flush
+fails after the append ("A commit record that was written but not made durable", above).
 
 TransactionCoordinatorRecoveryTests covers writer-only anchors, a reader promoted after a
 checkpoint and scrubbed after a crash, and repeated checkpoint/enrollment races until counters
@@ -2041,7 +2058,7 @@ cancellation and refused enrollment. Every model's read-only transaction tests c
 flush attempts, journal bytes and LSN changes across read loops and every read-only end, including
 read-committed pins. TransactionCoordinatorRollbackTests anchors 1,000 writers through a lost
 checkpoint record. Its fault allows the anchor initialization image to drain before failing the
-post-truncation checkpoint-record write, and asserts the journal is empty while all 1,000 writers
+second part of the checkpoint frame, and asserts that no frame verifies while all 1,000 writers
 remain anchored. TransactionCoordinatorCheckpointCrashTests cuts power at every whole or torn
 write of a checkpoint with 40 writers and a reader. Writer durability and crash classification
 keep the same guarantees.
@@ -2054,7 +2071,7 @@ statement, logical undo and prune bracket runs under the gate, so `Checkpoint(Ca
 waits for the statement applying now and runs before the next one is admitted. Without it a
 sustained statement load kept a bracket open almost all the time, the engines' checkpoint
 workers were refused as busy on nearly every pass, and the journal grew without bound; the
-engines' sustained-write tests (a checkpoint truncating the journal on average before it holds
+engines' sustained-write tests (a checkpoint restarting the journal on average before it holds
 four times a 4 MiB size, over forty sizes written) and the 1.5 GiB SQL measurement (peak 256.4 MiB at the 256 MiB default, `Database.Storage` DESIGN.md,
 "Measurements (#1254)") rest on it. Statement brackets commit non-durably unless the caller
 selects the existing durable DDL/bootstrap path; the logical commit makes earlier statement
@@ -2195,10 +2212,10 @@ client wakes: in memory two clients wrote a third of what one wrote. So the gate
   watches as well before it sleeps again. After a hold of more than 200 µs nobody watches, because
   the next hold may be as long. With one core nobody ever does, and each release gives the permit
   to the first waiter, as before.
-- **A client that comes makes way for a waiter that needs a thread.** Threads of the pool that
-  wait for a durable flush are blocked. A client that kept its thread to watch the permit could be
-  the reason that the permit's owner does not run. While that owner has not run yet, every client
-  that comes queues at once. For a waiter that was only woken, one client does.
+- **A client that comes makes way for a waiter that needs a thread.** An asynchronous commit
+  follower releases its thread, but a flusher and synchronous callers still occupy theirs.
+  A client watching the permit could keep its new owner from running. Until the owner runs,
+  every arriving client queues at once. For a waiter that was only woken, one client does.
 
 A wait ends as it did with `SemaphoreSlim`: a cancellation, the end of the timeout and a storage
 that closes take the waiter out of the line, unless a release gave it the permit first. Then the

@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -343,7 +344,7 @@ public sealed class SqlDdlDurabilityTests
         long confirmed = 0, previousLength = 0;
         void Start()
         {
-            confirmed = previousLength = storage.GetDurableImage("db").Journal.LongLength;
+            confirmed = previousLength = JournalFrames.UsedLength(storage.GetDurableImage("db").Journal);
             flushes = storage.JournalFlushes("db");
             storage.DurableChanged = () =>
             {
@@ -366,7 +367,7 @@ public sealed class SqlDdlDurabilityTests
             }
             else { journal.DurableLsn.ShouldBeLessThan(journal.LastLsn); }
             storage.JournalFlushes("db").ShouldBe(flushes);
-            storage.GetDurableImage("db").Journal.LongLength.ShouldBe(confirmed);
+            JournalFrames.UsedLength(storage.GetDurableImage("db").Journal).ShouldBe(confirmed);
             (length - confirmed).ShouldBeLessThan(limit);
             previousLength = length;
             if (++brackets == expected) { storage.DurableChanged = null; }

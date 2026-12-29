@@ -250,7 +250,7 @@ public sealed class JournalTests
         }
         byte[] tail = new byte[8];
         BinaryPrimitives.WriteInt32LittleEndian(tail, bodyLength);
-        BinaryPrimitives.WriteInt32LittleEndian(tail.AsSpan(4), 0x324C4157);
+        seed.GetBuffer().AsSpan(4, 4).CopyTo(tail.AsSpan(4));
         seed.Write(tail);
         using var stream = new ReportedLengthStream(seed.ToArray(), reportedLength);
         using var reopened = StorageJournal.Create(stream);

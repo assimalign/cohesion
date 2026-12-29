@@ -4,8 +4,10 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 
 namespace Assimalign.Cohesion.Database.Storage;
 
@@ -17,7 +19,7 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// <summary>
 /// The write-ahead log: LSN assignment, append serialization, the CRC-protected frame codec,
 /// the user-space append buffer, and torn-tail-tolerant reading, over a stream-backed medium.
-/// Frames append sequentially at the end of the stream; durable flushes are carried by an
+/// Frames append sequentially at the end of the current cycle; durable flushes are carried by an
 /// explicit <see cref="IFileSystemFileHandle"/> contract.
 /// </summary>
 /// <remarks>
@@ -36,7 +38,7 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// stream. A transaction's first modification of a page since the last checkpoint
 /// appends the page's full image; commit appends the changed bytes of every modified
 /// page (a page delta, or a committed full image when most of the page changed) followed
-/// by the commit record (storage format 5). In durable storage modes this record must
+/// by the commit record (storage format 6). In durable storage modes this record must
 /// be durable (<see cref="EnsureDurable"/>) before the commit is acknowledged — the write-ahead
 /// rule. In those modes a page may be written to the data file only after the journal is
 /// durable up to that page's LSN, which the buffer pool enforces through the same
@@ -52,9 +54,9 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// and are ignored — they belong to work that was never acknowledged.
 /// </para>
 /// <para>
-/// Frame layout: <c>[int frameLength][int magic][body][uint crc32c(body)]</c> where the
+/// Frame layout: <c>[int bodyLength][uint cycle][body][uint crc32c(length, cycle, body)]</c> where the
 /// body is <c>[byte version][long lsn][long transactionSequence][byte type][long pageId]
-/// [payload]</c>. A record whose length prefix, magic, or checksum does not verify
+/// [payload]</c>. A record whose length, cycle, LSN order or checksum does not verify
 /// terminates the read scan — a torn tail belongs to work that was never acknowledged.
 /// </para>
 /// <para>
@@ -65,7 +67,7 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// (<see cref="EnsureDurable"/>, and the storage's <see cref="EnsureWritten"/> for
 /// <see cref="StorageCommitDurability.None"/>), before every reader (<see cref="ReadAll"/>,
 /// <see cref="ReadSequential"/>), before the write-ahead gate lets a page reach the data file,
-/// before a checkpoint truncates, by <see cref="Flush"/>, and when the journal is disposed.
+/// before a checkpoint restarts the cycle, by <see cref="Flush"/>, and when the journal is disposed.
 /// So <see cref="LastLsn"/> is the last LSN assigned, <see cref="WrittenLsn"/> the last one the
 /// medium holds, and <see cref="DurableLsn"/> the last one a durable flush confirmed. This is
 /// PostgreSQL's WAL buffer: <c>XLogInsertRecord</c> copies a record into the WAL buffers
@@ -93,11 +95,11 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// A frame whose checksum verifies but whose version byte is not <see cref="currentVersion"/>
 /// is not a torn tail: it was written whole, in a format this engine does not read, and
 /// stopping the scan there would silently drop it and every record after it. The read
-/// refuses it with <see cref="StorageFormatException"/>. Frame version 5 covers the record
+/// refuses it with <see cref="StorageFormatException"/>. Frame version 6 covers the cycle and record
 /// numbers used in recovery. The data file header gates the whole file set before replay.
 /// </para>
 /// <para>
-/// <b>Page records (storage format 5).</b> A storage journals the full image of a page
+/// <b>Page records (storage format 6).</b> A storage journals the full image of a page
 /// once per checkpoint interval, on the page's first change since the last checkpoint, and at
 /// commit only the byte runs that changed (<see cref="JournalRecordType.PageDelta"/>), or a
 /// committed full image when the delta passes half a page. Payloads are byte runs
@@ -106,7 +108,7 @@ using static Assimalign.Cohesion.Database.Storage.Internal.StorageRecoveryJourna
 /// <para>
 /// LSNs never restart: a reopened journal resumes after its last record, and the storage
 /// raises it further to the LSN floor its file header persisted at the last checkpoint
-/// (<see cref="RaiseLsnFloor"/>), because a checkpoint truncates the records that would
+/// (<see cref="RaiseLsnFloor"/>), because a checkpoint retires the records that would
 /// otherwise witness the LSNs already stamped on data pages.
 /// </para>
 /// <para>
@@ -166,8 +168,14 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long _writtenLsn;
     private long _durableLsn;
     private long _durableLength;
-    private bool _initialized;
+    private volatile bool _initialized;
     private bool _disposed;
+
+    // Under the append lock, count each synchronous force plus at most one
+    // asynchronous leader (including the handoff). A synchronous force already
+    // waiting for the medium may still be running when the first leader returns.
+    private int _flushers;
+    private DurableWaiter? _waiters;
 
     // The append buffer: whole frames after the detached prefix, through _lastLsn, that the
     // medium does not hold yet. Guarded by _syncRoot; allocated by the first append, grown by
@@ -177,7 +185,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private int _maximumBufferSize = MaximumBufferSize;
 
     // Whether frames were written to the medium since its last flush: a full buffer, a reader
-    // and a truncation write without flushing, and a medium that buffers in user space (a
+    // and a checkpoint write without flushing, and a medium that buffers in user space (a
     // FileStream) may still hold them. Guarded by _syncRoot.
     private bool _unflushed;
 
@@ -189,7 +197,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     // 1 once Offline was raised for the latch above, so it is raised exactly once.
     private int _offlineRaised;
 
-    // The bytes of frames the journal holds since its last truncation, buffered frames
+    // The bytes of frames the journal holds in this cycle, buffered frames
     // included, and the bytes the last full read scan verified.
     private long _length;
     private long _peakLength;
@@ -216,15 +224,26 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     // While set, every append and truncation is refused, so a flush has nothing to write.
     internal bool IsReadOnly { get; set; }
 
-    // Where the next frames go: the end of the last frame that verifies, once a read scan has
-    // run to the end of the verified frames or a write has landed; -1 until then. Bytes past
-    // it are a torn tail, which the next write cuts off first.
-    private long _appendOffset = -1;
+    // Encoding a cycle's first frame chooses its number under the append lock.
+    private uint _cycle;
 
-    // Whether bytes may follow _appendOffset: set by a completed read scan, cleared once a
-    // write has cut them off. While clear, the stream ends at _appendOffset (this journal is
-    // its only writer), so a write needs no length query.
+    // Medium lock only. The initial scan sets the append boundary. Live scans can
+    // update _scannedLength for replay but never move that boundary or arm a cut.
+    private long _appendOffset;
+    private long _filledLength;
     private bool _tailUnchecked;
+    private bool _wroteFrames;
+    private bool _flushedDurably;
+    private bool _fillFailed;
+    private const int sectorSize = 512;
+
+    // Standalone journals use the handle contract. Storage fixes None at attach.
+    internal bool DurableWrites { get; set; }
+
+    private static class FillBuffer
+    {
+        internal static readonly byte[] Zeros = new byte[MaximumBufferSize];
+    }
 
     // The one constructor: every public way in is a static factory (database-area.md, rule 1;
     // owner decision 27 of 2026-10-06), so the journal's construction surface is the factory set
@@ -235,6 +254,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         _handle = handle;
         _leaveOpen = leaveOpen;
         IsReadOnly = readOnly;
+        DurableWrites = handle.SupportsDurableFlush;
     }
 
     /// <summary>
@@ -302,8 +322,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     }
                     var prefix = chunk.AsSpan((int)(offset - chunkOffset), framePrefixSize);
                     int bodyLength = BinaryPrimitives.ReadInt32LittleEndian(prefix);
-                    int magic = BinaryPrimitives.ReadInt32LittleEndian(prefix[sizeof(int)..]);
-                    if (magic != magicValue || bodyLength < bodyHeaderSize
+                    uint cycle = BinaryPrimitives.ReadUInt32LittleEndian(prefix[sizeof(int)..]);
+                    if (cycle != _cycle || bodyLength < bodyHeaderSize
                         || bodyLength > int.MaxValue - framePrefixSize - sizeof(uint)
                         || (long)framePrefixSize + bodyLength + sizeof(uint) != frameLength)
                     {
@@ -386,7 +406,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <summary>
     /// Gets the LSN up to which every record has left the append buffer: the medium was handed it
     /// (a medium that buffers in user space, such as a <see cref="System.IO.FileStream"/>, may hold
-    /// it until its next flush), or a checkpoint truncated it. Records above it, up to
+    /// it until its next flush), or a checkpoint retired it. Records above it, up to
     /// <see cref="LastLsn"/>, are lost if the process stops before the next drain.
     /// </summary>
     public long WrittenLsn
@@ -412,7 +432,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Gets the number of bytes of frames the journal holds since its last truncation,
+    /// Gets the number of bytes of frames the journal holds in this cycle,
     /// buffered frames included: what a recovery would read once the buffer drains, and what a
     /// checkpoint would discard.
     /// </summary>
@@ -549,6 +569,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     {
         if (Volatile.Read(ref _offline) is { } offline && Interlocked.Exchange(ref _offlineRaised, 1) == 0)
         {
+            CompleteWaiters(flusher: false);
             Offline?.Invoke(offline);
         }
     }
@@ -567,7 +588,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <summary>
     /// Arms the size trigger: once an append takes <see cref="BytesSinceCheckpoint"/> to
     /// <paramref name="threshold"/> bytes or more, <paramref name="checkpointNeeded"/> is invoked
-    /// once, outside the journal's lock, and again only after the next checkpoint truncated the
+    /// once, outside the journal's lock, and again only after the next checkpoint retired the
     /// journal. A threshold of zero or less disarms it.
     /// </summary>
     /// <param name="threshold">The appended journal bytes that ask for a checkpoint.</param>
@@ -608,7 +629,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a page-image type.</exception>
     /// <exception cref="ArgumentException"><paramref name="image"/> is not a page.</exception>
     /// <remarks>
-    /// The image is encoded as its non-zero byte runs (storage format 5): the free gap of
+    /// The image is encoded as its non-zero byte runs (storage format 6): the free gap of
     /// a slotted or B-tree page is not journaled, and neither are the LSN and checksum fields. A
     /// <see cref="JournalRecordType.CommittedPageImage"/> takes its base LSN from the image's own
     /// LSN field: the LSN of the last record applied to the page before this one.
@@ -671,7 +692,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// Reads back the payload of a page record this journal appended (a spilled pre-image, #1253):
     /// from the append buffer or detached in-flight prefix when the frame is still there,
     /// otherwise from the medium, after
-    /// checking the frame's length, magic, checksum, version and LSN.
+    /// checking the frame's length, cycle, checksum, version and LSN.
     /// </summary>
     /// <param name="location">Where the frame lies (<see cref="AppendPageRecord"/>).</param>
     /// <param name="payload">At least <see cref="PageImageCodec.MaximumPayloadLength"/> bytes.</param>
@@ -679,7 +700,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <exception cref="StorageCorruptionException">The frame no longer verifies or no longer carries the record.</exception>
     /// <remarks>
     /// Reads also work on an offline journal: frames a failed drain did not write stay in the
-    /// detached or append buffer, and the frames before them are on the medium. A checkpoint cannot truncate the
+    /// detached or append buffer, and the frames before them are on the medium. A checkpoint cannot retire the
     /// journal while the transaction that appended the record is active, so the frame is where it
     /// was appended.
     /// </remarks>
@@ -722,8 +743,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             var body = bytes.Slice(framePrefixSize, bodyLength);
             if (bodyLength < bodyHeaderSize
                 || BinaryPrimitives.ReadInt32LittleEndian(bytes) != bodyLength
-                || BinaryPrimitives.ReadInt32LittleEndian(bytes[sizeof(int)..]) != magicValue
-                || Crc32C.Compute(body) != BinaryPrimitives.ReadUInt32LittleEndian(bytes[(framePrefixSize + bodyLength)..])
+                || BinaryPrimitives.ReadUInt32LittleEndian(bytes[sizeof(int)..]) != _cycle
+                || Crc32C.Compute(bytes[..^sizeof(uint)]) != BinaryPrimitives.ReadUInt32LittleEndian(bytes[(framePrefixSize + bodyLength)..])
                 || body[0] != currentVersion
                 || BinaryPrimitives.ReadInt64LittleEndian(body[1..]) != location.Lsn)
             {
@@ -778,22 +799,22 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         => Append(transactionSequence, JournalRecordType.RollbackTransaction, default, ReadOnlySpan<byte>.Empty);
 
     /// <summary>
-    /// Truncates the journal and writes a fresh checkpoint record. The caller must
+    /// Starts a new journal cycle with a fresh checkpoint record. The caller must
     /// have durably flushed all page state to the data file first — after this call
     /// the discarded records can no longer drive recovery.
     /// </summary>
     /// <param name="activeTransactions">The sequences of transactions active at checkpoint time.</param>
-    /// <returns>The LSN of the checkpoint record (LSNs continue monotonically across truncation).</returns>
+    /// <returns>The LSN of the checkpoint record (LSNs continue monotonically across cycles).</returns>
     public long Checkpoint(ReadOnlySpan<long> activeTransactions)
         => Checkpoint(activeTransactions, forceDurable: true);
 
     /// <summary>
     /// Checkpoints with the storage owner's durability policy. Ordinary flushing
-    /// retains truncation and sequence semantics without advancing DurableLsn.
+    /// cuts the file to zero and retains LSN order without advancing DurableLsn.
     /// </summary>
     /// <remarks>
-    /// The append buffer drains before the truncation, so no record is discarded without having
-    /// been written, and a drain that fails stops the checkpoint before it truncates anything.
+    /// A failed drain stops the restart. A durable restart overwrites the first sector
+    /// before any following sector, then confirms the whole frame before resuming appends.
     /// </remarks>
     internal long Checkpoint(ReadOnlySpan<long> activeTransactions, bool forceDurable)
     {
@@ -804,6 +825,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             throw new JournalException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageJournalCheckpointJournal, activeTransactions.Length, int.MaxValue));
         }
 
+        bool registered = false;
         try
         {
             lock (_mediumLock)
@@ -811,8 +833,15 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                 PauseAppends();
                 try
                 {
+                    lock (_syncRoot)
+                    {
+                        registered = forceDurable;
+                        if (registered) { _flushers++; }
+                    }
                     WriteOutMedium();
-                    TruncateCore();
+                    long used = _appendOffset;
+                    bool reuse = forceDurable && DurableWrites;
+                    RestartMedium(reuse);
                     long lsn;
                     bool direct = framePrefixSize + bodyHeaderSize + activeTransactions.Length * sizeof(long) + sizeof(uint) > _maximumBufferSize;
                     lock (_syncRoot)
@@ -826,10 +855,20 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     }
                     if (direct)
                     {
-                        WriteInFlightMedium(pooled: true);
+                        WriteInFlightMedium(pooled: true, restart: reuse);
+                    }
+                    else
+                    {
+                        WriteOutMedium(restart: reuse);
                     }
 
-                    DrainMedium(forceDurable);
+                    FlushMedium(forceDurable);
+                    // Only now may a cut destroy any of the finished cycle. Never
+                    // cut into a large new checkpoint, even after an empty cycle.
+                    if (reuse && (_fillFailed || used <= _filledLength / 2))
+                    {
+                        TrimMedium(Math.Max(_appendOffset, Math.Max(InitialBufferSize, used * 2)));
+                    }
                     // Appends stay suspended until this completed checkpoint's own
                     // frame is excluded. Do not sample Length after appends resume:
                     // a concurrent logical writer's bytes belong to the new cycle.
@@ -845,7 +884,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         }
         finally
         {
-            RaiseOffline();
+            if (registered) { FinishFlush(); }
+            else { RaiseOffline(); }
         }
     }
 
@@ -853,7 +893,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// Raises the last assigned LSN to at least <paramref name="floor"/>, so the next
     /// record continues above it. The storage calls this once at open, before anything
     /// appends, with the LSN floor its file header persisted at the last checkpoint: a
-    /// checkpoint truncates the journal, and when its own record is then lost the journal
+    /// torn first frame can leave the new cycle empty. Without the floor the journal
     /// alone would restart LSNs below those already stamped on data pages.
     /// </summary>
     /// <param name="floor">The lowest LSN the next record may follow.</param>
@@ -893,47 +933,179 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     public void EnsureDurable(long lsn) => EnsureDurableReportingFlush(lsn);
 
     /// <summary>
-    /// <see cref="EnsureDurable"/>, reporting whether this call flushed the journal: false when
-    /// <paramref name="lsn"/> was already durable, as it is when another flush covered it first.
-    /// The group-commit gate counts its inline flushes by it (<see cref="StorageEventSource"/>).
+    /// Confirms an appended record. The first caller flushes inline. Other callers
+    /// release their thread until a flush covers their record.
     /// </summary>
-    /// <param name="lsn">The LSN that must be durable.</param>
-    /// <returns>True when this call made the journal durable; false when it already was.</returns>
+    /// <remarks>Await the task once. A caller that blocks calls <see cref="EnsureDurable"/>.</remarks>
+    /// <param name="lsn">The LSN of the appended record.</param>
+    /// <returns>A completed wait for a durable record or the caller that flushed it.</returns>
+    /// <exception cref="ObjectDisposedException">The journal closed before confirmation.</exception>
+    /// <exception cref="StorageOfflineException">The journal went offline before confirmation.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The LSN has not been assigned.</exception>
+    public ValueTask EnsureDurableAsync(long lsn)
+    {
+        EnsureInitialized();
+        lock (_syncRoot)
+        {
+            if (_durableLsn >= lsn) { return default; }
+            ThrowIfDisposed();
+            ThrowIfOfflineLocked();
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(lsn, _lastLsn);
+            if (_flushers != 0)
+            {
+                var waiter = new DurableWaiter(lsn, _waiters);
+                _waiters = waiter;
+                return new ValueTask(waiter, 0);
+            }
+            _flushers++;
+        }
+
+        try { ForceMedium(lsn); }
+        finally { FinishFlush(); }
+        return default;
+    }
+
+    /// <summary>
+    /// Reports whether this caller flushed, for the group gate's self-flush counter.
+    /// A blocking caller can lead a batch but never has to wait for a pool worker.
+    /// </summary>
     internal bool EnsureDurableReportingFlush(long lsn)
     {
         EnsureInitialized();
-        try
+        lock (_syncRoot)
         {
+            if (_durableLsn >= lsn) { return false; }
+            ThrowIfDisposed();
+            ThrowIfOfflineLocked();
+            _flushers++;
+        }
+
+        try { return ForceMedium(lsn); }
+        finally { FinishFlush(); }
+    }
+
+    private bool ForceMedium(long lsn)
+    {
+        lock (_mediumLock)
+        {
+            // A checkpoint or a synchronous force may have got here first.
             lock (_syncRoot)
             {
-                // First, because the close itself can have flushed what this caller waits for.
-                if (_durableLsn >= lsn)
-                {
-                    return false;
-                }
+                if (_durableLsn >= lsn) { return false; }
                 ThrowIfDisposed();
                 ThrowIfOfflineLocked();
             }
+            DrainMedium(durable: true);
+            return true;
+        }
+    }
 
-            lock (_mediumLock)
+    private void FinishFlush()
+    {
+        if (CompleteWaiters(flusher: true) != 0)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static journal => journal.FlushWaiters(), this, preferLocal: false);
+        }
+        RaiseOffline();
+    }
+
+    private void FlushWaiters()
+    {
+        try
+        {
+            // Complete what a synchronous caller covered during the handoff first.
+            long target;
+            while ((target = CompleteWaiters(flusher: true)) != 0)
             {
-                // Coalesce waiters on the durable prefix published by the previous force.
-                lock (_syncRoot)
-                {
-                    if (_durableLsn >= lsn)
-                    {
-                        return false;
-                    }
-                    ThrowIfDisposed();
-                    ThrowIfOfflineLocked();
-                }
-                DrainMedium(durable: true);
-                return true;
+                ForceMedium(target);
             }
         }
-        finally
+        catch (Exception error)
         {
-            RaiseOffline();
+            // There is no client stack on the worker. Deliver the same outcome
+            // each blocked caller would see, including a provider refusal.
+            CompleteWaiters(flusher: true, error);
+        }
+        finally { RaiseOffline(); }
+    }
+
+    // Detach covered waiters and relinquish the role atomically with registration.
+    // Registration may follow append out of order, so inspect the entire list.
+    private long CompleteWaiters(bool flusher, Exception? failure = null)
+    {
+        DurableWaiter? ready = null;
+        long target = 0;
+        long durable;
+        StorageOfflineException? offline;
+        bool closed;
+        lock (_syncRoot)
+        {
+            durable = _durableLsn;
+            offline = _offline;
+            closed = _disposed;
+            ref var link = ref _waiters;
+            while (link is { } waiter)
+            {
+                if (waiter.Lsn <= durable || offline is not null || closed || failure is not null)
+                {
+                    link = waiter.Next;
+                    waiter.Next = ready;
+                    ready = waiter;
+                }
+                else
+                {
+                    target = Math.Max(target, waiter.Lsn);
+                    link = ref waiter.Next;
+                }
+            }
+            // Only the last flusher can continue the batch or hand it off.
+            // Close and offline notification just publish outcomes.
+            if (flusher && (target == 0 || _flushers > 1))
+            {
+                _flushers--;
+                target = 0;
+            }
+        }
+
+        while (ready is { } waiter)
+        {
+            ready = waiter.Next;
+            waiter.Next = null;
+            if (waiter.Lsn <= durable) { waiter.Confirm(); }
+            else if (offline is not null) { waiter.Fail(StorageOfflineException.Refusal(offline)); }
+            else if (closed) { waiter.Fail(new ObjectDisposedException(nameof(StorageJournal))); }
+            else { waiter.Fail(failure!); }
+        }
+        return target;
+    }
+
+    // One object per outstanding wait, including the list link and continuation.
+    [System.Diagnostics.DebuggerDisplay("Waiting for LSN {Lsn}")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(DurableWaiter.DebugView))]
+    private sealed class DurableWaiter : IValueTaskSource
+    {
+        private ManualResetValueTaskSourceCore<bool> _source;
+        internal readonly long Lsn;
+        internal DurableWaiter? Next;
+
+        internal DurableWaiter(long lsn, DurableWaiter? next)
+        {
+            Lsn = lsn;
+            Next = next;
+            _source.RunContinuationsAsynchronously = true;
+        }
+
+        internal void Confirm() => _source.SetResult(true);
+        internal void Fail(Exception error) => _source.SetException(error);
+        void IValueTaskSource.GetResult(short token) => _source.GetResult(token);
+        ValueTaskSourceStatus IValueTaskSource.GetStatus(short token) => _source.GetStatus(token);
+        void IValueTaskSource.OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+            => _source.OnCompleted(continuation, state, token, flags);
+
+        private sealed class DebugView
+        {
+            public DebugView(DurableWaiter waiter) => Lsn = waiter.Lsn;
+            public long Lsn { get; }
         }
     }
 
@@ -948,7 +1120,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <remarks>
     /// An LSN that was already written and flushed to the operating system (no write-out since
     /// the last flush of the medium) is confirmed even after the journal went offline; one written
-    /// by a write-out whose flush has not run yet (a full buffer, a reader, a truncation) is
+    /// by a write-out whose flush has not run yet (a full buffer, a reader, a restart) is
     /// refused, because a medium that buffers in user space may still hold it. Any other request
     /// on an offline journal throws <see cref="StorageOfflineException"/>, and a drain that fails
     /// takes the journal offline.
@@ -1002,6 +1174,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     {
         ThrowIfDisposed();
         EnsureInitialized();
+        bool registered = false;
         try
         {
             lock (_mediumLock)
@@ -1010,13 +1183,16 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                 {
                     ThrowIfDisposed();
                     ThrowIfOfflineLocked();
+                    registered = forceDurable;
+                    if (registered) { _flushers++; }
                 }
                 DrainMedium(forceDurable);
             }
         }
         finally
         {
-            RaiseOffline();
+            if (registered) { FinishFlush(); }
+            else { RaiseOffline(); }
         }
     }
 
@@ -1193,6 +1369,10 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     {
                         DrainMedium(durable: false, disposing: true);
                     }
+                    if (_wroteFrames && _offline is null)
+                    {
+                        TrimMedium(_appendOffset);
+                    }
                 }
                 finally
                 {
@@ -1218,6 +1398,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         {
             if (disposing)
             {
+                CompleteWaiters(flusher: false);
                 RaiseOffline();
             }
         }
@@ -1280,7 +1461,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                             break;
                         }
                     }
-                    WriteOutMedium();
+                    WriteOutMedium(full: true);
                     if (size > _maximumBufferSize)
                     {
                         // Oversized records use a pooled frame, without growing the append buffer.
@@ -1375,15 +1556,26 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private void DrainMedium(bool durable, bool disposing = false)
     {
         WriteOutMedium(disposing);
+        FlushMedium(durable, disposing);
+    }
+
+    private void FlushMedium(bool durable, bool disposing = false)
+    {
         long target = _writtenLsn;
         // Only the medium owner advances this offset. Appenders can already
         // be extending _length in the replacement buffer during the flush.
         long written = _appendOffset;
+        // An unsupported request on a plain stream is a capability error.
+        // Losing the declared capability during a durable cycle is a force failure.
         try
         {
             FlushCore(durable);
         }
-        catch (Exception exception) when (exception is not NotSupportedException && (!disposing || exception is not ObjectDisposedException))
+        catch (NotSupportedException) when (durable && !DurableWrites)
+        {
+            throw;
+        }
+        catch (Exception exception) when (!disposing || exception is not ObjectDisposedException)
         {
             lock (_syncRoot)
             {
@@ -1402,7 +1594,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         }
     }
 
-    private void WriteOutMedium(bool disposing = false)
+    private void WriteOutMedium(bool disposing = false, bool restart = false, bool full = false)
     {
         lock (_syncRoot)
         {
@@ -1423,14 +1615,14 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             _spareBuffer = [];
             _buffered = 0;
         }
-        WriteInFlightMedium(pooled: false, disposing);
+        WriteInFlightMedium(pooled: false, disposing, restart, full);
     }
 
-    private void WriteInFlightMedium(bool pooled, bool disposing = false)
+    private void WriteInFlightMedium(bool pooled, bool disposing = false, bool restart = false, bool full = false)
     {
         try
         {
-            WriteFramesCore(_inFlight.AsSpan(0, _inFlightLength));
+            WriteFramesCore(_inFlight.AsSpan(0, _inFlightLength), restart, full);
         }
         // Any medium exception can leave a partial frame, so even an unexpected provider
         // exception must fence subsequent writes before releasing the medium lock.
@@ -1515,7 +1707,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// Assigns the next LSN and encodes its frame in place in the append buffer. The caller
     /// has made room or paused appends for a checkpoint. This method performs no medium I/O. The payload is <paramref name="payload"/> followed by <paramref name="words"/>,
     /// little-endian. <paramref name="offset"/> receives the frame's offset in the journal since
-    /// the last truncation: the bytes of every earlier frame, written or buffered, which is where
+    /// the start of this cycle, the bytes of every earlier frame, written or buffered, which is where
     /// the medium holds or will hold it.
     /// </summary>
     private long BufferFrameLocked(
@@ -1551,7 +1743,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <summary>
     /// Encodes one frame into <paramref name="frame"/>, which is exactly the frame's length.
     /// </summary>
-    private static void EncodeFrame(
+    private void EncodeFrame(
         Span<byte> frame,
         long lsn,
         long transactionSequence,
@@ -1562,7 +1754,17 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     {
         int bodyLength = frame.Length - framePrefixSize - sizeof(uint);
         BinaryPrimitives.WriteInt32LittleEndian(frame, bodyLength);
-        BinaryPrimitives.WriteInt32LittleEndian(frame[4..], magicValue);
+        if (_length == 0)
+        {
+            // Old payloads can contain complete frames with arbitrary LSNs. Their
+            // authors must not be able to predict the number of a future cycle.
+            RandomNumberGenerator.Fill(frame.Slice(sizeof(int), sizeof(uint)));
+            _cycle = BinaryPrimitives.ReadUInt32LittleEndian(frame[sizeof(int)..]);
+        }
+        else
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(frame[sizeof(int)..], _cycle);
+        }
 
         var body = frame.Slice(framePrefixSize, bodyLength);
         body[0] = currentVersion;
@@ -1578,7 +1780,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             BinaryPrimitives.WriteInt64LittleEndian(tail[(i * sizeof(long))..], words[i]);
         }
 
-        BinaryPrimitives.WriteUInt32LittleEndian(frame[(framePrefixSize + bodyLength)..], Crc32C.Compute(body));
+        BinaryPrimitives.WriteUInt32LittleEndian(frame[(framePrefixSize + bodyLength)..], Crc32C.Compute(frame[..^sizeof(uint)]));
     }
 
     private IReadOnlyList<JournalRecord> ReadAllCore()
@@ -1665,7 +1867,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     /// <param name="cancellationToken">Cancels a scan between records and checkpoint entries.</param>
     /// <returns>An immutable snapshot of the verified journal, independent of the file header.</returns>
     /// <remarks>
-    /// An unchanged recovered journal supplies its open-time snapshot. After an append, truncation
+    /// An unchanged recovered journal supplies its open-time snapshot. After an append, restart
     /// or unrelated read, this method drains buffered writes and verifies the medium again without
     /// copying page payloads. An offline journal contributes only records present on the medium.
     /// </remarks>
@@ -1748,8 +1950,14 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             using var reader = new FrameReader(_handle);
             var analysis = StorageRecoveryJournal.Analyze(reader, cancellationToken, firstRecord: firstRecord, stage: stage)
                 ?? throw StorageFormatException.ForJournalFrame(reader.FrameNumber, reader.Version, currentVersion);
-            _appendOffset = _scannedLength = reader.Position;
-            _tailUnchecked = true;
+            _scannedLength = reader.Position;
+            if (!_initialized)
+            {
+                _cycle = reader.Cycle;
+                _appendOffset = reader.Position;
+                _filledLength = reader.FileLength;
+                _tailUnchecked = _filledLength > _appendOffset;
+            }
             var sequences = analysis.Sequences;
             _recoverySummary = new StorageJournalSummary(sequences.Seen, sequences.Committed, sequences.Maximum);
             return analysis;
@@ -1762,50 +1970,52 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
     }
 
-    /// <summary>
-    /// Writes one or more complete encoded frames, contiguous and in LSN order, to the medium
-    /// after the frames it already holds, in one positional write at the end of the last frame
-    /// written, so a drain costs one system call however many records it carries (#1252).
-    /// Called under the medium lock, with the append lock released, after detaching the buffer.
-    /// </summary>
-    /// <param name="frames">Encoded frames; the span is only valid for the duration of the call.</param>
-    /// <remarks>
-    /// <para>
-    /// A frame never lands after a torn tail a crash left: the first write after a reopen goes
-    /// to the end of the last frame that verified when the journal was read, cutting off
-    /// whatever follows it, rather than to the end of the stream. Otherwise every record
-    /// appended before the next truncation — an engine's recovery scrub runs before its
-    /// open-time checkpoint — would sit behind bytes the next read scan stops at, and a second
-    /// crash would lose them. PostgreSQL likewise resumes WAL insertion at the end of the last
-    /// valid record (<c>EndOfLog</c>, <c>src/backend/access/transam/xlog.c:6711-6718</c>).
-    /// </para>
-    /// <para>
-    /// A write that fails part way can leave the start of a frame at the end of the stream.
-    /// The failure takes the journal offline, so nothing is written behind those bytes; the
-    /// reopen's read scan stops at them and its first write cuts them off. PostgreSQL stops on
-    /// any failed WAL write for the same reason (<c>ereport(PANIC, "could not write to log file
-    /// ...")</c>, <c>src/backend/access/transam/xlog.c:2529-2532</c>). Until #1252 the journal cut
-    /// a partial frame back off and kept appending, which a buffered journal cannot do safely:
-    /// the frames a failed drain carried are already described by pages in the buffer pool.
-    /// </para>
-    /// </remarks>
-    private void WriteFramesCore(ReadOnlySpan<byte> frames)
+    // The detached prefix stays readable in full until all its bytes have landed.
+    private void WriteFramesCore(ReadOnlySpan<byte> frames, bool restart, bool full)
     {
-        long start = _appendOffset >= 0 ? _appendOffset : _handle.Length;
-
         if (_tailUnchecked)
         {
-            if (_handle.Length > start)
-            {
-                // A torn tail: no frame after it would ever be read.
-                _handle.SetLength(start);
-            }
-
+            // After a crash an intact same-cycle frame can follow a hole. Filling
+            // the hole must never make that frame visible, even on a second crash.
+            _handle.SetLength(_appendOffset);
+            _filledLength = _appendOffset;
+            if (DurableWrites) { FlushCore(forceDurable: true); }
             _tailUnchecked = false;
         }
 
-        _handle.Write(frames, start);
-        _appendOffset = start + frames.Length;
+        long end = _appendOffset + frames.Length;
+        if (end > _filledLength && _flushedDurably && !full && !_fillFailed)
+        {
+            int piece = (int)Math.Clamp(_filledLength, InitialBufferSize, MaximumBufferSize);
+            if (frames.Length < piece)
+            {
+                try
+                {
+                    _handle.Write(FillBuffer.Zeros.AsSpan(0, piece), _filledLength);
+                    _filledLength += piece;
+                }
+                catch (IOException)
+                {
+                    // Speculative space is optional. Only the frames have to be written.
+                    // The next cycle tries again: space may be free by then.
+                    _fillFailed = true;
+                }
+            }
+        }
+
+        if (restart && frames.Length > sectorSize)
+        {
+            // Before overwriting any later sector, retire the old first frame.
+            // A surviving prefix of that cycle could undo checkpointed pages.
+            _handle.Write(frames[..sectorSize], 0);
+            FlushCore(forceDurable: true);
+            _appendOffset = sectorSize;
+            frames = frames[sectorSize..];
+        }
+        _handle.Write(frames, _appendOffset);
+        _appendOffset = end;
+        _filledLength = Math.Max(_filledLength, end);
+        _wroteFrames = true;
     }
 
     /// <summary>
@@ -1821,13 +2031,14 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         {
             // The journal-flushes-per-second counter: completed durable flushes only, on a path
             // that just waited on the device.
+            _flushedDurably = true;
             StorageEventSource.Log.CountJournalFlush();
         }
     }
 
     /// <summary>
     /// Reads all verifiable frame bodies from the medium in append order, stopping at the first
-    /// frame whose length, magic, or checksum does not verify.
+    /// frame whose length, cycle, or checksum does not verify.
     /// </summary>
     /// <returns>The frame bodies (excluding prefix and checksum).</returns>
     /// <remarks>
@@ -1842,23 +2053,19 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private IEnumerable<ReadOnlyMemory<byte>> ReadFrames(bool reuseVerifiedPrefix)
     {
         long originalPosition = _stream.Position;
-        long position = 0;
         try
         {
             foreach (var frame in StorageRecoveryJournal.ReadFrames(_handle, reuseVerifiedPrefix ? _scannedLength : null))
             {
-                position += framePrefixSize + frame.Length + sizeof(uint);
                 yield return frame;
             }
-            _appendOffset = position;
-            _tailUnchecked = true;
         }
         finally { _stream.Seek(originalPosition, SeekOrigin.Begin); }
     }
 
     /// <summary>
     /// Reads <paramref name="destination"/>'s length of bytes the medium holds at
-    /// <paramref name="offset"/> (counted from the last truncation), under the medium lock: how a
+    /// <paramref name="offset"/> (counted from the start of the cycle), under the medium lock: how a
     /// spilled pre-image is read back (#1253).
     /// </summary>
     /// <param name="offset">The offset of the first byte.</param>
@@ -1880,30 +2087,49 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>
-    /// Discards all persisted journal content. Called under the medium lock with appends paused as the
-    /// first half of a checkpoint; the checkpoint record is appended immediately after.
-    /// </summary>
-    private void TruncateCore()
+    // Appends stay paused through the new checkpoint's durable flush. A restart
+    // supersedes the unverified tail at open without joining its cycle.
+    private void RestartMedium(bool reuse)
     {
         if (IsReadOnly) { throw new NotSupportedException(ErrorMessages.RecoveredViewReadOnly); }
         _scannedLength = 0;
         InvalidateRecovery();
-        try
+        if (!reuse)
         {
-            _stream.SetLength(0);
-        }
-        // A failed truncation may have changed the file. Continuing could overwrite the only
-        // recoverable prefix, so apply the same latch as a failed frame write.
-        catch (Exception exception)
-        {
-            lock (_syncRoot)
+            try { _handle.SetLength(0); }
+            catch (Exception exception)
             {
-                throw TakeOfflineLocked("a write of the journal", exception);
+                lock (_syncRoot)
+                {
+                    throw TakeOfflineLocked("a write of the journal", exception);
+                }
             }
+            _filledLength = 0;
+            _flushedDurably = false;
         }
         _appendOffset = 0;
         _tailUnchecked = false;
+    }
+
+    private void TrimMedium(long length)
+    {
+        if (_filledLength <= length && !_fillFailed) { return; }
+        try
+        {
+            // A fill that failed can have written some of its zeros.
+            if (_fillFailed) { _filledLength = _handle.Length; }
+            if (_filledLength > length)
+            {
+                _handle.SetLength(length);
+                _filledLength = length;
+            }
+            _fillFailed = false;
+        }
+        catch (Exception error) when (error is IOException or NotSupportedException or UnauthorizedAccessException)
+        {
+            // The cut may have landed. Do not assume any capacity beyond it.
+            _filledLength = Math.Min(_filledLength, length);
+        }
     }
 
     /// <summary>

@@ -201,6 +201,16 @@ ExecuteAsync XML states the caller's obligation to dispose result sets even afte
 completes or is cancelled. SQL spilled results retain temporary files until disposal or
 session close; the SQL design records its bounded result and reader ownership.
 
+## A result can be blocked on
+
+A developer may block on what a session, a database, a collection or a stream returns, as in
+`session.ExecuteAsync(...).GetAwaiter().GetResult()`. A write often completes later than its call,
+because it waits for the journal flush of another client. A task of a pooling builder
+(`PoolingAsyncValueTaskMethodBuilder`) throws `InvalidOperationException` when a caller blocks on
+it before it completes. So no method whose task reaches the developer uses that builder, and that
+includes the wrappers of traced calls. The engines pool the state of a waiting write only where
+their own code awaits it.
+
 ## Shared row and language bases (#1264)
 
 Database.Execution owns the non-virtual ordinal row guards and protected typed cores used by
@@ -1598,21 +1608,21 @@ public API and each source retains its own identity and counters.
 members that time their work (both `ExecuteAsync` overloads, `CreateDatabaseAsync`,
 `OpenDatabaseAsync`, `DropDatabaseAsync`) return their core directly while the source is disabled.
 While it is enabled at `Error` or a more verbose level they call the core the same way and enter an
-`async` wrapper built with `PoolingAsyncValueTaskMethodBuilder` only for a core that has not
-completed successfully, so a core that throws synchronously throws from the call whether or not
-anyone listens, and an already faulted or pending core's task carries the same exception
-(`event-source.md`, rule 12). The open is asynchronous untraced too, so its traced form is one
-pooled wrapper. A failure is captured by an exception filter that catches nothing and written from
-the `finally` that follows, after the core's own `finally` blocks released what they held: a filter
-runs before them, so writing from it would run every listener and forwarded logger under the leaf's
-registry lock or the transaction's lock and end gate. Timestamps are taken only inside an enabled
-check. A traced open first reads the leaf's `TryGetDatabaseCore` for the instance it holds; a lookup
-that throws reads as none, and the open's core then decides. The instances whose open was reported
-sit in a weak table the first traced open creates, so concurrent opens that share an instance write
-it once. The allocation checks in `tests/DatabaseEventSourceTests.cs` measure the statement path:
-with no listener, the public member allocates exactly what its core does (0 bytes for a
-synchronous core); under a `Warning` listener (an application that forwards at `Information`), it
-allocates nothing for a synchronous core in an optimized or an unoptimized build.
+`async` wrapper only for a core that has not completed successfully, so a core that throws
+synchronously throws from the call whether or not anyone listens, and an already faulted or
+pending core's task carries the same exception (`event-source.md`, rule 12). The open is
+asynchronous untraced too, so its traced form is one wrapper. A failure is captured by an exception
+filter that catches nothing and written from the `finally` that follows, after the core's own
+`finally` blocks released what they held: a filter runs before them, so writing from it would run
+every listener and forwarded logger under the leaf's registry lock or the transaction's lock and end
+gate. Timestamps are taken only inside an enabled check. A traced open first reads the leaf's
+`TryGetDatabaseCore` for the instance it holds; a lookup that throws reads as none, and the open's
+core then decides. The instances whose open was reported sit in a weak table the first traced open
+creates, so concurrent opens that share an instance write it once. The allocation checks in
+`tests/DatabaseEventSourceTests.cs` measure the statement path: with no listener, the public member
+allocates exactly what its core does (0 bytes for a synchronous core); under a `Warning` listener
+(an application that forwards at `Information`), it allocates nothing for a synchronous core in an
+optimized or an unoptimized build.
 
 **Arguments.** `SlowStatementThresholdMs` sets how long a statement runs before event 27 reports it,
 in milliseconds; the default is 1000 (#1343 Q2). Each enabling session sets

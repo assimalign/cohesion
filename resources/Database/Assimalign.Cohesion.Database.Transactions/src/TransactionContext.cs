@@ -78,6 +78,7 @@ public sealed class TransactionContext
     private const byte markedFlag = 8;
     private const byte liveScopesFlag = 16;
     private const byte appliedFlag = 32;
+    private const byte blockingFlag = 64;
     // Reuse the former end boolean's byte. A second boolean grows every statement pin
     // by eight aligned bytes; lifecycle and pending-undo bits share this existing storage.
     private byte _admission;
@@ -204,6 +205,26 @@ public sealed class TransactionContext
         if ((Volatile.Read(ref _applying) & applyMask) == applyMask)
         { throw new TransactionUndoException("CK04009", ErrorMessages.PartialUndoPending); }
         Interlocked.Increment(ref _applying);
+    }
+
+    /// <summary>
+    /// Gets or sets whether the caller is blocking on this transaction. Its statement
+    /// admission and commit confirmation must then work without a pool continuation.
+    /// Statement views share this setting with the owning transaction.
+    /// </summary>
+    public bool BlockingCaller
+    {
+        get => (Volatile.Read(ref (_transaction ?? this)._admission) & blockingFlag) != 0;
+        set
+        {
+            var owner = _transaction ?? this;
+            lock (_endSync)
+            {
+                owner._admission = value
+                    ? (byte)(owner._admission | blockingFlag)
+                    : (byte)(owner._admission & ~blockingFlag);
+            }
+        }
     }
 
     internal bool HasOpenWriteStreams => (Volatile.Read(ref (_transaction ?? this)._applying) & ~applyMask) != 0;
@@ -493,7 +514,7 @@ public sealed class TransactionContext
         lock (_endSync)
         {
             // An apply sets its bit before it runs, so no apply is running when no bit is set.
-            if (_admission != 0 || State != TransactionState.Active)
+            if ((_admission & ~blockingFlag) != 0 || State != TransactionState.Active)
             {
                 return false;
             }
@@ -641,5 +662,6 @@ public sealed class TransactionContext
         public global::Assimalign.Cohesion.Database.Transactions.TransactionSequence Sequence => _target.Sequence;
         public global::Assimalign.Cohesion.Database.Transactions.IsolationLevel IsolationLevel => _target.IsolationLevel;
         public global::Assimalign.Cohesion.Database.Transactions.TransactionState State => _target.State;
+        public bool BlockingCaller => _target.BlockingCaller;
     }
 }

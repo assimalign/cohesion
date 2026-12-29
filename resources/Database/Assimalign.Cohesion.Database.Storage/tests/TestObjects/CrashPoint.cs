@@ -19,6 +19,16 @@ public sealed class CrashPoint
     /// </summary>
     public int CrashAtWrite { get; set; }
 
+    // In sector mode each stream draws independent choices at write time. A
+    // successful durable flush supersedes all the choices for that stream.
+    internal int? SectorSeed { get; init; }
+    private Random? _random;
+
+    internal bool Keep()
+    {
+        lock (_sync) { return (_random ??= new Random(SectorSeed!.Value)).Next(2) != 0; }
+    }
+
     /// <summary>
     /// Gets or sets a condition that schedules the power loss at the first write it accepts:
     /// given the stream's name, the operation (<c>Write</c> or <c>SetLength</c>), the offset
@@ -27,7 +37,7 @@ public sealed class CrashPoint
     public Func<string, string, long, int, bool>? CrashWhen { get; set; }
 
     /// <summary>
-    /// Observes successful flushes without counting them as scheduled writes.
+    /// Observes successful flushes, counted as crash points only in seeded sector mode.
     /// </summary>
     internal Action<string, bool>? Flushed { get; init; }
 

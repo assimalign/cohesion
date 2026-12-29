@@ -89,7 +89,7 @@ public sealed class PostingBulkBuildCrashTests
                 confirmed = after;
             }
             else { journal.FlushCount.ShouldBe(flushes); }
-            journal.CaptureDurable().LongLength.ShouldBe(confirmed);
+            JournalFrames.UsedLength(journal.CaptureDurable()).ShouldBe(confirmed);
         } while (more);
         journal.FlushCount.ShouldBeGreaterThan(initial);
     }
@@ -104,7 +104,7 @@ public sealed class PostingBulkBuildCrashTests
         var creator = await harness.BeginAsync();
         var second = await manager.CreateIndexAsync(creator, PostingTestModel.Owner + 1, PostingTestModel.Name);
         await harness.CommitAsync(creator);
-        long confirmed = journal.CaptureDurable().LongLength;
+        long confirmed = JournalFrames.UsedLength(journal.CaptureDurable());
         int flushes = journal.FlushCount;
         first.BulkBuild(PostingTestModel.View(10), Markers(), Postings()).Sum().ShouldBe(2 * Documents);
         long start = harness.Storage.JournalLength;
@@ -121,7 +121,7 @@ public sealed class PostingBulkBuildCrashTests
         (end - start).ShouldBeLessThan(limit);
         (end - confirmed).ShouldBeGreaterThanOrEqualTo(limit);
         journal.FlushCount.ShouldBe(flushes + 1);
-        journal.CaptureDurable().LongLength.ShouldBe(end);
+        JournalFrames.UsedLength(journal.CaptureDurable()).ShouldBe(end);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - BulkBuild: a failed installation sync leaves the unpublished owner for reclamation")]
@@ -153,7 +153,7 @@ public sealed class PostingBulkBuildCrashTests
         offline.InnerException.ShouldBeSameAs(failure);
         offline.CommitRecordWritten.ShouldBeTrue();
         harness.Storage.IsOffline.ShouldBeTrue();
-        journal.CaptureDurable().LongLength.ShouldBe(harness.Storage.JournalLength);
+        JournalFrames.UsedLength(journal.CaptureDurable()).ShouldBe(harness.Storage.JournalLength);
         await VerifyImageAsync(data, journal, catalogRegistration, published: false);
     }
 

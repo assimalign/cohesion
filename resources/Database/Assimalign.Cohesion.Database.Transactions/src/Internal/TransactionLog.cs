@@ -67,6 +67,7 @@ internal abstract class TransactionLog
     /// record is durable per the engine's durability policy.
     /// </summary>
     /// <param name="sequence">The transaction's sequence.</param>
+    /// <param name="blocking">Whether the caller blocks on this commit.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <exception cref="TransactionCommitUnconfirmedException">
     /// The record was appended but could not be made durable. The transaction manager then
@@ -74,7 +75,7 @@ internal abstract class TransactionLog
     /// back. Any other exception means the record was not appended, and the manager aborts
     /// the transaction.
     /// </exception>
-    public abstract ValueTask AppendCommitAsync(TransactionSequence sequence, CancellationToken cancellationToken = default);
+    public abstract ValueTask AppendCommitAsync(TransactionSequence sequence, bool blocking, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Appends an abort record for the specified transaction.

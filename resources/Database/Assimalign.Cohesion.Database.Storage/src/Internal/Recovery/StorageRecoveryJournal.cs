@@ -125,11 +125,16 @@ internal static class StorageRecoveryJournal
         private int _chunkCount;
         private long _length;
         private bool _verified;
+        private long _lastLsn;
+
+        internal uint Cycle { get; private set; }
+        internal long FileLength { get; }
 
         internal FrameReader(IFileSystemFileHandle handle, long? verifiedLength = null)
         {
             _handle = handle;
-            _length = verifiedLength is long prefix ? Math.Min(prefix, handle.Length) : handle.Length;
+            FileLength = handle.Length;
+            _length = verifiedLength is long prefix ? Math.Min(prefix, FileLength) : FileLength;
             _verified = verifiedLength.HasValue;
             _chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(readChunkSize, Math.Max(_length, framePrefixSize)));
         }
@@ -156,7 +161,8 @@ internal static class StorageRecoveryJournal
             if (_length - position < framePrefixSize || !EnsureAvailable(position, framePrefixSize)) { return false; }
             var prefix = _chunk.AsSpan((int)(position - _chunkOffset));
             int bodyLength = BinaryPrimitives.ReadInt32LittleEndian(prefix);
-            if (BinaryPrimitives.ReadInt32LittleEndian(prefix[sizeof(int)..]) != magicValue
+            uint cycle = BinaryPrimitives.ReadUInt32LittleEndian(prefix[sizeof(int)..]);
+            if ((position != 0 && cycle != Cycle)
                 || bodyLength < bodyHeaderSize || bodyLength > int.MaxValue - framePrefixSize - sizeof(uint))
             {
                 return false;
@@ -166,11 +172,17 @@ internal static class StorageRecoveryJournal
             if (frameLength > _length - position || !EnsureAvailable(position, frameLength)) { return false; }
             int start = (int)(position - _chunkOffset) + framePrefixSize;
             var body = _chunk.AsSpan(start, bodyLength);
-            if (!_verified && Crc32C.Compute(body) != BinaryPrimitives.ReadUInt32LittleEndian(_chunk.AsSpan(start + bodyLength)))
+            if (!_verified && Crc32C.Compute(_chunk.AsSpan(start - framePrefixSize, framePrefixSize + bodyLength)) != BinaryPrimitives.ReadUInt32LittleEndian(_chunk.AsSpan(start + bodyLength)))
             {
                 return false;
             }
 
+            // The first verified frame names the cycle. Even a repeat of the random
+            // number cannot admit an old suffix of real records. Open may leave LSN gaps.
+            long lsn = BinaryPrimitives.ReadInt64LittleEndian(body[1..]);
+            if (position != 0 && lsn <= _lastLsn) { return false; }
+            Cycle = cycle;
+            _lastLsn = lsn;
             Position = position + frameLength;
             FrameNumber++;
             Version = body[0];
@@ -226,7 +238,7 @@ internal static class StorageRecoveryJournal
     }
 
     /// <summary>
-    /// Size of the frame prefix: length + magic.
+    /// Size of the frame prefix: length + cycle.
     /// </summary>
     internal const int framePrefixSize = sizeof(int) + sizeof(int);
 
@@ -236,13 +248,7 @@ internal static class StorageRecoveryJournal
     internal const int bodyHeaderSize = 1 + sizeof(long) + sizeof(long) + 1 + sizeof(long);
 
     /// <summary>
-    /// Frame version 5 defines the page record numbers used by recovery. A
-    /// verified frame of any other version is refused with <see cref="StorageFormatException"/>.
+    /// Version 6 includes the length and cycle in the frame checksum.
     /// </summary>
-    internal const byte currentVersion = 5;
-
-    /// <summary>
-    /// Journal frame magic value ('WAL2').
-    /// </summary>
-    internal const int magicValue = 0x324C4157;
+    internal const byte currentVersion = 6;
 }

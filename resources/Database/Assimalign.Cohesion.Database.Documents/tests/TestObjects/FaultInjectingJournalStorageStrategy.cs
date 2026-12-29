@@ -456,7 +456,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
 
             lock (_gate)
             {
-                _journal.ConfirmedLength = _journal.Length;
+                _journal.ConfirmedLength = _journal.UsedLength;
             }
         }
 

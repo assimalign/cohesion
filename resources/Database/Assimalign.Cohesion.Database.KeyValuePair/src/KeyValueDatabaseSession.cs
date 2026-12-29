@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -237,6 +238,7 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
         return error;
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<DatabaseResult> ExecuteCommandAsync(KeyValueRequest request, CancellationToken cancellationToken)
     {
         // Inside an explicit transaction, the command rides its context. A command is

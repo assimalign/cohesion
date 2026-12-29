@@ -18,7 +18,7 @@ internal sealed class TransactionCommitLog : TransactionLog
 
     public override ValueTask AppendBeginAsync(TransactionSequence sequence, CancellationToken cancellationToken = default) => default;
 
-    public override async ValueTask AppendCommitAsync(TransactionSequence sequence, CancellationToken cancellationToken = default)
+    public override async ValueTask AppendCommitAsync(TransactionSequence sequence, bool blocking, CancellationToken cancellationToken = default)
     {
         CommitCalls++;
         CommitToken = cancellationToken;

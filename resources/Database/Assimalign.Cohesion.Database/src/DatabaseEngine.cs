@@ -1412,8 +1412,8 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     // timestamp costs nothing while nobody listens. It calls the core exactly as the untraced path
     // does, so a core that throws synchronously throws from the call whether or not anyone listens
     // (event-source.md, rule 12), and a core that completed returns without a wrapper; only a core
-    // that has not completed successfully is awaited, in a pooled wrapper. A failure is captured by
-    // the filter, which catches nothing, and written from the finally, once the core's own finally
+    // that has not completed successfully is awaited, in a wrapper. A failure is captured by the
+    // filter, which catches nothing, and written from the finally, once the core's own finally
     // blocks released the locks they held.
     private ValueTask<DatabaseInstance> CreateDatabaseTraced(DatabaseName name, object? creationState, CancellationToken cancellationToken)
     {
@@ -1447,7 +1447,6 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     }
 
     // The rest of a traced create whose core did not complete successfully at once.
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<DatabaseInstance> AwaitCreateTracedAsync(ValueTask<DatabaseInstance> pending, DatabaseName name, long started)
     {
         DatabaseInstance database;
@@ -1476,7 +1475,6 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     // changes no exception's delivery. The event is written once per instance an open made: not for
     // the instance the leaf already held before the call (an open of an open database writes
     // nothing), and once only for an instance that concurrent opens of a closed database share.
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<DatabaseInstance> OpenDatabaseTracedAsync(DatabaseName name, CancellationToken cancellationToken)
     {
         long started = Stopwatch.GetTimestamp();
@@ -1541,7 +1539,6 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     }
 
     // The rest of a traced drop whose core did not complete successfully at once.
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask AwaitDropTracedAsync(ValueTask pending, DatabaseName name)
     {
         Exception? thrown = null;

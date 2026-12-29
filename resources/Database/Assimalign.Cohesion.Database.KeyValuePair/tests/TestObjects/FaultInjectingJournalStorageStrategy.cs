@@ -177,7 +177,8 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
 
     // Fires on the thread that actually drains a newly created journal, including
     // the grouped flush worker and non-durable writes that have no fsync.
-    internal Action? JournalWritten { get; set; }
+    // True for a frame drain and false for a speculative zero fill.
+    internal Action<bool>? JournalWritten { get; set; }
 
     internal Func<Exception?>? OpenFailure { get; set; }
     internal KeyValueStorage? LastStorage { get; private set; }
@@ -371,7 +372,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
     {
         /// <summary>Gets or sets the length the last successful durable flush confirmed.</summary>
         public long ConfirmedLength { get; set; }
-        internal Action? Written { get; init; }
+        internal Action<bool>? Written { get; init; }
 
         public override void Write(byte[] buffer, int offset, int count)
         {
@@ -380,8 +381,9 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
                 throw new IOException("Injected journal write failure.");
             }
 
+            long before = Written is null ? 0 : Counters.Written;
             base.Write(buffer, offset, count);
-            Written?.Invoke();
+            Written?.Invoke(Counters.Written != before);
         }
 
         public override void Write(ReadOnlySpan<byte> buffer) => Write(buffer.ToArray(), 0, buffer.Length);
@@ -470,7 +472,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
 
             lock (_gate)
             {
-                _journal.ConfirmedLength = _journal.Length;
+                _journal.ConfirmedLength = _journal.UsedLength;
             }
         }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -141,6 +142,7 @@ internal sealed class BlobOperation
     /// <returns>The translated failure, or <paramref name="error"/> itself.</returns>
     internal Exception TranslateFailure(Exception error) => _database.TranslateFailure(error);
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     internal async ValueTask CompleteAsync()
     {
         // A stream's disposal, its failure path and session disposal can all

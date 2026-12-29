@@ -378,7 +378,7 @@ public sealed class BTreeBulkBuildTests
             bool waited = after - confirmed >= limit;
             journal.FlushCount.ShouldBe(waited ? flushes + 1 : flushes);
             if (waited) { confirmed = after; waits++; }
-            journal.CaptureDurable().LongLength.ShouldBe(confirmed);
+            JournalFrames.UsedLength(journal.CaptureDurable()).ShouldBe(confirmed);
             (after - before).ShouldBeLessThan(100 * 1024);
         } while (more);
         waits.ShouldBeInRange(2, limit == 1 ? batches + 1 : batches - 1);

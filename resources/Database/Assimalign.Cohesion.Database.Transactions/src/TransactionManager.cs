@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -531,6 +532,11 @@ public sealed class TransactionManager : IAsyncDisposable
     /// durable per the engine's durability policy; a read-only transaction writes no record
     /// and waits on no durable flush.
     /// </summary>
+    /// <remarks>
+    /// Await the task once. A caller that has to block sets
+    /// <see cref="TransactionContext.BlockingCaller"/> before the call and blocks on
+    /// <see cref="ValueTask.AsTask"/>.
+    /// </remarks>
     /// <param name="context">The transaction to commit.</param>
     /// <param name="cancellationToken">
     /// Observed only before the end is claimed. Cancellation by then leaves the
@@ -553,6 +559,7 @@ public sealed class TransactionManager : IAsyncDisposable
     /// flush, and the reopen's recovery decides it.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The manager was disposed.</exception>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     public async ValueTask CommitAsync(TransactionContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -595,14 +602,14 @@ public sealed class TransactionManager : IAsyncDisposable
                 // durable. Only then does the transaction leave the active table — no
                 // snapshot can observe it as committed before its record is on stable
                 // storage.
-                await _log.AppendCommitAsync(owned.Sequence).ConfigureAwait(false);
+                await _log.AppendCommitAsync(owned.Sequence, owned.BlockingCaller).ConfigureAwait(false);
             }
             catch (TransactionCommitUnconfirmedException)
             {
                 // The commit record was written; only its flush failed. A written record
                 // cannot be taken back: recovery reads the writer as committed whenever the
                 // record reaches stable storage, and a checkpoint presumes it committed once
-                // it truncates past it. Undoing the writer now would be a lie the next crash
+                // it retires that record. Undoing the writer now would be a lie the next crash
                 // may expose, and an undo deferred to a retry would leave its versions for
                 // recovery to read as committed. So the transaction ends as committed, and
                 // the caller learns that its durability is unconfirmed.
