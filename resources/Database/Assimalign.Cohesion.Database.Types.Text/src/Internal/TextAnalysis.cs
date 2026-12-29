@@ -58,24 +58,9 @@ internal static class TextAnalysis
 
     private static string Normalize(TextAnalyzerDescriptor descriptor, ReadOnlySpan<char> token, int bytes)
     {
-        bool ascii = true, foldedAscii = true, asciiDigit = false;
-        foreach (char c in token)
-        {
-            asciiDigit |= c is >= '0' and <= '9';
-            ascii &= c <= 0x7f;
-            foldedAscii &= c <= 0x7f && c is not (>= 'A' and <= 'Z');
-        }
-
-        // ASCII has no canonical accents. Already-folded ASCII is an identity in
-        // Types' pinned tables; all other casing still goes through those tables.
-        string lexeme = new(token);
-        if (!foldedAscii)
-        {
-            Collation collation = descriptor.FoldAccents && !ascii ? Collation.CaseAccentInsensitive : Collation.CaseInsensitive;
-            lexeme = collation.Normalize(lexeme);
-        }
-
-        if (descriptor.Name == "english" && !asciiDigit && bytes <= 1000)
+        Collation collation = descriptor.FoldAccents ? Collation.CaseAccentInsensitive : Collation.CaseInsensitive;
+        string lexeme = collation.Normalize(new string(token));
+        if (descriptor.Name == "english" && bytes <= 1000 && !token.ContainsAnyInRange('0', '9'))
         {
             return EnglishStopWords.Contains(lexeme) ? string.Empty : Porter2Stemmer.Stem(lexeme);
         }

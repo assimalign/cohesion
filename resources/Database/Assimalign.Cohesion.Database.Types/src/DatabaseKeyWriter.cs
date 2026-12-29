@@ -214,11 +214,26 @@ public sealed class DatabaseKeyWriter
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(collation);
 
-        // Validate the text before changing writer state.
-        byte[] transformed = collation.GetSortKey(value);
-        WriteByte((byte)DatabaseType.String);
-        WriteByte(collation.Id);
-        KeyComponentEncoding.WriteEscaped(this, transformed);
+        // Size and validate before changing the writer. Only U+0000 folds to a
+        // zero byte. Leave room ahead of the payload to expand escapes in place.
+        int length = collation.GetSortKeyLength(value, out bool ascii);
+        int zeros = value.AsSpan().Count('\0');
+        int end = checked(_length + 4 + length + zeros);
+        EnsureCapacity(end - _length);
+        var payload = _buffer.AsSpan(_length + 2 + zeros, length);
+        collation.WriteSortKey(value, ascii, payload);
+        _buffer[_length++] = (byte)DatabaseType.String;
+        _buffer[_length++] = collation.Id;
+        if (zeros != 0)
+        {
+            KeyComponentEncoding.WriteEscaped(this, payload);
+        }
+        else
+        {
+            _buffer[end - 2] = KeyComponentEncoding.Escape;
+            _buffer[end - 1] = KeyComponentEncoding.Terminator;
+            _length = end;
+        }
         return this;
     }
 

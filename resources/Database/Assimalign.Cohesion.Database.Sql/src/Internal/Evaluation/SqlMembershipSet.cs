@@ -105,7 +105,7 @@ internal sealed class SqlMembershipSet
         bool decisive;
         if (_slots.Length != 0)
         {
-            // Avoid allocating a collation sort key on an impossible length.
+            // An impossible length rules out a match without hashing the entire string.
             bool possible = _textLengths == ulong.MaxValue || value is not string text ||
                 (_textLengths & (1UL << (text.Length & 63))) != 0;
             decisive = first == 0 || possible && _slots[Find(value, Hash(value), token)].Position != 0;

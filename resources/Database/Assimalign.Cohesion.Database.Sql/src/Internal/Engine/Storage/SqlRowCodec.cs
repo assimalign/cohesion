@@ -536,13 +536,6 @@ internal static class SqlRowCodec
         return SqlArray.Create(element, values, isStored: true);
     }
 
-    private static byte[] ReadBinary(ref DatabaseKeyReader reader)
-    {
-        byte[] value = reader.ReadBinary();
-        // ReadEscaped owns nonempty payloads; its empty List.ToArray uses Array.Empty<byte>().
-        return value.Length == 0 ? new byte[0] : value;
-    }
-
     // A row value is written under the binary collation, so a text component under the pointer's
     // collation is a pointer, whatever the column's type.
     private static object? ReadStored(ref DatabaseKeyReader reader, SqlCatalogTable table, SqlCatalogColumn column, SqlPlanExecutor? executor)
@@ -600,8 +593,8 @@ internal static class SqlRowCodec
             DatabaseType.Decimal => reader.ReadDecimal(),
             DatabaseType.Character => new SqlCharacter(reader.ReadString(out _)),
             DatabaseType.String or DatabaseType.Json => reader.ReadString(out _),
-            DatabaseType.Binary => ReadBinary(ref reader),
-            DatabaseType.JsonBinary => SqlJsonbValue.FromCanonical(ReadBinary(ref reader)),
+            DatabaseType.Binary => reader.ReadBinary(),
+            DatabaseType.JsonBinary => SqlJsonbValue.FromCanonical(reader.ReadBinary()),
             DatabaseType.Date => reader.ReadDate(),
             DatabaseType.Time => reader.ReadTime(),
             DatabaseType.DateTime => reader.ReadDateTime(),
