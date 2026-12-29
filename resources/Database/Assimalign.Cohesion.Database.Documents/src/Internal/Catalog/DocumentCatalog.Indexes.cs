@@ -913,7 +913,7 @@ internal sealed partial class DocumentCatalog
 
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)
-            => Tree.EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken);
+            => Tree.EraseAsync(transaction, new IndexKey(key), entryReference, new(writer, 0), cancellationToken);
 
         protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)

@@ -44,15 +44,15 @@ public sealed class BTreePayloadTests
         oldCapacity.ShouldBe(expected);
         leaf.EntryCount.ShouldBe((ushort)oldCapacity);
         allocation.ShouldBe(0);
-        BTreeNode.LeafEntrySize(keyLength).ShouldBe(2 + keyLength + 24);
-        _output.WriteLine($"{keyLength}-byte key: format 2 = {oldCapacity}, format 3 empty = {leaf.EntryCount}; allocation = {allocation} bytes.");
+        BTreeNode.LeafEntrySize(keyLength, 0).ShouldBe(2 + keyLength + 24);
+        _output.WriteLine($"{keyLength}-byte key: format 2 = {oldCapacity}, format 4 empty = {leaf.EntryCount}; allocation = {allocation} bytes.");
 
         static long Measure(byte[] body, byte[] key)
         {
             long before = GC.GetAllocatedBytesForCurrentThread();
             var node = BTreeNode.Initialize(body, BTreeNode.LeafKind);
-            while (node.FreeSpace >= BTreeNode.LeafEntrySize(key.Length))
-            { node.InsertLeafEntry(node.EntryCount, key, node.EntryCount, 0, 0); }
+            while (node.FreeSpace >= BTreeNode.LeafEntrySize(key.Length, 0))
+            { node.InsertLeafEntry(node.EntryCount, key, node.EntryCount, 0, 0, 0); }
             return GC.GetAllocatedBytesForCurrentThread() - before;
         }
     }
@@ -218,7 +218,7 @@ public sealed class BTreePayloadTests
         await index.InsertAsync(logical, Key(30), 30, Payload(30));
         await harness.LogicalRollbackAsync(logical, async bracket =>
         {
-            await index.EraseAsync(bracket, Key(30), 30, logical.Sequence);
+            await index.EraseAsync(bracket, Key(30), 30, new(logical.Sequence, 0));
             await index.ClearDeleterAsync(bracket, Key(0), 0, logical.Sequence);
         });
         using (var build = harness.Storage.BeginTransaction())
@@ -277,7 +277,7 @@ public sealed class BTreePayloadTests
             using (var page = harness.Storage.PageManager.GetPage((PageId)index.RootPageId))
             {
                 var leaf = new BTreeNode(page.Page.AsBodySpan());
-                leaf.FreeSpace.ShouldBeLessThan(BTreeNode.LeafEntrySize(1024, 1024));
+                leaf.FreeSpace.ShouldBeLessThan(BTreeNode.LeafEntrySize(1024, 0, 1024));
                 leaf.OrphanedLeafBytes.ShouldBe(2076);
             }
             await index.InsertVersionAsync(bracket, Key(1), 1, default, default, Payload(1));

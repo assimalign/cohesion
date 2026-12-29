@@ -221,7 +221,7 @@ public sealed class BTreePruneQueueSweepTests
         await using var state = await SweepState.CreateAsync(vector: false);
         await state.DeleteAsync(0, entries / 2);
         state.Bound = deleter;
-        state.Queue.Add(1, "tree", 1, new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1), 1);
+        state.Queue.Add(1, "tree", 1, new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1, 0), 1);
         state.Queue.HasWork.ShouldBeTrue();
 
         // Act
@@ -325,7 +325,7 @@ public sealed class BTreePruneQueueSweepTests
         await state.Harness.CommitAsync(setup);
         for (int leaf = 0; leaf < 400; leaf++)
         {
-            state.Queue.Add(1, "tree", leaf, new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1), 1);
+            state.Queue.Add(1, "tree", leaf, new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1, 0), 1);
         }
         await state.DeleteAsync(0, entries);
         state.Bound = deleter + 1;

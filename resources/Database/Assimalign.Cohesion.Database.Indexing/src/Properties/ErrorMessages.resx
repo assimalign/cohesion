@@ -4,13 +4,16 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="CursorVersionsRequired" xml:space="preserve"><value>The cursor was opened without versions.</value></data>
+  <data name="CursorDeletersRequired" xml:space="preserve"><value>Only a stored version cursor exposes deleters.</value></data>
+  <data name="MissingLiveEntry" xml:space="preserve"><value>Replacement requires a live entry for this key and reference.</value></data>
   <data name="CursorNotPositioned" xml:space="preserve"><value>The cursor is not positioned on an entry.</value></data>
   <data name="VectorDimensionMismatch" xml:space="preserve"><value>CK02005: Cannot measure a distance between vectors of dimensions {0} and {1}.</value></data>
   <data name="LiveLookupRequiresUnique" xml:space="preserve"><value>Latest live-entry lookup requires a unique index.</value></data>
   <data name="BTreeIndexInsertAsyncIndex" xml:space="preserve"><value>Index key of {0} bytes exceeds the {1}-byte maximum.</value></data>
   <data name="PayloadTooLarge" xml:space="preserve"><value>Index payload of {0} bytes exceeds the {1}-byte maximum.</value></data>
   <data name="PayloadReplacementRequiresPhysical" xml:space="preserve"><value>Payload replacement requires a live physical entry with zero writer and deleter stamps.</value></data>
-  <data name="BTreeIndexInsertCoreIndex" xml:space="preserve"><value>Index '{0}' already holds the entry for reference {1} written by transaction {2} under this key; an entry's (key, reference, writer) identity must be unique.</value></data>
+  <data name="BTreeIndexInsertCoreIndex" xml:space="preserve"><value>Index '{0}' already holds the entry for reference {1} written by transaction {2} at step {3} under this key. An entry's (key, reference, writer, step) identity must be unique.</value></data>
   <data name="TreeIndexManagerCreateIndexAsyncIndex" xml:space="preserve"><value>Index kind {0} is not supported yet; only BTree indexes exist in the MVP.</value></data>
   <data name="TreeIndexManagerCreateIndexAsyncIndex2" xml:space="preserve"><value>An index named '{0}' already exists on object {1}.</value></data>
   <data name="BTreeIndexManagerDropIndexAsyncIndex" xml:space="preserve"><value>No index named '{0}' exists on object {1}.</value></data>

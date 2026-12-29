@@ -63,6 +63,13 @@ internal static class BTreeSplitScenario
     private static async Task VerifyFailureAsync(ITestOutputHelper output, bool replacement, Fault fault, int count,
         int attempts = 0, int reserved = 0)
     {
+        await FailAsync(output, replacement, false, fault, count, attempts, reserved);
+        if (replacement) { await FailAsync(output, false, true, fault, count, attempts, reserved); }
+    }
+
+    private static async Task FailAsync(ITestOutputHelper output, bool replacement, bool versioned, Fault fault,
+        int count, int attempts, int reserved)
+    {
         // Seven long keys fill a leaf. An append keeps all seven on the left.
         // At 56 entries the internal root is full. At 84 the rightmost parent
         // is full and its own parent has room.
@@ -79,7 +86,7 @@ internal static class BTreeSplitScenario
             blocked = new BTreeNode(root.Page.AsBodySpan()).GetChild(0);
             target = 6;
         }
-        output.WriteLine($"Fault {fault}, committed entries {model.Count}, replacement {replacement}, expected reservations {attempts}.");
+        output.WriteLine($"Fault {fault}, committed entries {model.Count}, physical replacement {replacement}, versioned {versioned}, expected reservations {attempts}.");
         var shape = BTreeShape.Read(storage, index.RootPageId);
         shape.Height.ShouldBe(count == 7 ? 1 : count == 84 ? 3 : 2);
         shape.LeafCounts[^1].ShouldBe(7);
@@ -169,7 +176,11 @@ internal static class BTreeSplitScenario
         {
             var payload = BTreePayloadTests.Payload(99);
             var change = harness.GetStorageTransaction(writer);
-            if (replacement)
+            if (versioned)
+            {
+                await index.ReplaceAsync(writer, BTreePayloadTests.Key(target), (ulong)target, 0, payload, cancellation.Token);
+            }
+            else if (replacement)
             {
                 await index.ReplacePayloadAsync(change, BTreePayloadTests.Key(target), (ulong)target, payload, cancellation.Token);
             }
@@ -443,7 +454,7 @@ internal static class BTreeSplitScenario
             var ascending = await WalkAsync(index, transaction, model, range, false);
             var descending = await WalkAsync(index, transaction, model, range, true);
             if (ascending.SequenceEqual([value]) && descending.SequenceEqual([value])) { bounded++; }
-            if (await index.FindLiveEntryAsync(transaction, key) == (ulong)value) { points++; }
+            if ((await index.FindLiveEntryAsync(transaction, key))?.EntryReference == (ulong)value) { points++; }
         }
         output.WriteLine($"Forward {forward.Count}, reverse {reverse.Count}, bounded in both directions {bounded}, point {points}.");
         forward.ShouldBe(model.Keys);

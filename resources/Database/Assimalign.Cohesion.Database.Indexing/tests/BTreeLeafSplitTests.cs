@@ -15,8 +15,7 @@ public sealed class BTreeLeafSplitTests
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Split: the only fitting cut is before the incoming row")]
     public async Task InsertVersionAsync_IncomingIsFirstRight_ShouldUseItsSeparator()
     {
-        // The two largest footprints include four reserved bytes each. Format 3
-        // stores 4,012 of those 4,016 bytes, leaving the same unique cut.
+        // With step zero the two largest entries take 4,012 of their 4,016 bytes each.
         await using var harness = new IndexTestHarness();
         var setup = await harness.BeginAsync();
         var tree = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("cut"));

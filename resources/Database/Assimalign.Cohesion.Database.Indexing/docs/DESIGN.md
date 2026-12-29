@@ -112,9 +112,9 @@ only bootstraps an empty primary tree, so it has no row backfill loop.
 `IndexEntryRun` collects entries of any order for ordinary inserts. It copies each key and payload
 into one byte array and keeps a 32-byte record with the reference, the stamps and the position. The
 two arrays grow to half of the model's memory budget, in the proportion of the entries so far. A
-full run refuses the next entry. The model then sorts the run by key, reference and writer, inserts
-it in its own brackets and empties it. An empty run takes every entry that the budget allows. This
-suits an input that may exceed the memory: the tree accepts the runs one after the other, and
+full run refuses the next entry. The model sorts its step-zero entries by key, reference and
+writer, inserts the run in its own brackets and empties it. An empty run takes every entry
+that the budget allows. The tree accepts the runs one after the other, and
 within a run consecutive entries meet in one leaf. `BulkBuild` needs the whole input in order.
 
 `PostingBuildInput` brings the input of a posting build into that order. It holds documents and
@@ -133,8 +133,8 @@ the admitted chunk. Online builds and leaf merges are outside this work.
 ## Sorted B-tree build
 
 `BTreeIndex.BulkBuild` loads a new, empty tree from entries in ascending order of key, entry
-reference and writer. Inserts in another order spread over the whole tree: 64 of them change about
-64 leaves of a large one, and the journal records each of those pages again for every 64 entries.
+reference, writer and step. Inserting 64 entries in random order can change 64 leaves of a large
+tree, and the journal records each of those pages again for every 64 entries.
 A sorted build writes every page once.
 
 `BTreeBulkWriter` fills one leaf in memory. A leaf that has reached 90% of its usable bytes, slots
@@ -162,7 +162,7 @@ finds either an empty tree or the whole one.
 ## Full-text posting storage (#1626)
 
 PostingIndex stores the complete set of terms extracted from a document. Its
-dictionary reuses the format-3 B+Tree with one physical entry per term. The entry
+dictionary reuses the format-4 B+Tree with one physical entry per term. The entry
 reference, writer and deleter of each dictionary mapping are zero. Its payload
 holds an inline list or the address of a tree of compressed posting pages. A
 frequent term pays for its key once. PostgreSQL GIN uses this dictionary/list/tree
@@ -458,7 +458,7 @@ Their initial version ordinal, deletion stamp and undo floor are zero.
 Completed slabs are written left to right with at most 7,257 bytes of
 reference-delta records (90% of the 8,064 available bytes). Each posting branch
 holds up to 302 inclusive-maximum child edges. A term whose entire PLST state
-fits in 1,024 bytes stays inline. The format-3 B+tree dictionary also targets 90%
+fits in 1,024 bytes stays inline. The format-4 B+tree dictionary also targets 90%
 of usable node bytes including slots, links adjacent leaves in both directions,
 and uses the shortest distinguishing key prefix for each separator. End nodes
 at each level can be underfilled. Every finished page uses the existing codecs,
@@ -683,7 +683,7 @@ little-endian except the order-preserving dictionary key. A zero address is null
 | 5, 6, 7 | Metric byte (1 L2, 2 cosine, 3 negative inner product, 4 L1), m, top level |
 | 8–9, 10–11 | Unsigned 16-bit dimension and construction breadth |
 | 12–15 | Reserved zero |
-| 16–23 | Signed 64-bit page id of the private format-3 B+Tree dictionary |
+| 16–23 | Signed 64-bit page id of the private format-4 B+Tree dictionary |
 | 24–27, 28–31 | Unsigned 32-bit entry point and tail of the active insertion chain |
 | 32–39 | Signed 64-bit last side page for allocation, zero before the first side allocation |
 | 40–47, 48–55 | First HE page with room, first wholly free page (64-bit page ids) |
@@ -732,7 +732,7 @@ The allocator first takes a vacant side record of the required level, then tries
 current HA page. If it needs another page it checks the graph's whole-page free list first. Exhausting the unsigned 32-bit
 element address or the 53-bit side page id raises `IndexException`.
 
-A private format-3 B+Tree maps the eight-byte big-endian model reference to the
+A private format-4 B+Tree maps the eight-byte big-endian model reference to the
 four-byte address of its latest incarnation. Zero denotes absence. Its set of keys
 freezes when the first graph slot is reclaimed. Subsequent updates to existing keys
 overwrite the same four bytes. New keys go into an AVL tree whose nodes occupy the
@@ -1339,23 +1339,22 @@ hold on this machine.
 
 ## Undo binding identity (#1726)
 
-`BTreeRecordVersionIndex` compares and hashes by logical tree: the shared latch identifies its
-storage and fixed root page, including handles reattached through another manager. Adapters
-created by different statements therefore preserve an earlier same-writer tombstone across a
-marker. The regression now uses the owned coordinator savepoint token (#1726, XT-4), without
-UnsafeAccessor, reflection or a foreign assembly grant.
-No persisted layout or public member beyond the equality/hash overrides is added.
+Each B-tree undo adapter compares and hashes by the shared latch of its storage and fixed root
+page. Two bindings of the same type agree even across managers. A record-location binding and a
+row-number binding never compare equal because their ledger keys have different encodings.
 
 ## Latest live-entry lookup (#1118)
 
-BTreeIndex.FindLiveEntryAsync accepts a transaction and, when the index was created with a
-lock manager, acquires the complete key's Exclusive entry lock
-(LockResource.Entry(tableObjectId, key.Hash())) before taking the tree's read latch; an index
-without a lock manager only takes the latch, as InsertAsync and DeleteAsync do. The lock lives until transaction completion, as in InsertAsync and
-DeleteAsync; SQL's phase-one call re-grants its pre-acquired lock. A non-unique index
-throws InvalidOperationException. There is no snapshot filter: a live entry under this
-lock is committed or the caller's own. Tombstones and rolled-back inserts return null;
-rolled-back deletes restore their original reference. No page layout changes are needed.
+On a unique tree, `FindLiveEntryAsync` acquires the exclusive lock on
+`LockResource.Entry(tableObjectId, key.Hash())` before the read latch when the manager supplies
+locks. The transaction keeps the lock to completion. The result is the live `BTreeEntry`, including
+its own payload, or null. A nonunique tree throws `InvalidOperationException`. SQL uses the entry
+reference in its conflict and merge checks.
+
+The key lock stabilizes which row owns the key. A replacement can change that row's version and
+payload under the row lock alone. A caller that needs the latest committed bytes must hold the row
+lock and recheck the version. In particular, a secondary entry can contain the primary key used
+to find the row.
 
 ## Byte-comparable keys
 
@@ -1383,8 +1382,8 @@ The storage owner directory for index pages is separate from its row directory. 
 table reclamation uses these tags to free complete retired trees, including trees committed
 before registration failed. Once the reader horizon passes and the identity is unreachable,
 no traversal or tree-wide latch is needed. SQL format 11 requires this tagging, with no
-upgrade reader. The B-tree node format
-is unchanged. Standalone DROP INDEX removes the registration and reclaims its own physical owner after the model's reader horizon.
+upgrade reader. Standalone DROP INDEX removes the registration and reclaims
+its own physical owner after the model's reader horizon.
 
 `BTreeIndexManager.Create(options)` composes B+Trees over `PageType.Index` pages —
 one node per page, a sorted offset directory with entry data growing from the body
@@ -1392,7 +1391,7 @@ end, key capacity capped (`BTreeIndex.MaxKeyLength` = 1,024 bytes) so a node alw
 entries and splits stay correct. This public constant on the existing concrete type is the
 single write-key limit used by Indexing and model preflight validation, including SQL.
 It counts encoded components, NULL markers and collation transforms; entry-reference and
-writer-stamp tiebreakers are separate. Both insertion paths accept 1,024 bytes and reject 1,025.
+version tiebreakers are separate. Both insertion paths accept 1,024 bytes and reject 1,025.
 
 - **Every page mutation rides the owning storage transaction** through the storage
   layer's `OpenPageForWrite`/`AllocatePageForWrite` — a full page image on a page's first
@@ -1403,17 +1402,14 @@ writer-stamp tiebreakers are separate. Both insertion paths accept 1,024 bytes a
   per-engine delegate, is how the engine pairs logical transaction contexts with their
   storage transactions ("Resolving the storage transaction", below).
 - **MVCC entries, tombstone deletes.** Leaf entries carry writer and deleter
-  sequence stamps; reads filter through the caller's snapshot (writer visible,
-  deleter absent-or-invisible). Deletes stamp — never remove — so old snapshots
-  keep seeing the entry; an aborted deleter's stamp reverts physically with its
-  page image. The sweep and the queue remove safe dead entries and unlink empty leaves.
+  sequence stamps. Snapshot reads require a visible writer and an absent or invisible
+  deleter. A stored version scan returns both stamps. A delete stamps an entry and never
+  removes it, so old snapshots keep seeing it. An aborted deleter's stamp reverts physically
+  with its page image. The sweep and the queue remove safe dead entries and unlink empty leaves.
   A unique insert also prunes its key's history (#1195).
-- **Uniqueness checks the LATEST state, not the snapshot.** Two transactions that
-  began before each other's commits would both pass a snapshot-visibility check
-  (write skew). Instead: unique inserts *and deletes* first take an exclusive
-  key lock (hashed key) in the shared lock manager; once held, a live entry
-  (deleter stamp zero) can only be committed or our own — uncommitted others are
-  excluded by the lock, and aborted writers' entries were physically reverted.
+- **Uniqueness checks the latest state.** Two transactions that began before each other's commits
+  could both pass a snapshot check. Inserts and deletes on unique trees first lock the key. A live
+  entry anywhere in its run means the key is occupied, even during a replacement under a row lock.
 - **A key can be free while a snapshot still shows it.** Another transaction deleted the entry after
   a transaction took its snapshot. An insert is correct in the latest state then, but a transaction
   that goes on reading through that snapshot would see two entries of one unique key. Such a caller
@@ -1451,18 +1447,29 @@ writer-stamp tiebreakers are separate. Both insertion paths accept 1,024 bytes a
 
 ### Incremental, cancellable cursors (#1542)
 
-`OpenCursor` captures the snapshot and copies the bounds without reading a page. Each
-`MoveNextAsync` completes synchronously. It checks both its own token and the opening token,
-even for a buffered result. A refill takes the tree read latch, descends once and follows
-`NextLeaf` or `PrevLeaf`. It consumes the first leaf under the pin acquired during descent.
-Every pin and the latch are released before a result reaches the caller.
+`OpenCursor` filters entries through the caller's snapshot. `OpenVersionCursor` returns every
+version still stored in the range, including ended versions, writes and deletions by running
+transactions and effects awaiting undo. It takes no snapshot. Cleanup can remove a version
+that no snapshot can see, so the scan may or may not find it.
+
+An index builder can copy each row's stamps so older snapshots can read through the new index.
+A commit check can find a version its own transaction ended. The caller must hold a lock
+that excludes other writers from the scanned range for the entire enumeration, such as the
+table's exclusive lock for a build. The tree read latch protects only one batch.
+
+Both cursors copy their bounds without reading a page. A bound includes or excludes all
+versions of its key. Results follow key, reference, writer and step order, reversed as a
+whole for a reverse scan. Each `MoveNextAsync` completes synchronously. It checks the opening
+and move tokens even for a buffered result. A refill takes the tree read latch, descends once
+and follows `NextLeaf` or `PrevLeaf`. It consumes the first leaf under the pin acquired during
+descent. Every pin and the latch are released before a result reaches the caller.
 
 - The first nonempty batch holds one result. This bounds Graph's incident-type probe. A
   look ahead checks the next key, even across a leaf boundary, so a point range can finish
   with one descent.
-- The second batch stops at 64 visible entries or at the end of the leaf that takes its
+- The second batch stops at 64 results or at the end of the leaf that takes its
   keys and payloads to 32 KiB. A short read pays for the descriptors it needs.
-- Subsequent batches finish the leaf that takes them to 64 visible entries or 32 KiB.
+- Subsequent batches finish the leaf that takes them to 64 results or 32 KiB.
   They can start or finish partway through a leaf at a range bound. Up to 63 results can
   precede the final leaf. That leaf contributes less than 8 KiB, so the batch owns less
   than 40 KiB of key and payload bytes. A leaf holds at most 288 entries, even with empty
@@ -1476,23 +1483,33 @@ Every pin and the latch are released before a result reaches the caller.
 
 For a bounded scan the far key of a leaf can prove that the entire remaining fragment is
 in range. Otherwise a lower-bound search finds the stop slot, with the appropriate key
-inclusivity. The one-result probe can decide from the first two keys. Visibility uses the
-snapshot once per consecutive writer on a leaf and checks each nonzero deleter separately.
-A sizing pass keeps the visible offsets on the stack. One exact array per contributing
-leaf holds each selected key immediately followed by its payload, in scan order. Reusable
-descriptors hold the array, slice offsets, lengths and entry references. Only the logical
-continuation needs a writer stamp. The arrays are never pooled or overwritten. Keeping a
-slice retains that leaf's selected bytes, so a caller collecting keys should copy them.
+inclusivity. The one-result probe can decide from the first two keys. The shared sizing pass
+keeps selected offsets on the stack. For a snapshot it checks each consecutive run of a
+writer once per leaf and each nonzero deleter separately. For a stored version scan it
+accepts every entry. One exact array per contributing leaf holds each selected key immediately
+followed by its payload, in scan order. Reusable 24-byte descriptors hold the array, slice
+offsets, lengths and entry references. The byte arrays are never pooled or overwritten.
+Keeping a slice retains that leaf's selected bytes.
+
+With `versions: true`, a snapshot cursor keeps a separate reusable array of writer and step
+pairs. `CurrentVersion` throws when the caller omits the option. Callers can collect versions
+with their targets, lock the rows and check the versions again. A stored version cursor always
+provides `CurrentVersion` and keeps the deleters in a second reusable array. `CurrentDeleter`
+gives the ending transaction or `TransactionSequence.None` for a live version. It throws on
+every snapshot cursor.
 
 After a batch drains, the next descent starts strictly after (before for reverse) the last
-examined (key, reference, writer) identity. Its key shares the leaf array if visible.
+examined (key, reference, writer, step) identity, even when versions were omitted or the last entry
+was invisible. A visible continuation shares its key with the leaf array.
 A dead run copies at most one invisible key per hold. An exhausted starting leaf leads
 straight to its neighbor under the latch. When undo leaves a chain empty, the first empty
 leaf can advance by a copied ancestor separator, inclusive forward and exclusive reverse.
 An empty leaf after progress ends the batch at the last examined identity. The separator
 remains a valid bound after its source entry disappears. A split, prune or rollback can
 move entries or recycle a page between holds. No physical position survives a hold.
-A scan with b batches and height h costs O(b h + visited leaf pages).
+Entries erased before the next refill are skipped. Insertions beyond the position in scan
+order can be returned. Entries at or behind it cannot repeat. A scan with b batches and
+height h costs O(b h + visited leaf pages).
 
 Latch identity belongs to the physical tree, not its replaceable manager. An Indexing-owned
 weak registry keys latches by storage instance and fixed root page, retaining them for the
@@ -1501,7 +1518,7 @@ surviving cursors, replacement writers and physical rollback therefore use the s
 No public member or shipped-assembly visibility grant is needed. A deterministic page-clear
 probe verifies the failed-apply/reattach/rewrite interleaving. Seeded differential tests mutate
 at every batch boundary with batch sizes 1, 2 and 64, both directions and all bound inclusivity
-combinations; Entry-tiebreaker fences are covered by a 600-version reused-reference run.
+combinations. Tests include 600 versions with repeated references and 610 steps of one writer.
 
 The latch order is transaction/key locks, tree latch, then storage page pin/pool monitor.
 A cursor takes no transaction lock and never awaits under its latch. The token overload of
@@ -1511,7 +1528,7 @@ continuation and descriptors. Current values are invalid before the first move, 
 exhaustion and after disposal. Retained `CurrentKey` and `CurrentPayload` slices remain valid.
 A cursor supports one reader. Concurrent moves and disposal are unsupported.
 
-The caller retains its statement/transaction snapshot pin for the entire enumeration; the cursor
+For `OpenCursor`, the caller retains the snapshot pin for the entire enumeration. The cursor
 does not create a second kernel transaction or extend a statement's lifetime. Pruning respects
 that same horizon before removing snapshot-visible entries. Physical page rollback remains
 the owner-selected default (#1393): continuation is by logical identity, with no statement stamps,
@@ -1570,39 +1587,61 @@ Indexing. Until #1258 the seam was the `IStorageTransactionSource` interface, an
 carried a private wrapper class implementing it; the wrappers became the methods above,
 with the same messages. The test harness passes its own pairing table's lookup.
 
-### Entry order: `(key, entry reference, writer)` (#1194)
+### Entry order: `(key, entry reference, writer, step)` (#1194)
 
-Keys are not unique — a secondary index repeats a value per row, and every MVCC
-version adds an entry — but entries are, so the tree orders entries by their
-identity: the key, then the entry reference, then the writer stamp. Attributes
-compare one at a time: the key as unsigned bytes, the reference and the writer as
-unsigned integers. This is PostgreSQL's heap-key-space design: nbtree makes every
-key unique by treating the heap TID as a tiebreaker key attribute
-(`src/backend/access/nbtree/README:42-49`), so every entry has one place in the
-tree and a lookup that knows it descends straight to it. A payload belongs to
-that identity and takes no part in ordering or uniqueness.
+`BTreeEntryOrder` compares the key as unsigned bytes, then the reference, writer and step as
+unsigned integers. A duplicate identity raises `IndexException`. Deleter and payload take no
+part in ordering. Stamping a deleter or clearing it leaves the entry in place.
 
-- **Why the identity is unique.** Every model's entry reference is the location
-  of one record version (SQL `SqlRecordLocation`, key-value
-  `KeyValueRecordLocation`, document and graph `PackLocation`): a slot holds one
-  version at a time, and every UPDATE writes its new version to a new slot. A slot
-  is reused under the same key only after the version purge reclaims it, which
-  needs the old version's deleter committed below every active transaction, so the
-  reusing writer is newer than the old one — the writer is the second tiebreaker for
-  exactly that case. A failed statement reverts its index pages with its record
-  pages (one bracket), so a slot it reuses cannot meet its own earlier entry. An
-  insert whose identity is already present is therefore a defect, and the tree
-  refuses it with `IndexException` instead of placing an entry no separator could
-  distinguish — PostgreSQL treats a duplicate heap TID the same way, as index
-  corruption (`nbtsearch.c:558-574`).
-- **The deleter is not part of the order.** Tombstoning, clearing a tombstone and
-  the open-time purge change or remove entries in place and never move one, so no
-  MVCC transition reorders a leaf.
-- **One comparer.** `BTreeEntryOrder` decides every position: the insert and
-  build-path (`InsertVersionAsync`) position, separators, descents, seeks, delete,
-  erase, clear-deleter, the live-version match, the unique check, leaf compaction
-  and splits. Engines pass the reference they already store; there is no ordering
-  logic outside this package.
+A reference has at most one live entry under a key and at most one visible to a given snapshot.
+The writer's sequence records when the transaction began. It does not determine commit order.
+Transaction 5 can replace a row after transaction 9 commits. Its live entry then precedes the
+dead entry by 9. Visibility requires a visible writer and a zero or invisible deleter. In a
+version chain the writer of each successor deletes its predecessor. A snapshot that sees this
+writer sees both effects together, including every step of its own transaction.
+
+SQL, Documents, Graph and KeyValuePair use a record location as the reference. Each version
+has its own slot and step zero. The writer distinguishes a reused slot from a dead entry still
+waiting for pruning. A physical dictionary entry has writer, step and deleter zero.
+
+### Rows in a tree
+
+A row number is an unsigned 64-bit reference assigned once by the caller at insertion. It stays
+with the row through updates and key changes. The primary tree can hold the whole row as its
+payload. A secondary tree can hold the primary key. Both entries carry the version of the row
+that created them. A row number, writer and step identify a row version across the table.
+
+`BTreeEntryVersion.Next(writer)` starts at zero for a different writer and increments the step
+with checked arithmetic for the same writer. The caller supplies that step to every tree it
+changes. When a column goes from a to b to a, the two a entries need distinct steps and the tree
+under a cannot tell what happened under b. A change of key deletes the old mapping and inserts
+the next version at the new key with the same row number.
+
+The caller holds the row lock for writes and latest-state row reads. Inserts and deletes on
+unique trees also take the key lock. Acquire required locks before entering a statement apply
+gate and retain them to transaction end. Snapshot reads keep their snapshot pin. A statement
+that collects targets before locking compares the collected versions under the row locks.
+
+`ReplaceAsync` keeps the key occupied by the same row through commit or rollback. It needs no
+key lock or uniqueness check. One write latch covers the descent to the new identity, the
+backward search for the live version and both changes. A lower writer can put the new position
+before the end of the run. The leaf links lead to that end and back without a second descent.
+A missing live version or duplicate identity raises `IndexException` before the first write.
+
+A fitting replacement changes the old eight-byte deleter, the new entry and the directory,
+including its count and data start. Otherwise the leaf first reclaims orphaned bytes, then
+tries the same safe pruning threshold as a full insert, even on a nonunique tree. The live
+version still has a zero deleter during pruning. If the leaf still lacks room, the split stages
+both versions in their final order. A separate source leaf stays pinned for write until the
+insert succeeds. The prune queue gets the same hint as for a delete. The operation returns
+the replaced version so the caller can record its deletion followed by the new creation.
+
+`TryReadVisible` reads the visible entry for a unique key or for a key and row number.
+`TryReadLive` reads the latest live entry for a key and row number under the caller's row lock.
+Both return an owned copy of just the payload, together with the reference and version.
+`BTreeEntryUndo` appends the creating writer and step to the encoded key of each effect.
+The ledger copies those bytes at registration. Undo erases exactly the new entry and then
+clears the deleter of the old entry if the stamp still matches. Missing entries are harmless.
 
 ### Separators keep the tiebreaker they need (suffix truncation)
 
@@ -1614,7 +1653,8 @@ first entry on the right in the final order. Either may be the incoming entry.
 |---|---|---|
 | their keys | the right key's bytes up to and including the first byte that differs | 0 |
 | their references only | the key and the right entry's reference | 1 |
-| their writers only (a reused slot) | the key, the reference and the right entry's writer | 2 |
+| their writers | the key, the reference and the right entry's writer | 2 |
+| only their steps | all four attributes of the right entry | 3 |
 
 An attribute the separator does not keep reads as minus infinity, so the separator
 `s` satisfies `lastLeft < s <= firstRight`: a strict upper bound of everything left
@@ -1658,43 +1698,23 @@ knows:
 
 | Operation | Search position | Work |
 |---|---|---|
-| Insert, build path (`InsertVersionAsync`) | `(key, reference, writer)` | one descent |
-| Erase (logical undo of an insert) | `(key, reference, writer)` | one descent |
-| Delete — the reference's live version | `(key, reference, +inf)`, read backward | one descent: the reference's newest version |
-| Clear-deleter (logical undo of a tombstone) | `(key, reference, +inf)`, read backward | one descent: the reference's newest version |
+| Insert and build path | `(key, reference, writer, step)` | one descent |
+| Erase or clear a named version | `(key, reference, writer, step)` | one descent and an exact comparison |
+| Delete and clear by deleter alone | after the reference | one descent and a backward search by stamp |
+| Live or snapshot row read | after the key or reference | one descent and a backward search |
+| Replace | full new identity | one descent and a search for the live version |
 | Equality and inclusive range seek | `(key, -inf)` | one descent, then the range's entries |
 | Exclusive range start | `(key, +inf)` | one descent, then the range's entries |
-| Unique insert and its check (#1239) | `(key, reference, writer)` | one descent; check the key's run around the insertion leaf and reuse its slot |
+| Unique insert and its check (#1239) | full identity | one descent and a check around the insertion leaf |
 
-A full identity lands on the leaf that holds it. A partial position lands on the
-leaf where its entries begin — or end, when they begin on the next leaf — and the
-lookup walks forward only while entries share the position's prefix
-(`TryFindEntry`). Seeks keep their semantics exactly: they start before every entry
-of their start key and return every visible entry in range, now in entry-reference
-order within a key; #1159's randomized seek = scan = model tests pass unchanged.
+A full name lands on the only leaf that can hold it. A missing entry on an exact undo ends the
+search. A partial name can land on a leaf beside the run. `AfterReference` uses the next unsigned
+reference with writer and step absent, or `(key, +inf)` for the largest reference. A backward
+walk starts just below that bound and follows previous links, including through leaves emptied
+by undo. It stops at the first matching stamp or a different key or reference. Often the last
+entry matches, but a search can examine the whole run.
 
-**Delete and clear-deleter read a reference's versions newest first**
-(`TryFindNewestEntry`). They know the key and the reference but not the writer, and
-a reference can have many versions under one key: a record slot reused after the
-version purge reclaimed its previous version leaves that version's dead entry behind
-until dead versions are pruned (#1195). But a slot holds one version at a time, and
-it is reused only once the previous version's deleter committed below every active
-transaction, so every version of a reference except the newest carries a committed
-deleter. The newest is therefore the only one that can be live, and the only one an
-in-flight or aborting deleter can have stamped. The lookup descends to the position
-after the reference's last version — `(key, reference + 1, -inf)`, which no entry
-lies between, or `(key, +inf)` for the largest reference — and reads backward along
-the previous-leaf links, across leaves an undo emptied, until an entry leaves the
-reference. It stops at the first match, so the targeted lookup is one descent
-however many dead versions the slot left behind (measured below: 4,000 dead versions
-cost what 10 do, about 26 µs, where reading them oldest first cost 290 µs). When the
-newest does not match — a stale or replayed undo, which is a no-op — the walk reads
-the older versions too, so the result never depends on the invariant, only the cost
-does. Splits and root growth always maintained the previous-leaf links, but no
-lookup followed them before; the randomized and recovery suites now check, page by
-page, that they mirror the next-leaf links.
-
-**Delete matches by stamps, not by the caller's snapshot (#1370).** Delete tombstones
+**Delete matches by stamps (#1370).** Delete tombstones
 the reference's live entry (deleter stamp zero), whoever wrote it. The caller's write
 locks decide the record version the reference names, and the caller has checked that
 version's stamps under them, so the live entry's writer is decided, committed or the
@@ -1708,36 +1728,23 @@ that lock misses, a parent version a committed transaction has since replaced, f
 the statement before any row found below that version is deleted: the cascade's
 snapshot check, or the phase-two latest-version check on the stale version, which
 precedes its descendants in the pre-order deletion set.
-Until #1370 the match also required the caller's snapshot to see the entry's writer.
-That added nothing the caller's locks and checks did not already give, and it failed
-silently: a write that
-deletes a version newer than its snapshot (a Sql cascade at `Snapshot` isolation,
-which reads child rows in latest state) matched nothing, the record was tombstoned
-with its entry still live, and a unique index then refused every later insert of the
-key. The cascade now fails first-updater-wins before it reaches such a version
-(`Database.Sql` DESIGN.md, "Cascades under a fixed snapshot"), and the match no longer
-depends on a snapshot, which also spares a read-committed caller the snapshot capture
-its context made on every access. PostgreSQL's B-tree has no delete that a snapshot
-decides either: a row's delete is decided on the heap tuple under its lock, and its
-index tuples leave the tree later, through VACUUM or simple deletion of tuples known
-dead (`src/backend/access/nbtree/README:166`, `:510`).
 
 The unique check must prove no live version exists anywhere in the key's retained
-history. Insert now descends by full identity once, checks that leaf's matching entries
+history. Insert descends by full identity once, checks that leaf's matching entries
 and any adjoining leaves containing the key, removes safely dead entries, and reuses the
-adjusted insertion slot (#1195, #1239). A standalone latest-live lookup still starts at
-`(key, -inf)` under a read latch. A snapshot pin can retain a long history, so the
+adjusted insertion slot (#1195, #1239). A standalone latest-live lookup starts after
+its key under a read latch. A snapshot pin can retain a long history, so the
 uniqueness proof remains proportional to that retained history; it checks cancellation
 per entry. With no old reader, opportunistic removal bounds repeated hot-key updates.
 
-The insertion walk holds the existing key lock then the tree write latch. Pruning joins
+The unique insert holds the key lock then the tree write latch. Pruning joins
 the caller's statement bracket, so a refused or canceled statement restores all of it.
 Splits use the cached child slots to prepare the ancestor changes. The incoming
 entry goes into the selected half before publication, without another root descent.
-`ChooseLeafSplit` and its shape policy are unchanged. PostgreSQL's cached insertion
+The split policy is described below. PostgreSQL's cached insertion
 state is the reference (`src/backend/access/nbtree/nbtinsert.c:118-124`, `:170`, `:213`,
 `:258-264`); Cohesion's full-identity descent checks both sides of its insertion leaf
-because entry references and writer stamps are part of its order. No reference code copied.
+because reference, writer and step are part of its order.
 
 **Measured hot-key work (#1195).** A 20,000-autocommit-update SQL workload with
 background maintenance disabled examines 687.9258 / 101,108.4766 entry-directory slots
@@ -1792,12 +1799,13 @@ linked if the user later rolls back the logical transaction.
   separators the slot always agrees with the separator's value; the order check
   confirms it.)
 - **Internal nodes split by bytes.** Internal entries range from 11 bytes (a
-  separator truncated to one key byte) to 1,050 bytes (a 1,024-byte key with both
-  tiebreaker attributes); the promoted separator is the
+  separator truncated to one key byte) to 1,054 bytes (a 1,024-byte key with all
+  three tiebreakers). The promoted separator is the
   first at which the entries before it would exceed half the node, so both halves
   keep room for the largest separator.
 - **A leaf splits in its final order.** `SplitEntries` reads the incoming entry at
-  its sorted slot. It skips the displaced entry on replacement. Every other position
+  its sorted slot. A physical payload change skips the displaced entry. A row
+  replacement keeps the old entry and stages its deleter. Every other position
   reads directly from the original leaf. The cut, the separator check and the two
   staged copies use that same order. Orphaned data has no slot and contributes no
   bytes. The cut itself determines which side receives the incoming entry.
@@ -1805,7 +1813,7 @@ linked if the user later rolls back the logical transaction.
   when the incoming slot follows every existing entry. On another leaf, equality with
   the first key then proves every key is the incoming key. `IsEndOfRun` checks that
   the nearest upper ancestor separator has a strictly greater key. An equal-key fence
-  permits more duplicates to the right. An interior insertion or a replacement uses
+  permits more duplicates to the right. An interior insertion or physical payload change uses
   the byte midpoint. This follows the rightmost and single-value strategies in
   PostgreSQL's `nbtsplitloc.c:287-292,971,987-1033`.
 - **Both halves fit.** `ChooseLeafSplit` grows the lighter half from its end, counting
@@ -1816,8 +1824,8 @@ linked if the user later rolls back the logical transaction.
   budget and a maximum 4,016-byte footprint, the total is at most 12,048. The nearest
   cut misses the midpoint by at most half an entry, so neither half exceeds
   6,024 + 2,008 = 8,032 bytes. The same proof applies to all 8,064 physical bytes,
-  including a leaf filled past the admission budget. With at most 4,012 stored bytes per
-  entry, the larger half takes at most (8,064 + 4,012) / 2 + 2,006 = 8,044 bytes.
+  including a leaf filled past the admission budget. With at most 4,016 stored bytes per
+  entry, the larger half takes at most (8,064 + 4,016) / 2 + 2,008 = 8,048 bytes.
   A split requires more than one leaf's room after compaction so neither half is empty.
 - **Order and room are checked in every build.** A leaf split fails unless its separator
   falls strictly after the last entry kept left and at or before the first entry
@@ -1849,7 +1857,7 @@ leaf with a higher key keeps splitting at the midpoint. A single-value run bound
 by a higher fence packs seven entries on each completed leaf. Across seeds 1196, 77
 and 42, shuffled distinct keys use 2,951 leaves and shuffled pairs use 3,028.
 
-### Page format 3 and the format gate
+### Page format 4 and the format gate
 
 The node layout of every index page (offsets relative to the page body, after the
 storage layer's 96-byte page header):
@@ -1857,7 +1865,7 @@ storage layer's 96-byte page header):
 | Offset | Field |
 |---|---|
 | 0 | `u16` magic `"BT"` (`0x5442`) |
-| 2 | `u8` page format version, `3` |
+| 2 | `u8` page format version, `4` |
 | 3 | `u8` kind: 1 leaf, 2 internal |
 | 4 | `u16` entry count |
 | 6 | `u16` data start: entry data grows down from the body end |
@@ -1865,17 +1873,18 @@ storage layer's 96-byte page header):
 | 24 | `i64` leftmost child (internal nodes) |
 | 32 | `u16` directory of entry offsets, in entry order |
 
-A leaf entry stores a two-byte key length, the key and three unsigned 64-bit values
-(reference, writer and deleter). Bit 15 of the key length signals a two-byte payload
-length followed by that many bytes. An empty payload adds zero bytes. The admission
-margin and per-entry reservation consume no fields on disk. The format number is 3.
+A leaf entry stores `[u16 key length | hasStep << 14 | hasPayload << 15][key]` followed by
+`[u64 reference][u64 writer][u64 deleter][u32 step]?[u16 payload length]?[payload]?`.
+A zero step takes no bytes. A nonzero step moves the payload length and bytes forward by four.
+An empty payload has no length field. All four flag combinations can share one page.
 
 An internal entry stores `[u16 key length | tiebreaker << 14][key][u64 reference]?`
-followed by `[u64 writer]?[i64 child]`. The high two bits count the retained tiebreaker
-attributes. The 1,024-byte key limit leaves both bits free.
+followed by `[u64 writer]?[u32 step]?[i64 child]`. The high two bits count the retained
+tiebreakers. Missing attributes read as minus infinity, including a missing step before step
+zero. Plus infinity exists only in search keys.
 
 The tree that a separator and its children form, for a key `'k'` whose run spans
-three leaves — one separator per truncation level:
+three leaves with a key fence, a reference fence and a writer fence.
 
 ```mermaid
 flowchart TD
@@ -1907,7 +1916,7 @@ never moves and from which one engine wrote the whole tree. `BTreeIndexManager.C
 reads every registered root before it attaches any tree, and a root in any other
 format refuses the attach with `IndexFormatException`, whose message starts with
 `CK06101` and names the index, the format found and the one supported ("uses
-B-tree page format 2, but this engine supports only format 3", with the export,
+B-tree page format 3, but this engine supports only format 4", with the export,
 drop and recreate remedy and #1152), or says the root is no B-tree page at all.
 `BTreeIndexManager.EnsureFormat(storage, registrations)` makes the same check alone,
 writing nothing, for a model whose open recovers its record space before it attaches
@@ -1949,25 +1958,25 @@ cannot reliably reject these databases and must never open them.
 has a 96-byte storage header and a 32-byte node header. Admission leaves a further
 32-byte margin and limits one entry to half of the resulting 8,032 bytes. The 4,016
 bytes include a two-byte directory slot, a two-byte key length, 24 bytes of reference
-and stamps, four reserved bytes and a two-byte payload length. Key and payload together
+and stamps, up to four step bytes and a two-byte payload length. Key and payload together
 may occupy 3,982 bytes, of which the key may take at most 1,024. Two largest entries
-fit after compaction. A leaf with just one entry always has room for one more.
+fit after compaction. A leaf with one entry can always take one more after compaction.
 SQL included values and inline posting lists each have their own 1,024-byte limit.
 
 `InsertAsync` and `InsertVersionAsync` copy inputs before returning. A payload is opaque
-and participates in neither comparisons nor separators. A cursor copies visible payloads
+and participates in neither comparisons nor separators. A cursor copies selected payloads
 with the keys, even for a consumer that reads only references. The cursor owns one
 bounded batch independently of statement budgets. Consumers that keep slices beyond
 a batch must account for the shared arrays.
 
-ReplacePayloadAsync targets the newest mapping of a key/reference inside a caller-owned
-physical bracket. Missing mappings return false; a nonzero writer **or deleter** is refused
+ReplacePayloadAsync targets the last mapping in key and reference order inside a caller-owned
+physical bracket. Missing mappings return false. A nonzero writer, step or deleter is refused
 with IndexException and the resource-backed message “Payload replacement requires a live
 physical entry with zero writer and deleter stamps.” No new diagnostic identity is allocated.
-A physical (writer-zero) entry is unversioned: replacement is visible at latch release,
-rollback reverts it, and a snapshot does not pin its payload. This is physical state, not
-a versioned row update. Referenced mutable pages must share its latch to restore atomically;
-inline payload bytes already live on the entry's latched page.
+A physical entry has writer and step zero. Its replacement becomes visible at latch
+release. Rollback reverts it and a snapshot does not pin its payload. Referenced mutable
+pages must share its latch to restore atomically. Inline payload bytes already live on
+the latched page.
 An identical replacement opens the page write handle before comparing and skips MarkDirty
 when equal, so another bracket's page lock still fails with StorageTransactionException.
 Opening the handle costs a page pin, mutable scope, write lock and encoded pre-image on
@@ -2004,12 +2013,44 @@ selects the expected image. Recovery purges unproven writers and restores tombst
 Physical rollback restores even a grown root and returns the sibling pages under the
 tree latch. The format gate and all model markers apply independently of payload size.
 
+### Reading and replacing rows in memory
+
+The keys are eight-byte integers. A load inserts one million rows of 98 bytes or 200,000
+rows of 1,008 bytes in order or shuffled with seed 7. Each of five rounds replaces 200,000
+random rows, 1,000 per transaction. Committed earlier rounds can be pruned. Each writer
+uses step zero because it changes a given row at most once. A checkpoint follows each round.
+
+Times are nanoseconds per operation with allocated bytes from the same observation.
+The table takes the best of three alternating Release runs on a shared machine, with
+tiered compilation and ReadyToRun disabled. Later updates use rounds two through five.
+Reads after round five use 200,000 random keys. Undo erases the creation and clears the
+prior version's deleter for 20,000 updates. Each read and undo repeats three times per run.
+
+| Operation | 98 ordered | 98 random | 1,008 ordered | 1,008 random |
+| --- | ---: | ---: | ---: | ---: |
+| Pages after load | 17,036 | 24,402 | 28,716 | 39,487 |
+| First replacement round | 18,473 / 14,820 | 11,754 / 7,047 | 25,096 / 19,881 | 16,402 / 7,741 |
+| Later replacements | 10,341 / 6,849 | 10,508 / 7,555 | 11,733 / 6,759 | 12,375 / 7,336 |
+| Pages after five rounds | 34,067 | 28,225 | 57,428 | 47,582 |
+| TryReadVisible | 1,820 / 304 | 1,742 / 304 | 2,085 / 1,208 | 2,213 / 1,208 |
+| TryFindVisible | 1,772 / 176 | 1,634 / 176 | 1,390 / 176 | 1,587 / 176 |
+| Undo of a replacement | 8,441 / 5,752 | 9,336 / 5,957 | 9,021 / 7,372 | 10,330 / 7,143 |
+
+The two read paths allocate the same page handles. The row read also allocates an exact
+payload array, 128 bytes or 1,032 bytes including the array header and alignment. Ordered
+loads fill leaves. The first update of a full page often has to split it.
+
+In a separate instrumented run the best later rounds spent 19 to 20% of their time on the descent
+and live search, 44 to 50% opening the leaf for write and 26 to 28% committing the storage bracket.
+Opening the page accounted for 95 to 96% of the allocations. On first touch the bracket saves
+an encoded rollback image. The rest includes entry changes, pruning, splits and loop overhead.
+
 ### In-memory cursor measurements
 
-The load uses eight-byte integer keys, one million rows with zero or 98 payload bytes
-and 200,000 with 1,008 bytes. Random input uses seed 7. The heap iterator reads records
-of the payload size plus 24 bytes. Page counts include the whole storage before the
-heap load. Rows per page divide the input count by that page count.
+The snapshot scans use eight-byte integer keys and one live version per key. The load uses
+one million rows with zero or 98 payload bytes and 200,000 with 1,008 bytes. Random input uses
+seed 7. The heap iterator reads records of the payload size plus 24 bytes. Page counts include
+the whole storage before the heap load. Rows per page divide the input count by that page count.
 
 The table gives nanoseconds / allocated bytes per row for scans and per request for
 lookups and ranges. Load gives nanoseconds per row. These are minima from three runs
@@ -2018,17 +2059,17 @@ read five times, in Release with tiered compilation and ReadyToRun disabled.
 
 | Operation | 98 ordered | 98 random | Empty ordered | 1,008 ordered | 1,008 random |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Load | 1,991 | 12,255 | 1,613 | 10,243 | 26,718 |
+| Load | 2,070 | 12,059 | 1,318 | 8,754 | 24,169 |
 | Pages | 17,036 | 24,402 | 4,489 | 28,716 | 39,487 |
 | Rows per page | 58.7 | 41.0 | 222.8 | 7.0 | 5.1 |
-| Heap scan | 67 / 153 | 72 / 153 | 37 / 48 | 368 / 1,064 | 330 / 1,064 |
-| Forward | 68 / 108 | 99 / 110 | 25 / 9 | 425 / 1,030 | 491 / 1,034 |
-| Backward | 67 / 108 | 103 / 110 | 26 / 9 | 399 / 1,030 | 444 / 1,034 |
-| One by cursor | 1,801 / 729 | 2,248 / 729 | 1,255 / 624 | 2,213 / 1,639 | 2,400 / 1,641 |
-| TryFindVisible | 1,496 / 176 | 1,582 / 176 | 1,010 / 176 | 1,662 / 176 | 1,432 / 176 |
-| 10 keys | 3,218 / 2,132 | 4,151 / 2,147 | 2,489 / 1,114 | 8,597 / 11,486 | 8,529 / 11,599 |
-| 50 keys | 6,719 / 7,972 | 8,281 / 8,271 | 3,484 / 2,562 | 24,370 / 55,032 | 27,160 / 54,928 |
-| 500 keys | 41,641 / 62,490 | 57,878 / 62,830 | 20,053 / 15,229 | 210,624 / 519,347 | 236,344 / 521,174 |
+| Heap scan | 63 / 153 | 63 / 153 | 31 / 48 | 329 / 1,064 | 338 / 1,064 |
+| Forward | 62 / 108 | 86 / 110 | 22 / 9 | 318 / 1,030 | 458 / 1,034 |
+| Backward | 61 / 108 | 86 / 110 | 23 / 9 | 322 / 1,030 | 430 / 1,034 |
+| One by cursor | 1,719 / 729 | 1,741 / 729 | 1,297 / 624 | 2,083 / 1,639 | 2,372 / 1,641 |
+| TryFindVisible | 1,400 / 176 | 1,382 / 176 | 980 / 176 | 1,284 / 176 | 1,360 / 176 |
+| 10 keys | 3,332 / 2,132 | 3,538 / 2,147 | 2,737 / 1,114 | 6,096 / 11,486 | 8,136 / 11,599 |
+| 50 keys | 6,341 / 7,972 | 7,488 / 8,271 | 3,850 / 2,562 | 20,741 / 55,032 | 26,475 / 54,928 |
+| 500 keys | 36,799 / 62,490 | 46,642 / 62,830 | 16,058 / 15,229 | 164,585 / 519,347 | 238,380 / 521,174 |
 
 ### Concurrency and recovery
 
@@ -2037,13 +2078,10 @@ read five times, in Release with tiered compilation and ReadyToRun disabled.
   write latch from its descent until its page change is done. A
   cursor holds the read latch only while it copies one bounded batch. The unique key lock
   is acquired before the latch, never while holding it, so the order key lock → tree
-  latch → storage page lock stays acyclic. The descent in `TryFindEntry`, its forward walk
-  and the caller's tombstone, clear or removal at the returned position all happen in
-  one write-latch hold, so no split or removal can move the entry in between, and a
-  cursor never sees a split half done. The newest-first lookup of delete and
-  clear-deleter reads leftward along the previous-leaf links inside the same hold,
-  and so does every structural change that rewrites those links (a split, a root
-  growth), so the leftward walk sees the same chain the rightward one does. Physical
+  latch → storage page lock stays acyclic. The row lock comes before the latch too.
+  Each exact undo holds the latch through the comparison and change of its target.
+  Backward walks and structural changes to the leaf links use the same latch. A reader
+  therefore sees both parts of a replacement or neither. Physical
   page writes of different transactions never interleave on a leaf: engines apply
   statements one bracket at a time through the transaction coordinator's apply gate,
   and a storage page write lock held by another bracket fails fast
@@ -2059,11 +2097,9 @@ read five times, in Release with tiered compilation and ReadyToRun disabled.
   VACUUM has since removed (`README:34-38`).
 - **Rollback and undo find the exact entry.** A statement's physical rollback
   restores its bracket's in-memory page pre-images. Logical undo after a multi-statement
-  ROLLBACK erases by full identity and clears tombstones from the newest version back,
-  both stamp-checked, so a stale or repeated ledger entry is a no-op.
-  `BTreeEntryOrderTests` covers a crash with a committed duplicate run and an
-  in-flight one, undo over 600 versions of one reference spanning several leaves,
-  and the newest-first lookups across leaves an erase emptied.
+  ROLLBACK erases by full identity and checks the deleter before clearing a tombstone.
+  A row-number effect names the exact step. Record-location undo can search backward
+  by deleter. A missing entry or mismatched stamp makes a repeated undo harmless.
 
 ### A rollback restores the tree under its latch (#1371)
 
@@ -2089,13 +2125,15 @@ handed out again at once, to another owner or to this structure in another role.
 can also free a committed leaf or internal page under its exclusive latch. **A reader must
 discard B+Tree page positions when it releases the latch.** A tree's registered root stays
 fixed. Posting and HNSW structures recycle their own committed pages while they are live.
-Each reader keeps only the following state between latch holds.
+A replacement reuses the storage for its ancestor slots under the write latch. It clears
+the path before every descent. No operation follows an old path after a rollback.
+Readers keep the following state between latch holds.
 
 | Reader | Keeps between latch holds | After a returned page |
 | --- | --- | --- |
-| B+Tree range cursor | Last examined identity or a copied separator fence | Descends from the root each batch |
+| B+Tree range cursor | Last examined key, reference, writer and step or a copied separator fence | Descends from the root each batch |
 | B+Tree sweep | A copy of the separator fence | Descends from the root for each leaf |
-| B+Tree queue | Owner, name and entry position | Finds the tree and descends from the root |
+| B+Tree queue | Owner, name and full entry identity or separator | Finds the tree and descends from the root |
 | Queued walk of a posting index | Owner, name, a term and a logical (reference, ordinal) position | Finds the structure and reads the dictionary value under the latch each step |
 | Queued walk of an HNSW index | Owner and name | Finds the structure, whose metadata page says where the walk is |
 | HNSW scan | Element addresses of queued candidates | Checks the map, the owner and the page role before it expands a retained candidate |
@@ -2257,21 +2295,20 @@ counter and no process-wide atomic. This observes physical work rather than coun
 an algorithm that a mutant could replace without increasing the count.
 ## Transactional binding
 
-`BTreeIndex` mutations take a `TransactionContext` — index entries are stamped and become visible under the same MVCC rules as the data they reference. There is no "non-transactional index write" surface; recovery replays index changes from the same WAL as data changes. Unique enforcement happens at insert against the *latest* state under the key lock (above); a competing in-flight writer of the same key is resolved by the lock manager, not the index.
+`InsertAsync`, `ReplaceAsync` and `DeleteAsync` take a `TransactionContext`. Index entries
+and the data they reference follow the same MVCC rules. Recovery reads index changes and data
+changes from the same journal. Insert enforces uniqueness against the latest state under the
+key lock. Replace holds the key occupied and relies on the caller's row lock.
 
 ### The maintenance surfaces (model-engine consumers)
 
-The SQL engine's index adoption (#912) added a small family of operations that
-deliberately take the **physical bracket** (`StorageTransaction`) instead of a
-transaction context — they run where no statement bracket exists:
+Build and undo use a physical bracket (`StorageTransaction`).
 
-- **`InsertVersionAsync(bracket, key, reference, writer, deleter)`** — the
-  offline (DDL-blocking) build path: an index built over existing rows inserts
-  each stored version with its original stamps, so pre-existing snapshots read
-  through the new index exactly what the row scan shows them. No uniqueness
-  check — the builder detects live duplicates itself under the object's
-  exclusive lock (online rebuild remains a non-goal). It positions each entry by
-  its identity like any insert, and refuses an identity already present.
+- **`InsertVersionAsync(bracket, key, reference, writer, deleter, step, payload)`** preserves
+  the original version and stamps of each stored entry during an offline build. Readers
+  see the same data through the new index as through a row scan. Short forms use step zero.
+  The builder detects live duplicates under the object's exclusive lock. The tree checks
+  each entry's full identity and refuses an identity already present.
   SQL's builder (#1444) uses the existing incremental `OpenCursor` after all inserts and
   before publication, comparing adjacent latest-state live keys. It keeps the table Exclusive
   lock through that walk; no new probe API or per-key transaction locks are needed. Cursor
@@ -2280,19 +2317,17 @@ transaction context — they run where no statement bracket exists:
 - **`EraseAsync` / `ClearDeleterAsync`** — the logical-undo pair: physically
   remove an aborted writer's insert; clear an aborted writer's tombstone. Both
   verify the recorded stamp before acting, so replays and stale ledgers no-op.
-  Erase knows the entry's full identity and descends to it; clear-deleter knows the
-  key and reference, descends past the reference's last version and reads its
-  versions newest first. Physical removal
+  Erase and versioned clear-deleter descend to a full identity. A record-location
+  clear without a writer starts after the reference and reads backward. Physical removal
   drops only the directory slot; the entry bytes stay orphaned in the node until a
   rebuild reclaims them (bounded space for a rare path). An insert that finds a leaf
   full rebuilds it in place when the orphaned bytes are what stands between it and
   room, and splits only otherwise — an undo can empty a full leaf, and a split
   there would have no entries to divide.
 - **`BTreeIndexManager.PurgeWritersAsync(bracket, writers)`** — the open-time
-  recovery obligation: one walk per tree removes every unproven writer's
-  entries and clears their tombstones (the in-memory undo ledger died with the
-  process; snapshots have no commit-log awareness, so unproven stamps must not
-  serve reads). Idempotent across the crash window.
+  recovery walk removes every entry of an unproven writer, including its self-deleted
+  steps. On surviving entries it clears deleters from the same set. The walk is idempotent
+  across the crash window. A recovered snapshot uses the remaining stamps directly.
 - **`OpenCursor(TransactionSnapshot, range)`** — reads through an explicit
   snapshot, so a statement-scoped reader (per-statement snapshots under
   ReadCommitted) sees exactly the same visibility through the index as through
@@ -2309,15 +2344,19 @@ transaction context — they run where no statement bracket exists:
 
 ### Shared record-version undo binding (#918)
 
-`BTreeRecordVersionIndex` derives from `Database.Transactions.RecordVersionIndex`
-(an abstract base since #1258, an interface before; the adapter itself was named
-`RecordVersionIndex` until that name passed to the base) by forwarding encoded key bytes
-to the existing `BTreeIndex.EraseAsync` and `ClearDeleterAsync` operations. Engines supply this bridge to the shared
-`RecordSpaceVersionStore` ledger, one `BTreeRecordVersionIndex.Create(index)` per bound index
-(`BTreeRecordVersionIndexTests`). Index key construction and stamp verification
-remain in Indexing; Transactions needs no Indexing or area-root reference.
-Open-time index scrubbing still uses `BTreeIndexManager.PurgeWritersAsync` between
-the coordinator's record scrub and its final checkpoint.
+Both bindings implement `Database.Transactions.RecordVersionIndex`. A
+`BTreeRecordVersionIndex` uses the encoded key and a record location. Creation implies step
+zero. The creator of a deleted record can be unknown, so undo searches for the deleter.
+
+`BTreeEntryUndo` appends the eight-byte writer and four-byte step to the encoded key, both
+little-endian. The ledger copies these bytes during registration, so the temporary buffer
+returns to its pool immediately. The ledger compares the entire key when it protects an earlier
+tombstone at a savepoint. The two effects of a replacement undo in reverse order, erasing the
+new entry and then restoring the previous one. A rolled-back step can be reused.
+
+Open-time purge removes every entry of an unproven writer even when that same transaction
+deleted it. It clears unproven deleters on surviving entries. Pruning tests the deleter against
+the safe bound independently of the entry's step.
 
 ## Entry references are opaque `ulong`s
 
@@ -2338,7 +2377,7 @@ claims): a page reached inside an attached tree that is not a node of the curren
 format, PostgreSQL's `ERRCODE_INDEX_CORRUPTED` from `_bt_checkpage`, and the
 counterpart of the storage child root's `StorageCorruptionException`. Each code
 is a constant on its exception type (`ErrorCode`) and leads its message. An insert
-whose `(key, reference, writer)` identity is already present is a caller defect and
+whose `(key, reference, writer, step)` identity is already present is a caller defect and
 fails with a plain `IndexException` before it changes anything. Model engines that
 expose index failures on the area's error surface translate at their own boundary
 and keep the code and the original exception as the inner exception. The format
@@ -2445,8 +2484,9 @@ waiting. Undo reports an emptied leaf. Recovery reports leaves as it removes unp
 A visit can report the leaf again and examines its right neighbor. The sweep finds dead ranges
 even after a crash or when the queue has reached its capacity of 4,096 leaves.
 
-The queue keeps the owner, index name, one entry position and the newest deleter. The page id
-only suppresses duplicate reports. Under the apply gate the worker finds the live tree again
+The queue keeps the owner, index name, newest deleter and a search position. An entry position
+includes the step. A neighbor's position can be its separator fence. The page id suppresses
+duplicate reports. Under the apply gate the worker finds the live tree again
 and descends from its root. A retired tree costs a lookup. A pinned leaf waits until the
 bound passes its newest reported deleter. Other leaves can go ahead.
 
@@ -2594,10 +2634,16 @@ A caller that wants every row of the key needs the answer; with `false`, one ent
 The lookup reads the entries before the one it found only where a second one is possible. It stops
 at once when the index is unique, the entry has no deleter, the entry is not the snapshot owner's
 own write, and the snapshot sees the transaction that created the index. The writer of such an entry
-held the lock of the key, so whoever deleted the other entries had ended before, and a snapshot that
-sees the writer sees those deletions as well. A key with thousands of versions therefore costs one
-entry for a new snapshot. The index object keeps the sequence of its creator for this test. An index
-of an earlier run has none, because every snapshot is younger than it.
+either acquired the key lock at insertion or replaced the preceding version under the row lock.
+Each waited for its predecessor to finish. A snapshot that sees the live writer therefore sees
+the earlier deletions as well. The search can stop at that live entry. When it sorts
+last this takes one entry, even in a long run. Otherwise the search must still pass
+the dead entries that sort after it. The index keeps the creator's sequence for this
+test. An index attached on open predates every snapshot in the new session.
+
+`TryReadVisible` accepts a unique key or a key and reference. `TryReadLive` takes a key and
+reference under the caller's row lock. Each copies just the selected payload into an exact array
+while the descent or backward walk still pins the leaf. A miss copies nothing.
 
 `BTreeIndex.EstimateRange(IndexKeyRange)` answers how large a range is when `CountRange` would read
 too many leaves. Both bounds have a path from the root. The nodes on the paths tell how many

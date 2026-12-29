@@ -14,15 +14,17 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 public sealed class FormatOrderIntegrationTests
 {
     [Theory(DisplayName = "Cohesion Test [Graph] - Older model and B-tree formats have one stable refusal without any file write (#1744, #1809, #1644)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Open_OlderModelAndPageFormats_ShouldKeepRefusalOrderAndEveryByte(bool clean)
+    [InlineData(false, 2)]
+    [InlineData(true, 2)]
+    [InlineData(false, 3)]
+    [InlineData(true, 3)]
+    public async Task Open_OlderModelAndPageFormats_ShouldKeepRefusalOrderAndEveryByte(bool clean, int treeFormat)
     {
         // Arrange: build the image through the existing clean/crashed refusal fixture.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-Graph-format-order-" + Guid.NewGuid().ToString("N"));
         try
         {
-            await FormatProbeCrash.SeedAsync("Graph", root, legacy: true, (clean ? "clean-" : "") + "legacy-index2");
+            await FormatProbeCrash.SeedAsync("Graph", root, legacy: true, (clean ? "clean-" : "") + $"legacy-index{treeFormat}");
             if (!clean) { FormatProbeCrash.AssertUncommittedImages(root); }
             var before = FormatProbeCrash.Snapshot(root);
             // Act / Assert: repeat after disposal so a refusal cannot silently scrub/checkpoint.
@@ -34,7 +36,7 @@ public sealed class FormatOrderIntegrationTests
                         await engine.OpenDatabaseAsync("probe", CancellationToken.None));
                     failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06101");
                     failure.Message.Split("CK06101", StringSplitOptions.None).Length.ShouldBe(2);
-                    failure.Message.ShouldContain("B-tree page format 2", Case.Sensitive);
+                    failure.Message.ShouldContain($"B-tree page format {treeFormat}", Case.Sensitive);
                     failure.Message.ShouldNotContain("CG06019", Case.Sensitive);
                 }
                 FormatProbeCrash.AssertUnchanged(root, before);

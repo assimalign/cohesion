@@ -53,6 +53,82 @@ public sealed partial class BTreeIndex
         return found != 0;
     }
 
+    /// <summary>
+    /// Reads the visible entry of a unique key, with its own copy of the payload.
+    /// </summary>
+    /// <param name="snapshot">The caller's pinned snapshot.</param>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entry">The visible entry, or the default value on a miss.</param>
+    /// <returns>Whether a visible entry exists.</returns>
+    /// <exception cref="ArgumentNullException">The snapshot is null.</exception>
+    public bool TryReadVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, out BTreeEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return TryReadEntry(snapshot, key, null, out entry);
+    }
+
+    /// <summary>
+    /// Reads the version of a row visible to the caller's snapshot.
+    /// </summary>
+    /// <param name="snapshot">The caller's pinned snapshot.</param>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entryReference">The row to read.</param>
+    /// <param name="entry">The visible entry, or the default value on a miss.</param>
+    /// <returns>Whether a visible version exists.</returns>
+    /// <exception cref="ArgumentNullException">The snapshot is null.</exception>
+    public bool TryReadVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, ulong entryReference, out BTreeEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return TryReadEntry(snapshot, key, entryReference, out entry);
+    }
+
+    /// <summary>
+    /// Reads the live version of a row under the caller's row lock.
+    /// </summary>
+    /// <param name="key">The complete encoded key.</param>
+    /// <param name="entryReference">The row to read.</param>
+    /// <param name="entry">The live entry, or the default value on a miss.</param>
+    /// <returns>Whether the row has a live version under this key.</returns>
+    public bool TryReadLive(ReadOnlySpan<byte> key, ulong entryReference, out BTreeEntry entry)
+        => TryReadEntry(null, key, entryReference, out entry);
+
+    // Use the descent's pin to copy the result. A null snapshot asks for the latest state.
+    private bool TryReadEntry(TransactionSnapshot? snapshot, ReadOnlySpan<byte> key, ulong? reference, out BTreeEntry entry)
+    {
+        var end = reference.HasValue ? BTreeSearchKey.AfterReference(key, reference.Value) : BTreeSearchKey.AfterKey(key);
+        entry = default;
+        _latch.EnterRead();
+        try
+        {
+            DescentStarted?.Invoke();
+            long page = RootPageId;
+            bool firstLeaf = true;
+            while (page >= 0)
+            {
+                using var handle = _storage.PageManager.GetPage((PageId)page);
+                var node = OpenNode(handle.Page.AsBodySpan(), page);
+                if (!node.IsLeaf) { page = node.GetChildAt(node.FindChildSlot(end)); continue; }
+                for (int index = (firstLeaf ? node.FindLowerBound(end) : node.EntryCount) - 1; index >= 0; index--)
+                {
+                    var candidate = node.GetLeafEntry(index);
+                    var position = candidate.Position;
+                    if (!position.Key.SequenceEqual(key) || reference.HasValue && position.EntryReference != reference.Value)
+                    { return false; }
+                    var version = new BTreeEntryVersion(new(position.Writer), position.Step);
+                    if (snapshot is null ? candidate.Deleter != 0
+                        : !snapshot.IsVisible(version.Writer) || candidate.Deleter != 0 && snapshot.IsVisible(new(candidate.Deleter)))
+                    { continue; }
+                    entry = new BTreeEntry(position.EntryReference, version, candidate.Payload.ToArray());
+                    return true;
+                }
+                firstLeaf = false;
+                page = node.PrevLeaf;
+            }
+            return false;
+        }
+        finally { _latch.ExitRead(); }
+    }
+
     // The number of visible entries, at most two, and at most one when the caller does not ask for others.
     private int FindVisible(TransactionSnapshot snapshot, ReadOnlySpan<byte> key, bool others, out ulong entryReference)
     {
@@ -89,9 +165,11 @@ public sealed partial class BTreeIndex
     }
 
     // Before a live entry was written to a unique index, every other entry of its key was deleted, and the
-    // lock of the key kept the writer waiting for the end of the deleter. So a snapshot that sees the writer
-    // sees the deleters. That does not hold for the snapshot's own writes, which it sees at any time, nor
-    // for entries from before the index: the build compares live rows only.
+    // key lock kept the inserter waiting for the end of the deleter. A replacement keeps the same
+    // row under this key. Its row lock orders it after the preceding writer, all the way back to
+    // that insert. So a snapshot that sees the writer sees the deleters. Exceptions
+    // are the snapshot's own writes, which it sees at any time, and entries from
+    // before the index, because the build compares live rows only.
     private bool IsOnlyVisible(in BTreeNode node, int index, TransactionSnapshot snapshot)
         => IsUnique && node.GetDeleter(index) == 0 && node.GetWriter(index) != snapshot.Owner.Value &&
             (_creator is not { } creator || creator != snapshot.Owner && snapshot.IsVisible(creator));

@@ -74,7 +74,7 @@ The existing Graph event source reports each successful tightening exactly once:
 Catalog format 12 assigns method 4 to a named point index on one label or type and
 one property. The physical kind-3 definition has revision 4, the index name in
 the label field and an empty property key. Its object ID identifies one B-tree
-generation with a kind-4 root registration. Graph entities use format 8 and B-trees use format 3.
+generation with a kind-4 root registration. Graph entities use format 8 and B-trees use format 4.
 Invalid bounds fail decoding with CG06006. SHOW INDEXES gives POINT and
 NULL for analyzer, dimension and similarity. It omits the extent.
 
@@ -664,7 +664,7 @@ and the default grants, storage on disk:
 
 The first release batch runs under the coordinator's index pruning gate. Each follow-up takes the
 same gate for reclamation alone. The shared page helper assumes the caller holds it. Graph uses
-catalog format 12, record format 8 and B-tree format 3. Build events 16 and 17 identify the database
+catalog format 12, record format 8 and B-tree format 4. Build events 16 and 17 identify the database
 and physical object. Event 17 includes the outcome. Event 18 reports a committed page count. Events
 22 to 24 track the release of that object. The events contain no indexed values.
 
@@ -971,8 +971,8 @@ index-kind bytes. Receipt checks use read-only lifecycle classification to deter
 liveness.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
 catalog v3 and B-tree page format 2 therefore reports only CK06101 in `Diagnostics`
-before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
-repeated opens preserve that order (FormatOrderIntegrationTests, #1809, #1644).
+before CG06019 could be reached. Page format 3 gives the same refusal. Clean and abruptly
+stopped images retain every byte across repeated opens (FormatOrderIntegrationTests).
 
 ## Unknown entity properties (#1249, #1738, GQ-D3)
 
@@ -3635,7 +3635,7 @@ The [catalog](#catalog-definition-ownership) enforces declaration ownership.
 | `CG05031` | An internal statement lookup unexpectedly lacks its key; the statement boundary retains the KeyNotFoundException cause and reports a code-free internal-error message. Application function failures retain their existing CG05021 wrapper |
 | `CG05032` | EXCEPT/INTERSECT retained frames, rows and hash state exceed the statement memory budget |
 | `CG08021` | Query limits are nonpositive or exceed the configured engine ceilings; invalid engine ceilings use the same code in the configuration exception message |
-| `CK06101` | `Database.Indexing`'s code, carried unchanged: opening a database whose property-index pages are in a B-tree page format this engine does not read (formats 1 and 2, written before #1809) fails with "Database 'x' cannot be opened. CK06101: …", checked before any write, through a recovered preflight when replay is needed, preserving every file of clean and crashed databases (#1744) |
+| `CK06101` | `Database.Indexing`'s code, carried unchanged: opening a database whose property-index pages are in a B-tree page format this engine does not read (including formats 1, 2 and 3) fails with "Database 'x' cannot be opened. CK06101: …", checked before any write, through a recovered preflight when replay is needed, preserving every file of clean and crashed databases (#1744) |
 | `CK06001` | `Database.Storage`'s code, carried unchanged: opening a database whose file set is in another storage format (#1251) fails with "Database 'x' cannot be opened. CK06001: …", the storage's `StorageFormatException` as its inner exception, refused before its journal is read, so the files stay as they were |
 | `CK06003` | Storage corruption; `DatabaseCorruptionException` names the database and page, retains the storage cause, and advises restoration from a verified backup. Operations fail as `ExecutionFailure` on the wire. |
 
@@ -5030,7 +5030,7 @@ duplicate identities are refused. Reserving identities before insertion lets the
 changes before first publication. Formats 1 through 7 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-Graph uses record and tree-registration version 8, catalog version 12 and B-tree page format 3.
+Graph uses record and tree-registration version 8, catalog version 12 and B-tree page format 4.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires
@@ -5057,9 +5057,9 @@ physical statement rollback. They are physical
 infrastructure, so logical rollback leaves an unused tree available for recovery;
 logical property-index definitions remain stamped and determine visibility.
 
-The trees' pages carry `Database.Indexing`'s own B-tree page format (3 since #1809: entries
-ordered by key, record location and writer), which the index manager checks on each tree's root
-page when the store attaches it. The store opens after the coordinator's recovery scrub, so
+The index manager checks each root for B-tree page format 4 when the store attaches it.
+Entries sort by key, record location, writer and step. Each graph version has its own location
+and uses step zero. The store opens after the coordinator's recovery scrub, so
 `GraphStore.EnsureIndexFormat(storage)` makes the same check first from the registration records
 (zero-stamped, so the scrub never changes them) and the root pages, writing nothing. The Graph
 open of the storage calls it before recovery writes a page and refuses a database whose indexes use

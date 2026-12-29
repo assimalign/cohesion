@@ -54,7 +54,7 @@ public sealed class SqlIndexIncludeCompatibilityTests
                 hash.AppendData(image);
             }
             // Complete persisted 8 KiB pages, including headers, in page-id order.
-            Convert.ToHexString(hash.GetHashAndReset()).ShouldBe("CA89324A146C88A85B93479FB1E800ED6C58B25C29FAD3EFBAB86B9A57A32F0C");
+            Convert.ToHexString(hash.GetHashAndReset()).ShouldBe("C2D8E462538F427C7C666A8D76CF8AA146338CAF9D66BD31150173F8A0BEC219");
         }
     }
 }

@@ -3097,7 +3097,7 @@ listed it. In memory the engine's `DatabaseMemoryFiles` keys the file set by the
 names it leaves with ordinal comparison. Open performs kernel WAL replay with its
 checkpoint deferred, scrubs uncommitted record writers and index changes, and then
 completes the recovery checkpoint. Before the scrub it checks every index tree's
-B-tree page format (`DocumentCatalog.EnsureIndexFormat`, #1194): a database whose
+B-tree page format 4 (`DocumentCatalog.EnsureIndexFormat`, #1194): a database whose
 indexes use an earlier page format is refused with "Database 'x' cannot be
 opened. CK06101: …". Clean and crashed databases are left byte-identical: the check reads the
 recovered pages before all writes (#1744). A file set in another storage
@@ -3857,8 +3857,8 @@ Collections and documents use v2. Every index uses v8, including scalar-only def
 and physical registrations. Before recovery writes, `DocumentCatalog.EnsureIndexFormat`
 checks each header through `DocumentCatalogCodec.EnsureVersion`. The engine refuses unsupported
 versions, v1 through v7 for index records, with `CD06105`, reports the found and supported
-versions and advises recreation. There is no upgrade path or legacy reader. The shared storage
-and B-tree page formats are unchanged.
+versions and advises recreation. There is no upgrade path or legacy reader. Storage and
+Indexing check their own page formats independently.
 
 FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with accent folding disabled.
 The posting registration names the shared posting root. Flag 16 requires a single scalar
@@ -4195,9 +4195,9 @@ without schema migration. Each change creates a new version and updates every af
 On-disk record-layout changes require a new format version with no migration or legacy reader;
 unknown versions are rejected.
 
-The index trees' pages are not catalog records: `Database.Indexing` owns their B-tree page
-format (3 since #1809, entries ordered by key, entry location and writer) and checks each tree's
-root page when the catalog attaches it. Opening the catalog happens after the coordinator's
+`Database.Indexing` checks each root for B-tree page format 4 when the catalog attaches it.
+Entries sort by key, entry location, writer and step. Each document version has its own
+location and uses step zero. Opening the catalog happens after the coordinator's
 recovery scrub, so `DocumentCatalog.EnsureIndexFormat(storage)` makes the same check first,
 reading only metadata kind/version headers, the registration records (which carry no MVCC stamps,
 so the scrub does not change them), and each root page. `Open` decodes metadata payloads once,

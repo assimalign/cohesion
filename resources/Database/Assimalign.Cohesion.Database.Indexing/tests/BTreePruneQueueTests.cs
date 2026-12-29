@@ -54,7 +54,7 @@ public sealed class BTreePruneQueueTests
         // Arrange
         await using var harness = Harness();
         var queue = BTreePruneQueue.Create(harness.Storage, () => new(2), _ => null);
-        var position = new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1);
+        var position = new BTreeEntryOrder.Separator([1], BTreeTiebreaker.Entry, 1, 1, 0);
         queue.Add(1, "tree", 1, position, 2);
         queue.Add(1, "tree", 1, position, 1);
         queue.Count.ShouldBe(1);

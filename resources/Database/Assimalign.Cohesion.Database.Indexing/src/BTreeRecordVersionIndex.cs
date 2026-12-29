@@ -8,7 +8,8 @@ using Assimalign.Cohesion.Database.Transactions;
 namespace Assimalign.Cohesion.Database.Indexing;
 
 /// <summary>
-/// Binds an index's physical undo operations to the shared record-space version ledger.
+/// Binds the ledger to an index whose references identify record versions at step zero.
+/// Use <see cref="BTreeEntryUndo"/> for stable row numbers.
 /// </summary>
 /// <remarks>
 /// Keeps index keys and trees in Indexing while Transactions records opaque encoded
@@ -60,7 +61,7 @@ public sealed class BTreeRecordVersionIndex : RecordVersionIndex
         ulong entryReference,
         TransactionSequence writer,
         CancellationToken cancellationToken)
-        => _index.EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken);
+        => _index.EraseAsync(transaction, new IndexKey(key), entryReference, new(writer, 0), cancellationToken);
 
     /// <inheritdoc />
     protected override ValueTask ClearDeleterCoreAsync(

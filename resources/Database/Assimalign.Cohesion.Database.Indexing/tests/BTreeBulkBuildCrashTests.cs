@@ -119,8 +119,8 @@ public sealed class BTreeBulkBuildCrashTests
         return true;
     }
 
-    private static IEnumerable<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> Entries()
-        => Enumerable.Range(0, entryCount).Select(value => (Key(value), (ulong)value, new TransactionSequence(2)));
+    private static IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> Entries()
+        => Enumerable.Range(0, entryCount).Select(value => (Key(value), (ulong)value, new BTreeEntryVersion(new(2), 0)));
 
     // The number at the end makes a separator as long as the key.
     private static IndexKey Key(int value)

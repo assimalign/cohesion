@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests;
@@ -13,6 +14,15 @@ internal sealed class UndoIndexTestStorage : Storage.Storage
             new StorageStream(new SimulatedDurableFileHandle()), StorageStream.FromInMemory())
     {
         InitializeNew((Name)"index-undo");
+        Records = new RecordSpace(this);
+    }
+
+    internal UndoIndexTestStorage(MemoryStream data, MemoryStream journal, bool reopen)
+        : base(StorageModel.Custom, new StorageStream(new SimulatedDurableFileHandle(data)),
+            new StorageStream(new SimulatedDurableFileHandle(journal)), StorageStream.FromInMemory())
+    {
+        if (reopen) { OpenExisting(checkpointOnOpen: false); }
+        else { InitializeNew((Name)"row-history"); }
         Records = new RecordSpace(this);
     }
 
