@@ -95,9 +95,10 @@ internal sealed partial class SqlPlanExecutor
                 };
             }
             finally { _subqueryValues = parent; }
+            var completedMemory = groupMemory ?? (plan is SqlWindowAggregatePlan ? RecursiveScratch : null);
             await using ((DatabaseResultSet)result)
             {
-                foreach (var row in RecursiveResultRows(result, statement.Metrics, cancellationToken,
+                foreach (var row in RecursiveResultRows(result, statement.Metrics, completedMemory, cancellationToken,
                     plan is SqlGroupPlan { OrderBy: SqlDistinctOnOrdering } or SqlWindowAggregatePlan { OrderBy: SqlDistinctOnOrdering }))
                 { cancellationToken.ThrowIfCancellationRequested(); yield return row; }
             }
@@ -128,13 +129,26 @@ internal sealed partial class SqlPlanExecutor
         { yield return row; }
     }
 
-    private IEnumerable<object?[]> RecursiveResultRows(DatabaseResult result, SqlStatementMetrics metrics, CancellationToken token, bool rawValues)
+    private IEnumerable<object?[]> RecursiveResultRows(DatabaseResult result, SqlStatementMetrics metrics, SqlWindowMemory? memory,
+        CancellationToken token, bool rawValues)
         => result switch
         {
             SqlWindowInputSpool stage => stage.Read(token),
             SqlSpilledResultSet spilled => spilled.ReadValues(metrics, _definitions.StatementMemoryBudget, token, rawValues),
-            _ => ((SqlMaterializedResultSet)result).Rows,
+            _ => ReadCompletedRows((SqlMaterializedResultSet)result, memory),
         };
+
+    // The consumer charges the rows that it keeps. So a row leaves the completed result when it is read.
+    private static IEnumerable<object?[]> ReadCompletedRows(SqlMaterializedResultSet completed, SqlWindowMemory? memory)
+    {
+        for (int index = 0; index < completed.Rows.Count; index++)
+        {
+            var row = completed.Rows[index];
+            completed.ClearRow(index);
+            memory?.ReleaseRow(row);
+            yield return row;
+        }
+    }
 
     private async IAsyncEnumerable<object?[]> ReadRecursiveSelectAsync(SqlPlan plan, IAsyncEnumerable<object?[]> source,
         IReadOnlyList<SqlProjection> projections, SqlBoundExpression? where, IReadOnlyList<SqlBoundOrdering> ordering,

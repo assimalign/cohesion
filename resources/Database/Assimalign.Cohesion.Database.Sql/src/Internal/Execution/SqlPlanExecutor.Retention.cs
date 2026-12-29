@@ -89,7 +89,6 @@ internal sealed partial class SqlPlanExecutor
         => !_definitions.ForceSelectRetentionBasePath // Differential tests use the unchanged collectors.
             && RecursiveState is null // Recursive scratch retains its existing ownership and charges.
             && CanPipelineSource
-            && SqlWindowMemory.For(_metrics) is null // A window's owner keeps its existing charges.
             // A JSON_TABLE cursor already owns a grant across each yield. Its
             // consumer can charge the same ledger as other streaming functions.
             // A statement that set a share aside for its expressions keeps their room
@@ -496,7 +495,7 @@ internal sealed partial class SqlPlanExecutor
     // Cancellation, OOM and statement memory refusal still abort immediately.
     private static bool CanDeferRetentionFailure(Exception failure)
         => failure is not (OperationCanceledException or OutOfMemoryException or SqlDefinitionChangedException)
-            && (failure is not SqlExecutionException sql || sql.Diagnostics[0].Code != SqlExecutionException.StatementMemoryBudgetCode);
+            && (failure is not SqlExecutionException sql || !SqlWindowInputSpool.IsMemoryRefusal(sql));
 
     private IAsyncEnumerable<object?[]> EnumerateRetentionJoinRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
         bool[] sharedColumns, IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derived,
@@ -538,10 +537,12 @@ internal sealed partial class SqlPlanExecutor
         {
             var seen = plan.IsDistinct ? new HashSet<object?[]>(new GroupKeyComparer(plan.Projections
                 .MapToArray(projection => projection.Collation.Resolve(_subqueryValues)))) : null;
-            // Eligibility excludes window owners. Base did not create its collector until input
-            // succeeded, so publish the ordered-row peak only after the complete input drain.
-            collection = plan.OrderBy.Count == 0 ? null : new SqlRowCollector(plan.OrderBy, _subqueryValues,
-                plan.Limit, plan.Offset, cancellationToken, statement.Metrics, SelectBufferBudget, publishPeak: false);
+            // Publish the ordered-row peak only after the complete input drain. A window takes each
+            // row at once when a refused one can go to a file. Otherwise it takes them after the join.
+            collection = plan.OrderBy.Count != 0
+                ? new SqlRowCollector(plan.OrderBy, _subqueryValues, plan.Limit, plan.Offset,
+                    cancellationToken, statement.Metrics, SelectBufferBudget, publishPeak: false)
+                : spillOwner is null ? null : SqlWindowMemory.TakeOutput(_metrics, plan.Projections);
             long skip = plan.Offset?.Count ?? 0;
             long remaining = plan.Limit?.Count ?? long.MaxValue;
             ExceptionDispatchInfo? projectionFailure = null;
@@ -586,7 +587,15 @@ internal sealed partial class SqlPlanExecutor
                         {
                             if (hashInput is null)
                             {
-                                if (collection is SqlOutputSpool outputSpool) { outputSpool.Append(output, cancellationToken); }
+                                if (collection is SqlWindowMemory window)
+                                {
+                                    var spool = retainedBytes.Spool as SqlWindowInputSpool;
+                                    if (SqlWindowInputSpool.Retain(rows, output, window, statement.Metrics,
+                                        _definitions.StatementMemoryBudget, spillOwner, cancellationToken, ref spool))
+                                    { retainedBytes.Spool = spool; }
+                                    else { rows.Add(output); }
+                                }
+                                else if (collection is SqlOutputSpool outputSpool) { outputSpool.Append(output, cancellationToken); }
                                 else
                                 {
                                     try { RetainSelectRow(ref retainedBytes, output); rows.Add(output); }
@@ -628,7 +637,7 @@ internal sealed partial class SqlPlanExecutor
                     projectionFailure = ExceptionDispatchInfo.Capture(failure);
                 }
             }
-            if (collection is SqlRowCollector measured)
+            if (collection is SqlRowCollector { HasOrderBy: true } measured)
             { statement.Metrics.PeakOrderedRows = Math.Max(statement.Metrics.PeakOrderedRows, measured.RetainedCount); }
             projectionFailure?.Throw();
             distinctFailure?.Throw();
@@ -643,6 +652,12 @@ internal sealed partial class SqlPlanExecutor
                 rows = ApplyRowWindow(rows, plan.Limit, plan.Offset);
             }
             if (retainRows is not null) { _definitions.ObserveSelectRetention?.Invoke("subquery-body", true, rows.Count); }
+            if (retainedBytes.Spool is SqlWindowInputSpool windowInput)
+            {
+                var columns = ((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns;
+                retainedBytes.Spool = null;
+                return windowInput.Take(columns);
+            }
             if (collection is SqlOutputSpool finished)
             { return finished.Take(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns, cancellationToken); }
             if (hashInput is not null && retainedBytes.Spool is SqlStagedSortSource spooled)
@@ -651,12 +666,14 @@ internal sealed partial class SqlPlanExecutor
                 var input = new HashGroupInput(((DatabaseResultSet)MaterializeProjected(plan.Projections, [])).Columns, spooled);
                 retainedBytes.Spool = null; return input;
             }
+            if (SqlWindowMemory.TakeOutput(_metrics, plan.Projections) is { } windowMemory)
+            { MoveSelectRows(ref retainedBytes, rows, windowMemory, cancellationToken); }
             return MaterializeProjected(plan.Projections, rows);
         }
         catch (Exception failure) { SqlOutputSpool.Release(ref retainedBytes, failure); if (hashInput is not null) { SqlStagedSortSource.Release(ref retainedBytes, failure); } throw; }
         finally
         {
-            try { if (collection is SqlRowCollector ordered) { ordered.Dispose(); } SqlOutputSpool.Release(ref retainedBytes); if (hashInput is not null) { SqlStagedSortSource.Release(ref retainedBytes); } }
+            try { (retainedBytes.Spool as SqlWindowInputSpool)?.Dispose(); if (collection is SqlRowCollector ordered) { ordered.Dispose(); } SqlOutputSpool.Release(ref retainedBytes); if (hashInput is not null) { SqlStagedSortSource.Release(ref retainedBytes); } }
             finally { ReleaseSelectMemory(ref retainedBytes); ReleaseSelectMemory(ref seenBytes); }
         }
     }

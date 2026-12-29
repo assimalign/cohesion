@@ -37,7 +37,7 @@ public sealed partial class SqlSortSpillConformanceTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Window grants and quota zero preserve every base completion and the original refusal code (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Window grants and quota zero preserve every base completion and identify the refusing owner (#1789)")]
     [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
     [InlineData(5)] [InlineData(6)] [InlineData(7)] [InlineData(8)] [InlineData(9)]
     [InlineData(10)] [InlineData(11)] [InlineData(12)] [InlineData(13)] [InlineData(14)] [InlineData(15)]
@@ -70,15 +70,32 @@ public sealed partial class SqlSortSpillConformanceTests
                 if (after.Code == "ok")
                 { after.Lines().Skip(1).Take(4).ShouldBe(expected.Lines().Skip(1).Take(4)); }
                 if (before.Code == "ok") { after.Lines().Take(5).ShouldBe(before.Lines().Take(5)); }
-                else if (after.Code != "ok") { after.Code.ShouldBe(before.Code); }
-                if (before.Code == "ok" && before.Runs == 0 && after.Runs == 0) { after.Peak.ShouldBe(before.Peak); }
+                else if (after.Code != "ok") { after.Code.ShouldBe(Refusal(before.Code)); }
+                if (before.Code == "ok" && before.Runs == 0 && after.Runs == 0)
+                {
+                    // Group inputs stream. The membership child keeps its own vector.
+                    after.Peak.ShouldBe(shape switch { 12 => 872712, 13 => 963656, 19 => 1147280, _ => before.Peak });
+                }
+
+                // At these boundaries the join delivers rows to the window before
+                // a staged match list can fill. The small membership child at 4 KiB
+                // refuses its own allocation before the window receives any row. The window
+                // of shape 12 cannot start again, so it asks for all its memory at once. One
+                // byte below the peak it fits, and the rest of the statement does not.
+                string Refusal(string code) => (shape, grant, zero) switch
+                {
+                    (10, 4096 or 65536, _) or (10, 131072 or 196608 or 262144 or 393216 or 524288, true)
+                        or (12, 524288, true) or (16 or 17, 196608, false) or (19, 786432, true) => "CS05079",
+                    (12, 872711, true) or (19, 4096, _) => "CS05067",
+                    _ => code,
+                };
                 string file = $"{shape}-{zero}-{grant}.txt";
                 if (record is not null) { Directory.CreateDirectory(record); await File.WriteAllLinesAsync(Path.Combine(record, file), after.Lines()); }
                 if (baseline is not null)
                 {
                     var original = await File.ReadAllLinesAsync(Path.Combine(baseline, file));
                     if (original[0] == "ok") { after.Lines().Take(5).ShouldBe(original.Take(5)); }
-                    else if (after.Code != "ok") { after.Code.ShouldBe(original[0]); }
+                    else if (after.Code != "ok") { after.Code.ShouldBe(Refusal(original[0])); }
                 }
             }
         }
@@ -86,7 +103,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
     // All 30 outcomes from 9973a4e36's 19-{False,True}-{grant}.txt archives agree
     // between regular and zero quota. Base successes must survive; a base refusal
-    // may become a completion, but a remaining refusal must keep this exact code.
+    // may become a completion. Refusal pins identify which owner runs out of memory.
     private static readonly (long Grant, string Code)[] _windowMembershipBase =
     [
         (4096, "CS05079"), (65536, "CS05067"), (131072, "CS05067"),

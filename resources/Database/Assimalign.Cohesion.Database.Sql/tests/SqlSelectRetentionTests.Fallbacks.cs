@@ -40,12 +40,16 @@ public sealed partial class SqlSelectRetentionTests
         inserted.AffectedCount.ShouldBe(1);
         observed.ShouldContain(("group-input", true));
         observed.ShouldNotContain(("group-input", false));
+        observed.Clear();
+        (await Rows(session, "SELECT COUNT(*) OVER() FROM (SELECT k,COUNT(*) FROM t GROUP BY k) d")).ShouldBe([[2L], [2L]]);
+        observed.ShouldContain(("group-input", true));
+        observed.ShouldContain(("join-matches", true));
+        observed.ShouldNotContain(("group-input", false));
         foreach (var shape in new[]
         {
-            // Recursive scratch, DML, window owner, correlated frame, own subquery, both call sides.
+            // Recursive scratch, DML, correlated frame, own subquery, both call sides.
             ("group-input", "WITH RECURSIVE r(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM r WHERE k<3) SELECT COUNT(*) FROM r"),
             ("group-input", "INSERT INTO u SELECT COUNT(*) FROM t WHERE NOT EXISTS (SELECT 1 FROM u WHERE k<0)"),
-            ("group-input", "SELECT COUNT(*) OVER() FROM (SELECT k,COUNT(*) FROM t GROUP BY k) d"),
             ("group-input", "SELECT k,COUNT(*) FROM t GROUP BY k HAVING EXISTS(SELECT 1 FROM u WHERE u.k=t.k)"),
             ("group-input", "SELECT k,COUNT(*) FROM t GROUP BY k HAVING EXISTS(SELECT 1 FROM u)"),
             ("group-input", "SELECT SUM(record_call(k)) FROM t WHERE record_call(k)>0"),

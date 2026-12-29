@@ -13,7 +13,7 @@ internal sealed partial class SqlPlanExecutor
 {
     // Keep the ordinary executor and non-recursive relation cache layouts unchanged.
     private RecursiveExecution? RecursiveState => (_materializedRelations as RecursiveRelationRows)?.Execution;
-    private SqlWindowMemory? RecursiveScratch => RecursiveState is null ? null : SqlWindowMemory.For(_metrics);
+    private SqlWindowMemory? RecursiveScratch => RecursiveState is null ? null : SqlWindowMemory.RecursiveFor(_metrics);
     internal static Action<long, long, long>? RecursiveProgress { get; set; }
 
     private async Task<DatabaseResult> ExecuteRecursiveStatementAsync(SqlPlan plan, SqlStatementContext statement,
@@ -36,9 +36,11 @@ internal sealed partial class SqlPlanExecutor
     private async Task<DatabaseResult> ExecuteRecursiveQueryAsync(SqlPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
-        using var rows = new RecursiveRows(RecursiveState!.Memory);
-        // The consumer takes this query's rows. A subquery or a LATERAL query below it has its own.
+        // Take the window's output owner before opening the recursive reader.
+        // Its producer, subqueries and LATERAL readers keep the recursive scratch.
         byte consumer = RecursiveConsumer;
+        using var rows = new RecursiveRows(consumer == 0 ? RecursiveState!.Memory
+            : SqlWindowMemory.TakeOutput(_metrics, ((SqlRelationPlan)plan).OutputProjections)!);
         RecursiveConsumer = 0;
         try
         {
@@ -59,7 +61,7 @@ internal sealed partial class SqlPlanExecutor
     private DatabaseResult FinishRecursiveRows(RecursiveRows rows, SqlRelationPlan plan, SqlStatementContext statement)
     {
         var projections = plan.OutputProjections;
-        if (rows.Spool is not { } spool) { return MaterializeProjected(projections, rows.Detach()); }
+        if (rows.Spool is not { } spool) { return MaterializeProjected(projections, rows.Detach(keepRows: RecursiveConsumer != 0)); }
         try
         {
             var columns = ((DatabaseResultSet)MaterializeProjected(projections, [])).Columns;
@@ -164,7 +166,7 @@ internal sealed partial class SqlPlanExecutor
         if (spool is null)
         {
             try { rows.Add(row); return; }
-            catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode &&
+            catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) &&
                 canSpill && CanSpillRecursive(statement))
             { spool = SpillRecursiveRows(rows, row, plan, statement, token, seen, failure); }
         }
@@ -440,14 +442,14 @@ internal sealed partial class SqlPlanExecutor
                 _memory.ReleaseRow(row);
             }
         }
-        internal List<object?[]> Detach()
+        internal List<object?[]> Detach(bool keepRows)
         {
             if (_start == 0 && _head == 0)
             {
                 // Materialized output has never discarded a prefix. Transfer its
                 // existing list without allocating another reference buffer.
                 var rows = Rows;
-                foreach (var row in rows) { _memory.ReleaseRow(row); }
+                if (!keepRows) { foreach (var row in rows) { _memory.ReleaseRow(row); } }
                 _memory.Release(_bytes); _bytes = 0; _storage = new List<object?[]>(); Count = 0;
                 return rows;
             }

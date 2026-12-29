@@ -52,7 +52,9 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlSelectPlan { Access: SqlScanPath } ||
             plan is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } unique } &&
                 unique.EqualityValues.Count == unique.Index.ColumnNames.Count) { return plan; }
-        bool canSpill = CanSpillValues && _definitions is { StatementMemoryBudget: >= 262144, Engine.TempSpace: not null } &&
+        // CTAS costs its source during execution under the enclosing statement's decision.
+        bool canSpill = (ValueSpillMode == SqlValueSpillMode.Unbound ? plan.ValueSpillMode != SqlValueSpillMode.None : CanSpillValues)
+            && _definitions is { StatementMemoryBudget: >= 262144, Engine.TempSpace: not null } &&
             StatementInput(plan) is SqlRelationPlan or SqlInsertSelectPlan;
         if (!plan.ContainsRecursion)
         { return CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan), canSpill); }
@@ -63,10 +65,10 @@ internal sealed partial class SqlPlanExecutor
         return relations.DefinitionChanged ? plan : costed;
     }
 
-    // A join below a window or below grouping sets keeps its rows in memory, and so does one beside a query that waits for a row.
+    // A join below grouping sets keeps its rows in memory, and so does one beside a query that waits for a row.
     private static bool InputCanSpill(SqlPlan plan) => plan switch
     {
-        SqlWindowAggregatePlan or SqlGroupingSetsPlan or SqlCorrelatedSubqueryPlan => false,
+        SqlGroupingSetsPlan or SqlCorrelatedSubqueryPlan => false,
         SqlSubqueryPlan query => !query.Queries.Exists(static query => query.IsCorrelated || query.IsDeferred),
         _ => true,
     };

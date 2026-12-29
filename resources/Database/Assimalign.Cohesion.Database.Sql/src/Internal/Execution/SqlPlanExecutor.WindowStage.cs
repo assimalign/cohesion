@@ -30,7 +30,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private async Task<DatabaseResult> SpillWindowStageAsync(SqlWindowInputSpool source,
-        SqlWindowAggregatePlan spilledPlan, long pendingBefore, int augmentedWidth, SqlDatabaseSession? owner,
+        SqlWindowAggregatePlan spilledPlan, int augmentedWidth, SqlDatabaseSession? owner,
         SqlStatementContext statement, CancellationToken cancellationToken, SqlWindowMemory memory,
         SqlExpressionEvaluator evaluator, List<object?[]> rows,
         Dictionary<SqlWindowFrameBinding, (object Start, object End)> frameOffsets,
@@ -40,9 +40,6 @@ internal sealed partial class SqlPlanExecutor
     {
         Collation[] collations = [];
         ResetMemory(spilledPlan);
-        // Input-built independent vectors still belong to the root frame. Transfer
-        // them once before any sort; later resets leave that plain reservation live.
-        AdmitWindowSubqueryMemory(pendingBefore, statement, cancellationToken);
         if (_subqueryValues is not null) { SqlRowCollector.ObserveBuffer?.Invoke("window-reset", _subqueryValues); }
         using var prepared = new SqlWindowInputSpool(statement.Metrics, _definitions.StatementMemoryBudget, owner!, cancellationToken);
         long ordinal = 0;
@@ -124,11 +121,13 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
             memory.Dispose();
-            var result = MaterializeSelect(OutputRows(), spilledPlan.Projections, spilledPlan.OrderBy, spilledPlan.Limit, spilledPlan.Offset,
-                spilledPlan.IsDistinct, evaluator, spilledPlan.OrderByProjections, cancellationToken, spillOwner: owner);
+            var result = HasCorrelatedWindowOutput(spilledPlan)
+                ? await ExecuteCorrelatedSelectAsync(OutputRows(), spilledPlan.Projections, null, spilledPlan.OrderBy, spilledPlan.Limit,
+                    spilledPlan.Offset, spilledPlan.IsDistinct, statement, cancellationToken).ConfigureAwait(false)
+                : MaterializeSelect(OutputRows(), spilledPlan.Projections, spilledPlan.OrderBy, spilledPlan.Limit, spilledPlan.Offset,
+                    spilledPlan.IsDistinct, evaluator, spilledPlan.OrderByProjections, cancellationToken, spillOwner: owner);
             if (statement.Metrics.IsAnalyzing && result is SqlMaterializedResultSet)
             { SqlWindowSpillMetrics.MarkMaterializedOutput(statement.Metrics, spilledPlan); }
-            AdmitWindowSubqueryMemory(pendingBefore, statement, cancellationToken);
             return result;
         }
         finally
@@ -208,6 +207,7 @@ internal sealed partial class SqlPlanExecutor
                     bool evaluationStarted = false;
                     try
                     {
+                        if (ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions) { AdmitWindowPartition(group, rows.Count, memory); }
                         memory.Reserve(152L + 12L * rows.Count);
                         bindPartition(new WindowPartitionOrder(SqlListExtensions.Ordinals(0, rows.Count)), partitionKeys.ToArray(), collations);
                         long scratch = 768L + group.Functions.Count * 128L;
@@ -332,10 +332,6 @@ internal sealed partial class SqlPlanExecutor
         void ResetMemory(SqlWindowAggregatePlan retainedPlan)
         {
             memory.Reset();
-            if (_subqueryValues is { MemoryMetrics: null } subqueries)
-            { foreach (var values in subqueries.StatementValues.Values) { memory.AdoptResult(values); } }
-            if (_materializedRelations is { Reserved: 0 } relations)
-            { foreach (var relation in relations.Values) { foreach (var row in relation) { memory.AdoptResult(row); } } }
             memory.Reserve(128L + 96L * (retainedPlan.InputWidth + retainedPlan.Projections.Count) + 64L * retainedPlan.OrderBy.Count);
             foreach (var offsets in frameOffsets.Values)
             { memory.Reserve(128); memory.RetainValue(offsets.Start); memory.RetainValue(offsets.End); }

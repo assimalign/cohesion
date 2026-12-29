@@ -32,7 +32,7 @@ internal sealed partial class SqlPlanExecutor
                 if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
                 var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
                 if (derived.IsCorrelated && materialized.Count != 0 && statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is null)
-                { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
+                { derivedBytes += AdmitSelectRows(materialized, cancellationToken); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
             }
             foreach (var table in TablesInLockOrder(plan.Bindings))
@@ -151,7 +151,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (binding.Source.Derived is not { } derived || derived is SqlLateralRelation) { continue; }
                 var materialized = await PrepareJoinRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
-                if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken, includeWindow: true); }
+                if (derived.IsCorrelated) { derivedBytes += AdmitSelectRows(materialized, cancellationToken); }
                 (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] = materialized;
             }
             foreach (var table in TablesInLockOrder(plan.Bindings))

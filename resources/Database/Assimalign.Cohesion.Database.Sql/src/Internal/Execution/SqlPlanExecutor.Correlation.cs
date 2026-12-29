@@ -346,7 +346,7 @@ internal sealed partial class SqlPlanExecutor
         SqlBoundExpression? where = null)
     {
         using var collected = new SqlRowCollector(orderBy, _subqueryValues,
-            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget);
+            distinct ? null : limit, distinct ? null : offset, cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, projections));
         Collation[]? projectionCollations = null;
         if (collected.IsComplete) { return MaterializeProjected(projections, []); }
         foreach (var source in matches)
@@ -378,7 +378,7 @@ internal sealed partial class SqlPlanExecutor
             collected.Add(output, keys);
             if (collected.IsComplete) { break; }
         }
-        return FinishSelect(collected.Finish(), projections, limit, offset, distinct, evaluator, cancellationToken, projectionCollations);
+        return FinishSelect(collected.Finish(), projections, limit, offset, distinct, evaluator, cancellationToken, projectionCollations, collected.WindowMemory);
     }
 
     private static IEnumerable<object?[]> SequenceRows(IEnumerator<object?[]> input)
@@ -395,6 +395,7 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             var returned = new List<object?[]>();
+            var memory = RecursiveScratch;
             long skip = offset?.Count ?? 0;
             long remaining = limit?.Count ?? long.MaxValue;
             if (remaining == 0) { return MaterializeProjected(projections, returned); }
@@ -407,8 +408,8 @@ internal sealed partial class SqlPlanExecutor
                 var output = await ProjectCorrelatedRowAsync(source, projections, evaluator, statement, sequences: true,
                     cancellationToken).ConfigureAwait(false);
                 if (skip > 0) { skip--; continue; }
-                SqlWindowMemory.For(statement.Metrics)?.Retain(output);
-                RetainSelectRow(ref retainedBytes, output);
+                if (memory is null) { RetainSelectRow(ref retainedBytes, output); }
+                else { memory.Retain(output); }
                 returned.Add(output);
                 if (--remaining == 0) { break; }
             }
@@ -477,7 +478,8 @@ internal sealed partial class SqlPlanExecutor
             }
             var returned = new List<object?[]>();
             var selected = collected.Finish(includeOffset: true);
-            selectedBytes = AdmitSelectRows(selected, cancellationToken);
+            var memory = collected.WindowMemory;
+            if (memory is null) { selectedBytes = AdmitSelectRows(selected, cancellationToken); }
             foreach (var ordered in selected)
             {
                 using var rowScope = SqlSequenceExecution.Current?.BeginRow();
@@ -500,8 +502,8 @@ internal sealed partial class SqlPlanExecutor
                         }
                     }
                 }
-                SqlWindowMemory.For(statement.Metrics)?.Retain(output);
-                RetainSelectRow(ref retainedBytes, output);
+                if (memory is null) { RetainSelectRow(ref retainedBytes, output); }
+                else { memory.Retain(output); }
                 returned.Add(output);
             }
             return MaterializeProjected(projections, ApplyRowWindow(returned, limit, offset));

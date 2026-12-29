@@ -49,7 +49,7 @@ internal sealed partial class SqlPlanExecutor
             _subqueryValues = previous;
             ReleaseSelectMemory(ref retained);
             frame?.ClearCorrelated(RecursiveState?.Memory);
-            frame?.ReleaseMemory(RecursiveState?.Memory ?? SqlWindowMemory.For(statement.Metrics));
+            frame?.ReleaseMemory(RecursiveState?.Memory);
         }
     }
 
@@ -115,8 +115,9 @@ internal sealed partial class SqlPlanExecutor
         var body = scan.Body!;
         var parameters = new SqlSubqueryValues(scope: body.ScopeId);
         parameters.BeginRow(arguments);
-        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, _definitions, ValueSpillMode)
-        { _subqueryValues = parameters, ContainsLike = true };
+        var executor = CreateQueryChild();
+        executor._subqueryValues = parameters;
+        executor.ContainsLike = true;
         SqlSelectMemory output = default;
         long resultBytes = 0;
         try
@@ -175,6 +176,9 @@ internal sealed partial class SqlPlanExecutor
             work.Candidates += count;
             statement.Metrics.Analysis(source.Bindings[0])!.Candidates += count;
         }
-        return MaterializeProjected(group.Projections, ApplyRowWindow([[count]], group.Limit, group.Offset));
+        var rows = ApplyRowWindow([[count]], group.Limit, group.Offset);
+        var window = SqlWindowMemory.TakeOutput(_metrics, group.Projections);
+        if (rows.Count != 0) { window?.Retain(rows[0]); }
+        return MaterializeProjected(group.Projections, rows);
     }
 }

@@ -78,7 +78,7 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement, CancellationToken token)
     {
         if (SetStages.For(statement.Metrics, plan)?.Pending is not null) { return; }
-        try { bytes += AdmitSelectRows(left, token, includeWindow: true); }
+        try { bytes += AdmitSelectRows(left, token); }
         catch (SqlExecutionException failure) when (CanSpillSetOperation(statement, failure))
         { SetOperandPending.Attach(left, new SetOperandPending(failure), statement.Metrics, plan); }
     }
@@ -129,8 +129,8 @@ internal sealed partial class SqlPlanExecutor
                 if (seen is not null && seen.Contains(converted)) { continue; }
                 try
                 {
-                    if (seen is not null) { RetainSelectRow(ref seenBytes, converted, includeWindow: true, overhead: 64); seen.Add(converted); }
-                    RetainSelectRow(ref retainedBytes, converted, includeWindow: true); rows.Add(converted);
+                    if (seen is not null) { RetainSelectRow(ref seenBytes, converted, overhead: 64); seen.Add(converted); }
+                    RetainSelectRow(ref retainedBytes, converted); rows.Add(converted);
                 }
                 catch (SqlExecutionException failure) when (CanSpillSetOperation(statement, failure))
                 {

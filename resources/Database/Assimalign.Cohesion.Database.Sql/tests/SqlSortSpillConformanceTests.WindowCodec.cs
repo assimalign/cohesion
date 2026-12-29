@@ -128,7 +128,9 @@ public sealed partial class SqlSortSpillConformanceTests
             if (codec)
             {
                 after.Code.ShouldBe(before.Code);
-                if (before.Code == "CS05079") { codecRefusals++; }
+                // Group state can exhaust the SELECT grant before window input admission.
+                before.Code.ShouldBe(shape == 2 ? "CS05067" : "CS05079");
+                codecRefusals++;
             }
         }
         errors.ShouldBeEmpty(); completions.ShouldBeGreaterThan(0);

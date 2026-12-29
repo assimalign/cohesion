@@ -274,7 +274,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 if (buffer.Memory.Spool is SqlJoinInnerSpool spool) { spool.Append(row, cancellationToken); return; }
                 if (buffer.Memory.Spool is SqlStagedSortSource source) { source.Append(row, cancellationToken); return; }
-                try { RetainSelectRow(ref buffer.Memory, row, includeWindow: true); buffer.Add(row); }
+                try { RetainSelectRow(ref buffer.Memory, row); buffer.Add(row); }
                 catch (SqlExecutionException error) when ((mode & SqlJoinRowMode.AllowSpill) != 0
                     && error.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                     && (CanSpillJoinRows(plan, statement.Session) || CanSpillNestedLoopRows(plan, statement.Session)))

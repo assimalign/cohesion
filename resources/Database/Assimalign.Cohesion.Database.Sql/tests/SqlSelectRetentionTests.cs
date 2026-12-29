@@ -299,7 +299,7 @@ public sealed partial class SqlSelectRetentionTests
         yield return Pipeline("SELECT id,EXISTS(SELECT a.id FROM u a JOIN u b ON a.k=b.k WHERE a.k=t.k OFFSET 1) FROM t", "subquery-body", "join-matches");
         yield return Fallback("SELECT nextval('s') FROM t GROUP BY k ORDER BY (SELECT MIN(u.k) FROM u WHERE u.k=t.k) LIMIT 0", "group-input");
         yield return Fallback("SELECT record_call(k) FROM t GROUP BY k ORDER BY (SELECT MIN(u.k) FROM u WHERE u.k=t.k) LIMIT 0", "group-input");
-        yield return Fallback("SELECT COUNT(*) OVER() FROM (SELECT k,COUNT(*) FROM t GROUP BY k) d", "group-input");
+        yield return Pipeline("SELECT COUNT(*) OVER() FROM (SELECT k,COUNT(*) FROM t GROUP BY k) d", "group-input", "join-matches");
         yield return Fallback("SELECT k,COUNT(*) FROM t GROUP BY ROLLUP(k)");
         yield return Fallback("WITH RECURSIVE r(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM r WHERE k<3) SELECT COUNT(*) FROM r", "group-input");
         yield return Pipeline("SELECT DISTINCT t.ci FROM t JOIN u ON t.k=u.k LIMIT 1 OFFSET 1", "join-matches", "distinct");

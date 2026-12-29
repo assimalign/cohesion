@@ -290,7 +290,7 @@ public sealed class SqlDmlSourceMemoryTests
     [InlineData("aggregate-ordered", "DELETE FROM dst WHERE EXISTS (SELECT STRING_AGG(CAST(k AS TEXT),',' ORDER BY k) FROM src)")]
     [InlineData("aggregate-extremum", "DELETE FROM dst WHERE EXISTS (SELECT MIN(RPAD(CAST(k AS TEXT),256,'x')) FROM src)")]
     [InlineData("aggregate-string", "DELETE FROM dst WHERE EXISTS (SELECT STRING_AGG(CAST(k AS TEXT),',') FROM src)")]
-    [InlineData("ExecuteMaterializedPlainGroupAsync.keyBytes", "INSERT INTO dst SELECT COUNT(*) OVER() FROM (SELECT COUNT(*) AS c FROM src GROUP BY k) g")]
+    [InlineData("ExecutePipelinedGroupAsync.keyBytes", "INSERT INTO dst SELECT COUNT(*) OVER() FROM (SELECT COUNT(*) AS c FROM src GROUP BY k) g")]
     [InlineData("MaterializeSetOperandBaseAsync.result", "DELETE FROM dst WHERE id IN (SELECT k FROM src UNION SELECT id FROM dst)")]
     [InlineData("MaterializeSetOperandBaseAsync.retainedBytes", "DELETE FROM dst WHERE id IN (SELECT k FROM src UNION SELECT id FROM dst)")]
     [InlineData("MaterializeSetOperandBaseAsync.seenBytes", "DELETE FROM dst WHERE id IN (SELECT k FROM src UNION SELECT id FROM dst)")]
@@ -311,9 +311,11 @@ public sealed class SqlDmlSourceMemoryTests
     public async Task ExecuteAsync_RetainedBuffer_ShouldRejectSkippedReservation(string site, string sql)
     {
         // Arrange: measure the natural statement peak, then execute on both sides of its own grant.
+        // A group input that takes much of a small grant leaves it row by row, so the peak that
+        // counts is the one under the statement's own grant.
         long peak = await RunAsync(1048576, pressure: false, skip: false, expectRefusal: false);
         peak.ShouldBeGreaterThan(1);
-        await RunAsync(peak, pressure: false, skip: false, expectRefusal: false);
+        peak = await RunAsync(peak, pressure: false, skip: false, expectRefusal: false);
         await RunAsync(peak - 1, pressure: false, skip: false, expectRefusal: true);
 
         // These two hooks select an owner at construction, before its first reservation.

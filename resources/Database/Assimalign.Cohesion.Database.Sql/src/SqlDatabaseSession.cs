@@ -1041,7 +1041,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         var parameters = SqlQueryExecutor.NormalizeParameters(request.Parameters);
         _database.Definitions.EnsureDefinitions(cancellationToken);
         var definitions = (CurrentTransaction?.ReplacementDefinitions ?? _database.Definitions).ForStatement();
-        var functions = definitions.CaptureFunctions(out var valueSpillMode);
+        var functions = definitions.Functions;
         var planner = new SqlPlanner(_database.Catalog, parameters, functions, cancellationToken, scope);
         try
         {
@@ -1049,7 +1049,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             var plan = planner.Plan(explain.Statement, scope.Snapshot, out _, _parserOptions.ExpressionNestingLimit, definitions);
             var sequenceUsage = plan.SequenceUsage;
             if (plan is SqlSequenceScopePlan sequenceScope) { plan = sequenceScope.Input; }
-            var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
+            var executor = new SqlPlanExecutor(_database.DataStorage, _database.Catalog, _database.IndexManager, definitions, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
             plan = executor.Cost(plan, scope, cancellationToken, ForceHeapForCoveredReads);
             scope.Metrics.IsPlanned = true;
             if (explain.Analyze)

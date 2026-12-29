@@ -16,7 +16,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
 {
     // The overload graph binds in dependency order. Each edge combines its
     // callee's completed summary, so a shared subtree is visited only once.
-    internal sealed record BoundBody(SqlBoundExpression Expression, SqlWindowUsage WindowUsage, HashSet<string>? Tables = null);
+    internal sealed record BoundBody(SqlBoundExpression Expression, SqlStatementUsage StatementUsage, HashSet<string>? Tables = null);
 
     private readonly SqlBoundExpression? _body;
     private readonly SqlBindingEntry<BoundBody>? _defaultBody;
@@ -68,9 +68,9 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
 
     internal void IncludeBinding(Collation collation)
     {
-        if (Query is { } query) { SqlWindowBinding.Include(query.WindowUsage, query.Tables); }
-        else if (PreparedBinding(collation) is { } body) { SqlWindowBinding.Include(body.WindowUsage, body.Tables); }
-        else { SqlWindowBinding.Include(SqlWindowUsage.KeepBase); }
+        if (Query is { } query) { SqlStatementBinding.Include(query.StatementUsage, query.Tables); }
+        else if (PreparedBinding(collation) is { } body) { SqlStatementBinding.Include(body.StatementUsage, body.Tables); }
+        else { SqlStatementBinding.Include(SqlStatementUsage.WholeCatalog); }
     }
 
     // Fixed call collations prepare this during binding. Deferred collations use the same cache.

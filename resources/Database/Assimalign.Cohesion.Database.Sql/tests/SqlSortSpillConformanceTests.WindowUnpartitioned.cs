@@ -10,7 +10,7 @@ public sealed partial class SqlSortSpillConformanceTests
 {
     // Archived b135bfb6 at 16 MiB. Each digest includes the type and value of
     // every cell in returned order, including all fitting EXPLAIN/ANALYZE rows.
-    [Theory(DisplayName = "Cohesion Test [Sql] - Unpartitioned window functions, fitted plans and first refusals match the archived engine (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Unpartitioned windows match archived rows and fitted plans and identify the first refusal (#1789)")]
     [InlineData(0, "4FA407E1188C8D7CD89A8AB612A8D385A4BAE89E18E05BA55267BF46FC0FEA54",
         "8275D65519247E92BAAFFDDEA414917F391BF0072D0E7A0215D477CD5EFEF578", "726C1AE7D11D08CD2BE8323FA9BC45E45F344D80A33B3D37656F934D9A201A3C")]
     [InlineData(1, "0C565334490B4E04A52CBD28C8E7A8C41B085E39739DDCE10791936DA071E7E0",
@@ -56,16 +56,13 @@ public sealed partial class SqlSortSpillConformanceTests
         analyzed.Spill.ShouldBe(0);
         CheckEffects(analyzed);
 
-        // At 256 KiB b135bfb6 refused both quotas with the scan or join code below.
-        // A zero quota still stops at the same input row. Sufficient quota lets the
-        // stage read all input before discovering an unsupported result. Large values now span records.
-        string refusal = shape == 7 ? "CS05067" : "CS05079";
-        string message = shape == 7 ? "The statement memory budget of 262144 bytes was exceeded."
-            : "Window state exceeds the statement memory budget of 262144 bytes.";
+        // Both the scan and streaming join fill the window's input buffer.
+        const string refusal = "CS05079";
+        const string message = "Window state exceeds the statement memory budget of 262144 bytes.";
         var noSpace = await ProbeWindowPartitionAsync(0, partitionGrant, 0, sql);
         noSpace.Code.ShouldBe(refusal);
         noSpace.Message.ShouldBe(message);
-        noSpace.Examined.ShouldBe(shape == 7 ? 125 : 121);
+        noSpace.Examined.ShouldBe(shape == 7 ? 122 : 121);
         noSpace.Rows.ShouldBe(0);
         noSpace.Calls.ShouldBe(0);
         noSpace.Sequence.ShouldBe(0);

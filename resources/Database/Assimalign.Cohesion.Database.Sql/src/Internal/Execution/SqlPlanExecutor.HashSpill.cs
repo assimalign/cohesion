@@ -82,7 +82,7 @@ internal sealed partial class SqlPlanExecutor
     // before choosing the input-order collector, to preserve volatile evaluation boundaries.
     private bool CanSpillHashGroup(SqlGroupPlan plan, SqlDatabaseSession? owner)
     {
-        if (owner?.Database.Engine.TempSpace is null || !CanPipelineSelectRetention() && SqlWindowMemory.For(_metrics) is null ||
+        if (owner?.Database.Engine.TempSpace is null || !CanPipelineSelectRetention() ||
             plan is SqlGroupingSetsPlan || plan.IsDistinct || plan.Keys.Count == 0 ||
             !IsPlainRetentionInput(plan.Input) || !CanStreamRetentionTree(plan.Input) ||
             HasRetentionSubquery(plan.Input) || HasRetentionSubquery(plan.Having) ||
@@ -306,7 +306,7 @@ internal sealed partial class SqlPlanExecutor
         output.Seal(token);
         SqlRowCollector.ObserveSpill?.Invoke("output-spool");
         SqlSortSpillMetrics.RecordOutput(_metrics!, spill.Statement);
-        if (SqlWindowMemory.For(_metrics) is { } window)
+        if (SqlWindowMemory.TakeOutput(_metrics, plan.Projections) is { } window)
         {
             var metrics = _metrics!;
             var staged = new SqlWindowInputSpool(metrics, _definitions.StatementMemoryBudget, spill.Statement, output,
@@ -385,7 +385,7 @@ internal sealed partial class SqlPlanExecutor
             _inputTypes = new DatabaseType[plan is null ? 0 : HashInputWidth(plan.Aggregates)];
             _outputTypes = new DatabaseType[plan?.Aggregates.Count ?? 0];
             _aggregateCollations = plan?.Aggregates.MapToArray(a => a.Collation.Resolve(executor._subqueryValues)) ?? [];
-            bool windowInput = stage || executor._metrics!.IsStageResult || SqlWindowMemory.For(executor._metrics) is not null;
+            bool windowInput = stage || executor._metrics!.IsStageResult || plan is not null && SqlWindowMemory.OutputFor(executor._metrics, plan.Projections) is not null;
             if (!windowInput && !executor._metrics!.IsInternalResult) { SqlSpillLifetime.CheckCapacity(owner); }
             _statement = shared ?? (windowInput ? SqlHashSpillMetrics.JoinTemp(executor._metrics!, owner)
                 : SqlHashSpillMetrics.For(executor._metrics!)?.JoinStatement ?? owner.Database.Engine.TempSpace!.CreateStatement(owner.Database.Engine.StatementTempSpaceQuota));

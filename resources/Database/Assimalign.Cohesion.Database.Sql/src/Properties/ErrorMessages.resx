@@ -322,6 +322,7 @@
   <data name="CheckExpressionInvalid" xml:space="preserve"><value>CHECK requires deterministic row expressions without parameters or subqueries and permits casts only in array expressions.</value></data>
   <data name="CheckFunctionUnsupported" xml:space="preserve"><value>Function '{0}' is not supported in CHECK.</value></data>
   <data name="CheckFunctionVolatility" xml:space="preserve"><value>Function '{0}' is {1}, and a CHECK admits only IMMUTABLE functions. Register the function as SqlFunctionVolatility.Immutable if its result depends on nothing but its arguments.</value></data>
+  <data name="StatementUsageMissing" xml:space="preserve"><value>The plan has no bound statement usage.</value></data>
   <data name="PlanNotExecutable" xml:space="preserve"><value>Plan {0} is not executable.</value></data>
   <data name="ColumnNameMissing" xml:space="preserve"><value>Table '{0}.{1}' has no column named '{2}'.</value></data>
   <data name="WriteIndexUnavailable" xml:space="preserve"><value>Index '{0}' on '{1}.{2}' is unavailable; writes cannot bypass its constraints.</value></data>

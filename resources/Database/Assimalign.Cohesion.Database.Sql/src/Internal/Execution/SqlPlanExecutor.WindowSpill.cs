@@ -25,9 +25,10 @@ internal sealed partial class SqlPlanExecutor
         return CanSpillValues;
     }
 
-    private static bool CanRestartWindow(SqlWindowAggregatePlan plan)
-        => plan.Groups.TrueForAll(CanRestartWindowGroup)
-            && plan.Projections.TrueForAll(projection => !WindowRestartSensitive(projection.Value))
+    private static bool CanRestartWindow(SqlWindowAggregatePlan plan) => plan.Groups.TrueForAll(CanRestartWindowGroup);
+
+    private static bool CanRestartWindowOutput(SqlWindowAggregatePlan plan)
+        => plan.Projections.TrueForAll(projection => !WindowRestartSensitive(projection.Value))
             && plan.OrderBy.TrueForAll(key => !WindowRestartSensitive(key.Key));
 
     internal static bool CanRestartWindowGroup(SqlWindowGroup group)

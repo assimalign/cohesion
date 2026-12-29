@@ -709,7 +709,7 @@ internal sealed partial class SqlExpressionEvaluator
         // scalar expression, never a physical key or a pass-through ordinal.
         var bound = SqlPlanExecutor.BindGeneration(generation.Source!, generation.Ordinal, _defaultCollation,
             _functions, _cancellationToken, out _, offset: ordinal - generation.Ordinal, deferBindingFailure: true);
-        SqlWindowBinding.Include(bound.WindowUsage);
+        SqlStatementBinding.Include(bound.StatementUsage);
         return new SqlBoundVirtualColumn(ordinal, _columns[ordinal], bound.Value);
     }
 
@@ -1023,7 +1023,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         catch (SqlEvaluationException exception)
         {
-            SqlWindowBinding.Include(SqlWindowUsage.KeepBase);
+            SqlStatementBinding.Include(SqlStatementUsage.WholeCatalog);
             collation = FindCollation(call, bound: true);
             return ResolutionFailure(exception);
         }
@@ -1034,7 +1034,7 @@ internal sealed partial class SqlExpressionEvaluator
             // or an unknown name in a tree that was never planned), or an aggregate outside the
             // grouping plan that binds it to a slot.
             collation = FindCollation(call, bound: true);
-            SqlWindowBinding.Include(SqlWindowUsage.KeepBase);
+            SqlStatementBinding.Include(SqlStatementUsage.WholeCatalog);
             return UnsupportedFunction(call.FunctionName, call.Location);
         }
 

@@ -53,7 +53,7 @@ internal sealed partial class SqlPlanExecutor
                         rows.Add(values);
                         continue;
                     }
-                    try { RetainSelectRow(ref retainedBytes, values, includeWindow: true); }
+                    try { RetainSelectRow(ref retainedBytes, values); }
                     catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                         && !relation.IsCorrelated && statement.Session?.Database.Engine.TempSpace is not null && result is SqlMaterializedResultSet)
                     {

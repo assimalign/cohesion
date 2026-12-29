@@ -147,7 +147,7 @@ internal sealed partial class SqlPlanner
         Dictionary<SqlExpression, int> slots, int start)
     {
         var names = NamedWindows(select);
-        SqlWindowBinding.Include(SqlWindowUsage.Window);
+        SqlStatementBinding.Include(SqlStatementUsage.Window);
         var groups = new List<SqlWindowGroup>();
         var frames = new Dictionary<SqlWindowFrame, SqlWindowFrameBinding>();
         var bound = new HashSet<SqlWindowExpression>();

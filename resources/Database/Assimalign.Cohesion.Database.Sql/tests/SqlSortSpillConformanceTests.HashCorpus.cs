@@ -247,7 +247,7 @@ public sealed partial class SqlSortSpillConformanceTests
         if (grant < 4194304) { spills.ShouldBeGreaterThan(0); }
         else if (statements == 256) { spills.ShouldBe(0); }
         if (statements == 256 && grant == 1048576 && shards == 2)
-        { refusals.ShouldBe(shard == 0 ? 3 : 1); } // four of 256, versus 30 on c9ac0df64
+        { refusals.ShouldBe(shard == 0 ? 2 : 0); } // two of 256, versus 30 on c9ac0df64
         for (int index = 0; index < grants.Length; index++)
         { _output.WriteLine($"HASH_CORPUS_HEAP|seed={corpusSeed}|statements={statements}|range=[{first},{last})|grant={grants[index]}|largest_excess={excesses[index]}|matches={matches}|spills={spills}|refusals={refusals}"); }
     }

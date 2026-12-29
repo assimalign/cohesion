@@ -13,18 +13,20 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
+    // A directly executed plan and a session root use the same gate. Nested
+    // dispatchers and function executors inherit the enclosing decision.
+    private void InstallStatementUsage(SqlPlan plan)
+    {
+        if (ValueSpillMode != SqlValueSpillMode.Unbound) { return; }
+        _expressionFlags = (byte)(_expressionFlags | ((byte)plan.ValueSpillMode << 1));
+    }
+
     // The statement session owns permission, including retained nested SELECT bodies.
     // Unsupported operator owners keep their dispatcher and their existing ledger.
     internal Task<DatabaseResult> ExecuteRootAsync(SqlPlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner, Location? location = null)
     {
-        // Install the whole statement's answer once. Nested roots and child
-        // executors inherit it, including consumers outside the window itself.
-        if (_metrics is null && (plan.WindowUsage & SqlWindowUsage.Window) != 0)
-        {
-            var mode = plan.WindowSpillMode;
-            _expressionFlags = (byte)((_expressionFlags & ~6) | ((byte)mode << 1));
-        }
+        InstallStatementUsage(plan);
         if ((_expressionFlags & functionStatement) != 0)
         { return ExecuteFunctionStatementAsync(plan, statement, cancellationToken, spillOwner, location); }
         // Expressions and spill workspace share one budget, so the scope of the expressions opens first.
@@ -96,13 +98,12 @@ internal sealed partial class SqlPlanExecutor
 
     private bool CanExecuteSpillSelect(SqlPlan plan, SqlDatabaseSession? spillOwner)
         => spillOwner?.Database.Engine.TempSpace is not null && CanPipelineSource && RecursiveState is null
-            && SqlWindowMemory.For(_metrics) is null
             && _subqueryValues is not { HasCorrelatedQueries: true }
             && plan is SqlDistinctOnPlan or SqlSelectPlan or SqlJoinPlan or SqlGroupPlan or SqlSystemViewPlan or SqlConstantPlan or SqlWithPlan or SqlSubqueryPlan or SqlWindowAggregatePlan or SqlSetOperationPlan
             && StatementInput(plan) is SqlRelationPlan and not SqlLockRowsPlan
             && plan is not SqlGroupingSetsPlan && !plan.ContainsRecursion
             && (plan is not SqlSubqueryPlan subquery || !subquery.Queries.Exists(query => query.IsCorrelated || query.IsDeferred))
-            && (plan is not SqlWindowAggregatePlan window || !_definitions.ForceSelectRetentionBasePath && CanSpillWindow(window))
+            && (plan is not SqlWindowAggregatePlan || !_definitions.ForceSelectRetentionBasePath && CanSpillValues)
             && (plan is not SqlSetOperationPlan set || CanSpillSetOperation(set));
 
     private Task<DatabaseResult> ExecuteSpillWindowInputAsync(SqlPlan plan, SqlStatementContext statement,
@@ -195,7 +196,10 @@ internal sealed partial class SqlPlanExecutor
         CancellationToken token, SqlDatabaseSession owner)
         => plan is SqlDistinctOnPlan distinctOn
             ? ExecuteDistinctOnAsync(distinctOn, statement, token, owner)
-            : plan is SqlWindowAggregatePlan window ? ExecuteWindowAggregateAsync(window, statement, token, owner)
+            // A numeric SQL function permits value runs in the input even
+            // when its implicit partition requires an in-memory window.
+            : plan is SqlWindowAggregatePlan window ? ExecuteWindowAggregateAsync(window, statement, token,
+                CanSpillWindow(window) ? owner : null)
             : plan is SqlSetOperationPlan set ? ExecuteSetOperationAsync(set, statement, token)
             : ExecuteCreateTableAsAsync((SqlCreateTableAsPlan)plan, statement, token, owner);
 
@@ -220,7 +224,7 @@ internal sealed partial class SqlPlanExecutor
             return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, token, owner, location)
                 : ExecuteRootAsync(input, statement, token, owner, location)).ConfigureAwait(false);
         }
-        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory ?? SqlWindowMemory.For(statement.Metrics)); _subqueryValues = parent; }
+        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory); _subqueryValues = parent; }
     }
 
     private DatabaseResult FinishCollected(SqlRowCollector collector, IReadOnlyList<SqlProjection> projections,
@@ -255,12 +259,12 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private bool RetainStagedSortSource(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,
-        IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, bool includeWindow = true, SqlGroupPlan? hashInput = null,
+        IReadOnlyList<SqlBoundOrdering> orderBy, SqlDatabaseSession? owner, CancellationToken token, SqlGroupPlan? hashInput = null,
         [CallerMemberName] string retentionOwner = "", [CallerArgumentExpression(nameof(memory))] string buffer = "")
     {
         if (owner is not null && hashInput is null && memory.Spool is SqlOutputSpool output) { output.Append(row, token); return false; }
         if (owner is not null && (hashInput is null || rows.Count == 0) && memory.Spool is SqlStagedSortSource source) { source.Append(row, token); return false; }
-        try { RetainSelectRow(ref memory, row, includeWindow: includeWindow, owner: retentionOwner, buffer: buffer); return true; }
+        try { RetainSelectRow(ref memory, row, owner: retentionOwner, buffer: buffer); return true; }
         catch (SqlExecutionException exception) when (exception.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode)
         {
             if (hashInput is null && orderBy.Count == 0 && owner?.Database.Engine.TempSpace is not null)

@@ -56,7 +56,7 @@ internal sealed partial class SqlPlanner
             if (create.WithData)
             {
                 for (int i = 0; i < columns.Length; i++)
-                { SqlWindowBinding.Assignment(columns[i], output[i].Type, output[i].Metadata?.DomainName); }
+                { SqlStatementBinding.Assignment(columns[i], output[i].Type, output[i].Metadata?.DomainName); }
             }
             return new(schema, create.Table.TableName, columns, child, create.WithData, create.IfNotExists);
         }

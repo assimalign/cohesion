@@ -47,7 +47,6 @@ internal sealed class SqlMembershipVector : IDisposable
     private bool _hasNull;
     private long _count;
     private int _cleared;
-    internal bool OwnsWindowInput { get; set; }
     private bool _disposed;
     private int _maxEncoded;
     private long _maxDecoded;
@@ -109,19 +108,12 @@ internal sealed class SqlMembershipVector : IDisposable
 
     // Clear cells without modifying the list while its result enumerator is active.
     // The child keeps its original reservation until the last source row is consumed.
-    internal void ClearConsumed(DatabaseResultSet result, SqlWindowMemory? window = null)
+    internal void ClearConsumed(DatabaseResultSet result)
     {
         if (result is not SqlMaterializedResultSet materialized) { return; }
         while (_cleared < _count)
         {
             var source = materialized.Rows[_cleared++];
-            if (window is not null)
-            {
-                if (OwnsWindowInput) { window.ReleaseRow(source); }
-                // These collectors register each newly projected row with the active
-                // window before handing the child result to its adopting consumer.
-                if (_query.Query is SqlSelectPlan or SqlSystemViewPlan or SqlConstantPlan) { window.ReleaseRow(source); }
-            }
             Array.Clear(source);
         }
     }

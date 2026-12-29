@@ -118,27 +118,24 @@ internal sealed partial class SqlPlanner
                 }
                 using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
                 bool insertSelect = expression is SqlInsertExpression { SelectSource: not null };
-                using var window = new SqlWindowBinding(planner._functions, collectTables: insertSelect);
+                using var binding = new SqlStatementBinding(planner._functions, collectTables: insertSelect);
                 var plan = copyQuery is null ? planner.PlanOnce(expression) : planner.PlanCopyQuery(copyQuery, out copyCasts);
-                if (insertSelect || (window.Usage & SqlWindowUsage.Window) != 0 &&
-                    expression is SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
+                if (expression is SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
                 {
                     var write = SqlPlanExecutor.StatementInput(plan is SqlSequenceScopePlan sequence ? sequence.Input : plan);
                     // A target default, generated column or check is not a read by the source.
                     if (write is SqlInsertSelectPlan insert)
                     {
-                        insert.StreamSource = window.CanStream(insert);
+                        insert.StreamSource = binding.CanStream(insert);
                         insert.CallsSequences = plan.SequenceUsage?.HasCalls == true;
                     }
-                    SqlWindowBinding.Write(write, definitions, _catalog);
+                    SqlStatementBinding.Write(write, definitions, _catalog);
                 }
                 if (_catalog.BindingGeneration == generation)
                 {
                     UsesSqlFunctions = planner.UsesSqlFunctions;
-                    // These three are consumed by the write decisions above. They
-                    // must not change specialization of a cached plain SELECT.
-                    plan.WindowUsage = window.Usage & ~(SqlWindowUsage.UnknownRead | SqlWindowUsage.DeferredRead | SqlWindowUsage.CommonTable);
-                    if (plan is SqlSequenceScopePlan scope) { scope.Input.WindowUsage = plan.WindowUsage; }
+                    plan.StatementUsage = binding.StatementUsage;
+                    if (plan is SqlSequenceScopePlan scope) { scope.Input.StatementUsage = plan.StatementUsage; }
                     return plan;
                 }
             }
@@ -171,14 +168,14 @@ internal sealed partial class SqlPlanner
     {
         try
         {
-            // Window bindings retain the table and spill decision. Rebuild calls
+            // Bindings retain the table and statement usage. Rebuild window calls
             // with the current clock, cancellation token and function nesting scope.
             if (source is not null)
             {
-                using var cached = new SqlWindowBinding(null);
-                if (source.WindowUsage != default) { ValidateFunctionCalls(expression); }
+                using var cached = new SqlStatementBinding(null);
+                if ((source.StatementUsage & SqlStatementUsage.Window) != 0) { ValidateFunctionCalls(expression); }
                 var specialized = PlanSelectCore((SqlSelectExpression)expression, source);
-                specialized.WindowUsage = source.WindowUsage;
+                specialized.StatementUsage = source.StatementUsage;
                 return specialized;
             }
             var referenced = FindReferencedCommonTables(expression);
@@ -401,7 +398,7 @@ internal sealed partial class SqlPlanner
             if (state.Relations?.TryGetValue(named.TableName, out var commonTable) == true)
             {
                 state.Dependencies!.Add(commonTable);
-                SqlWindowBinding.Include(SqlWindowUsage.CommonTable);
+                SqlStatementBinding.Include(SqlStatementUsage.CommonTable);
                 return new SqlRelationSource(commonTable);
             }
         }
@@ -415,7 +412,7 @@ internal sealed partial class SqlPlanner
         // queries allocate no encoded view identity, even when the catalog contains views.
         if (TryReadTable(named.SchemaName ?? DefaultSchema, named.TableName, out var readTable))
         {
-            SqlWindowBinding.Read(readTable);
+            SqlStatementBinding.Read(readTable);
             ViewDefinitionBinding?.Tables.Add(readTable.ObjectId);
             if (ViewDefinitionBinding is { Rename: { ColumnName: null } rename } binding && rename.Table.ObjectId == readTable.ObjectId)
             { binding.RenamedSources!.Add(named); }
@@ -430,7 +427,7 @@ internal sealed partial class SqlPlanner
             throw new SqlPlanningException("CS01026", string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.CteForwardReference, named.TableName), owner?.Location);
         }
-        SqlWindowBinding.Include(SqlWindowUsage.UnknownRead);
+        SqlStatementBinding.Include(SqlStatementUsage.UnknownRead);
         return new SqlRelationSource(ResolveTable(named));
     }
 
@@ -973,7 +970,7 @@ internal sealed partial class SqlPlanner
         if (insert.SelectSource is not null)
         {
             // Asked before the source binds: what the source reads does not count.
-            bool writeReadsTarget = SqlWindowBinding.MayRead(table);
+            bool writeReadsTarget = SqlStatementBinding.MayRead(table);
             bool holdsConflicts = onConflict is { DoUpdate: true } && (writeReadsTarget || MovesUniqueKey(table, onConflict));
             var plan = PlanInsertSelect(table, targetOrdinals, insert.SelectSource, insert.Overriding, insert.Columns is null);
             return plan with { Returning = returning, OnConflict = onConflict, HoldsConflicts = holdsConflicts, WriteReadsTarget = writeReadsTarget };
@@ -1131,14 +1128,14 @@ internal sealed partial class SqlPlanner
         // What the search reads does not count: it ends before the first write.
         List<(int Ordinal, SqlBoundExpression Value)> assignments;
         bool readsTarget;
-        SqlWindowUsage usage;
-        using (var window = new SqlWindowBinding(_functions, collectTables: true))
+        SqlStatementUsage usage;
+        using (var binding = new SqlStatementBinding(_functions, collectTables: true))
         {
             assignments = BindAssignments(update, table, evaluator, ref queries);
-            readsTarget = SqlWindowBinding.Reads(table);
-            usage = window.Usage;
+            readsTarget = SqlStatementBinding.Reads(table);
+            usage = binding.Usage;
         }
-        SqlWindowBinding.Include(usage);
+        SqlStatementBinding.Include(usage);
 
         SqlBoundExpression? where = null;
         if (update.Where is not null)
@@ -1154,7 +1151,7 @@ internal sealed partial class SqlPlanner
             Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
             Returning = BindWriteReturning(update.Returning, table, source, update.Table, ref readsTarget),
             // A statement that reads a recursive query reads no WITH relation before the first row needs it.
-            WriteReadsTarget = readsTarget || (usage & SqlWindowUsage.CommonTable) != 0 && RecursiveReads != 0,
+            WriteReadsTarget = readsTarget || (usage & SqlStatementUsage.CommonTable) != 0 && RecursiveReads != 0,
         };
         return WrapSubqueries(input, queries);
     }
@@ -1197,15 +1194,17 @@ internal sealed partial class SqlPlanner
             }
             ValidateExpression(assignment.Value, evaluator, _subqueryTypes);
             var value = evaluator.Bind(assignment.Value);
-            if (_functions.Types.HasApplicationCasts && value is not SqlBoundDefaultItem)
-            {
-                SqlWindowBinding.Assignment(table.Columns[ordinal], evaluator.StaticTypeOf(assignment.Value),
-                    evaluator.SourceDomain(assignment.Value)?.Name);
-            }
+            IncludeAssignment(table.Columns[ordinal], assignment.Value, evaluator);
             assignments.Add((ordinal, table.Columns[ordinal].Enum is { } type
                 ? evaluator.BindEnum(assignment.Value, value, type) : value));
         }
         return assignments;
+    }
+
+    private void IncludeAssignment(SqlCatalogColumn column, SqlExpression value, SqlExpressionEvaluator evaluator)
+    {
+        if (!_functions.Types.HasApplicationCasts) { return; }
+        SqlStatementBinding.Assignment(column, evaluator.StaticTypeOf(value), evaluator.SourceDomain(value)?.Name);
     }
 
     /// <summary>Binds a DELETE's row filter.</summary>

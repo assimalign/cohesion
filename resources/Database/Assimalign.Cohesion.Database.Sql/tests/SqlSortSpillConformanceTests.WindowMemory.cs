@@ -60,11 +60,11 @@ public sealed partial class SqlSortSpillConformanceTests
             var sampled = await batch.MeasureAsync($"rows={count}", async readHeap =>
             {
                 pooledImages.Drain(pool);
-                long before = readHeap(), peak = before, pending = -1;
+                long before = readHeap(), peak = before, cached = -1;
                 int decoded = 0, resets = 0, drains = 0;
                 SqlRowCollector.ObserveBuffer = (phase, value) =>
                 {
-                    if (phase == "window-reset") { resets++; pending = ((SqlSubqueryValues)value).PendingStatementMemoryBytes; }
+                    if (phase == "window-reset") { resets++; cached = ((SqlSubqueryValues)value).StatementMemoryBytes; }
                     if (phase == "window-drain" && drains++ == 0 || phase == "window-decoded" && ++decoded % 4096 == 0)
                     { peak = Math.Max(peak, readHeap()); }
                 };
@@ -73,9 +73,9 @@ public sealed partial class SqlSortSpillConformanceTests
                     // Act
                     await using (var result = (DatabaseResultSet)await session.ExecuteAsync(sql)) { }
                     long after = readHeap(), measured = peak - Math.Min(before, after);
-                    _output.WriteLine($"WINDOW_CACHE_HEAP|rows={count}|peak={measured}|floor={floor}|before={before}|after={after}|pending={pending}|resets={resets}|drains={drains}");
+                    _output.WriteLine($"WINDOW_CACHE_HEAP|rows={count}|peak={measured}|floor={floor}|before={before}|after={after}|cached={cached}|resets={resets}|drains={drains}");
                     // Assert: the floor includes the cache plus the sort's remaining workspace.
-                    resets.ShouldBe(1); drains.ShouldBeGreaterThan(0); pending.ShouldBe(0);
+                    resets.ShouldBe(1); drains.ShouldBeGreaterThan(0); cached.ShouldBe(327832L);
                     session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
                     TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
                     return measured;

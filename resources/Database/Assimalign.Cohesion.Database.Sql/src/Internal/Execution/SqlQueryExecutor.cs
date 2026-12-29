@@ -97,7 +97,7 @@ internal sealed partial class SqlQueryExecutor
         var definitions = session?.CurrentTransaction?.ReplacementDefinitions ?? _definitions;
         if (request.Statement.SqlExpression is SqlQueryBodyExpression or SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression or SqlCopyToExpression or SqlCreateTableAsExpression)
         { definitions = definitions.ForStatement(); }
-        var functions = definitions.CaptureFunctions(out var valueSpillMode);
+        var functions = definitions.Functions;
         BeforePlan?.Invoke(request);
         SqlPlanCache.Key key = default;
         SqlPlanCache.Binding? binding = null;
@@ -109,7 +109,7 @@ internal sealed partial class SqlQueryExecutor
                 cancellationToken.ThrowIfCancellationRequested();
                 if (entry.Plan is { } template)
                 {
-                    var reader = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, valueSpillMode);
+                    var reader = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions);
                     if ((template is not SqlSearchedJoinPlan searched || reader.MatchesStatistics(searched, entry.Probes!, statement, cancellationToken)) &&
                         _catalog.BindingGeneration == key.Generation)
                     {
@@ -150,7 +150,7 @@ internal sealed partial class SqlQueryExecutor
 
         AfterPlan?.Invoke(request, plan);
         statement.Metrics.IsPlanned = true;
-        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, valueSpillMode, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
+        var executor = new SqlPlanExecutor(_storage, _catalog, _indexManager, definitions, planner.UsesSqlFunctions && definitions.HasQueryFunctions);
         return copyCasts is null
             ? ExecutePlanAsync(executor, plan, request.Statement.SqlExpression, statement, session, cancellationToken, cache, key, hit)
             : ExecuteCopyQueryAsync(executor, plan, copy!, copyCasts, destination!, statement, session!, cancellationToken);

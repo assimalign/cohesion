@@ -20,7 +20,7 @@ internal sealed partial class SqlPlanExecutor
         SqlJoinPlan plan, SqlDatabaseSession? owner, CancellationToken token)
     {
         if (memory.Spool is SqlJoinInnerSpool spool) { spool.Append(row, token); return; }
-        try { RetainSelectRow(ref memory, row, includeWindow: true); rows.Add(row); }
+        try { RetainSelectRow(ref memory, row); rows.Add(row); }
         catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
             && CanSpillNestedLoopRows(plan, owner))
         { SqlJoinInnerSpool.Add(rows, row, ref memory, _metrics!, _definitions.StatementMemoryBudget, owner!, failure, token); }

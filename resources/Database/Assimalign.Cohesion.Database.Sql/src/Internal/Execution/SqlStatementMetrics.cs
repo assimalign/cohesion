@@ -131,15 +131,15 @@ internal sealed class SqlStatementMetrics
         set => (References ??= new()).LiveIndexBuilds = value;
     }
 
-    // Promote the optional reference cache slot only on a handoff. Both caches can
-    // coexist, and copies of the context still share a single statement owner.
+    // A fitting window needs neither a spill context nor a larger statement.
+    // Promote the optional slot when two owners coexist or the first file opens.
     private object? _referencesOrSpill;
     internal SqlStatementReferences? References
     {
-        get => _referencesOrSpill is SqlStatementSpill spill ? spill.References : (SqlStatementReferences?)_referencesOrSpill;
+        get => _referencesOrSpill is SqlStatementSpill spill ? spill.References : _referencesOrSpill as SqlStatementReferences;
         set
         {
-            if (_referencesOrSpill is SqlStatementSpill spill) { spill.References = value; }
+            if (_referencesOrSpill is SqlStatementSpill or SqlWindowMemory) { BeginSpill().References = value; }
             else { _referencesOrSpill = value; }
         }
     }
@@ -148,7 +148,12 @@ internal sealed class SqlStatementMetrics
     internal SqlStatementSpill BeginSpill()
     {
         if (Spill is { } spill) { return spill; }
-        var state = new SqlStatementSpill { References = References };
+        var state = new SqlStatementSpill
+        {
+            References = References,
+            ReusableLedger = ReusableLedger,
+            PendingWindowOutput = PendingWindowOutput,
+        };
         _referencesOrSpill = state;
         return state;
     }
@@ -433,13 +438,31 @@ internal sealed class SqlStatementMetrics
 
     // A reset window owns its arrays until the next partition fills them or
     // another grant needs their spare capacity. Size arenas from active demand.
-    internal bool ReusingWindowLedger { get; set; }
+    internal SqlWindowMemory.Stage? PendingWindowOutput
+    {
+        get => _referencesOrSpill is SqlWindowMemory.Stage { AwaitingOutput: true } input ? input : Spill?.PendingWindowOutput;
+        set
+        {
+            if (_referencesOrSpill is null or SqlWindowMemory.Stage { AwaitingOutput: true }) { _referencesOrSpill = value; }
+            else { BeginSpill().PendingWindowOutput = value; }
+        }
+    }
+
+    internal SqlWindowMemory? ReusableLedger
+    {
+        get => _referencesOrSpill is SqlWindowMemory { AwaitingOutput: false } spare ? spare : Spill?.ReusableLedger;
+        set
+        {
+            if (_referencesOrSpill is null or SqlWindowMemory { AwaitingOutput: false }) { _referencesOrSpill = value; }
+            else { BeginSpill().ReusableLedger = value; }
+        }
+    }
 
     internal void ReserveHashMemory(long bytes, long budget)
     {
-        if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.CheckLedgerHeadroom(bytes); }
+        ReusableLedger?.CheckLedgerHeadroom(bytes);
         Spill?.Kept?.Yield(bytes, budget);
-        if (bytes > budget - _memoryBytes) { SqlHashSpillMetrics.YieldOptionalMemory(this, bytes, budget); }
+        if (bytes > budget - _memoryBytes) { MakeRoom(bytes, budget); }
         if (bytes > budget - _memoryBytes)
         {
             throw SqlExecutionException.StatementMemoryBudget(budget);
@@ -452,16 +475,22 @@ internal sealed class SqlStatementMetrics
 
     internal long RemainingHashMemory(long budget, long minimum)
     {
-        if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.TrimLedger(); }
-        if (minimum > budget - _memoryBytes) { SqlHashSpillMetrics.YieldOptionalMemory(this, minimum, budget); }
+        ReusableLedger?.TrimLedger();
+        if (minimum > budget - _memoryBytes) { MakeRoom(minimum, budget); }
         return budget - _memoryBytes;
+    }
+
+    private void MakeRoom(long bytes, long budget)
+    {
+        SqlHashSpillMetrics.YieldOptionalMemory(this, bytes, budget);
+        if (bytes > budget - _memoryBytes) { Spill?.CollectedInput?.Yield(); }
     }
 
     // Window workspace sizing can count the recursive index's optional bytes. A
     // caller allocating metadata immediately must first make its minimum available.
     internal long AvailableWithSeenWorkspace(long budget, long minimum = 0)
     {
-        if (ReusingWindowLedger) { SqlWindowMemory.For(this)?.TrimLedger(); }
+        ReusableLedger?.TrimLedger();
         long free = budget - _memoryBytes;
         long available = free + (SqlHashSpillMetrics.For(this)?.SeenFilterOwner?.OptionalMemoryBytes ?? 0);
         if (minimum > free && minimum <= available) { return RemainingHashMemory(budget, minimum); }
