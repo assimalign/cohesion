@@ -287,7 +287,7 @@ internal static class Program
         string root = args[1];
         bool clean = args[2].StartsWith("clean-", StringComparison.Ordinal);
         string mode = clean ? args[2][6..] : args[2];
-        bool legacy = mode is "legacy" or "legacy-index2";
+        bool legacy = mode is "legacy" or "legacy-index2" or "legacy-index3";
         string directory = Path.Combine(root, "probe");
         long? preparedRoot = null;
         switch (model)
@@ -389,7 +389,9 @@ internal static class Program
                     continue;
                 }
                 using var write = storage.OpenPageForWrite(bracket, (PageId)id);
-                if (mode is "index" or "index2" or "legacy-index2" or "format37-index2" or "format38-index2" or "index3-index2") { write.Page.AsBodySpan()[2] = mode == "index" ? (byte)1 : (byte)2; }
+                if (mode == "index") { write.Page.AsBodySpan()[2] = 1; }
+                else if (mode.EndsWith("index2", StringComparison.Ordinal)) { write.Page.AsBodySpan()[2] = 2; }
+                else if (mode.EndsWith("index3", StringComparison.Ordinal)) { write.Page.AsBodySpan()[2] = 3; }
                 write.MarkDirty();
             }
             bracket.Commit();
@@ -424,7 +426,7 @@ internal static class Program
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-            if (model == "Documents" && (legacy || mode == "index3-index2"))
+            if (model == "Documents" && (legacy || mode is "index3-index2" or "index3-index3"))
             {
                 writer.Write(0UL); writer.Write(0UL); writer.Write((byte)4); writer.Write(legacy ? (byte)2 : (byte)3);
                 writer.Write(Guid.NewGuid().ToByteArray()); writer.Write(2); writer.Write("ix"u8);

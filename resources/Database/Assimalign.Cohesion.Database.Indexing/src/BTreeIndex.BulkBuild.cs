@@ -4,7 +4,6 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Indexing;
 
@@ -19,7 +18,7 @@ public sealed partial class BTreeIndex
     /// Each advance of the returned enumerator fills eight leaves and writes them in one storage transaction.
     /// </summary>
     /// <param name="entries">The entries in strictly ascending order of unsigned key bytes, then unsigned entry
-    /// reference, then writer. The tree copies a key before it takes the next entry, so the source can reuse
+    /// reference, then writer and step. The tree copies a key before it takes the next entry, so the source can reuse
     /// the key's memory.</param>
     /// <param name="cancellationToken">Cancels the build between two entries and before the installation.</param>
     /// <returns>The number of entries each committed batch took, a sequence that can be enumerated once.
@@ -46,19 +45,19 @@ public sealed partial class BTreeIndex
     /// the one before it (CK06108), or the tree holds entries (CK06109).</exception>
     /// <exception cref="StorageOfflineException">The storage is offline, or it could not confirm its journal.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public IEnumerable<int> BulkBuild(IEnumerable<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> entries,
+    public IEnumerable<int> BulkBuild(IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> entries,
         CancellationToken cancellationToken = default)
         => BulkBuild(entries, bulkBatchLeaves, bulkConfirmationBytes, cancellationToken);
 
     // Tests build trees of several levels in small batches.
-    internal IEnumerable<int> BulkBuild(IEnumerable<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> entries,
+    internal IEnumerable<int> BulkBuild(IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> entries,
         int batchLeaves, int byteLimit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entries);
         return BuildBatches(entries, batchLeaves, byteLimit, cancellationToken);
     }
 
-    private IEnumerable<int> BuildBatches(IEnumerable<(IndexKey Key, ulong EntryReference, TransactionSequence Writer)> entries,
+    private IEnumerable<int> BuildBatches(IEnumerable<(IndexKey Key, ulong EntryReference, BTreeEntryVersion Version)> entries,
         int batchLeaves, int byteLimit, CancellationToken cancellationToken)
     {
         _latch.EnterRead();
@@ -70,7 +69,7 @@ public sealed partial class BTreeIndex
         foreach (var (key, reference, stamp) in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (key.Length > MaxKeyLength || !writer.TryAppend(key.Encoded.Span, reference, stamp.Value))
+            if (key.Length > MaxKeyLength || !writer.TryAppend(key.Encoded.Span, reference, stamp.Writer.Value, stamp.Step))
             { throw new IndexException(ErrorMessages.SortedBuildInput); }
             count++;
             if (writer.FullLeaves < batchLeaves) { continue; }

@@ -12,7 +12,7 @@ public sealed partial class BTreeIndex
     // The caller already owns the shared structure latch for the entire operation.
     internal PostingValue ReadDictionaryValue(IndexKey key, StorageTransaction? bracket = null)
     {
-        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, 0, 0);
+        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, 0, 0, 0);
         long id = Descend(position, null);
         using var page = bracket is null ? _storage.PageManager.GetPage((PageId)id) : _storage.OpenPageForWrite(bracket, (PageId)id, _latch);
         var leaf = OpenNode(page.Page.AsBodySpan(), id);
@@ -23,7 +23,7 @@ public sealed partial class BTreeIndex
 
     internal void ClaimDictionaryLeaf(StorageTransaction bracket, IndexKey key)
     {
-        long id = Descend(BTreeSearchKey.AtEntry(key.Encoded.Span, 0, 0), null);
+        long id = Descend(BTreeSearchKey.AtEntry(key.Encoded.Span, 0, 0, 0), null);
         using var page = _storage.OpenPageForWrite(bracket, (PageId)id, _latch);
     }
 
@@ -32,7 +32,7 @@ public sealed partial class BTreeIndex
         if (previous.Bytes.AsSpan().SequenceEqual(value)) { return; }
         if (previous.Data is null)
         {
-            InsertCore(bracket, key.Encoded.Span, 0, 0, 0, value);
+            InsertCore(bracket, key.Encoded.Span, 0, 0, 0, 0, value);
             return;
         }
         ReplacePhysicalPayload(bracket, key, 0, value, default);
@@ -40,7 +40,7 @@ public sealed partial class BTreeIndex
 
     internal void RemoveDictionaryValue(StorageTransaction bracket, IndexKey key)
     {
-        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, 0, 0);
+        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, 0, 0, 0);
         var path = new List<PathEntry>();
         long id = Descend(position, path);
         long previous, next;

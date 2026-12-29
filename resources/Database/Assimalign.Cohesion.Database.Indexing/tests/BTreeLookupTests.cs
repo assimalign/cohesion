@@ -79,7 +79,7 @@ public sealed class BTreeLookupTests
         await harness.LogicalRollbackAsync(writer, async bracket =>
         {
             for (ulong reference = 2; reference < 2_000; reference++)
-            { await index.EraseAsync(bracket, IndexKey.FromInt64(5), reference, writer.Sequence); }
+            { await index.EraseAsync(bracket, IndexKey.FromInt64(5), reference, new(writer.Sequence, 0)); }
         });
         var reader = await harness.Manager.BeginAsync();
 

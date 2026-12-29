@@ -7544,7 +7544,7 @@ project reference or InternalsVisibleTo change is required.
   key on.
 - **Format rule.** A single kind-8 record stores the database's format version.
   Tables use physical column layouts in extension 10 and stamped rows in per-object
-  page chains. Index registrations use kind 3 and B-tree pages use format 3.
+  page chains. Index registrations use kind 3 and B-tree pages use format 4.
 - <a id="sql-creation"></a>**SQL creation.** Storage writes the empty Data page
   of owner 0 (page 1) before the generation 1 header (page 0). Creation commits the optional
   collation, the `dbo` namespace and the format marker in order. The coordinated
@@ -8341,8 +8341,9 @@ The events contain no indexed values.
 SQL data-storage format 54 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
-The catalog marker gates open before writable data recovery. B-tree page format 3 stores
-optional leaf payloads.
+The catalog marker gates open before writable data recovery. B-tree page format 4 stores
+optional leaf payloads. The tree orders entries by key, record location, writer and step.
+SQL uses step zero because each row version has its own location.
 
 SQL forms each payload by applying the row value codec to the named columns, in INCLUDE order.
 Every value carries its stored type tag, including a distinct tag for NULL. Strings, CHAR and
@@ -8475,7 +8476,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v14 has no
-physical scan field. SQL format 54, B-tree index extension 4, B-tree page format 3,
+physical scan field. SQL format 54, B-tree index extension 4, B-tree page format 4,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 

@@ -132,7 +132,7 @@ public sealed partial class PostingIndex
         {
             if (documents == 0) { return; }
             byte[] state = terms.Finish(bracket);
-            if (!dictionary.TryAppend(activeTerm.Encoded.Span, 0, 0, state)) { throw new IndexException(ErrorMessages.SortedBuildInput); }
+            if (!dictionary.TryAppend(activeTerm.Encoded.Span, 0, 0, 0, state)) { throw new IndexException(ErrorMessages.SortedBuildInput); }
             dictionary.Write(bracket);
             if (activeTerm.Length == 0) { markers = new PostingValue(Registration.RootPageId, state); }
         }

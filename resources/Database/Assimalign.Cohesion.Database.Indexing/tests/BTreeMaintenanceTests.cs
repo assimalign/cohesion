@@ -126,8 +126,8 @@ public class BTreeMaintenanceTests
         // mismatched stamp must be a no-op.
         using (var undo = harness.Storage.BeginTransaction())
         {
-            await index.EraseAsync(undo, IndexKey.FromInt64(2), 20, aborted);
-            await index.EraseAsync(undo, IndexKey.FromInt64(1), 10, aborted); // wrong writer: no-op
+            await index.EraseAsync(undo, IndexKey.FromInt64(2), 20, new(aborted, 0));
+            await index.EraseAsync(undo, IndexKey.FromInt64(1), 10, new(aborted, 0)); // wrong writer: no-op
             await index.ClearDeleterAsync(undo, IndexKey.FromInt64(3), 30, aborted);
             undo.Commit();
         }
@@ -164,7 +164,7 @@ public class BTreeMaintenanceTests
         // Act
         using (var undo = harness.Storage.BeginTransaction())
         {
-            await index.EraseAsync(undo, IndexKey.FromInt64(2), 20, aborted);
+            await index.EraseAsync(undo, IndexKey.FromInt64(2), 20, new(aborted, 0));
             undo.Commit();
         }
 
@@ -177,7 +177,7 @@ public class BTreeMaintenanceTests
         body.AsSpan(nodeDirectoryOffset + 4, 2).ToArray().ShouldBe(new byte[2]);
     }
 
-    // Offsets from BTreeNode's documented body layout, page format 3: the entry count at 4,
+    // Offsets from BTreeNode's documented body layout, page format 4: the entry count at 4,
     // the directory of two-byte entry offsets at 32.
     private const int nodeCountOffset = 4;
     private const int nodeDirectoryOffset = 32;

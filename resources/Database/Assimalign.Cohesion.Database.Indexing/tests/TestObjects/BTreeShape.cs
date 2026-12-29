@@ -53,7 +53,7 @@ internal sealed class BTreeShape
                 shape.LeastLeafSpace = Math.Min(shape.LeastLeafSpace, node.FreeSpace);
                 for (int i = 0; i < node.EntryCount; i++)
                 {
-                    shape.UsedLeafBytes += BTreeNode.LeafEntrySize(node.GetKey(i).Length, node.GetPayload(i).Length) + BTreeNode.DirectorySlotSize;
+                    shape.UsedLeafBytes += BTreeNode.LeafEntrySize(node.GetKey(i).Length, node.GetStep(i), node.GetPayload(i).Length) + BTreeNode.DirectorySlotSize;
                 }
                 return;
             }

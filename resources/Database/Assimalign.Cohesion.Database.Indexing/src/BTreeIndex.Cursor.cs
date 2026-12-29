@@ -27,7 +27,7 @@ public sealed partial class BTreeIndex
             bool bounded = bound.HasValue || continuation.HasValue || boundary is not null;
             ReadOnlySpan<byte> boundKey = bound.HasValue ? bound.Value.Encoded.Span : default;
             var position = boundary is not null ? boundary.AsSearchKey() : continuation is { } last
-                ? BTreeSearchKey.AtEntry(last.Key.Span, last.EntryReference, last.Writer)
+                ? BTreeSearchKey.AtEntry(last.Key.Span, last.EntryReference, last.Writer, last.Step)
                 : (reverse ? range.IsEndInclusive : !range.IsStartInclusive)
                     ? BTreeSearchKey.AfterKey(boundKey) : BTreeSearchKey.AtKey(boundKey);
 
@@ -174,7 +174,8 @@ public sealed partial class BTreeIndex
     private static void RememberInvisible(BTreeCursor cursor, BTreeNode node, int index)
     {
         var entry = node.GetLeafEntry(index).Position;
-        cursor.Continuation = new BTreeCursor.Position(entry.Key.ToArray(), entry.EntryReference, entry.Writer);
+        cursor.Continuation = new BTreeCursor.Position(entry.Key.ToArray(), 0, (ushort)entry.Key.Length,
+            entry.Step, entry.EntryReference, entry.Writer);
     }
 
     // Save only offsets while sizing the owned array. No spans into this leaf
@@ -182,68 +183,95 @@ public sealed partial class BTreeIndex
     private static int CopyLeaf(BTreeCursor cursor, BTreeNode node, ref int index, int stop, int step,
         int limit, int examined, CancellationToken cancellationToken)
     {
-        int capacity = Math.Min(limit - cursor.Count, Math.Abs(stop - index));
-        Span<(ushort Offset, ushort Key, ushort Payload)> visible = stackalloc (ushort, ushort, ushort)[capacity];
-        int count = 0, length = 0;
-        bool hasPayload = false;
+        // Short batches can also stop partway through a leaf at the examination limit.
+        int remaining = (stop - index) * step;
+        if (limit != int.MaxValue)
+        {
+            remaining = Math.Min(remaining, BTreeCursor.ExaminationLimit - examined);
+            stop = index + remaining * step;
+        }
+        int capacity = Math.Min(limit - cursor.Count, remaining);
+        Span<(ushort Offset, ushort Key, ushort StepBytes, ushort Payload)> visible =
+            stackalloc (ushort, ushort, ushort, ushort)[capacity];
+        int count = 0, keyBytes = 0, payloadBytes = 0;
         var snapshot = cursor.Snapshot;
         var body = node.Body;
         ulong previousWriter = 0;
         bool writerVisible = false;
-        int first = index, lastVisible = -1;
-        for (; index != stop; index += step)
+        int slot = index, lastVisible = -1;
+        while (slot != stop && count < capacity)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int offset = node.GetLeafOffsets(index, out int key, out int payload);
-            int value = offset + key;
-            ulong writer = BinaryPrimitives.ReadUInt64LittleEndian(body[(value + 8)..]);
-            if (index == first || writer != previousWriter)
+            int offset = node.GetLeafOffsets(slot, out int key, out int stepBytes, out int payload);
+            var stamps = body.Slice(offset + key + 8, 16);
+            ulong writer = BinaryPrimitives.ReadUInt64LittleEndian(stamps);
+            // Only check the scan mode on a change of writer or a nonzero deleter.
+            if (slot == index || writer != previousWriter)
             {
-                writerVisible = snapshot.IsVisible(new TransactionSequence(writer));
+                writerVisible = snapshot is null || snapshot.IsVisible(new TransactionSequence(writer));
                 previousWriter = writer;
             }
             if (writerVisible)
             {
-                ulong deleter = BinaryPrimitives.ReadUInt64LittleEndian(body[(value + 16)..]);
-                if (deleter == 0 || !snapshot.IsVisible(new TransactionSequence(deleter)))
+                ulong deleter = BinaryPrimitives.ReadUInt64LittleEndian(stamps[8..]);
+                if (deleter == 0 || snapshot is null ||
+                    !snapshot.IsVisible(new TransactionSequence(deleter)))
                 {
-                    visible[count++] = ((ushort)offset, (ushort)key, (ushort)payload);
-                    lastVisible = index;
-                    length += key + payload;
-                    hasPayload |= payload > 0;
+                    visible[count++] = ((ushort)offset, (ushort)key, (ushort)stepBytes, (ushort)payload);
+                    lastVisible = slot;
+                    keyBytes += key;
+                    payloadBytes += payload;
                 }
             }
-            if (count == capacity || limit != int.MaxValue && ++examined == BTreeCursor.ExaminationLimit)
-            {
-                index += step;
-                break;
-            }
+            slot += step;
         }
 
+        index = slot;
         cursor.Continuation = null;
         if (count == 0) { return 0; }
-        var entries = cursor.Reserve(count, hasPayload);
+        int length = keyBytes + payloadBytes;
+        var entries = cursor.Reserve(count, payloadBytes != 0, out var versions, out var deleters);
         var bytes = GC.AllocateUninitializedArray<byte>(length);
         int start = 0;
         for (int i = 0; i < count; i++)
         {
-            var (offset, key, payload) = visible[i];
+            ref readonly var item = ref visible[i];
+            int offset = item.Offset;
+            ushort key = item.Key, payload = item.Payload;
             int value = offset + key;
             entries[i] = new BTreeCursor.Entry(bytes, (ushort)start, key, payload,
-                BinaryPrimitives.ReadUInt64LittleEndian(body[value..]));
-            body.Slice(offset, key).CopyTo(bytes.AsSpan(start));
+                BinaryPrimitives.ReadUInt64LittleEndian(body.Slice(value, sizeof(ulong))));
+            if (!versions.IsEmpty)
+            {
+                versions[i] = new BTreeEntryVersion(
+                    new(BinaryPrimitives.ReadUInt64LittleEndian(body[(value + 8)..])),
+                    item.StepBytes == 0 ? 0 :
+                        BinaryPrimitives.ReadUInt32LittleEndian(body[(value + 24)..]));
+                if (!deleters.IsEmpty)
+                {
+                    deleters[i] = new(BinaryPrimitives.ReadUInt64LittleEndian(body[(value + 16)..]));
+                }
+            }
+            // A fixed-size copy of an integer key compiles to a single load and store.
+            if (key == sizeof(ulong))
+            {
+                body.Slice(offset, sizeof(ulong)).CopyTo(bytes.AsSpan(start, sizeof(ulong)));
+            }
+            else { body.Slice(offset, key).CopyTo(bytes.AsSpan(start)); }
             start += key;
             if (payload > 0)
             {
-                body.Slice(value + BTreeNode.PayloadOffset, payload).CopyTo(bytes.AsSpan(start));
+                body.Slice(value + item.StepBytes + BTreeNode.PayloadOffset, payload)
+                    .CopyTo(bytes.AsSpan(start));
                 start += payload;
             }
         }
         if (lastVisible == index - step)
         {
-            // Only the continuation needs the writer. Its key shares the owned array.
+            // The continuation always needs the full version. Its key shares the owned array.
             ref readonly var last = ref entries[^1];
-            cursor.Continuation = new BTreeCursor.Position(last.Key, last.EntryReference, previousWriter);
+            cursor.Continuation = new BTreeCursor.Position(last.Bytes, last.Offset, last.KeyLength,
+                visible[count - 1].StepBytes == 0 ? 0 : node.GetStep(lastVisible), last.EntryReference, previousWriter);
         }
         return length;
     }

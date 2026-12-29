@@ -176,7 +176,8 @@ internal sealed partial class GraphStore
             AfterTextIndexMutation?.Invoke("build-root");
 
             var admission = TransactionCheckpointInterlock.ForStorage(_storage);
-            using var build = index.BulkBuild(entries, cancellationToken).GetEnumerator();
+            using var build = index.BulkBuild(entries.Select(static e =>
+                (e.Key, e.EntryReference, new BTreeEntryVersion(e.Writer, 0))), cancellationToken).GetEnumerator();
             while (true)
             {
                 AfterTextIndexMutation?.Invoke("build-chunk-start");
@@ -546,7 +547,7 @@ internal sealed partial class GraphStore
         {
             if (_store.Indexes.TryGetIndex(_id, treeName, out var index))
             {
-                await index.EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken).ConfigureAwait(false);
+                await index.EraseAsync(transaction, new IndexKey(key), entryReference, new(writer, 0), cancellationToken).ConfigureAwait(false);
             }
             _store.GetPostingCounts(_id)?.Undo(key.Span, -1);
         }

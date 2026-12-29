@@ -148,7 +148,7 @@ public sealed class BTreeRowTests
             }
             else if (op == 4)
             {
-                await tree.EraseAsync(bracket, selected.Key, selected.Reference, new(selected.Writer));
+                await tree.EraseAsync(bracket, selected.Key, selected.Reference, new(new(selected.Writer), 0));
                 rows.RemoveAt(index);
             }
             else if (op < 7 && selected.Deleter == 0)

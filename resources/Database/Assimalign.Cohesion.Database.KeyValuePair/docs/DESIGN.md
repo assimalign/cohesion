@@ -381,13 +381,13 @@ and explicit-transaction cases are regression guards, not proof of that session 
 - **Entry-space format 5.** The catalog marker covers entries, the primary tree
   and the [statistics record](#database-statistics). Bootstrap writes the marker before
   registering the tree. An unsupported version or an absent marker on a registered tree
-  reports `CV06107`. Indexing checks the root's B-tree page format and reports `CK06101`
+  reports `CV06107`. Indexing checks for B-tree page format 4 and reports `CK06101`
   on mismatch. Storage checks the file header before reading the journal and reports
   `CK06001` for a storage format mismatch. The engine names the database in each refusal.
   The [open checks](#refused-opens-preserve-every-file-1744) precede recovery writes.
-  With entries ordered by location, a PUT's tombstone of the key's previous
-  version descends to it instead of walking the key's dead versions; the unique
-  insert prunes safely dead entries during its single cached descent (#1195, #1239).
+  Entries sort by key, location, writer and step. Each version has its own location and
+  uses step zero. A PUT descends to the location it tombstones. The unique insert prunes
+  safely dead entries during its single cached descent (#1195, #1239).
 - **Writes are two-phase, key-grain.** Phase one: acquire the key's Exclusive
   lock (`LockResource.Entry(keySpace, IndexKey.Hash())` — the same identity the
   B+Tree's unique enforcement locks internally, so its in-gate re-acquisition is

@@ -127,7 +127,7 @@ internal sealed partial class SqlPlanExecutor
                         pendingConflict = true;
                         break;
                     }
-                    ulong? live = await arbiter.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false);
+                    ulong? live = (await arbiter.Index.FindLiveEntryAsync(statement.Transaction, key, cancellationToken).ConfigureAwait(false))?.EntryReference;
                     if (live is { } location) { conflict = location; break; }
                 }
 

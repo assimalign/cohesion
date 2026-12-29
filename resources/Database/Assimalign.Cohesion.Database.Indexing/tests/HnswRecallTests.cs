@@ -23,16 +23,16 @@ public sealed partial class HnswRecallTests
     public HnswRecallTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: held-out clustered queries agree with exact nearest neighbors")]
-    [InlineData(VectorMetric.L2, "605C3E534DE55A786FE8F87AFE43016EBAFDEBD11DC7BA8511BCBDBF71DA369D")]
-    [InlineData(VectorMetric.Cosine, "3988F89C1BEA8D8D83D0A8581C956AB957077916B743BC9C96E33FA1AAC50E0C")]
-    [InlineData(VectorMetric.InnerProduct, "861A80F845F7BF641D0ACDB0A09D428D638E876DE8D04AB797B654ADCA25EF99")]
-    [InlineData(VectorMetric.L1, "DCE5CB74A8A37B8BFA2887B9E4EFE045CCC253565FEF5F5F86D4E758C971A062")]
+    [InlineData(VectorMetric.L2, "5CE5C52C526AB26C310AF4A80F3A2BCA7462571451C7B607722FAA05FF926C2F")]
+    [InlineData(VectorMetric.Cosine, "BD433DA36AA1CD7A63969B6E719BB2EF116DE36223E8B0689DA08925BAB4F3F9")]
+    [InlineData(VectorMetric.InnerProduct, "A99550552B6FDAC8B5D07F59925ECC8D9C4DAB01437BBC4AF12F962AB0B0D328")]
+    [InlineData(VectorMetric.L1, "F7847DB8A03450ADF47D18D61BBD4CDBB4213D9A9581B91E0727E23B64B1B85F")]
     public Task Search_ClusteredPoints_ShouldRecoverExactNeighbors(VectorMetric metric, string expectedPageHash)
         => MeasureAsync(metric, count: 512, queries: 32, deleteHalf: false, expectedPageHash);
 
     [HnswLongRecallTheory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: recall at ten on 50,000 clustered 128D points")]
-    [InlineData(VectorMetric.L2, "F6D49730E13AE2C56425EF310B24F2D7674D984E146AB4D66DBEF403484C4556")]
-    [InlineData(VectorMetric.Cosine, "732F46045A47C098ADC51E258B990E3AC74F87081E753075C06634FBF83EACC1")]
+    [InlineData(VectorMetric.L2, "BEBEC0693D2F5597A4DD365D318AE10404C8E60E36F82CEE2D18B8C501C300FD")]
+    [InlineData(VectorMetric.Cosine, "86F0DDF23BF77899EA831750F63F5737C9B3DA533291F0EE867E6AAC988FBF2C")]
     [Trait("Category", "LongRunning")]
     public Task Search_LargeClusteredGraph_ShouldReachTargetRecall(VectorMetric metric, string expectedPageHash)
         => MeasureAsync(metric, count: 50_000, queries: 200, deleteHalf: false, expectedPageHash);

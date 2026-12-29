@@ -30,12 +30,12 @@ internal static class SqlFormatProbe
 
         int? format = (mode.StartsWith("clean-", StringComparison.Ordinal) ? mode[6..] : mode) switch
         {
-            "legacy" or "legacy-index2" => 33,
+            "legacy" or "legacy-index2" or "legacy-index3" => 33,
             "format34-owner" => 34,
             "format35" => 35,
             "format36" => 36,
-            "format37-index2" => 37,
-            "format38-index2" => 38,
+            "format37-index2" or "format37-index3" => 37,
+            "format38-index2" or "format38-index3" => 38,
             _ => null
         };
         long rootPageId = await PrepareCatalogAsync(Path.Combine(root, "probe", "sql"), format);

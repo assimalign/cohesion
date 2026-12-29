@@ -24,7 +24,7 @@ internal sealed partial class DocumentCatalog
     {
         var index = ResolveIndex(definition);
         var range = SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper);
-        await using var cursor = index.OpenCursor(snapshot, range, reverse, cancellationToken);
+        await using var cursor = index.OpenCursor(snapshot, range, reverse, cancellationToken: cancellationToken);
         while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
         {
             entryRead();

@@ -293,7 +293,7 @@ public sealed class BTreeShapeTests
         }
         for (ulong i = 9_000; i < 9_002; i++)
         {
-            await index.EraseAsync(harness.GetStorageTransaction(setup), upper, i, setup.Sequence, CancellationToken.None);
+            await index.EraseAsync(harness.GetStorageTransaction(setup), upper, i, new(setup.Sequence, 0), CancellationToken.None);
         }
         await harness.CommitAsync(setup);
 

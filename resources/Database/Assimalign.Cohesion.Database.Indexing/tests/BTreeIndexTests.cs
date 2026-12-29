@@ -71,18 +71,18 @@ public class BTreeIndexTests
         await index.InsertAsync(writer, key, 100, CancellationToken.None);
 
         // Act / Assert: INSERT holds the exclusive key lock for this transaction.
-        (await index.FindLiveEntryAsync(writer, key, CancellationToken.None)).ShouldBe(100UL);
+        ((await index.FindLiveEntryAsync(writer, key, CancellationToken.None))?.EntryReference).ShouldBe(100UL);
         await harness.CommitAsync(writer);
         var deleter = await harness.BeginAsync();
-        (await index.FindLiveEntryAsync(deleter, key, CancellationToken.None)).ShouldBe(100UL);
+        ((await index.FindLiveEntryAsync(deleter, key, CancellationToken.None))?.EntryReference).ShouldBe(100UL);
         await index.DeleteAsync(deleter, key, 100, CancellationToken.None);
         (await index.FindLiveEntryAsync(deleter, key, CancellationToken.None)).ShouldBeNull();
         await harness.RollbackAsync(deleter);
         var rolledBackInsert = await harness.BeginAsync();
-        (await index.FindLiveEntryAsync(rolledBackInsert, key, CancellationToken.None)).ShouldBe(100UL);
+        ((await index.FindLiveEntryAsync(rolledBackInsert, key, CancellationToken.None))?.EntryReference).ShouldBe(100UL);
         var otherKey = IndexKey.FromInt64(43);
         await index.InsertAsync(rolledBackInsert, otherKey, 200, CancellationToken.None);
-        (await index.FindLiveEntryAsync(rolledBackInsert, otherKey, CancellationToken.None)).ShouldBe(200UL);
+        ((await index.FindLiveEntryAsync(rolledBackInsert, otherKey, CancellationToken.None))?.EntryReference).ShouldBe(200UL);
         await harness.RollbackAsync(rolledBackInsert);
         var reader = await harness.BeginAsync();
         (await index.FindLiveEntryAsync(reader, otherKey, CancellationToken.None)).ShouldBeNull();
@@ -641,7 +641,7 @@ public class BTreeIndexTests
         keys.ShouldBe(keys.Order().ToList());
     }
 
-    // Offsets from BTreeNode's documented body layout, page format 3 (kind at 3, entry
+    // Offsets from BTreeNode's documented body layout, page format 4 (kind at 3, entry
     // count at 4, directory at 32; an internal entry is [u16 keyLen | tiebreaker << 14]
     // [key][tiebreaker attributes][i64 child]). The corruption test below writes a
     // node directly, which needs exactly these.

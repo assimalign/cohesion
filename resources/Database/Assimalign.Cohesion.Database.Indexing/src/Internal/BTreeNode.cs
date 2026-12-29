@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 
 namespace Assimalign.Cohesion.Database.Indexing.Internal;
 
@@ -21,19 +22,19 @@ namespace Assimalign.Cohesion.Database.Indexing.Internal;
 /// 32 : ushort[entryCount]        — directory of entry offsets, in entry order
 /// </code>
 /// <para>
-/// Leaf entry: <c>[u16 keyLen | hasPayload &lt;&lt; 15][key][u64 entryRef][u64 writer][u64 deleter][u16 payloadLen]?[payload]?</c> — the
+/// Leaf entry: <c>[u16 keyLen | hasStep &lt;&lt; 14 | hasPayload &lt;&lt; 15][key][u64 entryRef][u64 writer][u64 deleter][u32 step]?[u16 payloadLen]?[payload]?</c>. The
 /// writer/deleter stamps carry MVCC visibility; deleter 0 means live. Entries are
-/// ordered by their identity <c>(key, entryRef, writer)</c>
+/// ordered by their identity <c>(key, entryRef, writer, step)</c>
 /// (<see cref="BTreeEntryOrder"/>); the deleter is not part of the order, so a
 /// tombstone or its undo never moves an entry.
 /// </para>
 /// <para>
-/// Internal entry: <c>[u16 keyLen | tiebreaker &lt;&lt; 14][key][u64 entryRef]?[u64 writer]?[i64 child]</c>.
+/// Internal entry: <c>[u16 keyLen | tiebreaker &lt;&lt; 14][key][u64 entryRef]?[u64 writer]?[u32 step]?[i64 child]</c>.
 /// The key and its tiebreaker attributes form the separator: a strict upper bound
 /// for every entry left of it and a lower bound for every entry in its child (the
 /// child to its right). The top two bits of the length field count the tiebreaker
-/// attributes the separator keeps — 0 (key only), 1 (key and entry reference) or 2
-/// (key, entry reference and writer) — and an attribute it does not keep reads as
+/// attributes the separator keeps, from zero (key only) to three (including
+/// the step). An attribute it does not keep reads as
 /// minus infinity. A child is addressed by its <em>slot</em>: <c>-1</c> for the
 /// leftmost child, <c>i</c> for the child to the right of separator <c>i</c>.
 /// </para>
@@ -65,15 +66,11 @@ internal readonly ref struct BTreeNode
     internal const ushort Magic = 0x5442;
 
     /// <summary>
-    /// The page format this layout implements. Format 1 (before #1194) ordered
-    /// entries by key alone and had no magic or version bytes; format 2 orders them
-    /// by <c>(key, entry reference, writer)</c> and stores the tiebreaker in
-    /// separators. Format 3 adds optional leaf payloads, excluded from identity and separators.
+    /// The page format this layout implements.
     /// </summary>
-    internal const byte FormatVersion = 3;
+    internal const byte FormatVersion = 4;
 
-    // Deliberately equals Entry << 14: leaves read this bit as payload presence,
-    // while internal nodes read the same bit as the Entry tiebreaker.
+    private const int stepFlag = 0x4000;
     private const int payloadFlag = 0x8000;
 
     internal const byte LeafKind = 1;
@@ -87,10 +84,9 @@ internal readonly ref struct BTreeNode
     internal const int LeafCapacity = Storage.Units.Page.Size - Storage.Units.Page.HeaderSize - directoryOffset;
 
     // The admission budget leaves another header's worth of margin per page and
-    // reserves four bytes per entry. Neither reservation changes the format.
+    // allows for a nonzero step even on a row whose first step takes no bytes.
     internal static int MaxPayloadLength(int keyLength)
-        => (LeafCapacity - directoryOffset) / 2 - DirectorySlotSize - LeafEntrySize(keyLength)
-            - sizeof(uint) - sizeof(ushort);
+        => (LeafCapacity - directoryOffset) / 2 - DirectorySlotSize - LeafEntrySize(keyLength, 1) - sizeof(ushort);
 
     internal BTreeNode(Span<byte> body)
     {
@@ -248,6 +244,7 @@ internal readonly ref struct BTreeNode
             if (deleter == 0) { continue; }
             if (deleter > newest) { newest = deleter; }
             dead++;
+            end += StepBytes(field);
             bytes += end - offset + DirectorySlotSize;
             if ((field & payloadFlag) != 0) { bytes += 2 + BinaryPrimitives.ReadUInt16LittleEndian(_body[end..]); }
         }
@@ -309,33 +306,49 @@ internal readonly ref struct BTreeNode
     internal ulong GetDeleter(int index)
         => BinaryPrimitives.ReadUInt64LittleEndian(_body[(GetValueOffset(index) + 16)..]);
 
+    // Bits 14 and 15 have independent meanings on a leaf.
+    private static int StepBytes(int field) => (field & stepFlag) >> 12;
+
+    internal uint GetStep(int index)
+    {
+        int offset = GetEntryOffset(index);
+        int field = GetLengthField(offset);
+        return (field & stepFlag) == 0 ? 0
+            : BinaryPrimitives.ReadUInt32LittleEndian(_body[(offset + 2 + (field & keyLengthMask) + 24)..]);
+    }
+
+    internal BTreeEntryVersion GetVersion(int index) => new(new(GetWriter(index)), GetStep(index));
+
     internal Span<byte> GetPayload(int index)
     {
         System.Diagnostics.Debug.Assert(IsLeaf);
-        int offset = GetLeafOffsets(index, out int keyLength, out int payloadLength);
-        return payloadLength == 0 ? default : _body.Slice(offset + keyLength + PayloadOffset, payloadLength);
+        int offset = GetLeafOffsets(index, out int keyLength, out int stepBytes, out int payloadLength);
+        return payloadLength == 0 ? default : _body.Slice(offset + keyLength + stepBytes + PayloadOffset, payloadLength);
     }
 
     // Decode once per directory read. Offsets into the body are valid only while pinned.
-    internal int GetLeafOffsets(int index, out int keyLength, out int payloadLength)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int GetLeafOffsets(int index, out int keyLength, out int stepBytes, out int payloadLength)
     {
         int offset = GetEntryOffset(index);
         int field = GetLengthField(offset);
         keyLength = field & keyLengthMask;
+        stepBytes = StepBytes(field);
         payloadLength = (field & payloadFlag) == 0 ? 0
-            : BinaryPrimitives.ReadUInt16LittleEndian(_body[(offset + 2 + keyLength + 24)..]);
+            : BinaryPrimitives.ReadUInt16LittleEndian(_body[(offset + 2 + keyLength + 24 + stepBytes)..]);
         return offset + 2;
     }
 
     internal LeafEntry GetLeafEntry(int index)
     {
-        int offset = GetLeafOffsets(index, out int keyLength, out int payloadLength);
+        int offset = GetLeafOffsets(index, out int keyLength, out int stepBytes, out int payloadLength);
         int value = offset + keyLength;
         var position = BTreeSearchKey.AtEntry(_body.Slice(offset, keyLength),
             BinaryPrimitives.ReadUInt64LittleEndian(_body[value..]),
-            BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]));
+            BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]),
+            stepBytes == 0 ? 0 : BinaryPrimitives.ReadUInt32LittleEndian(_body[(value + 24)..]));
         return new LeafEntry(position, BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 16)..]),
-            payloadLength == 0 ? default : _body.Slice(value + PayloadOffset, payloadLength));
+            payloadLength == 0 ? default : _body.Slice(value + PayloadOffset + stepBytes, payloadLength));
     }
 
     internal readonly ref struct LeafEntry
@@ -350,20 +363,22 @@ internal readonly ref struct BTreeNode
         internal BTreeSearchKey Position { get; }
         internal ulong Deleter { get; }
         internal ReadOnlySpan<byte> Payload { get; }
-        internal int Footprint => DirectorySlotSize + LeafEntrySize(Position.Key.Length, Payload.Length);
+        internal int Footprint => DirectorySlotSize + LeafEntrySize(Position.Key.Length, Position.Step, Payload.Length);
 
         internal void AppendTo(BTreeNode node)
-            => node.InsertLeafEntry(node.EntryCount, Position.Key, Position.EntryReference, Position.Writer, Deleter, Payload);
+            => node.InsertLeafEntry(node.EntryCount, Position.Key, Position.EntryReference, Position.Writer, Position.Step, Deleter, Payload);
     }
 
     internal int LeafEntryFootprint(int index)
     {
-        GetLeafOffsets(index, out int keyLength, out int payloadLength);
-        return DirectorySlotSize + LeafEntrySize(keyLength, payloadLength);
+        GetLeafOffsets(index, out int keyLength, out int stepBytes, out int payloadLength);
+        return DirectorySlotSize + LeafEntrySize(keyLength, 0, payloadLength) + stepBytes;
     }
 
+    internal Span<byte> DeleterBytes(int index) => _body.Slice(GetValueOffset(index) + 16, sizeof(ulong));
+
     internal void SetDeleter(int index, ulong deleter)
-        => BinaryPrimitives.WriteUInt64LittleEndian(_body[(GetValueOffset(index) + 16)..], deleter);
+        => BinaryPrimitives.WriteUInt64LittleEndian(DeleterBytes(index), deleter);
 
     /// <summary>
     /// Gets how many tiebreaker attributes internal entry <paramref name="index"/>
@@ -388,7 +403,11 @@ internal readonly ref struct BTreeNode
         return tiebreaker switch
         {
             BTreeTiebreaker.Reference => BTreeSearchKey.AtReference(key, BinaryPrimitives.ReadUInt64LittleEndian(_body[value..])),
-            BTreeTiebreaker.Entry => BTreeSearchKey.AtEntry(
+            BTreeTiebreaker.Entry => BTreeSearchKey.AtEntry(key,
+                BinaryPrimitives.ReadUInt64LittleEndian(_body[value..]),
+                BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(_body[(value + 16)..])),
+            BTreeTiebreaker.Writer => BTreeSearchKey.AtWriter(
                 key, BinaryPrimitives.ReadUInt64LittleEndian(_body[value..]), BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..])),
             _ => BTreeSearchKey.AtKey(key),
         };
@@ -408,12 +427,13 @@ internal readonly ref struct BTreeNode
 
     /// <summary>
     /// Compares <paramref name="key"/> with leaf entry <paramref name="index"/>'s
-    /// identity <c>(key, entry reference, writer)</c>.
+    /// identity <c>(key, entry reference, writer, step)</c>.
     /// </summary>
     internal int CompareToEntry(in BTreeSearchKey key, int index)
     {
         int offset = GetEntryOffset(index);
-        int keyLength = GetLengthField(offset) & keyLengthMask;
+        int field = GetLengthField(offset);
+        int keyLength = field & keyLengthMask;
         int comparison = key.Key.SequenceCompareTo(_body.Slice(offset + 2, keyLength));
 
         if (comparison != 0)
@@ -426,7 +446,8 @@ internal readonly ref struct BTreeNode
             key,
             BTreeTiebreaker.Entry,
             BinaryPrimitives.ReadUInt64LittleEndian(_body[value..]),
-            BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]));
+            BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]),
+            (field & stepFlag) == 0 ? 0 : BinaryPrimitives.ReadUInt32LittleEndian(_body[(value + 24)..]));
     }
 
     /// <summary>
@@ -451,7 +472,8 @@ internal readonly ref struct BTreeNode
             key,
             tiebreaker,
             tiebreaker >= BTreeTiebreaker.Reference ? BinaryPrimitives.ReadUInt64LittleEndian(_body[value..]) : 0,
-            tiebreaker == BTreeTiebreaker.Entry ? BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]) : 0);
+            tiebreaker >= BTreeTiebreaker.Writer ? BinaryPrimitives.ReadUInt64LittleEndian(_body[(value + 8)..]) : 0,
+            tiebreaker == BTreeTiebreaker.Entry ? BinaryPrimitives.ReadUInt32LittleEndian(_body[(value + 16)..]) : 0);
     }
 
     /// <summary>
@@ -514,8 +536,8 @@ internal readonly ref struct BTreeNode
     /// </summary>
     internal long GetChildAt(int slot) => slot < 0 ? LeftmostChild : GetChild(slot);
 
-    internal static int LeafEntrySize(int keyLength, int payloadLength = 0)
-        => 2 + keyLength + 8 + 8 + 8 + (payloadLength == 0 ? 0 : 2 + payloadLength);
+    internal static int LeafEntrySize(int keyLength, uint step, int payloadLength = 0)
+        => 2 + keyLength + 8 + 8 + 8 + (step == 0 ? 0 : sizeof(uint)) + (payloadLength == 0 ? 0 : 2 + payloadLength);
 
     /// <summary>
     /// Gets the bytes an internal entry takes: the length field, the separator key,
@@ -534,7 +556,8 @@ internal readonly ref struct BTreeNode
     private static int TiebreakerSize(BTreeTiebreaker tiebreaker) => tiebreaker switch
     {
         BTreeTiebreaker.Reference => 8,
-        BTreeTiebreaker.Entry => 16,
+        BTreeTiebreaker.Writer => 16,
+        BTreeTiebreaker.Entry => 20,
         _ => 0,
     };
 
@@ -542,20 +565,25 @@ internal readonly ref struct BTreeNode
     /// Inserts a leaf entry at the given directory position. The caller has verified
     /// free space and the position's order.
     /// </summary>
-    internal void InsertLeafEntry(int index, ReadOnlySpan<byte> key, ulong entryReference, ulong writer, ulong deleter,
+    internal void InsertLeafEntry(int index, ReadOnlySpan<byte> key, ulong entryReference, ulong writer, uint step, ulong deleter,
         ReadOnlySpan<byte> payload = default)
     {
-        int size = LeafEntrySize(key.Length, payload.Length);
+        int size = LeafEntrySize(key.Length, step, payload.Length);
         int offset = DataStart - size;
 
-        BinaryPrimitives.WriteUInt16LittleEndian(_body[offset..], (ushort)(key.Length | (payload.IsEmpty ? 0 : payloadFlag)));
+        BinaryPrimitives.WriteUInt16LittleEndian(_body[offset..], (ushort)(key.Length | (step == 0 ? 0 : stepFlag) | (payload.IsEmpty ? 0 : payloadFlag)));
         key.CopyTo(_body[(offset + 2)..]);
         BinaryPrimitives.WriteUInt64LittleEndian(_body[(offset + 2 + key.Length)..], entryReference);
         BinaryPrimitives.WriteUInt64LittleEndian(_body[(offset + 2 + key.Length + 8)..], writer);
         BinaryPrimitives.WriteUInt64LittleEndian(_body[(offset + 2 + key.Length + 16)..], deleter);
+        int lengthOffset = offset + 2 + key.Length + 24;
+        if (step != 0)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(_body[lengthOffset..], step);
+            lengthOffset += sizeof(uint);
+        }
         if (!payload.IsEmpty)
         {
-            int lengthOffset = offset + 2 + key.Length + 24;
             BinaryPrimitives.WriteUInt16LittleEndian(_body[lengthOffset..], (ushort)payload.Length);
             payload.CopyTo(_body[(lengthOffset + 2)..]);
         }
@@ -584,10 +612,16 @@ internal readonly ref struct BTreeNode
             value += 8;
         }
 
-        if (tiebreaker == BTreeTiebreaker.Entry)
+        if (tiebreaker >= BTreeTiebreaker.Writer)
         {
             BinaryPrimitives.WriteUInt64LittleEndian(_body[value..], separator.Writer);
             value += 8;
+        }
+
+        if (tiebreaker == BTreeTiebreaker.Entry)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(_body[value..], separator.Step);
+            value += sizeof(uint);
         }
 
         BinaryPrimitives.WriteInt64LittleEndian(_body[value..], child);
