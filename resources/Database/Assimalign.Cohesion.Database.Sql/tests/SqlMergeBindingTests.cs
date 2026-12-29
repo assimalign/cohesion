@@ -75,13 +75,13 @@ public sealed class SqlMergeBindingTests
         sql[diagnostic.Start!.Value..diagnostic.End!.Value].ShouldBe(clause);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: preserved sides determine the association tree (#1715)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: preserved sides determine the order and shape of the join (#1715)")]
     [InlineData("WHEN MATCHED THEN DELETE", SqlJoinType.Inner)]
     [InlineData("WHEN NOT MATCHED THEN INSERT (id,v) VALUES(s.id,s.v)", SqlJoinType.RightOuter)]
     [InlineData("WHEN NOT MATCHED BY SOURCE THEN DELETE", SqlJoinType.LeftOuter)]
     [InlineData("WHEN NOT MATCHED THEN INSERT DEFAULT VALUES WHEN NOT MATCHED BY SOURCE THEN DELETE", SqlJoinType.FullOuter)]
     [InlineData("WHEN NOT MATCHED THEN DO NOTHING WHEN NOT MATCHED BY SOURCE THEN DO NOTHING", SqlJoinType.Inner)]
-    public async Task Plan_MatchKinds_ShouldChooseAssociationTreeAsync(string actions, SqlJoinType kind)
+    public async Task Plan_MatchKinds_ShouldChooseAssociationJoinAsync(string actions, SqlJoinType kind)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("merge-shape", new());
@@ -98,15 +98,28 @@ public sealed class SqlMergeBindingTests
 
         // Assert
         var source = plan.Source;
-        source.TargetBinding.ShouldBe(0);
-        source.Associations.Bindings.Select(binding => binding.Offset).ShouldBe([0, 2]);
-        source.Associations.Tree!.Step!.Kind.ShouldBe(kind);
-        source.Associations.Tree.Left!.Binding.ShouldBe(kind == SqlJoinType.RightOuter ? 1 : 0);
-        plan.ReturningActionOrdinal.ShouldBe(4);
+        bool first = kind is SqlJoinType.Inner or SqlJoinType.RightOuter;
+        source.TargetBinding.ShouldBe(first ? 1 : 0);
+        source.Target.IsTarget.ShouldBeTrue();
+        source.Associations.Bindings.Select(binding => binding.Offset).ShouldBe(first ? [0, 2] : [0, 4]);
+        source.Associations.Bindings[^1].TracksPresence.ShouldBe(!first);
+        if (kind == SqlJoinType.FullOuter)
+        {
+            source.Associations.Tree!.Step!.Kind.ShouldBe(kind);
+            source.Associations.Tree.Left!.Binding.ShouldBe(0);
+        }
+        else
+        {
+            source.Associations.Tree.ShouldBeNull();
+            source.Associations.Steps.ShouldHaveSingleItem().Kind.ShouldBe(kind == SqlJoinType.Inner ? kind : SqlJoinType.LeftOuter);
+        }
+        plan.ReturningActionOrdinal.ShouldBe(first ? 6 : 7);
+        details.ShouldContain(detail => detail != null && detail.Contains($"join={kind};"));
         plan.Returning!.Select(projection => projection.Type).ShouldBe([DatabaseType.Int32, DatabaseType.Int32, DatabaseType.String, DatabaseType.String]);
         plan.Returning![0].IsNullable.ShouldBeFalse();
-        plan.Returning![2].Value.ShouldBeOfType<SqlBoundSlot>().Ordinal.ShouldBe(4);
-        var inputRow = new object?[] { 1, 2, 3, 4, "UPDATE" };
+        plan.Returning![2].Value.ShouldBeOfType<SqlBoundSlot>().Ordinal.ShouldBe(plan.ReturningActionOrdinal);
+        var inputRow = new object?[plan.ReturningActionOrdinal + 1];
+        inputRow[^1] = "UPDATE";
         SqlExpressionEvaluator.ForExecution(null).Evaluate(plan.Returning![3].Value!, inputRow).ShouldBe("UPDATE");
         details.ShouldContain(detail => detail != null && detail.Contains("actions=written_order"));
         details.Count(detail => detail != null && detail.StartsWith("order=")).ShouldBe(plan.Actions.Count);
@@ -306,7 +319,7 @@ public sealed class SqlMergeBindingTests
         plan.Source.Associations.Columns.Skip(1).ShouldAllBe(column => column.IsNullable);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: hashless LEFT and normalized RIGHT associations remain available (#1715)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: one-sided joins without equality use flat left joins (#1715)")]
     [InlineData("WHEN NOT MATCHED BY SOURCE THEN DELETE", SqlJoinType.LeftOuter)]
     [InlineData("WHEN NOT MATCHED THEN INSERT VALUES(s.id,s.v)", SqlJoinType.RightOuter)]
     public async Task Plan_HashlessOneSidedAssociation_ShouldBindAndExplainAsync(string action, SqlJoinType kind)
@@ -325,11 +338,12 @@ public sealed class SqlMergeBindingTests
         await foreach (var row in explanation.GetRowsAsync(CancellationToken.None)) { details.Add(row.GetString(5)); }
 
         // Assert
-        var tree = plan.Source.Associations.Tree!;
-        tree.Step!.Kind.ShouldBe(kind);
-        tree.Step.Hash.ShouldBeNull();
-        tree.Left!.Binding.ShouldBe(kind == SqlJoinType.RightOuter ? 1 : 0);
-        details.ShouldContain(detail => detail != null && detail.Contains(kind + "; NestedLoop"));
+        plan.Source.Associations.Tree.ShouldBeNull();
+        var step = plan.Source.Associations.Steps.ShouldHaveSingleItem();
+        step.Kind.ShouldBe(SqlJoinType.LeftOuter);
+        step.Hash.ShouldBeNull();
+        plan.Source.TargetBinding.ShouldBe(kind == SqlJoinType.RightOuter ? 1 : 0);
+        details.ShouldContain(detail => detail != null && detail.Contains("LeftOuter; NestedLoop"));
         var applied = await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
         applied.AffectedCount.ShouldBe(0);
     }

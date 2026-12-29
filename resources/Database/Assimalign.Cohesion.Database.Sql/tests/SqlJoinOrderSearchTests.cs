@@ -215,16 +215,16 @@ public sealed class SqlJoinOrderSearchTests
     public Task Cost_ExactLateralGraph_ShouldPreserveDependencyOrder()
         => SqlLateralOracleTests.AssertDependencyOrderAsync(2);
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: DML source search fixes the target boundary and matches written execution (#1629)")]
-    [InlineData("UPDATE t SET v=c.v FROM a JOIN c ON a.id=c.id WHERE t.id=c.id", false)]
-    [InlineData("DELETE FROM t USING a JOIN c ON a.id=c.id WHERE t.id=c.id", false)]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: DML searches all inner inputs and matches written execution (#1629)")]
+    [InlineData("UPDATE t SET v=c.v FROM a JOIN c ON a.id=c.id WHERE t.id=c.id", true)]
+    [InlineData("DELETE FROM t USING a JOIN c ON a.id=c.id WHERE t.id=c.id", true)]
     [InlineData("UPDATE t SET v=c.v FROM a JOIN c ON a.id=c.id AND c.id=1 WHERE t.v=11", true)]
     [InlineData("DELETE FROM t USING a JOIN c ON a.id=c.id AND c.id=1 WHERE t.v=11", true)]
-    [InlineData("MERGE INTO t USING a JOIN c ON a.id=c.id ON t.id=c.id WHEN MATCHED THEN UPDATE SET v=c.v WHEN NOT MATCHED THEN INSERT(id,v) VALUES(c.id,c.v) WHEN NOT MATCHED BY SOURCE THEN DELETE", true)]
-    [InlineData("UPDATE t SET v=c.v FROM a JOIN b ON a.id=b.id JOIN c ON b.id=c.id WHERE t.id=c.id", false)]
-    [InlineData("DELETE FROM t USING a JOIN b ON a.id=b.id JOIN c ON b.id=c.id WHERE t.id=c.id", false)]
+    [InlineData("MERGE INTO t USING a JOIN c ON a.id=c.id ON t.id=c.id WHEN MATCHED THEN UPDATE SET v=c.v WHEN NOT MATCHED THEN INSERT(id,v) VALUES(c.id,c.v) WHEN NOT MATCHED BY SOURCE THEN DELETE", false)]
+    [InlineData("UPDATE t SET v=c.v FROM a JOIN b ON a.id=b.id JOIN c ON b.id=c.id WHERE t.id=c.id", true)]
+    [InlineData("DELETE FROM t USING a JOIN b ON a.id=b.id JOIN c ON b.id=c.id WHERE t.id=c.id", true)]
     [InlineData("MERGE INTO t USING a JOIN b ON a.id=b.id JOIN c ON b.id=c.id ON t.id=c.id WHEN MATCHED THEN UPDATE SET v=c.v", true)]
-    [InlineData("MERGE INTO t USING a JOIN b ON a.id=b.id JOIN c ON b.id=c.id ON t.id=c.id WHEN MATCHED THEN UPDATE SET v=c.v WHEN NOT MATCHED THEN INSERT(id,v) VALUES(c.id,c.v) WHEN NOT MATCHED BY SOURCE THEN DELETE", true)]
+    [InlineData("MERGE INTO t USING a JOIN b ON a.id=b.id JOIN c ON b.id=c.id ON t.id=c.id WHEN MATCHED THEN UPDATE SET v=c.v WHEN NOT MATCHED THEN INSERT(id,v) VALUES(c.id,c.v) WHEN NOT MATCHED BY SOURCE THEN DELETE", false)]
     public async Task ExecuteAsync_DmlSources_ShouldMatchWrittenOracle(string sql, bool search)
     {
         // Arrange
@@ -255,15 +255,17 @@ public sealed class SqlJoinOrderSearchTests
                     if (search)
                     {
                         var join = source.Associations.ShouldBeOfType<SqlSearchedJoinPlan>();
-                        join.SourceOnly.ShouldBeTrue();
-                        if (join.Tree is { } tree) { (tree.Left!.Binding == 0 || tree.Right!.Binding == 0).ShouldBeTrue(); }
-                        else { join.FirstBinding.ShouldBe(0); }
+                        join.Tree.ShouldBeNull();
+                        join.ChosenOrder.ShouldContain("t");
+                        join.Steps.Select(step => step.Binding).Prepend(join.FirstBinding).Order()
+                            .ShouldBe(Enumerable.Range(0, join.Bindings.Count));
+                        join.States.ShouldBe((1 << join.Bindings.Count) - 1);
                     }
                     else
                     {
                         var join = source.Associations.ShouldBeOfType<SqlJoinPlan>();
-                        join.FirstBinding.ShouldBe(0);
-                        join.Steps.Select(step => step.Binding).ShouldBe(Enumerable.Range(1, join.Bindings.Count - 1));
+                        join.Tree.ShouldNotBeNull().Step!.Kind.ShouldBe(SqlJoinType.FullOuter);
+                        join.Tree.Left!.Binding.ShouldBe(source.TargetBinding);
                     }
                 }
                 _ = await executor.ExecuteAsync(selected, context, CancellationToken.None);
@@ -422,7 +424,7 @@ public sealed class SqlJoinOrderSearchTests
         var root = new SqlJoinStep(1, SqlJoinType.Inner, terms[2], null)
         { Hash = SqlPlanner.HashKeys(terms[2], written.Bindings, written.Columns, 1, fullFrame: true, innerMask: 10) };
         var tree = new SqlJoinTree(-1, new(-1, new(0), new(2), left), new(-1, new(1), new(3), right), root);
-        var searched = new SqlSearchedJoinPlan(written with { Tree = tree, Steps = [left, right, root], Where = null }, 15, 50, 0, "((a,c),(b,d))", true, false);
+        var searched = new SqlSearchedJoinPlan(written with { Tree = tree, Steps = [left, right, root], Where = null }, 15, 50, 0, "((a,c),(b,d))", true);
         var transaction = await database.Coordinator.BeginAsync(IsolationLevel.ReadCommitted, CancellationToken.None);
         try
         {

@@ -43,9 +43,9 @@ public sealed class SqlDmlSourceBindingTests
             : ["id", "v", "label", "id", "id", "amount", "label", "id"];
         returning.Select(column => column.Name).ShouldBe(names);
         var source = (delete ? ((SqlDeletePlan)plan).Source : ((SqlUpdatePlan)plan).Source).ShouldNotBeNull();
-        source.Associations.Columns.Count.ShouldBe(8);
-        source.VisibleOrdinals.ShouldBe(usingJoin ? [0, 1, 3, 2, 5, 6, 7] : [0, 1, 2, 3, 4, 5, 6, 7]);
-        if (usingJoin) { returning[2].Value.ShouldBeOfType<SqlBoundColumn>().Ordinal.ShouldBe(3); }
+        source.Associations.Columns.Count.ShouldBe(10);
+        source.VisibleOrdinals.ShouldBe(usingJoin ? [0, 1, 5, 4, 7, 8, 9] : [0, 1, 4, 5, 6, 7, 8, 9]);
+        if (usingJoin) { returning[2].Value.ShouldBeOfType<SqlBoundColumn>().Ordinal.ShouldBe(5); }
         returning.Select(column => column.Type).ShouldBe(usingJoin
             ? [DatabaseType.Int32, DatabaseType.Int32, DatabaseType.Int32, DatabaseType.String, DatabaseType.Decimal, DatabaseType.String, DatabaseType.Int32]
             : [DatabaseType.Int32, DatabaseType.Int32, DatabaseType.String, DatabaseType.Int32, DatabaseType.Int32, DatabaseType.Decimal, DatabaseType.String, DatabaseType.Int32]);
@@ -87,24 +87,24 @@ public sealed class SqlDmlSourceBindingTests
         join.Bindings[0].Reference.Alias.ShouldBe("x");
         join.Bindings[2].Reference.Alias.ShouldBe("y");
         join.Bindings[0].Source.Table!.ObjectId.ShouldBe(join.Bindings[2].Source.Table!.ObjectId);
-        join.Bindings.Select(binding => binding.Offset).ShouldBe([0, 2, 4]);
+        join.Bindings.Select(binding => binding.Offset).ShouldBe([0, 4, 6]);
         join.Projections.Count.ShouldBe(6);
         join.Where.ShouldNotBeNull();
         returning.ShouldNotBeNull();
         returning.Select(column => column.Name).ShouldBe(["id", "v", "id", "label", "id", "v", "source_label", "v"]);
         returning[1].IsNullable.ShouldBeFalse();
-        returning[3].ColumnOrdinal.ShouldBe(3);
+        returning[3].ColumnOrdinal.ShouldBe(5);
         returning[3].Type.ShouldBe(DatabaseType.String);
         returning[3].MaxLength.ShouldBe(23);
-        returning[5].ColumnOrdinal.ShouldBe(5);
+        returning[5].ColumnOrdinal.ShouldBe(7);
         returning[5].IsNullable.ShouldBeTrue();
-        returning[6].ColumnOrdinal.ShouldBe(3);
-        returning[7].ColumnOrdinal.ShouldBe(5);
+        returning[6].ColumnOrdinal.ShouldBe(5);
+        returning[7].ColumnOrdinal.ShouldBe(7);
         if (!delete)
         {
             var assignment = ((SqlUpdatePlan)plan).Assignments.ShouldHaveSingleItem();
             assignment.Ordinal.ShouldBe(1);
-            assignment.Value.ShouldBeOfType<SqlBoundColumn>().Ordinal.ShouldBe(5);
+            assignment.Value.ShouldBeOfType<SqlBoundColumn>().Ordinal.ShouldBe(7);
         }
     }
 

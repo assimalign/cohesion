@@ -71,12 +71,12 @@ public sealed class SqlHiddenVersionTests
     [InlineData("SELECT a.id FROM t a JOIN one ON one.id = a.val")]
     [InlineData("UPDATE t SET val = val + 1 WHERE val < 0")]
     [InlineData("DELETE FROM t WHERE val < 0")]
-    [InlineData("UPDATE t SET val = one.id FROM one WHERE one.id = t.val AND t.id < 0")]
-    [InlineData("MERGE INTO t USING one ON one.id = t.val WHEN MATCHED THEN DELETE")]
+    [InlineData("UPDATE t SET val = one.id FROM one WHERE one.id = t.val AND t.id < 0", 5)]
+    [InlineData("MERGE INTO t USING one ON one.id = t.val WHEN MATCHED THEN DELETE", 5)]
     [InlineData("ALTER TABLE t ADD CONSTRAINT positive CHECK (id > 0)")]
     [InlineData("ALTER TABLE t ALTER COLUMN val TYPE BIGINT")]
     [InlineData("CREATE INDEX words ON t USING FULLTEXT(label)")]
-    public async Task ExecuteAsync_MostVersionsHidden_ShouldDecodeOnlyTheVisibleOnes(string sql)
+    public async Task ExecuteAsync_MostVersionsHidden_ShouldDecodeOnlyTheVisibleOnes(string sql, int width = 3)
     {
         // Arrange
         await using var engine = CreateEngine();
@@ -87,8 +87,8 @@ public sealed class SqlHiddenVersionTests
         await session.ExecuteAsync("INSERT INTO one VALUES (-5)");
         CountVersions(database).ShouldBe(rows * (updates + 1));
 
-        // Act: a row of the other table has one value.
-        int decoded = await CountDecodedAsync(3, () => session.ExecuteAsync(sql).AsTask());
+        // Act: a row of the other table has one value. A target has two extra cells.
+        int decoded = await CountDecodedAsync(width, () => session.ExecuteAsync(sql).AsTask());
 
         // Assert
         _output.WriteLine($"{sql}: {decoded} of {rows * (updates + 1)} versions decoded");
@@ -212,9 +212,9 @@ public sealed class SqlHiddenVersionTests
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Hidden versions: Should decode no row that an index entry leads to and its own stamps hide")]
     [InlineData("SELECT label FROM t WHERE id = 7", "seek:ids")]
-    [InlineData("SELECT label FROM t WHERE id = 7 FOR UPDATE", "seek:ids")]
+    [InlineData("SELECT label FROM t WHERE id = 7 FOR UPDATE", "seek:ids", 5)]
     [InlineData("SELECT label FROM t WHERE to_tsvector(label) @@ to_tsquery('seventh')", "fulltext:words")]
-    public async Task ExecuteAsync_HiddenRowBehindItsIndexEntry_ShouldDecodeNoRow(string sql, string accessPath)
+    public async Task ExecuteAsync_HiddenRowBehindItsIndexEntry_ShouldDecodeNoRow(string sql, string accessPath, int width = 3)
     {
         // Arrange: the entries keep their own stamps. A row of a later transaction that took the
         // slot between the read of the entry and the read of the row looks like this one.
@@ -227,12 +227,12 @@ public sealed class SqlHiddenVersionTests
         await session.ExecuteAsync("CREATE INDEX words ON t USING FULLTEXT(label)");
         object?[][] before = [];
         object?[][] after = [];
-        int decodedBefore = await CountDecodedAsync(3, async () => before = await SqlPartialIndexTests.Rows(session, sql));
+        int decodedBefore = await CountDecodedAsync(width, async () => before = await SqlPartialIndexTests.Rows(session, sql));
         session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe(accessPath);
         Rewrite(database, id: 7, val: 7, static record => SqlRowCodec.WithDeleter(record, SqlRowCodec.ReadStamps(record).Writer));
 
         // Act
-        int decodedAfter = await CountDecodedAsync(3, async () => after = await SqlPartialIndexTests.Rows(session, sql));
+        int decodedAfter = await CountDecodedAsync(width, async () => after = await SqlPartialIndexTests.Rows(session, sql));
 
         // Assert
         before.Single().ShouldBe(["the seventh"]);

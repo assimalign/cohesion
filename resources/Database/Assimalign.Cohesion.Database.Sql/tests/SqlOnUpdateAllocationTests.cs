@@ -1,5 +1,6 @@
 #if !DEBUG
 using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,8 +25,8 @@ public sealed class SqlOnUpdateAllocationTests
     [InlineData("INSERT INTO t VALUES(1,1) ON CONFLICT(id) DO UPDATE SET v=excluded.v", "", 1_476_568L)]
     [InlineData("INSERT INTO p VALUES(2,2,2) ON CONFLICT(id) DO UPDATE SET k=excluded.k", "DELETE FROM p WHERE id=2", 1_619_496L)]
     [InlineData("DELETE FROM t WHERE id=1", "INSERT INTO t VALUES(1,1)", 1_307_072L)]
-    [InlineData("UPDATE p SET v=v WHERE id=1", "", 2_076_760L)]
-    public async Task ExecuteAsync_NoActionCanFire_ShouldKeepBaseAllocations(string sql, string reset, long baseline)
+    [InlineData("UPDATE p SET v=v WHERE id=1", "", 2_076_760L, 1_572_952L)]
+    public async Task ExecuteAsync_NoActionCanFire_ShouldKeepBaseAllocations(string sql, string reset, long baseline, long? exact = null)
     {
         // Arrange: reset outside each measurement so every request performs its advertised write.
         // Page write-back can drain the journal during warm-up and move a buffer resize
@@ -56,6 +57,9 @@ public sealed class SqlOnUpdateAllocationTests
         // Assert
         _output.WriteLine($"{sql}: {minimum} B/64 = {minimum / 64.0:F4} B/request");
         minimum.ShouldBeLessThanOrEqualTo(baseline);
+        // A plain key update keeps the same allocation with both row shapes available.
+        if (exact is long expected && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        { minimum.ShouldBe(expected); }
 
         long Measure(int count)
         {

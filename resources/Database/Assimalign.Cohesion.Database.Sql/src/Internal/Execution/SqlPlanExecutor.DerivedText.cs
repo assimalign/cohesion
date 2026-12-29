@@ -55,7 +55,7 @@ internal sealed partial class SqlPlanExecutor
     private async IAsyncEnumerable<object?[]> EnumerateJoinRowsWithRestartAsync(SqlJoinPlan plan, SqlStatementContext statement,
         bool[] sharedColumns, [EnumeratorCancellation] CancellationToken cancellationToken,
         IReadOnlyDictionary<SqlDerivedRelation, List<object?[]>>? derivedRows,
-        (int Binding, IReadOnlyList<object?[]> Rows)? dmlTarget, bool streamRoot, SqlDatabaseSession? spillOwner)
+        bool streamRoot, SqlDatabaseSession? spillOwner)
     {
         var rows = Start(plan);
         SqlBoundExpression? moved = null;
@@ -100,7 +100,7 @@ internal sealed partial class SqlPlanExecutor
         finally { await rows.DisposeAsync().ConfigureAwait(false); }
 
         IAsyncEnumerator<object?[]> Start(SqlJoinPlan started)
-            => EnumerateJoinPlanRowsAsync(started, statement, sharedColumns, cancellationToken, derivedRows, dmlTarget, streamRoot, spillOwner)
+            => EnumerateJoinPlanRowsAsync(started, statement, sharedColumns, cancellationToken, derivedRows, streamRoot, spillOwner)
                 .GetAsyncEnumerator(cancellationToken);
     }
 

@@ -8,6 +8,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(SqlDmlMemory.DebugView))]
 internal class SqlDmlMemory : IDisposable
 {
+    private const int slotBytes = 160;
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
     private readonly Dictionary<object, Entry> _objects = new(ReferenceEqualityComparer.Instance);
@@ -59,14 +60,40 @@ internal class SqlDmlMemory : IDisposable
     // objects before Add reserves the row, then restore ownership after Dispose releases it.
     internal void HashRow(object?[] row, bool adding)
     {
-        long bytes = 24L + 8L * row.Length;
-        Track(row, bytes, retain: false, adding ? bytes : -bytes);
-        foreach (var value in row)
+        long arrayBytes = 24L + 8L * row.Length;
+        int done = -1;
+        try
         {
-            if (value is null) { continue; }
-            bytes = SqlHashJoinTable.ValueBytes(value);
-            Track(value, bytes, retain: false, adding ? bytes : -bytes);
+            Track(row, arrayBytes, retain: false, adding ? arrayBytes : -arrayBytes);
+            for (done = 0; done < row.Length; done++)
+            {
+                if (row[done] is not { } value) { continue; }
+                long bytes = SqlHashJoinTable.ValueBytes(value);
+                Track(value, bytes, retain: false, adding ? bytes : -bytes);
+            }
         }
+        catch (SqlExecutionException) when (adding)
+        {
+            // The refused row can go straight to a run. Undo even a partial
+            // registration before handing off the previously admitted prefix.
+            if (done >= 0) { Track(row, arrayBytes, retain: false, -arrayBytes); }
+            for (int i = 0; i < done; i++)
+            {
+                if (row[i] is not { } value) { continue; }
+                long bytes = SqlHashJoinTable.ValueBytes(value);
+                Track(value, bytes, retain: false, -bytes);
+            }
+            throw;
+        }
+    }
+
+    internal void ReleaseSpilledSlots()
+    {
+        // The sort workspace now needs the space for the exported build's
+        // references. Other live builds and selected rows keep their entries.
+        _objects.TrimExcess();
+        Release((long)slotBytes * (_slots - _objects.Count));
+        _slots = _objects.Count;
     }
 
     private protected virtual void Track(object value, long bytes, bool retain, long hashChange)
@@ -75,7 +102,7 @@ internal class SqlDmlMemory : IDisposable
         {
             // Covers dictionary entries/buckets, including simultaneous old/new arrays at
             // growth. The ledger itself must never become an unaccounted retained buffer.
-            Reserve(160);
+            Reserve(slotBytes);
             _slots++;
         }
         long previous = entry.Retained ? Math.Max(0, entry.Bytes - entry.HashBytes) : 0;

@@ -24,6 +24,7 @@ internal sealed partial class SqlPlanExecutor
             SqlDeletePlan { Source: null, Access: SqlEmptyPath or SqlIndexSeekPath { IsUniqueEquality: true } } => null,
             SqlUpdatePlan p => p.Source is null ? TableTerm(p.Table, p.Where, queries) : Find(p.Source.Associations, queries),
             SqlDeletePlan p => p.Source is null ? TableTerm(p.Table, p.Where, queries) : Find(p.Source.Associations, queries),
+            SqlMergePlan p => Find(p.Source.Associations, queries),
             SqlJoinPlan { Tree: null, IsEmpty: false } p => JoinTerm(p, queries),
             SqlGroupPlan p => Find(p.Input, queries),
             SqlWindowAggregatePlan p => Find(p.Input, queries),
@@ -114,7 +115,7 @@ internal sealed partial class SqlPlanExecutor
         long bytes = 0;
         var bound = Bind(input);
         if (bytes != 0 && !TryReserveKeys()) { bound = input; }
-        return access.Keep(CostCore(bound, statement, token, relations: null, JoinedDml(bound), access.CanSpill,
+        return access.Keep(CostCore(bound, statement, token, relations: null, access.CanSpill,
             queryKeys: access.IsRepeated ? QueryKeys.FixedOrder : QueryKeys.Unbound), frame.StatementValues);
 
         // Keys take at most a sixteenth of the memory. Without room for them the level reads as without its subqueries.
@@ -169,8 +170,9 @@ internal sealed partial class SqlPlanExecutor
             SqlSelectPlan p => p with { Access = Keys(p.Table, p.Access, p.Where) },
             SqlUpdatePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
             SqlDeletePlan { Source: null } p => p with { Access = Keys(p.Table, p.Access, p.Where) },
-            SqlUpdatePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations) } },
-            SqlDeletePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations) } },
+            SqlUpdatePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations, routes: !access.IsRepeated) } },
+            SqlDeletePlan { Source: { } source } p => p with { Source = source with { Associations = Join(source.Associations, routes: !access.IsRepeated) } },
+            SqlMergePlan p => p with { Source = p.Source with { Associations = Join(p.Source.Associations, routes: !access.IsRepeated) } },
             SqlJoinPlan join => Join(join, routes: !access.IsRepeated),
             SqlGroupPlan p => p with { Input = Bind(p.Input) },
             SqlWindowAggregatePlan p => p with { Input = Bind(p.Input) },

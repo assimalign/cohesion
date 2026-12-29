@@ -95,7 +95,8 @@ public sealed partial class SqlSortSpillConformanceTests
                     measured.ShouldBe(shape switch
                     {
                         0 => 158256000L,
-                        1 => 86760000L,
+                        // Removing the DML target argument saves 72 bytes per flat join.
+                        1 => 86688000L,
                         2 => 104744000L,
                         3 => 15835200L,
                         4 => 123336000L,

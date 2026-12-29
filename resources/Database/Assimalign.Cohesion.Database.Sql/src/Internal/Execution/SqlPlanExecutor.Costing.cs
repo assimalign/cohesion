@@ -29,9 +29,6 @@ internal sealed partial class SqlPlanExecutor
         bool forceHeapForCoveredReads)
     {
         if (StatementInput(plan) is SqlRelationPlan) { statement.Metrics.MeasureSelectReads(); }
-        // LockRows requires heap identities and normalized join leaves. Preserve the
-        // same relation objects in WITH and its readers across this boundary.
-        if (StatementInput(plan) is SqlLockRowsPlan && plan is SqlWithPlan) { return plan; }
         if (plan is SqlSelectPlan { Access: SqlEmptyPath }) { return plan; }
         if (plan is SqlSelectPlan { Access: SqlFullTextPath }) { return plan; }
         if (plan is SqlSelectPlan select)
@@ -48,7 +45,7 @@ internal sealed partial class SqlPlanExecutor
                 not SqlOrderedIndexPath { Keys.Count: 1, Cost.Alternatives.Count: 1 })
             {
                 var ranked = (SqlSelectPlan)CostCore(select, statement, cancellationToken,
-                    new(ReferenceEqualityComparer.Instance), false, false, canCover: true);
+                    new(ReferenceEqualityComparer.Instance), false, canCover: true);
                 return ranked.Access is not SqlSpatialPath && FindCoveredAccess(ranked, cancellationToken) is { } leaf
                     ? ranked with { Access = forceHeapForCoveredReads ? leaf with { FetchHeap = true } : leaf } : ranked;
             }
@@ -66,11 +63,11 @@ internal sealed partial class SqlPlanExecutor
         // CTAS costs its source during execution under the enclosing statement's decision.
         bool canSpill = (ValueSpillMode == SqlValueSpillMode.Unbound ? plan.ValueSpillMode != SqlValueSpillMode.None : CanSpillValues)
             && _definitions is { StatementMemoryBudget: >= 262144, Engine.TempSpace: not null } &&
-            StatementInput(plan) is SqlRelationPlan or SqlInsertSelectPlan;
+            (StatementInput(plan) is SqlRelationPlan or SqlInsertSelectPlan || JoinedDml(plan));
         if (!plan.ContainsRecursion)
-        { return CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), JoinedDml(plan), canSpill); }
+        { return CostCore(plan, statement, cancellationToken, new(ReferenceEqualityComparer.Instance), canSpill); }
         var relations = new RecursiveRelations();
-        var costed = CostCore(plan, statement, cancellationToken, relations, JoinedDml(plan), canSpill);
+        var costed = CostCore(plan, statement, cancellationToken, relations, canSpill);
         // A query that kept its plan names the relations it was bound to, and the rest of the
         // statement names costed ones. A recursive query must not run under two names.
         return relations.DefinitionChanged ? plan : costed;
@@ -94,13 +91,16 @@ internal sealed partial class SqlPlanExecutor
 
     // Without a map of relations, the plan names costed relations and keeps them.
     private SqlPlan CostCore(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken,
-        Dictionary<SqlDerivedRelation, SqlDerivedRelation>? relations, bool retainedFrames, bool canSpill,
-        bool repeated = false, QueryKeys queryKeys = QueryKeys.Unbound, bool canCover = false)
+        Dictionary<SqlDerivedRelation, SqlDerivedRelation>? relations, bool canSpill,
+        bool repeated = false, QueryKeys queryKeys = QueryKeys.Unbound, bool canCover = false, bool readsAll = false)
     {
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         cancellationToken.ThrowIfCancellationRequested();
         bool definitionChanged = false;
         bool inputCanSpill = canSpill && InputCanSpill(plan);
+        // Beside a recursive query a join reads one row at a time in its written order, so a
+        // LIMIT ends it. The join of a write has no LIMIT.
+        bool fixedOrder = queryKeys == QueryKeys.FixedOrder || relations is RecursiveRelations && !readsAll;
         bool spatialFilter = plan switch
         {
             SqlSelectPlan select => MayUseSpatial(select.Where),
@@ -113,22 +113,15 @@ internal sealed partial class SqlPlanExecutor
                 ? p with { Input = CostSelect(scan, p) }
                 : p with { Input = (SqlRelationPlan)Rewrite(p.Input) },
             SqlSelectPlan p => CostSelect(p, canCover: canCover),
-            SqlLockRowsPlan p => p with { Input = p.Input switch
-            {
-                SqlSelectPlan scan => CostSelect(scan),
-                SqlJoinPlan joined => joined with { Inputs = joined.Inputs.MapToArray((input, i) =>
-                    joined.Bindings[i].Source.Table is { } table ? input with { Access = Choose(table, input.Access) } : input) },
-                _ => p.Input,
-            } },
+            SqlLockRowsPlan p => p with { Input = (SqlRelationPlan)Rewrite(p.Input) },
             SqlUpdatePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlDeletePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
             SqlMergePlan p => p with
             {
                 Source = RewriteDmlSource(p.Source)!,
-                Actions = p.Actions.Exists(action => action.Queries.Count != 0)
-                    ? p.Actions.MapToArray(action => action with { Queries = RewriteQueries(action.Queries) }) : p.Actions,
+                Actions = relations is null ? p.Actions : RewriteActions(p.Actions),
             },
-            SqlRoutedJoinPlan p when relations is not RecursiveRelations && queryKeys != QueryKeys.FixedOrder => CostRoutedJoin(p),
+            SqlRoutedJoinPlan p when !fixedOrder => CostRoutedJoin(p),
             SqlJoinPlan p => CostJoin(p),
             SqlRowScanPlan p when p.Body is not null || p.Queries.Count != 0 => p with
             {
@@ -195,7 +188,7 @@ internal sealed partial class SqlPlanExecutor
             var rewritten = child is SqlSelectPlan { Access: SqlScanPath and not SqlKeyedIndexPath and not SqlOuterSeekPath { Fallback: SqlIndexSeekPath } } scan &&
                     !MayUseSpatial(scan.Where) ||
                 child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, IsUniqueEquality: true } }
-                    ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames, childCanSpill, repeated || correlated,
+                    ? child : CostCore(child, statement, cancellationToken, relations, childCanSpill, repeated || correlated,
                         storedView ? QueryKeys.StoredView : queryKeys);
             return rewritten is SqlNearestSelectPlan nearest ? ChooseNearest(nearest, statement, cancellationToken) : rewritten;
         }
@@ -207,12 +200,22 @@ internal sealed partial class SqlPlanExecutor
                 Query = RewriteQuery(query.Query, query.Kind == SqlSubqueryKind.Set ? canSpill : inputCanSpill && RunsWithFiles(query), query.IsCorrelated),
             });
 
+        // The queries of the actions wait for no other query of the statement.
+        IReadOnlyList<SqlMergeActionPlan> RewriteActions(IReadOnlyList<SqlMergeActionPlan> actions)
+            => actions.Exists(action => action.Queries.Count != 0)
+                ? actions.MapToArray(action => action with { Queries = RewriteQueries(action.Queries) }) : actions;
+
         // The rows of a relation are kept under its object. A level that is costed later names the same objects as the others.
         SqlPlan NameRelations(SqlPlan level) => level switch
         {
             SqlJoinPlan p => NameJoinRelations(p),
             SqlUpdatePlan { Source: { } source } p => p with { Source = source with { Associations = NameJoinRelations(source.Associations) } },
             SqlDeletePlan { Source: { } source } p => p with { Source = source with { Associations = NameJoinRelations(source.Associations) } },
+            SqlMergePlan p => p with
+            {
+                Source = p.Source with { Associations = NameJoinRelations(p.Source.Associations) },
+                Actions = RewriteActions(p.Actions),
+            },
             SqlGroupPlan p => p with { Input = NameRelations(p.Input) },
             SqlWindowAggregatePlan p => p with { Input = NameRelations(p.Input) },
             SqlLockRowsPlan p => p with { Input = (SqlRelationPlan)NameRelations(p.Input) },
@@ -255,7 +258,11 @@ internal sealed partial class SqlPlanExecutor
         }
 
         SqlDmlSource? RewriteDmlSource(SqlDmlSource? source)
-            => source is null ? null : source with { Associations = CostJoin(source.Associations, pinFirst: true) };
+            => source is null ? null : source with
+            {
+                Associations = (SqlJoinPlan)CostCore(source.Associations, statement, cancellationToken, relations, inputCanSpill,
+                    repeated, queryKeys, readsAll: true),
+            };
 
         SqlSelectPlan CostSelect(SqlSelectPlan select, SqlDistinctOnPlan? distinctOn = null, bool canCover = false)
         {
@@ -492,16 +499,16 @@ internal sealed partial class SqlPlanExecutor
         }
 
         // Keep the search callback's capture out of the ordinary one/two-input path.
-        SqlJoinPlan? TrySearchJoin(SqlJoinPlan join, bool pinFirst)
+        SqlJoinPlan? TrySearchJoin(SqlJoinPlan join)
         {
             Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> cost = (inputs, estimates) =>
-                CostJoin(join with { Inputs = inputs, InputEstimates = estimates }, pinFirst);
-            return !pinFirst && !retainedFrames && HasWhereConditions(join)
+                CostJoin(join with { Inputs = inputs, InputEstimates = estimates });
+            return HasWhereConditions(join)
                 ? SearchWhereOrder(join, Choose, Probe, cost, canSpill, cancellationToken)
-                : SearchJoinOrder(join, pinFirst, Choose, Probe, cost, retainedFrames, cancellationToken);
+                : SearchJoinOrder(join, Choose, Probe, cost, cancellationToken);
         }
 
-        SqlJoinPlan CostJoin(SqlJoinPlan join, bool pinFirst = false)
+        SqlJoinPlan CostJoin(SqlJoinPlan join)
         {
             if (join.IsEmpty) { return join; }
             // A search baseline supplies already-chosen inputs and observed counts. The
@@ -509,9 +516,8 @@ internal sealed partial class SqlPlanExecutor
             if (join.InputEstimates is null && relations is not null) { join = NameJoinRelations(join); }
             if (join.Steps.Count == 0) { return join; }
             if (HasLateralLoop(join)) { return join; }
-            // Beside a recursive query a join reads one row at a time in its written order, so a
-            // LIMIT ends it. Only how a stored input finds its rows is a choice.
-            if (queryKeys == QueryKeys.FixedOrder || relations is RecursiveRelations && !pinFirst)
+            // In a fixed order only how a stored input finds its rows is a choice.
+            if (fixedOrder)
             {
                 return join.Tree is not null ? join : join with
                 {
@@ -522,8 +528,8 @@ internal sealed partial class SqlPlanExecutor
             // The join starts at the rows that a result can contain. It has the place where a route has put it.
             bool startsAtKeys = join.Inputs.Count != 0 && join.Inputs[join.FirstBinding].Access is SqlJoinKeysPath;
             // A plain two-table ON join keeps its cheap direction check.
-            if (join.InputEstimates is null && join.Bindings.Count >= (!pinFirst && HasWhereConditions(join) ? 2 : 3) && !startsAtKeys &&
-                TrySearchJoin(join, pinFirst) is { } searched)
+            if (join.InputEstimates is null && join.Bindings.Count >= (HasWhereConditions(join) ? 2 : 3) && !startsAtKeys &&
+                TrySearchJoin(join) is { } searched)
             {
                 if (searched is SqlSearchedJoinPlan search) { JoinSearchCompleted?.Invoke(search); }
                 // An earlier input can change while a later input's count is observed.
@@ -545,7 +551,7 @@ internal sealed partial class SqlPlanExecutor
                     var (firstInner, lastInner) = node.Right!.LeafBounds();
                     var keys = step.Hash ?? (step.Access is null
                         ? SqlPlanner.HashKeys(step.Condition, join.Bindings, join.Columns, firstInner, lastInner,
-                            fullFrame: true, allowFallibleKeys: !pinFirst) : null);
+                            fullFrame: true, allowFallibleKeys: true) : null);
                     normalized.Add(step, step with { Hash = keys });
                 }
                 var normalizedSteps = join.Steps.MapToArray(step => normalized[step]);
@@ -561,7 +567,7 @@ internal sealed partial class SqlPlanExecutor
             int first = join.FirstBinding;
             // Put a counted empty side first. Keep the actual seek in the plan so a
             // detached index or a later snapshot never turns an observation into a proof.
-            if (!pinFirst && steps.Length == 1 && steps[0].Kind == SqlJoinType.Inner && !startsAtKeys &&
+            if (steps.Length == 1 && steps[0].Kind == SqlJoinType.Inner && !startsAtKeys &&
                 inputs[1 - first].Access is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: 0 } })
             {
                 first = 1 - first;
@@ -569,13 +575,13 @@ internal sealed partial class SqlPlanExecutor
                 return join with { Inputs = inputs, Steps = steps, FirstBinding = first };
             }
             // How many rows a key of an enclosing row has is not known. A few rows that each lead to one row of that table are.
-            if (!pinFirst && steps[0].Access?.Reverse is { } reverse && UniqueProbe(reverse) &&
+            if (steps[0].Access?.Reverse is { } reverse && UniqueProbe(reverse) &&
                 inputs[1 - first].Access is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: <= SqlOuterSeekPath.AssumedRows } })
             {
                 first = 1 - first;
                 steps[0] = steps[0] with { Access = reverse };
             }
-            if (!pinFirst && !startsAtKeys && steps[0] is { Kind: SqlJoinType.Inner, Access.Alternatives: { Count: > 1 } alternatives } initial &&
+            if (!startsAtKeys && steps[0] is { Kind: SqlJoinType.Inner, Access.Alternatives: { Count: > 1 } alternatives } initial &&
                 !UniqueProbe(initial.Access) && !UniqueInput(first) && GetEstimate(0) is not null && GetEstimate(1) is not null)
             {
                 var chosen = initial.Access!;
@@ -598,7 +604,7 @@ internal sealed partial class SqlPlanExecutor
                 // These steps cannot benefit from cardinality estimates or a hash build.
                 int inner = i == 0 && first == 1 ? 0 : step.Binding;
                 if (inputs[inner].Access is SqlEmptyPath) { continue; }
-                bool shortInner = !pinFirst && !startsAtKeys &&
+                bool shortInner = !startsAtKeys &&
                     inputs[inner].Access is SqlIndexSeekPath { Cost.Estimate: { IsComplete: true, Count: <= SqlOuterSeekPath.AssumedRows } } &&
                     (i == 0 && !HasWhereConditions(join) && (steps.Length == 1 || !UniqueProbe(step.Access)) ||
                         i > 0 && step.Access is not null && !UniqueProbe(step.Access));
@@ -608,7 +614,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     // Keep the flat probe stream and its WHERE timing. A
                     // computed build uses a frame with the original bound ordinals.
-                    if (!pinFirst && step.Access is null && (step is SqlWhereJoinStep ||
+                    if (step.Access is null && (step is SqlWhereJoinStep ||
                         step.Condition is SqlBoundBinary { Operator: SqlBinaryOperator.Equal } equality &&
                         (equality.Left is not SqlBoundColumn || equality.Right is not SqlBoundColumn)) &&
                         SqlPlanner.HashKeys(step.Condition, join.Bindings, join.Columns, inner, fullFrame: true,
@@ -651,7 +657,7 @@ internal sealed partial class SqlPlanExecutor
                 else if (step.Access is not null && innerCount is { IsComplete: true, Count: <= 16 } ||
                     nestedWork <= 4 * (outerRows + innerRows)) { continue; }
                 // A key of an enclosing row can have more rows than assumed. An input of known, small size is kept instead.
-                if (!pinFirst && i == 0 && step.Kind == SqlJoinType.Inner && outerRows < innerRows &&
+                if (i == 0 && step.Kind == SqlJoinType.Inner && outerRows < innerRows &&
                     !(innerCount is { IsComplete: true } && inputs[first].Access is SqlOuterSeekPath { IsUniqueKey: false }))
                 {
                     first = inner;
@@ -662,7 +668,7 @@ internal sealed partial class SqlPlanExecutor
             }
             // Only independent input reads use WHERE bounds. A per-outer-row
             // join probe still gets its key from the outer tuple.
-            if (!pinFirst && MayUseSpatial(join.Where))
+            if (MayUseSpatial(join.Where))
             {
                 ChooseSpatialJoinInputs(join, inputs, steps, first, statement, cancellationToken, ref definitionChanged);
             }

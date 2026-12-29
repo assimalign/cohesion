@@ -131,20 +131,20 @@ internal sealed partial class SqlPlanExecutor
 
     // The rows that a route leads to. When its index is gone, as after DROP INDEX, the table's own path remains.
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> JoinKeyRows(SqlCatalogTable table, SqlJoinKeysPath path,
-        SqlStatementContext statement, CancellationToken cancellationToken)
+        SqlStatementContext statement, CancellationToken cancellationToken, bool target = false)
     {
         var index = path.Route.Steps[^1].Seek.Index;
-        return TryResolveSeekTree(table, index, out var tree) ? KeyRows(table, index, tree, path.Keys, statement, cancellationToken)
-            : EnumerateRows(table, path.Own, statement, cancellationToken);
+        return TryResolveSeekTree(table, index, out var tree) ? KeyRows(table, index, tree, path.Keys, statement, cancellationToken, target)
+            : EnumerateRows(table, path.Own, _subqueryValues, statement, cancellationToken, target);
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyRows(SqlCatalogTable table, SqlCatalogIndex index,
-        BTreeIndex tree, IReadOnlyCollection<object?[]> keys, SqlStatementContext statement, CancellationToken cancellationToken)
+        BTreeIndex tree, IReadOnlyCollection<object?[]> keys, SqlStatementContext statement, CancellationToken cancellationToken, bool target = false)
     {
         var ordinals = _definitions.Get(table, cancellationToken).GetKey(index.ColumnNames).Ordinals;
         foreach (var key in keys)
         {
-            foreach (var row in SeekRows(table, new(index, key), tree, statement, cancellationToken, indexOrdinals: ordinals)) { yield return row; }
+            foreach (var row in SeekRows(table, new(index, key), tree, statement, cancellationToken, indexOrdinals: ordinals, target: target)) { yield return row; }
         }
     }
 }

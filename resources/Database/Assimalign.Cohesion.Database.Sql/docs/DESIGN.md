@@ -1124,8 +1124,8 @@ join the existing temporary statement owner, so later operators share its physic
 Relation caches, scalar/EXISTS bodies and CTAS source spools do not consume the eight client-result slots.
 A correlated subquery over a spilled CTE re-reads and decodes its run for each outer row.
 Each rescan opens a reader workspace; CHAR and binary conversion repeats on each read.
-Root completion, error and cancellation close cached runs. Excluded window stages, joined DML
-and correlated inputs outside membership evaluation keep their existing operator paths.
+Root completion, error and cancellation close cached runs. Excluded window stages and
+correlated inputs outside membership evaluation use their own operators.
 INSERT SELECT can consume a target-independent scan directly (#1880). Eligible SELECT operators
 can spool for any INSERT source, including one that reads the target. CREATE TABLE AS can spool
 a retained source result.
@@ -1485,9 +1485,8 @@ A hash join that exceeds its memory grant without a temp directory reports CS050
 for both column and computed keys. A build record too large for the cache also gives
 CS05067. A join on derived text or CHAR runs as a nested loop in these cases ("Text of
 derived inputs" below). Exhausting a configured statement temp quota gives CK05002.
-Correlated/lateral inputs, deferred collations, SQL/JSON,
-if no memory is set aside for it, joined DML and application binary build cells retain their
-existing join-spill exclusions. Join-output DISTINCT excludes hash-build spill; eligible
+Correlated or lateral inputs, deferred collations, SQL/JSON without space set aside and
+application binary build cells exclude hash-build spill. So does join-output DISTINCT. Eligible
 nested-loop buffers can still spool. A hash beside a nested loop or a step that reads by an index
 spills as it does among other hashes.
 The probe operation itself never encodes payloads. Retained buffers of a normalized join tree,
@@ -1675,7 +1674,7 @@ such groups without temp space.
 | STRING_AGG, ARRAY_AGG, DISTINCT/ordered aggregates, statistical or application accumulators | The states stay in memory and report CS05067. The input rows that such a group collects first move to an output run when they or the states need the memory, except below an ordered aggregate |
 | Direct window-over-group owners | The group streams or stages its input and charges group state. Eligible hash groups can spill. The window takes only completed output rows in encounter order. |
 | Grouping sets, correlated/deferred frames | Grouping sets charge their staged input, groups, ordered aggregate rows and completed matches. Independent nested relation bodies can spool their SELECT output. |
-| DML source queries | Retained SELECT buffers share the grant and execute in memory |
+| DML source queries | Join buffers share the grant and eligible joins spill. Selected writes stay in memory. |
 | Subquery-bearing group inputs/expressions or unproved MIN/MAX argument families | Existing refusal; hash eligibility remains conservative |
 | Deferred collation, second key family, application-binary cells, unsupported cells or insufficient working memory | CS05067; no approximate key, state or result |
 
@@ -1817,9 +1816,9 @@ input path. Callers can specify a final unique tie-breaker to select a particula
 A root plain SELECT may spill ORDER BY, its bounded OFFSET + LIMIT heap, and ordered
 DISTINCT when the existing reservation refuses CS05067. A fitting collector keeps its existing representation; application-binary provenance
 accounting is described below. Permission starts with an explicit root argument and independent nested SELECT bodies inherit it. Grouping sets and non-membership correlated/deferred frames retain their existing operator paths. CTAS grants permission to its source as described below.
-INSERT SELECT sources use SELECT operator spill (#1880). Other DML sources
-reserve the statement grant for sort entries and retained output. They execute in memory,
-including when temporary space is available (#1828).
+INSERT SELECT sources use SELECT operator spill (#1880). LockRows allows temporary
+runs for its input sort. The joins of UPDATE, DELETE and MERGE can spill their
+buffers. Retained associations and selected writes use the statement grant (#1828).
 An ordered index scan omits sorting and can spool its output through retained SELECT output spooling.
 Its plain DISTINCT uses the incremental seen set over the ordered stream. Ordered aggregate
 inputs keep CS05067 and never enable a root spill that would starve a later group sort.
@@ -3457,42 +3456,43 @@ from PostgreSQL, whose doc/src/sgml/ref/create_sequence.sgml compatibility secti
 
 ## Joined DML planning and execution (#1714, SQ-UF2)
 
-The DML binder reuses SELECT's source namespace and join rules, seeding a distinct target binding
-at physical slot zero. SqlDmlSource retains the association SqlJoinPlan and TargetBinding index;
-Execution carries that binding's storage row location and writer stamp per association rather than inferring
-identity from projected values or a user key. Physical columns remain target-then-source, including
-hidden USING inputs. SET destinations stay target-only; SET values, WHERE and explicit RETURNING
-source references bind to combined slots. Bare RETURNING * follows PostgreSQL by expanding the
-target, then each source in namespace order (parse_target.c:1301-1321), allowing duplicate names.
+The DML binder uses SELECT's source namespace and join rules. SqlDmlSource identifies the
+target by its binding index. UPDATE and DELETE put its SQL columns first in the frame.
+Every stored binding to be written or locked has two more BIGINT cells immediately after
+its SQL columns. Its reader writes the packed page and slot and the version's writer there.
+FrameWidth includes these cells. Name lookup, stars, USING, NATURAL, keys and projection
+metadata use the SQL columns. SET destinations belong to the target. SET values, WHERE and
+explicit RETURNING source references bind to the combined frame. Bare RETURNING * expands
+the target, then each source in namespace order (parse_target.c:1301-1321).
 SqlDmlSource retains visible output ordinals separately from physical association slots so USING
 emits its merged keys first and hides duplicate right keys. Source metadata
 preserves type modifiers, collation and LEFT nullability. ON excludes the target/other comma items;
 WHERE children receive the combined correlation scope. CTE reachability, function validation and
 provisioning admission visit sources, and EXPLAIN descends into the association plan.
 
-Execution drains source relations and target/source associations through one statement snapshot
-before evaluating SET or writing. Association plans use SELECT predicate pushdown and transient
-costing with the target pinned as the outer input. Safe target-only WHERE terms select target
-seeks. A safe WHERE term over several inputs goes to the step that first has all of them
-([Joins whose conditions stand in WHERE](#joins-whose-conditions-stand-in-where)), so equalities
-with the target and between sources drive index probes or the existing budgeted hash build.
-EXPLAIN exposes those access paths and algorithms. The full WHERE remains a residual.
-One source and source graphs with legality barriers retain written step order. Two
-through eight eligible INNER/CROSS source relations use #1629's exact DP search described
-under costing below, without joining the target into the search graph. The target identity
-uses the flat frame's final slot or the normalized frame's penultimate slot; the normalized
-final slot retains MERGE's independent source-presence marker.
-The pushed target filter runs before retaining target identities. Collection keeps the writer
-stamp from the original decode, avoiding a second whole-row read. Internal statement counters
-record association reads separately from total row reads, which also include stamp checks and
-tombstone pre-images but no version that its stamps hide, and record peak retained target
-identities. Joined target/association
-collections share StatementMemoryBudget with inputs, selected writes and hash builds
-(#1751); the statement-budget section below defines ownership and conservative charges.
-Costing rewrites source-derived relations through the same identity map as WITH definitions, so
-volatile CTE sources materialize once. A private join-frame identity slot retains the original decoded
-target array by reference; a local map associates it with physical location and writer stamp.
-Equal unkeyed rows and self joins therefore retain distinct identities. UPDATE rejects a second
+Execution drains the join under one statement snapshot before evaluating SET or writing.
+The target participates in join order search alongside its sources. Singleton filters,
+index probes, hash builds, kept rows and temporary files follow the rules of SELECT.
+A small source can drive an index probe into the target. Every target read fetches the
+stored version, even when an index supplies all SQL columns. The decoder fills defaults
+and virtual columns in the SQL part of the same array. On the added side of an outer join
+the two cells are NULL.
+[Joins whose conditions stand in WHERE](#joins-whose-conditions-stand-in-where) describes
+where the planner places each term. The complete WHERE remains a residual.
+
+The collector keys a dictionary by packed location. Each entry keeps the original writer,
+target values and matched frame. Unmatched targets require no entry. Internal counters
+separate collection reads from total row reads, which include stamp checks and tombstone
+pre-images. They also record the peak number of selected targets. The statement grant
+covers the dictionary, associations, join inputs and selected writes (#1751).
+Costing rewrites derived sources through the same identity map as WITH definitions so a
+volatile CTE materializes once. The two cells travel through copies and temporary runs.
+
+A WITH relation, a view and a derived table among the sources is a query of its own. It runs
+before the join, with the operators and the temporary files of a SELECT, and it needs no more
+memory than that SELECT. Its hash tables, sorts and rows are not in the ledger of the write.
+
+Equal unkeyed rows and self joins retain distinct identities. UPDATE rejects a second
 association for any target with CS05068 before SET evaluation, even when source values are equal.
 DELETE keeps the first enumerated source association per physical target; the chosen source and
 RETURNING order are unspecified. Cascade retries reuse this collected set rather than rerunning
@@ -3522,7 +3522,7 @@ No new interface, visibility grant, reference, persistent format or wire message
 | Code | Condition |
 | --- | --- |
 | CS05068 | An UPDATE target has more than one matching source association; no row is written. |
-| CS05069 | Direct RIGHT, FULL or parenthesized joined DML source requires an unsupported target-outer execution tree; no row is read or written. |
+| CS05069 | A direct RIGHT, FULL or parenthesized source in UPDATE FROM or DELETE USING requires a join tree. No row is read or written. |
 | CS05070 | FULL JOIN requires a mandatory hash equality with safe residual terms. Binding rejects unsupported conditions before either input is read. |
 
 Namespace rules follow PostgreSQL analyze.c:602-621,2560-2578; the owner's cardinality rule
@@ -4027,9 +4027,8 @@ bridge, interface, project reference, disk format or wire message is introduced.
 Derived-first groups retain their association through canonical rendering, CREATE VIEW and
 database reopen, including when nested aliased groups render as derived SELECTs.
 
-Direct RIGHT or grouped join trees in UPDATE FROM / DELETE USING fail CS05069 before reads
-or mutation to preserve the target-outer identity invariant. A derived SELECT source
-containing RIGHT executes through the existing materialization path with the target pinned.
+UPDATE FROM and DELETE USING require flat sources. A direct RIGHT or grouped join
+fails with CS05069 before reads or writes. A derived SELECT can materialize a RIGHT join.
 FULL follows the physical and eligibility contract below.
 
 ## FULL physical joins (#1525, SQ-J2)
@@ -4078,8 +4077,8 @@ unmatched=both in JoinStep detail; ANALYZE retains candidate-pair counts rather 
 unmatched-row counts. Deterministic 64/640-row fixtures compare 4096/409600 loop candidates
 with 64/640 FULL hash candidates, with identical paired values and 128/1280 stored row reads.
 
-Direct FULL DML sources follow CS05069 before reads/writes; derived SELECTs containing FULL
-use existing target-pinned materialization. In-process, InMemory/TCP, live clause conformance,
+A direct FULL source in UPDATE FROM or DELETE USING fails with CS05069. A derived
+SELECT can materialize a FULL join. In-process, InMemory/TCP, live clause conformance,
 parser round trips and the NativeAOT sample exercise these contracts. No public boundary,
 reference, persisted format, protocol frame or metadata field changes.
 
@@ -7055,17 +7054,25 @@ API; SQL BEGIN now also accepts isolation options (#1012); UPDATE/results use bo
 
 ## MERGE binding, association and execution (#1715, SQ-M1/SQ-M2/SQ-M3)
 
-SqlPlanner.Merge reuses BindDmlSources and BindJoinSources metadata/subquery association
-binding, with an explicit tree for MERGE; ordinary joined UPDATE/DELETE keep CS05069.
-SqlMergePlan retains the stored target, physical target binding, target-then-source slots,
-ordered SqlMergeActionPlan records and RETURNING. INNER/LEFT/RIGHT/FULL preservation is
-chosen from non-DO-NOTHING unmatched actions, following PostgreSQL
-optimizer/prep/prepjointree.c:222-246. RIGHT normalizes to source LEFT target without changing
-slot ordinals. FULL requires the same safe mandatory hash equality and complete non-throwing
-ON proof as #1525; CS05070 refuses other predicates during planning, including EXPLAIN.
-This follows PostgreSQL optimizer/path/joinrels.c:1165-1179 after prepjointree.c:238-240
-chooses JOIN_FULL. Hashless LEFT and normalized RIGHT associations remain supported.
-No WHEN filter is pushed into the match join.
+SqlPlanner.Merge binds the same relations and subqueries as joined UPDATE and DELETE.
+Actions other than DO NOTHING determine which rows must survive the join, following
+PostgreSQL optimizer/prep/prepjointree.c:222-246.
+
+| Unmatched actions | Physical join |
+| --- | --- |
+| Neither side | source INNER JOIN target |
+| BY TARGET | source LEFT JOIN target |
+| BY SOURCE | target LEFT JOIN source |
+| Both sides | target FULL JOIN source |
+
+The first three forms use flat steps where the source allows it. A joined source on the
+right of a preserved target stays a subtree so its own joins finish before null extension.
+FULL requires a safe mandatory hash equality and a non-throwing ON proof (#1525).
+CS05070 refuses other FULL predicates during planning, including EXPLAIN. This follows
+PostgreSQL optimizer/path/joinrels.c:1165-1179. A one-sided join can use a loop without
+an equality. A preserved target needs a separate BIGINT at the end of the source frame.
+A real source contributes one even when every SQL value is NULL. Null extension supplies
+NULL. The target's location distinguishes a missing target.
 
 MATCHED sees both sides; BY TARGET sees source only; BY SOURCE sees target only, following
 parser/parse_merge.c:52-99. Each match kind becomes terminal after an unconditional clause
@@ -7109,12 +7116,12 @@ The slot's typing and metadata bypass application overloads with the same spelli
 Bare * follows existing DML target-then-visible-source expansion. Action expressions and
 projections disable constant callback folding so binding cannot execute an action.
 
-EXPLAIN emits Merge, the complete association tree, ordered MergeAction children and
-RETURNING names. EXPLAIN ANALYZE stays SELECT-only. SqlPlanExecutor.Merge drains the
-association cursor before selecting actions and writing. Normalized join frames optionally
-retain target-array identity and source-subtree presence independently of user NULLs, including
-FULL unmatched build rows. Target index probes are disabled for this identity-preserving path;
-ordinary SELECT and joined DML retain their existing allocations and physical paths.
+EXPLAIN emits Merge with the logical join kind, the physical join, ordered MergeAction
+children and RETURNING names. EXPLAIN ANALYZE stays SELECT-only for these writes.
+As each candidate arrives, the executor tests WHEN clauses in order. The first true
+clause ends the search, including DO NOTHING. Conditions and values share a sequence
+scope. Only an action that writes retains the candidate and its proposed values.
+The join closes before the first write. The lock and apply passes use that selection.
 
 MERGE shares joined-DML's outer lock mark (including source and clause subqueries), metadata
 admission, cascade retry discipline and pre-apply row/reference/unique locks. All mutations,
@@ -8127,23 +8134,28 @@ RIGHT join has its preserved input on the left, so LEFT and RIGHT both exclude
 the entire right subtree. FULL excludes both. A single final clause gives every
 target one strength and wait policy.
 
-The executor takes IntentExclusive for UPDATE or IntentShared for SHARE in
-table object order, then checks the bound table definitions. A single-table
-scan or index seek reads the snapshot-visible heap version through the joined
-DML reader. Even a covering index needs that fetch. A normalized join carries
-one hidden mark per targeted binding through its physical frames. Each mark
-contains the packed page and slot and the decoded writer. Independent aliases
-keep independent marks even when all projected columns compare equal. The
-locking path keeps the bound join tree and materializes its inputs so an inner
-seek cannot bypass the reader that records the marks.
+The executor takes IntentExclusive for UPDATE or IntentShared for SHARE in table object
+order and checks the bound definitions. Each selected binding supplies the two BIGINT
+cells described under joined DML. Aliases of one table have separate frame positions.
+Both flat steps and normalized subtrees identify the side that can be absent. The check
+uses the written join even when a null-rejecting filter permits an inner execution step.
 
-`LockRows` consumes filtered, ordered candidates after OFFSET. With WAIT or
-NOWAIT the collector can stop at LIMIT or keep its bounded top rows. SKIP LOCKED
-retains the ordered suffix and counts only successful candidates toward LIMIT.
-An unavailable joined input unwinds the other grants for that candidate,
-including upgrades, before trying the next one. Scans, index cursors and join
-enumerators have all closed before any row wait. The candidate and result
-buffers use the statement memory grant. Locking reads do not spill row marks.
+`LockRows` consumes the costed SELECT after filtering, ordering and OFFSET. WAIT and
+NOWAIT close the storage inputs before the first row lock. A bounded collector can
+stop at LIMIT or retain the top rows. SKIP LOCKED tries a whole candidate as it arrives,
+unwinding its partial grants and upgrades on refusal. Only successful candidates count
+toward LIMIT. Unordered and index-ordered reads stop at that point. An explicit sort
+finishes reading first and may use temporary runs. Its output remains available for
+further lock attempts if earlier rows are busy. The statement grant covers the join,
+sort, selected frames and distinct grants. Projection follows successful selection.
+Replacing a frame with its output releases the consumed cells. The buffer capacity
+and any shared payload still in use count until their owners release them.
+
+A B-tree cursor releases the latch and pages of each batch before yielding. The heap
+iterator can keep its current page pinned, but copies the slot and releases the latch
+before yielding. No page latch crosses a lock attempt. SKIP LOCKED only tries row
+grants. After each successful new grant it enters the checkpoint gate synchronously to
+check the stored version. The snapshot protects the slot. No row wait holds that gate.
 
 The key is DML's `LockResource.Entry(table.ObjectId, SqlRecordLocation.Pack(page, slot))`.
 UPDATE requests Exclusive and SHARE requests Shared. Waits use AcquireAsync
@@ -8160,7 +8172,7 @@ The locking SELECT limit is 10,000 distinct physical keys per statement
 There is no escalation. A long transaction can accumulate grants across
 successful statements. Its application controls transaction length.
 
-After acquiring the requested rows, the executor enters the storage apply
+With WAIT or NOWAIT the executor takes all row grants before entering the storage apply
 gate for a synchronous check of the latest writer and deleter stamps. The
 snapshot pin protects the original slots. After a concurrent committed move or
 deletion the statement begins again and chooses its rows anew. In a transaction at
@@ -13786,8 +13798,8 @@ for conditions in WHERE compares numbers and builds only the plan that it takes.
 
 ### Exact join-order search (#1629, SQ-Z1)
 
-This search and the next one take joins with all their conditions in ON, and the sources of UPDATE,
-DELETE and MERGE. A SELECT with a condition between tables in its WHERE has
+This search and the next one take joins with all their conditions in ON. A join with a
+condition between tables in its WHERE has
 [another one](#joins-whose-conditions-stand-in-where).
 
 Three through eight eligible stored-table relations use subset dynamic programming over
@@ -13809,15 +13821,10 @@ input filters. Normalized seeks apply their local filter in the joined ordinal f
 the probe bypasses the input reader; scan fallback uses the input reader's filter instead.
 Reference-identity deduplication prevents repeating bound local conjuncts during graph assembly.
 Volatile and set-returning expressions are never moved into a different evaluation level.
-UPDATE FROM, DELETE USING and MERGE search only their source graph (exact for two through
-eight sources, greedy above eight); the target remains outside it at the original target/source boundary. MERGE's root
-outer kind, ON predicate and presence tracking remain unchanged.
-Flat UPDATE/DELETE WHERE conjuncts referencing both target and sources are a dependency
-barrier: source probes are parameterized by the target row, and replacing them with an
-independently materialized source can regress constant indexed work to a full source scan.
-Those association plans retain bound order. Independent FROM/USING graphs and MERGE's
-already separate source subtree remain eligible. Source search also retains ordinary access
-costing for the target input without including it in the order search.
+UPDATE FROM, DELETE USING, MERGE and locking reads use the same legality rules and count
+the target among the relations. Costs include the hidden width in retained rows and the
+heap fetch for a target. A write needs every match. The first-row discount for EXISTS
+does not apply. Outer joins preserve their required side and their ON level.
 
 Input access-path estimates are reused or probed once per search input with the existing
 32-page/512-entry bounded snapshot probe and definition-invalidation fallback.
@@ -13845,24 +13852,16 @@ PostgreSQL costsize.c:4364-4400 and nodeHash.c:683-720 likewise distinguish buil
 tuple width. A separate conservative certificate permits zero additional retained bytes
 against the pre-search costed plan: streaming hash builds retain the same input, NULL-key
 population, local row width and activation prefix, and every old hash/index path survives.
-Joined DML (including its nested queries) also retains the same streaming buffer order and
-probe row sharing: a new seek cannot replace one shared decoded buffer with fresh retained cells.
 Unproven candidates, including bushy full-width materialization, keep the old costed plan;
 an incomplete cardinality probe or heuristic fanout never proves a byte bound. This can
 decline a cheaper estimated plan deliberately. Exact enumeration and its optimum remain
 available independently of this execution admission check. EXPLAIN
 reports the parenthesized chosen_order, reordered (including association changes), exact_dp
 or bound, collapse_limit, search_scope and memo state/partition counts. Searched plan evidence
-uses an internal derived record; ordinary plan object sizes stay unchanged. Left-deep SELECT
-winners use the flat executor. Independent UPDATE/DELETE sources flatten after their pinned
-target so associations stream into deduplication; multiple UPDATE matches still refuse with
-CS05068 before later products can consume the grant. Expression hash keys use mask-based
-membership, including noncontiguous source sets, and keep full-frame evaluation in the
-normalized executor when selected. Unproven normalized rewrites retain the old normalized
-plan, including its expression hashes. MERGE explicitly asserts both the absence of an
-association WHERE and the absence of target predicates inside its source graph before
-relying on either invariant. The normalized executor copies each right relation's physical
-slots separately for noncontiguous subsets. Index
+uses an internal derived record. Left-deep winners use the flat executor. Expression
+hash keys support noncontiguous binding sets and full-frame evaluation. MERGE limits
+each source ON to its own namespace at binding. The normalized executor copies each
+right relation's physical slots separately for noncontiguous subsets. Index
 seek fallback still applies the residual. Joins keep their sort (SQ-K3 remains single-table).
 
 Deterministic tests assert 3/15/63/255 states and 2/50/602/6050 ordered partitions at
@@ -13901,15 +13900,14 @@ cost tolerance, memory and binding ordinal settling ties. Every candidate must h
 estimated work or retention and pass SQ-Z1's physical retention certificate, extended to all
 nested-loop buffers;
 otherwise the original costed plan survives, including expression hash keys, activation
-prefixes, target buffers, partial-index proofs and multiple-match refusals. Flat DML and existing
-hash builds pin order, so only identity pushdown is built for them; their greedy pair count is zero.
-Normalized baselines return bound with zero search counters and no candidate. Their reordered flag
-compares the written tree, including MERGE source/target normalization. Bound work observes real ON
+prefixes, partial-index proofs and multiple-match refusals. Existing hash builds restrict
+the choice to identity pushdown. Normalized baselines retain their bound order.
+Bound work observes real ON
 placement from its own step and WHERE placement after the final product. Bound, identity and greedy
 costs share physical work and interleaved row/work summation.
 
 Both search sizes enter through the same legality proof, including whole-SELECT outer-join,
-derived/view/system, subquery, unsafe-expression and target-dependency barriers. The heuristic
+derived/view/system, subquery and unsafe-expression barriers. The heuristic
 uses ordinal-indexed component arrays and sorted predicate-reference arrays. Its heuristic limit is
 64 relations: larger graphs keep ordinary bound costing/execution, report join_search=bound, and
 perform no search work or search probes. This is an availability policy, never a statement refusal.
@@ -13985,7 +13983,7 @@ checked for each joined row, so a step may also run as it was written.
 | The last step | Only a term that gives a key. The WHERE follows at once, so any other term saves nothing there. |
 | Arrays | Only an equality of two columns with the same type of elements. Arrays with different types do not compare. |
 | Text of a derived table | The term counts while all of that text is valid ([Text of derived inputs](#text-of-derived-inputs)). A LATERAL step and JSON_TABLE leave it to the WHERE. |
-| UPDATE and DELETE | The same terms. The target stays the first table. |
+| UPDATE and DELETE | The same terms, including equalities that probe the target. |
 
 **Which joins are searched**
 
@@ -14000,10 +13998,10 @@ reader's snapshot before reading the earlier inputs. A count alone cannot prove 
 The body of a view or a derived table is a
 join of its own and is searched like any other.
 
-Other ON joins go through the two searches above, and so do the sources of
-UPDATE, DELETE and MERGE. A join with an outer join, a parenthesized group, a derived table, a lock
-clause or a read of a recursive query keeps its written order, in which only the first two tables
-may change places. The steps of all of them use their terms.
+Other ON joins go through the two searches above. A join with an outer join, a
+parenthesized group, a derived table or a read of a recursive query keeps its written
+order, in which only the first two tables may change places. These rules also cover
+joins below LockRows and joins that supply rows to a write.
 
 A join starting with up to sixteen complete unique points keeps its order when every step
 finds at most one row by a unique key. A two-table join also keeps its order when it starts
@@ -14086,8 +14084,7 @@ The search expects no temporary files
 - with DISTINCT,
 - below ROLLUP, CUBE or GROUPING SETS,
 - beside a subquery that waits for a row,
-- directly in EXISTS, in a single value `(SELECT ...)` or in `ARRAY(SELECT ...)`,
-- in UPDATE, DELETE and MERGE.
+- directly in EXISTS, in a single value `(SELECT ...)` or in `ARRAY(SELECT ...)`.
 
 The body of a SQL table function counts like a derived table in the place of the call.
 
@@ -14185,8 +14182,8 @@ customer. Costing chooses which of them starts an INNER JOIN. When the other one
 the join has no ways. They would find few rows of that table, and for each row at the start the join
 would then read all that go with it, also those that the restriction rejects.
 
-There are no ways in RIGHT, FULL, grouped and lateral joins, in the sources of UPDATE, DELETE and
-MERGE, in locking reads, in statements that read a recursive query and where restrictions stay at
+There are no ways in RIGHT, FULL, grouped and lateral joins, in statements that read a
+recursive query and where restrictions stay at
 their written level. A join that was searched for the conditions of its WHERE follows none either.
 A start needs one range of an unconditional index. A literal LIKE prefix can provide that
 range. A list of ranges stays on its own table. `SqlJoinKeysTests` compares results with the
@@ -14468,30 +14465,33 @@ A partition that exceeds the remaining grant uses indexed temporary rows, includ
 implicit partition of an unpartitioned window. Excluded owners retain their existing refusals.
 Standalone ANALYZE remains later work.
 
-Joined UPDATE FROM, DELETE USING and MERGE also reserve retained decoded target identities,
-non-hash input buffers, derived-source copies, normalized intermediate frames, associations,
-selected write values and encoded replacement versions before retaining each item (#1715, #1751).
-Cascade deletion/update storage uses the same grant when owned by a joined statement. CS05067
+Joined UPDATE FROM, DELETE USING and MERGE use SELECT's join buffers and eligible spill
+paths, and so do the queries among their sources. The statement also reserves memory for
+selected associations, the map of target locations, proposed values and encoded replacement
+versions. The selected rows stay in memory until apply. A join can spill and still exceed the grant
+if too many rows need to change. The same grant covers cascade writes. CS05067
 refuses exhaustion before the apply bracket writes anything. The outer joined-statement scope
 releases every reservation on success, refusal, constraint failure and cancellation, including
 WITH/subquery work and cascade retries. Plain UPDATE, DELETE and ON CONFLICT do not create this
 owner.
 
-The joined-DML metrics state lazily owns its existing reference-identity ledger. Arrays and shared
-boxed/text/binary/CHAR cells use the hash table's conservative size rules; each retained object
-is charged once. The ledger reserves 320 bytes for its owner/promoted metrics/headers and 160 per tracked slot
-for entries/buckets, including simultaneous arrays during growth; vacated hash-only slots are reused.
-Empty joined statements keep the original metrics size and allocate no ledger. Per-row allowances cover
+Joined DML allocates its memory ledger on first reservation. Arrays and shared boxed,
+text, binary and CHAR cells use the hash table's conservative size rules. Each retained
+object is charged once. The ledger reserves 320 bytes for the owner, promoted metrics
+and headers, plus 160 per tracked slot for entries and buckets, including simultaneous
+arrays during growth. Vacated hash-only slots are reusable. Per-row allowances cover
 growing lists, identity/association records, dictionaries, selected writes and constraint maps.
 These conservative reservations last until statement exit, even when a temporary buffer is
 consumed; the ledger can retain its shared objects for that lifetime. Existing hash builds keep
 their original full charges. Registering a hash row credits overlapping ledger payload first;
 disposing the hash releases its charge and transfers surviving retained payload to the ledger.
-Unselected hash objects leave the ledger when their last hash owner releases them. Thus hash
+Export to a temporary run releases the build's references and unused ledger capacity
+before the sorter reserves its workspace. Unselected objects leave the ledger when
+their last hash owner releases them. Thus hash
 storage is never charged a second time merely because an association aliases it. The existing
 HashMemoryBytes/PeakHashMemoryBytes internal metrics report the combined statement grant.
-Transient expression values remain outside the grant;
-derived-source copies and selected write values are admitted as they are retained.
+Transient expression values remain outside the grant. Selected write values are admitted as
+they are retained. The rows of a source query have the accounts of a SELECT, outside this ledger.
 
 Plain EXPLAIN never executes the SELECT/DML. Probes can read indexes; actual_rows stays NULL.
 Owner clarification on 2026-10-22 adds EXPLAIN ANALYZE over SELECT query bodies only, including

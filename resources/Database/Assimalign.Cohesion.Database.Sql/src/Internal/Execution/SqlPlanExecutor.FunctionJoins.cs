@@ -43,10 +43,8 @@ internal sealed partial class SqlPlanExecutor
 
                 object?[] JoinInput(object?[] row)
                 {
-                    var locking = plan as SqlLockJoinPlan;
-                    var joined = prefix is null ? new object?[locking?.Width ?? plan.Columns.Count] : (object?[])prefix.Clone();
-                    if (locking is not null) { locking.CopyInput(row, node.Binding, joined); }
-                    else { row.CopyTo(joined, binding.Offset); }
+                    var joined = prefix is null ? new object?[plan.Columns.Count] : (object?[])prefix.Clone();
+                    row.CopyTo(joined, binding.Offset);
                     return joined;
                 }
             }
@@ -82,9 +80,8 @@ internal sealed partial class SqlPlanExecutor
                             foreach (int id in node.Right!.Leaves())
                             {
                                 var input = plan.Bindings[id];
-                                Array.Copy(right, input.Offset, pair, input.Offset, input.Source.Columns.Count);
+                                Array.Copy(right, input.Offset, pair, input.Offset, input.FrameWidth);
                             }
-                            (plan as SqlLockJoinPlan)?.MergeMarks(pair, right);
                             if (!await MatchesAsync(pair).ConfigureAwait(false)) { continue; }
                             matched = true;
                             if (step.Kind == SqlJoinType.FullOuter) { hash.MarkMatched(index); }

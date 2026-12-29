@@ -9,6 +9,14 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlRelationBinding.DebugView))]
 internal sealed record SqlRelationBinding(SqlRelationSource Source, SqlRelationReference Reference, int Offset)
 {
+    // Physical cells beyond the SQL columns have no entry in the relation namespace.
+    internal bool IsTarget { get; init; }
+    internal bool IsNullExtended { get; set; }
+    internal bool TracksPresence { get; init; }
+    internal int FrameWidth => Source.Columns.Count + (IsTarget ? SqlRecordLocation.FrameCells : TracksPresence ? 1 : 0);
+    // The location of a target's record is there, or the mark of a source that is present.
+    internal int HiddenOrdinal => Offset + Source.Columns.Count;
+
     // USING hides only unqualified right columns, never their qualified references.
     internal HashSet<int> HiddenColumns { get; } = [];
 

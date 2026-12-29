@@ -164,8 +164,8 @@ internal sealed partial class SqlPlanExecutor
         }
         var searched = isGreedy
             ? new SqlHeuristicJoinPlan(selected, found.States, found.Evaluations, found.Evaluations, boundCost, foundCost,
-                FlatRetainedBytes(bound, true), isAccepted ? FlatRetainedBytes(selected, false) : 0, order, isReordered, sourceOnly: false, isAccepted)
-            : new SqlSearchedJoinPlan(selected, found.States, found.Evaluations, isAccepted ? foundCost : boundCost, order, isReordered, sourceOnly: false);
+                FlatRetainedBytes(bound, true), isAccepted ? FlatRetainedBytes(selected, false) : 0, order, isReordered, isAccepted)
+            : new SqlSearchedJoinPlan(selected, found.States, found.Evaluations, isAccepted ? foundCost : boundCost, order, isReordered);
         // The steps of the found order check every condition that moved out of the WHERE. Those of the written order may not.
         // The plan that stands in only joins rows: the output is made by the plan that it stands in for.
         var fallback = isAccepted
@@ -387,7 +387,7 @@ internal sealed partial class SqlPlanExecutor
                 candidates[input].Add((index, ordinals, proof));
                 paths.Add(new(given, fetched));
             }
-            return new(cost, rows, isSmall, JoinBuildBytes(rows, 24 + 40 * table.Columns.Count), partners[input], [.. paths])
+            return new(cost, rows, isSmall, JoinBuildBytes(rows, 24 + 40 * plan.Bindings[input].FrameWidth), partners[input], [.. paths])
             { BuildShare = isRepeated && inputs[input].Access.GetType() == typeof(SqlScanPath) ? repeatedBuild : 1 };
 
             ReadOnlySpan<int> Counted(SqlIndexSeekPath seek) => definition.GetKey(seek.Index.ColumnNames).Ordinals

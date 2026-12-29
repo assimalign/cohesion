@@ -13,7 +13,7 @@ internal sealed partial class SqlPlanExecutor
         => CanSpillJoinRows(plan, owner) || !plan.IsDistinct && CanSpillKeptRows(plan, owner);
 
     private bool CanSpillKeptRows(SqlJoinPlan plan, SqlDatabaseSession? owner)
-        => owner?.Database.Engine.TempSpace is not null && CanPipelineSelectRetention() && CanSpillValues &&
+        => owner?.Database.Engine.TempSpace is not null && CanSpillJoinInput(plan) && CanSpillValues &&
             !HasOperatorSpillCorrelation(plan) && !plan.Bindings.Exists(static binding => binding.Source.Derived is { IsCorrelated: true });
 
     private void RetainNestedLoopInner(List<object?[]> rows, object?[] row, ref SqlSelectMemory memory,

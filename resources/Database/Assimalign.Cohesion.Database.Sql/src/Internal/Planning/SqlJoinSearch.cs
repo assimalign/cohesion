@@ -97,14 +97,13 @@ internal readonly record struct SqlJoinSearchJoin(int Binding, SqlJoinType Kind,
 internal record SqlSearchedJoinPlan : SqlJoinPlan
 {
     internal SqlSearchedJoinPlan(SqlJoinPlan original, int states, int partitions, double cost,
-        string order, bool reordered, bool sourceOnly) : base(original)
+        string order, bool reordered) : base(original)
     {
         States = states;
         Partitions = partitions;
         SearchCost = cost;
         ChosenOrder = order;
         Reordered = reordered;
-        SourceOnly = sourceOnly;
     }
 
     internal int States { get; }
@@ -112,7 +111,6 @@ internal record SqlSearchedJoinPlan : SqlJoinPlan
     internal double SearchCost { get; }
     internal string ChosenOrder { get; }
     internal bool Reordered { get; }
-    internal bool SourceOnly { get; }
 
     /// <summary>
     /// Gets the plan that runs when the rows that this plan keeps do not fit.

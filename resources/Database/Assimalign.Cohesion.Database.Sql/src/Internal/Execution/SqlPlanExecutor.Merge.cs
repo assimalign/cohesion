@@ -83,80 +83,63 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    private async Task<List<MergeCandidate>> CollectMergeCandidatesAsync(SqlMergePlan merge,
-        SqlStatementContext statement, CancellationToken cancellationToken)
-    {
-        var plan = merge.Source.Associations;
-        long readsBefore = statement.Metrics.RowReads;
-        Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
-        foreach (var binding in plan.Bindings)
-        {
-            if (binding.Source.Derived is not { } derived) { continue; }
-            (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] =
-                await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
-        }
-        if (plan.Bindings.Exists(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
-        var identities = new Dictionary<object?[], DmlAssociation>(ReferenceEqualityComparer.Instance);
-        foreach (var (location, values, writer) in EnumerateDmlTargetRows(merge.Table,
-            plan.Inputs[merge.Source.TargetBinding].Access, statement, cancellationToken))
-        {
-            var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
-            memory.Retain(values);
-            memory.Reserve(128); // identity record, dictionary growth and target-input reference
-            identities.Add(values, new(location.PageId, location.SlotIndex, writer, values, values));
-            statement.Metrics.RecordDmlTargetRows(identities.Count);
-        }
-        var candidates = new List<MergeCandidate>();
-        await foreach (var row in EnumerateJoinRowsAsync(plan, statement, new bool[plan.Columns.Count], cancellationToken,
-            derivedRows, (merge.Source.TargetBinding, [.. identities.Keys])).ConfigureAwait(false))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var target = row[^2] is object?[] identity ? identities[identity] : null;
-            var kind = target is null ? SqlMergeMatchKind.NotMatchedByTarget
-                : row[^1] is null ? SqlMergeMatchKind.NotMatchedBySource : SqlMergeMatchKind.Matched;
-            var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
-            memory.Retain(row);
-            memory.Reserve(96); // candidate record and growing list
-            candidates.Add(new(target, row, kind));
-        }
-        statement.Metrics.DmlAssociationRowReads = statement.Metrics.RowReads - readsBefore;
-        return candidates;
-    }
-
     private async Task<List<MergeWrite>> SelectMergeActionsAsync(SqlMergePlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlSubqueryValues?[] frames, List<MergeCandidate>? candidates = null)
     {
-        // Drain every association before selecting or writing, preventing Halloween revisits.
-        candidates ??= await CollectMergeCandidatesAsync(plan, statement, cancellationToken).ConfigureAwait(false);
         var parent = _subqueryValues;
         var writes = new List<MergeWrite>();
         var bound = _definitions.Get(plan.Table, cancellationToken);
-        var shared = AllShared(plan.Source.Associations.Columns.Count + 2);
-        try
+        var join = plan.Source.Associations;
+        var shared = AllShared(join.Columns.Count);
+        if (candidates is null)
+        {
+            int targets = 0;
+            await foreach (var row in DmlRowsAsync(join, statement, cancellationToken).ConfigureAwait(false))
+            {
+                var kind = row[plan.Source.Target.HiddenOrdinal] is null ? SqlMergeMatchKind.NotMatchedByTarget
+                    : join.Bindings[^1].TracksPresence && row[^1] is null ? SqlMergeMatchKind.NotMatchedBySource
+                    : SqlMergeMatchKind.Matched;
+                int before = writes.Count;
+                await SelectAsync(row, kind, null).ConfigureAwait(false);
+                if (writes.Count != before && kind != SqlMergeMatchKind.NotMatchedByTarget)
+                { statement.Metrics.RecordDmlTargetRows(++targets); }
+            }
+        }
+        else
         {
             foreach (var candidate in candidates)
+            { await SelectAsync(candidate.Values, candidate.MatchKind, candidate.Target).ConfigureAwait(false); }
+        }
+        return writes;
+
+        async ValueTask SelectAsync(object?[] row, SqlMergeMatchKind kind, DmlAssociation? latest)
+        {
+            // Restore the join's subquery frame before asking for another row.
+            try
             {
                 using var rowScope = SqlSequenceExecution.Current?.BeginRow();
                 for (int i = 0; i < plan.Actions.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var action = plan.Actions[i];
-                    if (action.MatchKind != candidate.MatchKind) { continue; }
+                    if (action.MatchKind != kind) { continue; }
                     _subqueryValues = frames[i] ?? parent;
                     var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
-                    await PrepareSubqueriesAsync(action.Condition, candidate.Values, statement, cancellationToken).ConfigureAwait(false);
-                    if (!evaluator.Matches(action.Condition, candidate.Values)) { continue; }
+                    await PrepareSubqueriesAsync(action.Condition, row, statement, cancellationToken).ConfigureAwait(false);
+                    if (!evaluator.Matches(action.Condition, row)) { continue; }
                     if (action.Action == SqlMergeAction.DoNothing) { break; }
+                    var target = latest ?? (kind == SqlMergeMatchKind.NotMatchedByTarget ? null :
+                        RetainTarget(plan.Source.Target, row, statement));
                     object?[]? values = null;
                     if (action.Action == SqlMergeAction.Update)
                     {
-                        values = (object?[])candidate.Target!.TargetValues.Clone();
+                        values = (object?[])target!.TargetValues.Clone();
                         foreach (var (ordinal, expression) in action.Assignments)
                         {
-                            await PrepareSubqueriesAsync(expression, candidate.Values, statement, cancellationToken).ConfigureAwait(false);
+                            await PrepareSubqueriesAsync(expression, row, statement, cancellationToken).ConfigureAwait(false);
                             values[ordinal] = expression.Kind == SqlBoundExpressionKind.DefaultItem
                                 ? ResolveColumnDefault(plan.Table, ordinal, bound.DefaultValues[ordinal], statement, cancellationToken)
-                                : CoerceInput(evaluator.Evaluate(expression, candidate.Values, copySharedBinary: true), plan.Table, ordinal);
+                                : CoerceInput(evaluator.Evaluate(expression, row, copySharedBinary: true), plan.Table, ordinal);
                         }
                         if (bound.Generated is not null) { ComputeGenerated(bound, values, evaluator); }
                         CheckDomains(bound, values, evaluator, action.Assignments.MapToArray(static assignment => assignment.Ordinal));
@@ -168,8 +151,8 @@ internal sealed partial class SqlPlanExecutor
                         {
                             var expression = action.InsertValues[index];
                             if (expression.Kind == SqlBoundExpressionKind.DefaultItem) { continue; }
-                            await PrepareSubqueriesAsync(expression, candidate.Values, statement, cancellationToken).ConfigureAwait(false);
-                            proposed[index] = evaluator.Evaluate(expression, candidate.Values, copySharedBinary: true);
+                            await PrepareSubqueriesAsync(expression, row, statement, cancellationToken).ConfigureAwait(false);
+                            proposed[index] = evaluator.Evaluate(expression, row, copySharedBinary: true);
                         }
                         values = new object?[plan.Table.Columns.Count];
                         var assigned = new bool[values.Length];
@@ -202,15 +185,15 @@ internal sealed partial class SqlPlanExecutor
                         CheckDomains(bound, values, evaluator);
                     }
                     var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
+                    memory.Retain(row);
                     if (values is not null) { memory.Retain(values); }
-                    memory.Reserve(128); // write record, list and modified-target set
-                    writes.Add(new(candidate, action, values));
+                    memory.Reserve(224); // candidate, write, list and modified-target set
+                    writes.Add(new(new(target, row, kind), action, values));
                     break;
                 }
             }
+            finally { _subqueryValues = parent; }
         }
-        finally { _subqueryValues = parent; }
-        return writes;
     }
 
     private async Task RecheckMergeActionsAsync(SqlMergePlan plan, List<MergeWrite> writes,
@@ -292,12 +275,19 @@ internal sealed partial class SqlPlanExecutor
             MergeCandidate Reframe(DmlAssociation? latest, SqlMergeMatchKind kind)
             {
                 var values = (object?[])original.Values.Clone();
-                if (latest is null) { Array.Clear(values, 0, plan.Table.Columns.Count); }
-                else { latest.TargetValues.CopyTo(values, 0); }
+                var binding = plan.Source.Target;
+                if (latest is null) { Array.Clear(values, binding.Offset, binding.FrameWidth); }
+                else
+                {
+                    latest.TargetValues.CopyTo(values, binding.Offset);
+                    SqlRecordLocation.Write(values, binding.HiddenOrdinal, latest.PageId, latest.SlotIndex, latest.Writer);
+                }
                 if (kind == SqlMergeMatchKind.NotMatchedBySource)
-                { Array.Clear(values, plan.Table.Columns.Count, plan.Source.Associations.Columns.Count - plan.Table.Columns.Count); }
-                statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!.Retain(values);
-                statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!.Reserve(96);
+                {
+                    Array.Clear(values, 0, binding.Offset);
+                    int end = binding.Offset + binding.FrameWidth;
+                    Array.Clear(values, end, values.Length - end);
+                }
                 return new(latest, values, kind);
             }
         }
@@ -567,7 +557,7 @@ internal sealed partial class SqlPlanExecutor
     {
         var output = new object?[plan.ReturningActionOrdinal + 1];
         Array.Copy(write.Candidate.Values, output, plan.ReturningActionOrdinal);
-        (write.Values ?? write.Candidate.Target!.TargetValues).CopyTo(output, 0);
+        (write.Values ?? write.Candidate.Target!.TargetValues).CopyTo(output, plan.Source.Target.Offset);
         output[plan.ReturningActionOrdinal] = write.Action.Action.ToString().ToUpperInvariant();
         return output;
     }

@@ -8,7 +8,8 @@ internal sealed partial class SqlPlanner
 {
     private (SqlCatalogTable Table, SqlExpressionEvaluator Evaluator, SqlDmlSource? Source,
         IReadOnlyList<SqlSubqueryBinding> Queries) BindDmlSources(SqlTableReference target,
-        IReadOnlyList<SqlFromItem> sources, SqlExpression? where, SqlQueryExpression statement, bool merge = false)
+        IReadOnlyList<SqlFromItem> sources, SqlExpression? where, SqlQueryExpression statement,
+        bool merge = false, bool sourceFirst = false, bool forceTree = false)
     {
         if (sources.Count == 0)
         {
@@ -30,7 +31,7 @@ internal sealed partial class SqlPlanner
         _queryScopes ??= new();
         var joinScopes = merge ? new Dictionary<SqlExpression, SqlExpressionEvaluator>() : null;
         var bindings = BindJoinSources(sources, statement, first, out var columns, out _, out _, out _,
-            metadataOnly: true, target: target, forceTree: merge, dmlScopes: joinScopes);
+            metadataOnly: true, target: target, forceTree: forceTree, sourceFirst: sourceFirst, dmlScopes: joinScopes);
         var evaluator = DmlEvaluator(columns, bindings, target, foldConstants: !merge);
         int scopeId = NextCorrelationScope();
         var queries = new List<SqlSubqueryBinding>();
@@ -72,22 +73,21 @@ internal sealed partial class SqlPlanner
             queries.AddRange(BindSubqueries(WalkSubqueries(where), dml: target,
                 scope: new SqlCorrelationScope(scopeId, evaluator, OuterScope)));
         }
-        bindings = BindJoinSources(sources, statement, first, out columns, out var steps, out var visibleOrdinals, out var tree, target: target, forceTree: merge);
+        bindings = BindJoinSources(sources, statement, first, out columns, out var steps, out var visibleOrdinals, out var tree, target: target, forceTree: forceTree, sourceFirst: sourceFirst);
         evaluator = DmlEvaluator(columns, bindings, target, foldConstants: !merge);
-        // Association slots retain every physical input column, including hidden USING inputs.
-        var projections = new SqlProjection[columns.Count];
-        for (int ordinal = 0; ordinal < columns.Count; ordinal++)
+        // The executor consumes the frame directly. Only SQL columns have projections.
+        var projections = new List<SqlProjection>();
+        foreach (var binding in bindings)
         {
-            projections[ordinal] = PassThrough(columns[ordinal].Name, ordinal, columns, evaluator);
+            for (int i = 0; i < binding.Source.Columns.Count; i++)
+            {
+                int ordinal = binding.Offset + i;
+                projections.Add(PassThrough(columns[ordinal].Name, ordinal, columns, evaluator));
+            }
         }
         var associations = new SqlJoinPlan(bindings, columns, steps, projections, null, [], null, null, false) { Tree = tree };
-        return (targetTable, evaluator, new SqlDmlSource(associations, 0, visibleOrdinals), queries);
+        return (targetTable, evaluator, new SqlDmlSource(associations, sourceFirst ? bindings.Count - 1 : 0, visibleOrdinals), queries);
     }
-
-    // The target must remain outer: its original decoded array identifies the packed row
-    // location through join clones.
-    private SqlJoinPlan PlanDmlAssociations(SqlJoinPlan plan, SqlBoundExpression? where)
-        => PushJoinPredicates(plan with { Where = where }, pinFirst: true);
 
     private SqlExpressionEvaluator DmlEvaluator(IReadOnlyList<SqlCatalogColumn> columns,
         IReadOnlyList<SqlRelationBinding>? bindings, SqlTableReference target, bool foldConstants = true)

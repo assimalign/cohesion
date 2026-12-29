@@ -10,9 +10,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanner
 {
     /// <summary>Attaches proven non-throwing singleton restrictions without changing ON/WHERE residuals.</summary>
-    private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan, bool pinFirst = false)
+    private SqlJoinPlan PushJoinPredicates(SqlJoinPlan plan)
     {
-        plan = AddWhereConditions(plan.Tree is null ? SimplifyNullRejectingOuterJoin(plan) : plan, pinFirst);
+        plan = AddWhereConditions(plan.Tree is null ? SimplifyNullRejectingOuterJoin(plan) : plan);
         if (plan.Tree is not null)
         {
             // Restrictions retain their written level across grouped and swapped boundaries.
@@ -93,16 +93,16 @@ internal sealed partial class SqlPlanner
         if (HasOuterAccessScope)
         {
             SelectOuterAccess(plan, inputs, nullable);
-            if (!pinFirst) { SelectKeyedRows(plan, inputs, nullable); }
+            SelectKeyedRows(plan, inputs, nullable);
         }
         var steps = plan.Steps.CopyToArray();
         int first = steps.Length > 0 && steps[0].Access?.InnerBinding == 0 ? 1 : 0;
         // A recursive query that drives the join keeps its place: as the repeated input its rows have
         // to be kept, and an endless one never reaches the second row of the other input.
-        if (steps.Length > 0 && steps[0].Kind == SqlJoinType.Inner && (pinFirst || !ReadsRecursiveQuery(0) && !ReadsRecursiveQuery(1)))
+        if (steps.Length > 0 && steps[0].Kind == SqlJoinType.Inner && !ReadsRecursiveQuery(0) && !ReadsRecursiveQuery(1))
         {
             bool Unique(int binding) => inputs[binding].Access is SqlIndexSeekPath { IsUniqueEquality: true };
-            int? preferred = pinFirst || Unique(0) ? 0 : Unique(1) ? 1 : null;
+            int? preferred = Unique(0) ? 0 : Unique(1) ? 1 : null;
             if (preferred is int driver)
             {
                 first = driver;
@@ -114,7 +114,7 @@ internal sealed partial class SqlPlanner
         plan = plan with { Inputs = inputs, Steps = steps, FirstBinding = first };
         // A join that starts at one row needs no way to it. A way finds its rows once for the statement, so it would give up the
         // key that an outer row supplies to each run.
-        if (!pinFirst && steps.Length > 0 && inputs[first].Access is not (SqlIndexSeekPath { IsUniqueEquality: true } or SqlOuterSeekPath or SqlKeyedRowsPath))
+        if (steps.Length > 0 && inputs[first].Access is not (SqlIndexSeekPath { IsUniqueEquality: true } or SqlOuterSeekPath or SqlKeyedRowsPath))
         {
             if (demanded is not null)
             {

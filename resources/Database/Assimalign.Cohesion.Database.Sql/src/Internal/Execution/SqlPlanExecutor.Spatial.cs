@@ -303,7 +303,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SpatialRows(
-        SqlCatalogTable table, SqlSpatialPath path, SqlStatementContext statement, CancellationToken token)
+        SqlCatalogTable table, SqlSpatialPath path, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         var metrics = statement.Metrics;
         var work = metrics.Analysis(path);
@@ -315,14 +315,14 @@ internal sealed partial class SqlPlanExecutor
             if (Collect(seen, memory))
             {
                 metrics.AccessPath = "spatial:" + path.Index.Name;
-                foreach (var row in FetchPostings(table, seen, statement, token)) { yield return row; }
+                foreach (var row in FetchPostings(table, seen, statement, token, target)) { yield return row; }
                 yield break;
             }
         }
         // No row has escaped yet. Release all workspace before restarting.
         metrics.AccessPath = "scan";
         if (work is not null) { work.SpatialFallbacks++; }
-        foreach (var row in Scan(table, statement, token)) { yield return row; }
+        foreach (var row in Scan(table, statement, token, target: target)) { yield return row; }
 
         bool Collect(SortedSet<ulong> seen, SqlDmlMemory memory)
         {

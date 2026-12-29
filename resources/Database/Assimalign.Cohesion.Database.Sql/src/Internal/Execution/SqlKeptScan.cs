@@ -24,15 +24,18 @@ internal sealed class SqlKeptScan : IDisposable
     private bool _hasRun;
     private bool _isRefused;
 
-    internal SqlKeptScan(SqlKeptRows owner, SqlKeyedRowsPath path, SqlCatalogTable table)
+    internal SqlKeptScan(SqlKeptRows owner, SqlKeyedRowsPath path, SqlCatalogTable table, bool target = false)
     {
         _owner = owner;
         Path = path;
         Table = table;
-        _joined = path.Offset == 0 ? null : new object?[path.Offset + table.Columns.Count];
+        IsTarget = target;
+        _joined = path.Offset == 0 ? null : new object?[path.Offset + table.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
     }
 
     internal SqlKeyedRowsPath Path { get; }
+
+    internal bool IsTarget { get; }
 
     internal SqlCatalogTable Table { get; }
 

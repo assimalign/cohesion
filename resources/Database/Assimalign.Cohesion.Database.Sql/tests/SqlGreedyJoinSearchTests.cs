@@ -273,7 +273,7 @@ public sealed class SqlGreedyJoinSearchTests
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: more than eight DML sources keep the target boundary and multiple-match policy (#1629)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Join search: large DML joins search the target and keep the multiple-match policy (#1629)")]
     [InlineData("update", true)]
     [InlineData("delete", true)]
     [InlineData("update", false)]
@@ -309,15 +309,15 @@ public sealed class SqlGreedyJoinSearchTests
             var source = selected switch { SqlUpdatePlan p => p.Source!, SqlDeletePlan p => p.Source!, SqlMergePlan p => p.Source, _ => throw new InvalidOperationException() };
 
             // Assert
-            if (dependent) { source.Associations.ShouldNotBeOfType<SqlHeuristicJoinPlan>(); }
-            else
-            {
-                var searched = source.Associations.ShouldBeOfType<SqlHeuristicJoinPlan>();
-                searched.SourceOnly.ShouldBeTrue(); searched.Accepted.ShouldBe(operation != "merge");
-                searched.ComponentPairs.ShouldBe(0);
-            }
-            if (source.Associations.Tree is { } tree) { tree.Left!.Binding.ShouldBe(0); }
-            else { source.Associations.FirstBinding.ShouldBe(0); }
+            var searched = source.Associations.ShouldBeOfType<SqlHeuristicJoinPlan>();
+            searched.ChosenOrder.ShouldContain("t");
+            searched.Tree.ShouldBeNull();
+            searched.Steps.Select(step => step.Binding).Prepend(searched.FirstBinding).Order()
+                .ShouldBe(Enumerable.Range(0, 11));
+            searched.Accepted.ShouldBeTrue();
+            searched.States.ShouldBe(dependent ? 121 : 21);
+            searched.ComponentPairs.ShouldBe(dependent ? 903 : 155);
+            searched.CostEvaluations.ShouldBe(dependent ? 903 : 175);
             if (operation == "update" && !dependent)
             {
                 var failure = await Should.ThrowAsync<DatabaseException>(async () => await executor.ExecuteAsync(selected, context, CancellationToken.None));

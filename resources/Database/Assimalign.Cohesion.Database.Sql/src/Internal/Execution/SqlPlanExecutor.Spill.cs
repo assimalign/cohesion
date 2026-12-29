@@ -39,7 +39,7 @@ internal sealed partial class SqlPlanExecutor
             ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner, location)
             : CanExecuteSpillSelect(plan, spillOwner)
                 ? ExecuteSpillRootAsync(plan, statement, cancellationToken, spillOwner!, location)
-                : spillOwner?.Database.Engine.TempSpace is not null && (SpillsPlaces(plan) ||
+                : spillOwner?.Database.Engine.TempSpace is not null && (SpillsPlaces(plan) || StatementInput(plan) is SqlMergePlan or SqlLockRowsPlan ||
                     ValueSpillMode == SqlValueSpillMode.ValueRunsAndIndexedPartitions &&
                     (plan is SqlSubqueryPlan or SqlCorrelatedSubqueryPlan || plan.ContainsRecursion &&
                      StatementInput(plan) is SqlRelationPlan))
@@ -58,8 +58,9 @@ internal sealed partial class SqlPlanExecutor
     private Task<DatabaseResult> ExecuteIndexedRootAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken token, Location? location)
     {
         bool root = _metrics is null;
-        // In a query that refers to an outer row only IN (SELECT ...) uses files, and it sets its share aside itself.
-        if (plan.ContainsRecursion) { SqlJsonPathExecution.SetAside(statement.Metrics, statement.Session!); }
+        // A recursive query and the join of a locking read use files. In a query that refers to
+        // an outer row only IN (SELECT ...) does, and it sets its share aside itself.
+        if (plan.ContainsRecursion || StatementInput(plan) is SqlLockRowsPlan) { SqlJsonPathExecution.SetAside(statement.Metrics, statement.Session!); }
         var task = ExecuteAsync(plan, statement.WithoutSession(), token);
         if (!root) { return task; }
         if (task.IsCompletedSuccessfully)

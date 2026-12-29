@@ -81,6 +81,10 @@ public sealed class SqlDmlSourcePlanningTests
         // UPDATE 11,408,000 and DELETE 10,832,000 bytes/1000 on this full session path.
         // Allow 4,000 bytes of headroom, below one extra captured reference (8,000/1000).
         allocated.ShouldBeLessThanOrEqualTo(delete ? 10_836_000 : 11_412_000);
+        // The x64 .NET 11 readers specialize on the row shape. A plain key lookup
+        // has no captured target flag, even when the seek finds no row.
+        if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        { allocated.ShouldBe(delete ? 5_256_000 : 5_856_000); }
 
         long Measure(int count)
         {
@@ -159,7 +163,7 @@ public sealed class SqlDmlSourcePlanningTests
         metrics.JoinCandidatePairs.ShouldBe(1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Joined DML: exact source search and fixed target boundary are documented (#1629)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Joined DML: target participation in join order search is documented (#1629)")]
     public void Documentation_SourceOrder_ShouldDescribeCurrentExecution()
     {
         // Arrange
@@ -173,7 +177,7 @@ public sealed class SqlDmlSourcePlanningTests
             string text = File.ReadAllText(path);
             text.ShouldContain("#1629", Case.Sensitive);
             text.ShouldContain("eight", Case.Sensitive);
-            text.ShouldContain("target/source boundary", Case.Sensitive);
+            text.ShouldContain("The target participates in join order search", Case.Sensitive);
             text.ShouldContain("SQ-Z2", Case.Sensitive);
         }
     }

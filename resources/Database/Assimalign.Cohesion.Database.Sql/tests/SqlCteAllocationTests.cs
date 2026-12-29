@@ -61,9 +61,10 @@ public sealed class SqlCteAllocationTests
     // #2319 makes the statement context 8 bytes smaller.
     // #2272 takes LINQ and its closures off the path of a statement.
     // Using bound filters saves the one-input collection (112 bytes) or the two-input one (200).
+    // Removing the DML target argument saves 72 bytes per flat join.
     [Theory(DisplayName = "Cohesion Test [Sql] - Nested grouping and derived joins with temp space retain batch-base allocations (#1789)")]
-    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 83200000L)]
-    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 79200000L)]
+    [InlineData("WITH g AS (SELECT a,COUNT(*) FROM t GROUP BY a) SELECT * FROM g", 82840000L)]
+    [InlineData("SELECT d.a FROM (SELECT a FROM t) d JOIN t ON d.a=t.a", 78840000L)]
     public async Task Execute_NestedSpillPermission_ShouldRetainBaseAllocations(string sql, long pin)
     {
         // Arrange

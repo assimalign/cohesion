@@ -24,11 +24,11 @@ internal sealed partial class SqlPlanExecutor
 
     private IAsyncEnumerable<object?[]> EnumerateJoinTreeRowsAsync(SqlJoinPlan plan,
         SqlStatementContext statement, Func<int, IEnumerable<object?[]>> readInput,
-        CancellationToken cancellationToken, int? dmlTarget, SqlJoinRowMode mode)
+        CancellationToken cancellationToken, SqlJoinRowMode mode)
         => HasStreamingFunction(plan) ? ReadFunctionJoinAsync(plan, statement, readInput, cancellationToken)
             : HasLateralLoop(plan)
             ? ReadLateralJoinAsync(plan, _subqueryValues, statement, readInput, cancellationToken)
-            : EnumerateNormalizedJoinRowsAsync(plan, statement, readInput, cancellationToken, dmlTarget, mode);
+            : EnumerateNormalizedJoinRowsAsync(plan, statement, readInput, cancellationToken, mode);
 
     private async IAsyncEnumerable<object?[]> ReadLateralJoinAsync(SqlJoinPlan plan, SqlSubqueryValues? parent,
         SqlStatementContext statement, Func<int, IEnumerable<object?[]>> readInput,
@@ -64,9 +64,8 @@ internal sealed partial class SqlPlanExecutor
                 void AddInput(object?[] input)
                 {
                     token.ThrowIfCancellationRequested();
-                    var joined = prefix is null ? new object?[(plan as SqlLockJoinPlan)?.Width ?? plan.Columns.Count] : (object?[])prefix.Clone();
-                    if (plan is SqlLockJoinPlan locking) { locking.CopyInput(input, node.Binding, joined); }
-                    else { input.CopyTo(joined, binding.Offset); }
+                    var joined = prefix is null ? new object?[plan.Columns.Count] : (object?[])prefix.Clone();
+                    input.CopyTo(joined, binding.Offset);
                     destination.Add(joined);
                 }
             }
@@ -96,7 +95,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var input = plan.Bindings[index];
                     rightStart = Math.Min(rightStart, input.Offset);
-                    rightEnd = Math.Max(rightEnd, input.Offset + input.Source.Columns.Count);
+                    rightEnd = Math.Max(rightEnd, input.Offset + input.FrameWidth);
                 }
             }
             foreach (var outer in left.Rows)
@@ -134,7 +133,6 @@ internal sealed partial class SqlPlanExecutor
                     {
                         joined = (object?[])outer.Clone();
                         Array.Copy(right, rightStart, joined, rightStart, rightEnd - rightStart);
-                        (plan as SqlLockJoinPlan)?.MergeMarks(joined, right);
                     }
                     await PrepareSubqueriesAsync(step.Residual, joined, statement, token).ConfigureAwait(false);
                     if (!evaluator.Matches(step.Residual, joined)) { return false; }

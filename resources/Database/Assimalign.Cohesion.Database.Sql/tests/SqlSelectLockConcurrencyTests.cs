@@ -573,13 +573,15 @@ public sealed class SqlSelectLockConcurrencyTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Concurrent SKIP LOCKED workers claim the queue in order exactly once")]
-    [InlineData(IsolationLevel.Snapshot)]
-    [InlineData(IsolationLevel.ReadCommitted)]
-    public async Task ExecuteAsync_Queue_ShouldClaimEachRowOnceWithoutWaiting(IsolationLevel isolation)
+    [InlineData(IsolationLevel.Snapshot, "id")]
+    [InlineData(IsolationLevel.ReadCommitted, "id")]
+    [InlineData(IsolationLevel.Snapshot, "v")]
+    [InlineData(IsolationLevel.ReadCommitted, "v")]
+    public async Task ExecuteAsync_Queue_ShouldClaimEachRowOnceWithoutWaiting(IsolationLevel isolation, string order)
     {
         const int count = 37;
         const int workers = 6;
-        const string claim = "SELECT id FROM t ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED";
+        string claim = $"SELECT id FROM t ORDER BY {order} LIMIT 1 FOR UPDATE SKIP LOCKED";
         using var ceiling = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = ceiling.Token;
         await using var engine = SqlDatabaseEngine.Create("select-queue", new());
@@ -607,6 +609,14 @@ public sealed class SqlSelectLockConcurrencyTests
                     }).ToArray();
                     start.SetResult();
                     claims = await Task.WhenAll(requests);
+                }
+                foreach (var session in sessions)
+                {
+                    // An ordered cursor can pass at most the other five grants. Sorting
+                    // by v needs every remaining row before the first lock attempt.
+                    long reads = session.LastStatementMetrics!.RecordsExamined;
+                    if (order == "id") { reads.ShouldBeInRange(1, Math.Min(workers, count - next + 1)); }
+                    else { reads.ShouldBe(count); } // A heap scan also visits the deleted slots.
                 }
                 claims.ShouldAllBe(ids => ids.Length <= 1);
                 var page = claims.SelectMany(ids => ids).Order().ToArray();
