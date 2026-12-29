@@ -11,7 +11,7 @@ internal sealed partial class SqlPlanExecutor
 {
     /// <summary>Runs independent children once and registers correlated children in this execution's frame.</summary>
     private async Task<DatabaseResult> ExecuteSubqueriesAsync(SqlPlan input, IReadOnlyList<SqlSubqueryBinding> queries,
-        SqlStatementContext statement, CancellationToken cancellationToken)
+        SqlDeferredAccess? access, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var parent = _subqueryValues;
         bool deferred = false;
@@ -22,10 +22,17 @@ internal sealed partial class SqlPlanExecutor
         try
         {
             await FillSubqueryFrameAsync(frame, queries, statement, false, cancellationToken).ConfigureAwait(false);
+            input = ChooseDeferred(input, access, frame, statement, cancellationToken);
             return await (frame.HasRowCounts ? ExecuteCountedAsync(input, statement, cancellationToken)
                 : ExecuteAsync(input, statement, cancellationToken)).ConfigureAwait(false);
         }
-        finally { frame.ClearCorrelated(RecursiveState?.Memory); frame.ReleaseMemory(RecursiveState?.Memory); _subqueryValues = parent; }
+        finally
+        {
+            access?.Release(statement.Metrics);
+            frame.ClearCorrelated(RecursiveState?.Memory);
+            frame.ReleaseMemory(RecursiveState?.Memory);
+            _subqueryValues = parent;
+        }
     }
 
     private async ValueTask FillSubqueryFrameAsync(SqlSubqueryValues frame, IReadOnlyList<SqlSubqueryBinding> queries,

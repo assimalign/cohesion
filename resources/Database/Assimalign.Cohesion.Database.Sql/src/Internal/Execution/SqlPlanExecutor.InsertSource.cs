@@ -56,7 +56,9 @@ internal sealed partial class SqlPlanExecutor
                 (frames ??= []).Add(frame);
                 _subqueryValues = frame;
                 await FillSubqueryFrameAsync(frame, queries, statement, spills, cancellationToken).ConfigureAwait(false);
+                var access = DeferredAccess(plan);
                 plan = plan is SqlSubqueryPlan subquery ? subquery.Input : ((SqlCorrelatedSubqueryPlan)plan).Input;
+                plan = ChooseDeferred(plan, access, frame, statement, cancellationToken);
                 if (frame.HasRowCounts) { await PrepareSubqueryCountsAsync(plan, statement, cancellationToken).ConfigureAwait(false); }
             }
 

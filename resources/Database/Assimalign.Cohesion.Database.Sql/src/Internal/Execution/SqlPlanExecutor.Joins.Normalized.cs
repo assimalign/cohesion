@@ -194,7 +194,7 @@ internal sealed partial class SqlPlanExecutor
                             var access = step.Access!;
                             var values = JoinProbeValues(access, left);
                             candidates = values is null ? [] : RowValues(SeekRows(plan.Bindings[access.InnerBinding].Source.Table!,
-                                new SqlIndexSeekPath(access.Index, values, null, null), index!, statement, cancellationToken));
+                                new SqlIndexSeekPath(access.Index, values), index!, statement, cancellationToken));
                         }
                         foreach (var row in candidates) { yield return (row, -1); }
                     }

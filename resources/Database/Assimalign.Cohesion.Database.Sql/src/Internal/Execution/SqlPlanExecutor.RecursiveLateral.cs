@@ -171,7 +171,7 @@ internal sealed partial class SqlPlanExecutor
                 else if (access is not null && outer is not null && TryResolveSeekTree(table, access.Index, out var index))
                 {
                     var values = JoinProbeValues(access, outer);
-                    rows = values is null ? [] : RowValues(SeekRows(table, new SqlIndexSeekPath(access.Index, values, null, null),
+                    rows = values is null ? [] : RowValues(SeekRows(table, new SqlIndexSeekPath(access.Index, values),
                         index, statement, cancellationToken));
                 }
                 else

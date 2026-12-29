@@ -36,14 +36,24 @@ internal sealed partial class SqlPlanExecutor
             if (ProbeValue(value, table.Columns[ordinals[i]]) is not { } probe) { return null; }
             values[i] = probe;
         }
-        var seek = new SqlIndexSeekPath(path.Index, values, null, null);
+        var seek = new SqlIndexSeekPath(path.Index, values);
         return !path.IsUniqueKey && path.Fallback is SqlIndexSeekPath constant &&
-            EstimateEntries(table, seek, token) > (constant.Cost?.Estimate is { IsComplete: true } known ? known.Count : EstimateEntries(table, constant, token))
+            EstimateEntries(table, seek, token) > (constant.Cost?.Estimate is { } known ? known.Count : EstimateEntries(table, constant, token))
             ? constant : seek;
     }
 
     // A few pages of the tree tell the size of any range, so a run can afford this. An index that is gone has no size.
     private long EstimateEntries(SqlCatalogTable table, SqlIndexSeekPath seek, CancellationToken token)
-        => TryResolveSeekTree(table, seek.Index, out var tree)
-            ? tree.EstimateRange(BuildSeekRange(table, seek, _definitions.Get(table, token).GetKey(seek.Index.ColumnNames).Ordinals)) : 0;
+    {
+        if (!TryResolveSeekTree(table, seek.Index, out var tree)) { return 0; }
+        var ordinals = _definitions.Get(table, token).GetKey(seek.Index.ColumnNames).Ordinals;
+        long rows = 0;
+        int samples = System.Math.Min(16, seek.Keys.Count);
+        for (int i = 0; i < samples; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            rows += tree.EstimateRange(BuildSeekRange(table, seek, ordinals, Sample(i, seek.Keys.Count)));
+        }
+        return rows * seek.Keys.Count / samples;
+    }
 }

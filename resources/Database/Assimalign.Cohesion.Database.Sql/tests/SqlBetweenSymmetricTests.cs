@@ -168,14 +168,13 @@ public sealed class SqlBetweenSymmetricTests
     }
 
     /// <summary>
-    /// Reads the first row above a bound. The index can serve only the ordered form without a filter, and in a
-    /// small table a filtered walk of it costs more than a scan.
+    /// Both forms intersect the additional lower bound and start the ordered read at 60.
     /// </summary>
     /// <param name="predicate">The predicate beside the bound.</param>
     /// <param name="path">The access path of the query.</param>
     /// <returns>A task representing the test.</returns>
-    [Theory(DisplayName = "Cohesion Test [Sql] - BETWEEN SYMMETRIC: a range from another predicate is not taken for its bounds")]
-    [InlineData("n BETWEEN SYMMETRIC 90 AND 60", "scan")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - BETWEEN SYMMETRIC: both orders intersect the adjacent range")]
+    [InlineData("n BETWEEN SYMMETRIC 90 AND 60", "ordered:by_n:forward")]
     [InlineData("n BETWEEN 60 AND 90", "ordered:by_n:forward")]
     public async Task Execute_RangeBesidePredicate_ShouldKeepThePredicateAsAFilter(string predicate, string path)
     {
@@ -191,7 +190,9 @@ public sealed class SqlBetweenSymmetricTests
 
         // Assert
         rows.ShouldBe("60,-60");
-        session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe(path);
+        var metrics = session.LastStatementMetrics.ShouldNotBeNull();
+        metrics.AccessPath.ShouldBe(path);
+        metrics.RecordsExamined.ShouldBe(1);
     }
 
     /// <summary>

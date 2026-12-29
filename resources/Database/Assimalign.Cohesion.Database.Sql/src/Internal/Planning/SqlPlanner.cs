@@ -118,7 +118,8 @@ internal sealed partial class SqlPlanner
                 }
                 using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
                 bool insertSelect = expression is SqlInsertExpression { SelectSource: not null };
-                using var binding = new SqlStatementBinding(planner._functions, collectTables: insertSelect);
+                using var binding = new SqlStatementBinding(planner._functions, collectTables: insertSelect,
+                    budget: definitions?.StatementMemoryBudget ?? 64L << 20);
                 var plan = copyQuery is null ? planner.PlanOnce(expression) : planner.PlanCopyQuery(copyQuery, out copyCasts);
                 if (expression is SqlInsertExpression or SqlUpdateExpression or SqlDeleteExpression or SqlMergeExpression)
                 {
@@ -151,20 +152,20 @@ internal sealed partial class SqlPlanner
     }
 
     internal SqlPlan? TryBindCached(SqlSelectExpression select, SqlPlanCache.Binding source,
-        (ulong Definition, ulong Storage) generation, int expressionNestingLimit)
+        (ulong Definition, ulong Storage) generation, int expressionNestingLimit, long budget = 64L << 20)
     {
         // Match Plan's retry boundary, including failures due to a table and
         // its index directory coming from different generations.
         using var nesting = new SqlFunctionNesting.PlanningScope(expressionNestingLimit);
         try
         {
-            var result = PlanOnce(select, source);
+            var result = PlanOnce(select, source, budget);
             return _catalog.BindingGeneration == generation ? result : null;
         }
         catch (DatabaseException) when (_catalog.BindingGeneration != generation) { return null; }
     }
 
-    private SqlPlan PlanOnce(SqlQueryExpression expression, SqlPlanCache.Binding? source = null)
+    private SqlPlan PlanOnce(SqlQueryExpression expression, SqlPlanCache.Binding? source = null, long cachedBudget = 64L << 20)
     {
         try
         {
@@ -172,7 +173,7 @@ internal sealed partial class SqlPlanner
             // with the current clock, cancellation token and function nesting scope.
             if (source is not null)
             {
-                using var cached = new SqlStatementBinding(null);
+                using var cached = new SqlStatementBinding(null, budget: cachedBudget);
                 if ((source.StatementUsage & SqlStatementUsage.Window) != 0) { ValidateFunctionCalls(expression); }
                 var specialized = PlanSelectCore((SqlSelectExpression)expression, source);
                 specialized.StatementUsage = source.StatementUsage;
@@ -495,287 +496,82 @@ internal sealed partial class SqlPlanner
 
     // ── Bound access-path candidates and deterministic tie-break ──────
 
-    /// <summary>
-    /// Picks a statement's access path: an index seek when the WHERE clause has
-    /// sargable predicates on an index's leading key columns, the per-object
-    /// scan otherwise. Binding initially prefers the longest equality prefix; ties
-    /// prefer a usable range bound, then uniqueness, then name (deterministic).
-    /// Statement-local probe costing can then rank the compatible alternatives.
-    /// The full WHERE always remains the residual predicate, so a wrong-looking
-    /// choice can cost performance but never correctness.
-    /// </summary>
-    private SqlAccessPath SelectAccessPath(SqlCatalogTable table, SqlExpression? where, SqlExpressionEvaluator? scope = null)
-        => SelectAccessPath(table, where, scope, out _);
-
-    private SqlAccessPath SelectAccessPath(SqlCatalogTable table, SqlExpression? where, SqlExpressionEvaluator? scope,
-        out Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>? predicates)
-        => SelectAccessPath(table, where is null ? [] : [where], scope, out predicates);
-
-    // A caller may supply only the conjuncts applicable to its input and that input's scope.
-    // Keep predicate collection independent of SELECT/DML binding (and of future join pushdown).
-    private SqlAccessPath SelectAccessPath(SqlCatalogTable table, IReadOnlyList<SqlExpression> conjuncts, SqlExpressionEvaluator? scope)
-        => SelectAccessPath(table, conjuncts, scope, out _);
-
-    private SqlAccessPath SelectAccessPath(SqlCatalogTable table, IReadOnlyList<SqlExpression> conjuncts, SqlExpressionEvaluator? scope,
-        out Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>? predicates)
+    // Partial membership is proved from the original restrictions. Inferred equalities can
+    // narrow the range but cannot serve as a proof. Bind once, including for a table with no index.
+    internal SqlAccessPath SelectAccessPath(SqlCatalogTable table, SqlBoundExpression? where, int offset = 0,
+        IReadOnlyList<SqlBoundExpression>? restrictions = null, SqlSubqueryValues? frame = null,
+        SqlExpressionEvaluator? evaluator = null, int listLimit = int.MaxValue, long? budget = null, bool delayLists = true)
     {
-        predicates = null;
-        if (ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || conjuncts.Count == 0 || _commonTableState?.BindingUnused == true)
-        {
-            return SqlScanPath.Instance;
-        }
-
+        if (where is null || ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData ||
+            _commonTableState?.BindingUnused == true) { return SqlScanPath.Instance; }
         var indexes = ReadIndexes(table.ObjectId);
+        bool deferred = _queryScopes?.DeferQueryEvaluation == true;
+        long memory = budget ?? SqlStatementBinding.StatementMemoryBudget;
+        evaluator ??= ScopelessEvaluator;
+        if (SqlKeySetBuilder.Build(table, null, offset, where, evaluator, _catalog.DefaultCollation,
+            _cancellationToken, memory, deferred, frame).Count == 0) { return SqlEmptyPath.Instance; }
+        if (indexes.Count == 0) { return SqlScanPath.Instance; }
 
-        if (indexes.Count == 0)
-        {
-            return SqlScanPath.Instance;
-        }
-
-        // Top-level AND conjuncts → per-column sargable predicates.
-        predicates = new Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>();
-        foreach (var conjunct in conjuncts) { CollectSargablePredicates(table, conjunct, predicates, scope); }
-
-        if (predicates.Count == 0 && !HasPartialIndexes(indexes))
-        {
-            return SqlScanPath.Instance;
-        }
-
-        SqlBoundExpression[]? restrictions = null;
-        if (HasPartialIndexes(indexes))
-        {
-            scope ??= new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation,
-                subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
-            restrictions = new SqlBoundExpression[conjuncts.Count];
-            for (int i = 0; i < conjuncts.Count; i++) { restrictions[i] = scope.BindPredicate(conjuncts[i]); }
-        }
-        return SelectAccessPath(table, predicates, indexes, restrictions);
-    }
-
-    /// <summary>Shares seek ranking with join inputs whose restrictions are already bound.</summary>
-    private SqlAccessPath SelectAccessPath(SqlCatalogTable table,
-        Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>> predicates, IReadOnlyList<SqlCatalogIndex>? indexes = null,
-        IReadOnlyList<SqlBoundExpression>? restrictions = null, int offset = 0)
-    {
-        if (ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || predicates.Count == 0 && restrictions is null || _commonTableState?.BindingUnused == true)
-        {
-            return SqlScanPath.Instance;
-        }
-        indexes ??= ReadIndexes(table.ObjectId);
         SqlIndexSeekPath? best = null;
         List<SqlIndexSeekPath>? alternatives = null;
-        SqlIndexSeekPath? firstCandidate = null;
-        int bestPrefix = -1;
-        bool bestHasRange = false;
-
-        foreach (var index in IndexesByName(indexes))
+        var ordered = IndexesByName(indexes);
+        // Try the inexpensive bounds first. A list may still compete after
+        // the count, so retain the bound expression, never a snapshot count.
+        int listed = indexes.Count > 1 && where is not SqlBoundBinary ? ListColumn(where, frame) - offset : -1;
+        string? column = (uint)listed < (uint)table.Columns.Count ? table.Columns[listed].Name : null;
+        List<SqlCatalogIndex>? pending = null;
+        if (column is not null && delayLists && !deferred && frame is null)
         {
+            for (int i = ordered.Count - 1; i >= 0; i--)
+            {
+                var candidate = ordered[i];
+                if (candidate.Posting is not null || candidate.Predicate is not null ||
+                    !string.Equals(candidate.ColumnNames[0], column, StringComparison.OrdinalIgnoreCase)) { continue; }
+                (pending ??= []).Add(candidate);
+                ordered.RemoveAt(i);
+            }
+            pending?.Reverse();
+        }
+        int ordinary = ordered.Count;
+        if (pending is not null) { ordered.AddRange(pending); }
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            var index = ordered[i];
+            if (i == ordinary && best is not null)
+            {
+                if (best.IsUniqueEquality) { return best; }
+                if (best.Keys.Count <= 16 || alternatives is not null && alternatives.Exists(static path => path.Keys.Count <= 16))
+                {
+                    best.Cost = new SqlListAccessCost(alternatives ?? [best], pending!, where, offset);
+                    return best;
+                }
+            }
             if (index.Posting is not null) { continue; }
             string? proof = null;
-            bool requiresSeparateSeekKey = false;
+            bool separate = false;
             if (index.Predicate is not null)
             {
-                if (restrictions is null ||
-                    ProvePartialIndex(table, index, restrictions, out requiresSeparateSeekKey, offset) is not { } proven) { continue; }
-                proof = proven;
+                restrictions ??= [where];
+                proof = ProvePartialIndex(table, index, restrictions, out separate, offset);
+                if (proof is null) { continue; }
             }
-            var seek = TryBuildSeek(table, index, predicates, out int prefixLength, out bool hasRange);
-
-            if (seek is null)
+            var keys = column is not null && SharedPrefix(table, index, best, alternatives, where, offset) is { } prepared
+                ? prepared : SqlKeySetBuilder.Build(table, index, offset, where, evaluator, _catalog.DefaultCollation,
+                    _cancellationToken, memory, deferred, frame, listLimit);
+            if (keys.Count == 0) { return SqlEmptyPath.Instance; }
+            if (keys.IsAll && (proof is null || separate)) { continue; }
+            var seek = proof is null ? new SqlIndexSeekPath(index, keys) : new SqlPartialIndexSeekPath(index, keys, proof);
+            if (best is not null)
             {
-                // Array and JSONB operators can prove membership but need a separate seek key.
-                if (proof is null || requiresSeparateSeekKey) { continue; }
-                seek = new SqlIndexSeekPath(index, [], null, null);
-            }
-
-            if (proof is not null) { seek = new SqlPartialIndexSeekPath(index, seek.EqualityValues, seek.Lower, seek.Upper, proof); }
-            if (firstCandidate is null) { firstCandidate = seek; }
-            else
-            {
-                alternatives ??= [firstCandidate];
+                alternatives ??= [best];
                 alternatives.Add(seek);
             }
-
-            bool better =
-                prefixLength > bestPrefix
-                || (prefixLength == bestPrefix && hasRange && !bestHasRange)
-                || (prefixLength == bestPrefix && hasRange == bestHasRange && index.IsUnique && best is { Index.IsUnique: false });
-
-            if (better)
-            {
-                best = seek;
-                bestPrefix = prefixLength;
-                bestHasRange = hasRange;
-            }
+            if (best is null || keys.EqualityCount > best.Keys.EqualityCount ||
+                keys.EqualityCount == best.Keys.EqualityCount && (keys.HasRange && !best.Keys.HasRange ||
+                keys.HasRange == best.Keys.HasRange && index.IsUnique && !best.Index.IsUnique)) { best = seek; }
         }
-
         if (best is not null && alternatives is not null) { best.Cost = new(alternatives); }
         return (SqlAccessPath?)best ?? SqlScanPath.Instance;
-    }
-
-    /// <summary>
-    /// Builds a seek over one index from the collected predicates: the longest
-    /// equality prefix over the leading key columns, plus range bounds on the
-    /// following key column when its type's evaluator order provably matches the
-    /// codec's byte order. Returns null when the index contributes nothing.
-    /// </summary>
-    private SqlIndexSeekPath? TryBuildSeek(
-        SqlCatalogTable table,
-        SqlCatalogIndex index,
-        Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>> predicates,
-        out int prefixLength,
-        out bool hasRange)
-    {
-        prefixLength = 0;
-        hasRange = false;
-
-        var equalityValues = new List<object?>();
-
-        foreach (string columnName in index.ColumnNames)
-        {
-            int ordinal = FindColumnOrdinal(table, columnName);
-
-            if (!predicates.TryGetValue(ordinal, out var columnPredicates))
-            {
-                break;
-            }
-
-            object? equality = null;
-            bool hasEquality = false;
-
-            foreach (var (op, value) in columnPredicates)
-            {
-                if (op == SqlBinaryOperator.Equal)
-                {
-                    equality = value;
-                    hasEquality = true;
-                    break;
-                }
-            }
-
-            if (!hasEquality)
-            {
-                // No equality on this key column: a range bound here ends the seek.
-                if (IsRangeSargable(table.Columns[ordinal].Type.Type))
-                {
-                    SqlSeekBound? lower = null;
-                    SqlSeekBound? upper = null;
-
-                    foreach (var (op, value) in columnPredicates)
-                    {
-                        switch (op)
-                        {
-                            case SqlBinaryOperator.GreaterThan:
-                                lower = Tighter(lower, new SqlSeekBound(value, Inclusive: false), isLower: true, table.Columns[ordinal].Collation ?? _catalog.DefaultCollation);
-                                break;
-                            case SqlBinaryOperator.GreaterOrEqual:
-                                lower = Tighter(lower, new SqlSeekBound(value, Inclusive: true), isLower: true, table.Columns[ordinal].Collation ?? _catalog.DefaultCollation);
-                                break;
-                            case SqlBinaryOperator.LessThan:
-                                upper = Tighter(upper, new SqlSeekBound(value, Inclusive: false), isLower: false, table.Columns[ordinal].Collation ?? _catalog.DefaultCollation);
-                                break;
-                            case SqlBinaryOperator.LessOrEqual:
-                                upper = Tighter(upper, new SqlSeekBound(value, Inclusive: true), isLower: false, table.Columns[ordinal].Collation ?? _catalog.DefaultCollation);
-                                break;
-                        }
-                    }
-
-                    if (lower is not null || upper is not null)
-                    {
-                        prefixLength = equalityValues.Count;
-                        hasRange = true;
-                        return new SqlIndexSeekPath(index, equalityValues, lower, upper);
-                    }
-                }
-
-                break;
-            }
-
-            equalityValues.Add(equality);
-        }
-
-        if (equalityValues.Count == 0)
-        {
-            return null;
-        }
-
-        prefixLength = equalityValues.Count;
-        return new SqlIndexSeekPath(index, equalityValues, Lower: null, Upper: null);
-    }
-
-    /// <summary>
-    /// Keeps the tighter of two candidate bounds (the residual predicate makes
-    /// either choice correct; tighter just reads fewer entries).
-    /// </summary>
-    private static SqlSeekBound? Tighter(SqlSeekBound? current, SqlSeekBound candidate, bool isLower, Collation collation)
-    {
-        if (current is null || current.Value.Value is null || candidate.Value is null)
-        {
-            return candidate;
-        }
-
-        int comparison = SqlExpressionEvaluator.Compare(candidate.Value, current.Value.Value, collation);
-        bool candidateTighter = isLower ? comparison > 0 : comparison < 0;
-        return candidateTighter ? candidate : current;
-    }
-
-    /// <summary>
-    /// Walks the WHERE clause's top-level AND conjuncts and collects sargable
-    /// comparisons: <c>column op comparand</c> (either side) where the comparand
-    /// is plan-time evaluable (no column references), non-null, and coercible to
-    /// the column's storage type, plus <c>column BETWEEN low AND high</c> as its
-    /// two bounds. Everything else is left to the residual predicate.
-    /// </summary>
-    private void CollectSargablePredicates(
-        SqlCatalogTable table,
-        SqlExpression expression,
-        Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>> predicates, SqlExpressionEvaluator? scope = null)
-    {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is SqlLogicalExpression { Operator: SqlLogicalOperator.And } conjunction)
-        {
-            // Every term of the chain at one level; a parenthesized conjunction among them is a
-            // nested chain whose terms are just as mandatory.
-            foreach (var term in conjunction.Operands)
-            {
-                CollectSargablePredicates(table, term, predicates, scope);
-            }
-            return;
-        }
-
-        if (expression is SqlBetweenExpression { IsNegated: false, IsSymmetric: false } between &&
-            UnwrapCollation(between.Operand) is SqlColumnReferenceExpression)
-        {
-            TryAddPredicate(table, between.Operand, SqlBinaryOperator.GreaterOrEqual, between.Low, predicates, scope: scope);
-            TryAddPredicate(table, between.Operand, SqlBinaryOperator.LessOrEqual, between.High, predicates, scope: scope);
-            return;
-        }
-
-        if (expression is not SqlBinaryExpression binary)
-        {
-            return;
-        }
-
-        switch (binary.Operator)
-        {
-            case SqlBinaryOperator.Equal:
-            case SqlBinaryOperator.LessThan:
-            case SqlBinaryOperator.LessOrEqual:
-            case SqlBinaryOperator.GreaterThan:
-            case SqlBinaryOperator.GreaterOrEqual:
-                break;
-            default:
-                return;
-        }
-
-        if (UnwrapCollation(binary.Left) is SqlColumnReferenceExpression)
-        {
-            TryAddPredicate(table, binary.Left, binary.Operator, binary.Right, predicates, scope: scope);
-        }
-        else if (UnwrapCollation(binary.Right) is SqlColumnReferenceExpression)
-        {
-            TryAddPredicate(table, binary.Right, Flip(binary.Operator), binary.Left, predicates, columnOnLeft: false, scope: scope);
-        }
     }
 
     /// <summary>Removes only COLLATE wrappers when recognizing a direct key reference.</summary>
@@ -787,124 +583,6 @@ internal sealed partial class SqlPlanner
         }
         return expression;
     }
-
-    private static SqlBinaryOperator Flip(SqlBinaryOperator op) => op switch
-    {
-        SqlBinaryOperator.LessThan => SqlBinaryOperator.GreaterThan,
-        SqlBinaryOperator.LessOrEqual => SqlBinaryOperator.GreaterOrEqual,
-        SqlBinaryOperator.GreaterThan => SqlBinaryOperator.LessThan,
-        SqlBinaryOperator.GreaterOrEqual => SqlBinaryOperator.LessOrEqual,
-        _ => op,
-    };
-
-    private void TryAddPredicate(
-        SqlCatalogTable table,
-        SqlExpression columnExpression,
-        SqlBinaryOperator op,
-        SqlExpression comparand,
-        Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>> predicates,
-        bool columnOnLeft = true, SqlExpressionEvaluator? scope = null)
-    {
-        var evaluator = scope ?? new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken);
-        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, evaluator, indexBound: true) ||
-            _queryScopes?.DeferQueryEvaluation == true && !IsWrittenValue(comparand))
-        {
-            return;
-        }
-
-        var column = (SqlColumnReferenceExpression)UnwrapCollation(columnExpression);
-        int ordinal;
-        try
-        {
-            ordinal = evaluator.ResolveColumn(column);
-            // An enclosing column can filter this child's rows, but cannot narrow its index.
-            if (ordinal < 0) { return; }
-            if ((table.Columns[ordinal].Type.ElementType ?? table.Columns[ordinal].Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
-            {
-                var indexedCollation = table.Columns[ordinal].Collation ?? _catalog.DefaultCollation;
-                var effectiveCollation = columnOnLeft ? evaluator.ResolveCollation(columnExpression, comparand)
-                    : evaluator.ResolveCollation(comparand, columnExpression);
-                if (effectiveCollation != indexedCollation)
-                {
-                    return; // Different equivalence/order would omit rows before residual evaluation.
-                }
-            }
-        }
-        catch (DatabaseException)
-        {
-            return; // resolution errors belong to validation, not access-path selection
-        }
-
-        object? value;
-        try
-        {
-            value = new SqlExpressionEvaluator(Array.Empty<SqlCatalogColumn>(), _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken)
-                .Evaluate(comparand, Array.Empty<object?>());
-            if (table.Columns[ordinal].Type.Type == DatabaseType.Character
-                && UnwrapCollation(comparand) is SqlLiteralExpression or SqlParameterExpression)
-            {
-                value = SqlCharacter.Input(value, DatabaseType.Character);
-            }
-            object? storageValue = SqlPlanExecutor.CoerceComparand(value, table.Columns[ordinal]);
-            if (value is string && storageValue is SqlArray or SqlEnumValue) { value = storageValue; }
-            // A rounded bound can exclude qualifying rows before residual evaluation
-            // (e.g. an INT key > CAST('1.5' AS DECIMAL) must still include 2).
-            if (value is not null && storageValue is not null &&
-                SqlExpressionEvaluator.Compare(value, storageValue) != 0)
-            {
-                return;
-            }
-            value = storageValue;
-        }
-        catch (DatabaseException)
-        {
-            return; // not plan-time evaluable, or not coercible: leave it to the residual
-        }
-
-        if (value is null)
-        {
-            // A null comparand can never satisfy a comparison (SQL three-valued
-            // logic); the scan's residual evaluation yields the same empty
-            // result without special-casing keys.
-            return;
-        }
-
-        if (op != SqlBinaryOperator.Equal && !IsRangeSargable(table.Columns[ordinal].Type.Type))
-        {
-            return;
-        }
-
-        // Retain the existing conservative signed-zero probe admission. SQL keys
-        // now canonicalize zero signs (#1631); widening the predicate matrix is separate work.
-        if (value is double doubleValue && doubleValue == 0d || value is float floatValue && floatValue == 0f)
-        {
-            return;
-        }
-
-        if (!predicates.TryGetValue(ordinal, out var list))
-        {
-            list = new List<(SqlBinaryOperator, object?)>();
-            predicates[ordinal] = list;
-        }
-
-        list.Add((op, value));
-    }
-
-    /// <summary>
-    /// Range seeks require evaluator order to match encoded byte order. String
-    /// predicates also pass the effective-collation compatibility check above.
-    /// Guid, binary and JSON remain equality-only. Floating range admission stays
-    /// conservative in this run, although SQL key order now matches the comparer (#1631).
-    /// </summary>
-    private static bool IsRangeSargable(DatabaseType type) => type switch
-    {
-        DatabaseType.Array or DatabaseType.Boolean or DatabaseType.String or DatabaseType.Character
-            or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64
-            or DatabaseType.Decimal or DatabaseType.JsonBinary
-            or DatabaseType.Date or DatabaseType.Time or DatabaseType.DateTime
-            or DatabaseType.DateTimeOffset or DatabaseType.TimeSpan => true,
-        _ => false,
-    };
 
     private SqlPlan PlanInsert(SqlInsertExpression insert)
     {
@@ -1146,7 +824,7 @@ internal sealed partial class SqlPlanner
         }
 
         var input = new SqlUpdatePlan(table, assignments, where,
-            source is null ? SelectAccessPath(table, update.Where, evaluator) : SqlScanPath.Instance)
+            source is null ? SelectAccessPath(table, where) : SqlScanPath.Instance)
         {
             Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
             Returning = BindWriteReturning(update.Returning, table, source, update.Table, ref readsTarget),
@@ -1225,7 +903,7 @@ internal sealed partial class SqlPlanner
 
         bool readsTarget = false;
         var input = new SqlDeletePlan(table, where,
-            source is null ? SelectAccessPath(table, delete.Where, evaluator) : SqlScanPath.Instance)
+            source is null ? SelectAccessPath(table, where) : SqlScanPath.Instance)
         {
             Source = source is null ? null : source with { Associations = PlanDmlAssociations(source.Associations, where) },
             Returning = BindWriteReturning(delete.Returning, table, source, delete.Table, ref readsTarget),
@@ -2220,53 +1898,41 @@ internal sealed partial class SqlPlanner
     }
 
     /// <summary>
-    /// Finds volatile or unresolved operations outside subqueries. For a seek bound, also
-    /// keeps budgeted scalar operators in the residual, even inside an ordinary comparison operand.
+    /// Finds volatile or unresolved operations outside subqueries.
     /// </summary>
     /// <param name="expression">The expression to check.</param>
     /// <param name="scope">
     /// The evaluator that binds the expression. A call over a column resolves by the column's type,
     /// as binding resolved it; without the columns it can fail or resolve to another overload.
     /// </param>
-    /// <param name="indexBound">Whether the expression is a seek bound.</param>
-    private bool RequiresRuntimeEvaluation(SqlExpression expression, SqlExpressionEvaluator scope, bool indexBound = false)
+    private bool RequiresRuntimeEvaluation(SqlExpression expression, SqlExpressionEvaluator scope)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is SqlNextValueExpression || expression is SqlCastExpression { TargetType: "REGCLASS" }) { return true; }
-        if (indexBound && (expression is SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
-            expression is SqlBinaryExpression binary && (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ||
-                binary.Operator == SqlBinaryOperator.DoubleAmpersand || binary.Operator == SqlBinaryOperator.DoublePipe &&
-                (MayBeArrayInput(binary.Left) || MayBeArrayInput(binary.Right)))))
-        { return true; }
         if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
         {
             try
             {
-                var function = scope.ResolveFunction(call);
-                if (function is not { Volatility: not SqlFunctionVolatility.Volatile } ||
-                    indexBound && function is SqlArrayFunction or SqlExpressionFunction { MayUseArrayOrJsonbOperators: true })
+                if (scope.ResolveFunction(call) is not { Volatility: not SqlFunctionVolatility.Volatile })
                 {
                     return true;
                 }
             }
             catch (SqlEvaluationException)
             {
-                return true; // it fails when evaluated; never a seek bound
+                return true; // it fails when evaluated
             }
         }
 
         foreach (var child in Children(expression))
         {
-            if (RequiresRuntimeEvaluation(child, scope, indexBound))
+            if (RequiresRuntimeEvaluation(child, scope))
             {
                 return true;
             }
         }
 
         return false;
-
-        bool MayBeArrayInput(SqlExpression operand) => MayUseArraySyntax(operand) || operand is SqlParameterExpression &&
-            scope.StaticTypeOf(operand) == DatabaseType.Array;
     }
 
     /// <summary>Finds conversions even when wrapped in an unsupported DDL default expression.</summary>

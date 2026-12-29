@@ -195,6 +195,7 @@ public sealed class SqlOrderedIndexCostingTests
     [InlineData("", "CREATE INDEX ix ON t(k) WHERE a=1")]
     [InlineData(" WHERE a=b+1", "CREATE INDEX ix ON t(a,k)")]
     [InlineData(" WHERE a=1.5", "CREATE INDEX ix ON t(a,k)")]
+    [InlineData(" WHERE a>1.5", "CREATE INDEX ix ON t(a,k)")]
     public async Task Plan_DecliningOrder_ShouldInspectOnlyTargetWithoutAllocating(string predicate, string ddl)
     {
         // Arrange
@@ -228,15 +229,26 @@ public sealed class SqlOrderedIndexCostingTests
             // Act: allocation evidence is the minimum of three rounds.
             for (int round = 0; round < 3; round++)
             {
-                Plan(database, "SELECT k FROM t" + predicate + " ORDER BY k ASC NULLS FIRST LIMIT 10").Access.ShouldNotBeOfType<SqlOrderedIndexPath>();
+                var access = Plan(database, "SELECT k FROM t" + predicate + " ORDER BY k ASC NULLS FIRST LIMIT 10").Access;
+                if (predicate == " WHERE a=1.5") { access.ShouldBeOfType<SqlEmptyPath>(); }
+                else { access.ShouldNotBeOfType<SqlOrderedIndexPath>(); }
             }
 
             // Assert
             _output.WriteLine($"{predicate}; inspected={inspected}; allocating passes={allocatingPasses}; precheck bytes={minimum}");
-            inspectedTables.ShouldBe(new[] { table!.ObjectId }, ignoreOrder: true);
-            inspected.ShouldBe(3);
             allocatingPasses.ShouldBe(0);
-            minimum.ShouldBe(0);
+            if (predicate == " WHERE a=1.5")
+            {
+                inspectedTables.ShouldBeEmpty();
+                inspected.ShouldBe(0);
+                minimum.ShouldBe(long.MaxValue);
+            }
+            else
+            {
+                inspectedTables.ShouldBe(new[] { table!.ObjectId }, ignoreOrder: true);
+                inspected.ShouldBe(3);
+                minimum.ShouldBe(0);
+            }
         }
         finally { SqlPlanner.OrderedIndexInspected = null; SqlPlanner.OrderedCandidatesStarted = null; SqlPlanner.OrderedPrecheck = null; }
     }

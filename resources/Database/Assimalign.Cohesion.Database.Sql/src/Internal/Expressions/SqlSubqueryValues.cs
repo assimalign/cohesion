@@ -88,6 +88,21 @@ internal class SqlSubqueryValues
         owner.StatementBytes += bytes;
     }
 
+    // Keys that come from the values of independent subqueries live as long as those values.
+    // False when no frame that shares them has memory of its own.
+    internal bool TryAdmitIndependent(long bytes)
+    {
+        for (var frame = this; frame is not null && ReferenceEquals(frame.StatementValues, StatementValues); frame = frame._parent)
+        {
+            if (frame is not BudgetedValues) { continue; }
+            frame.AdmitIndependent(bytes);
+            return true;
+        }
+        return false;
+    }
+
+    internal bool OwnsStatementValues => _parent is null || !ReferenceEquals(_parent.StatementValues, StatementValues);
+
     internal SqlWindowMemory.Stage? Window => (this as BudgetedValues)?.ExpressionOwner;
 
     internal long StatementMemoryBytes
@@ -139,8 +154,10 @@ internal class SqlSubqueryValues
                 if (query.IsRowCount && TryGet(query.Slot, out var values)) { countMemory.ReleaseRow(values); }
             }
         }
-        if (_parent is null || !ReferenceEquals(_parent.StatementValues, StatementValues))
-        { foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); } }
+        if (OwnsStatementValues)
+        {
+            foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); }
+        }
         if (this is not BudgetedValues budgeted) { return; }
         budgeted.Metrics.ReleasePlainSelectMemory(budgeted.StatementBytes + budgeted.CorrelatedBytes);
         budgeted.StatementBytes = 0; budgeted.CorrelatedBytes = 0; budgeted.ExpressionOwner = null;

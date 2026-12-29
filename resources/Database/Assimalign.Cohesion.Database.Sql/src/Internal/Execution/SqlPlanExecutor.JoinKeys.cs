@@ -29,13 +29,18 @@ internal sealed partial class SqlPlanExecutor
         long limit = 512, lowest = long.MaxValue;
         SqlJoinKeysPath? best = null;
         // Every path reads so few rows at once.
-        if (ownRows is not { IsComplete: true, Count: <= 16 })
+        if (ownRows is not { IsComplete: true, Count: <= 16 } || own is SqlIndexSeekPath { Keys.Count: > 1 })
         {
             var starts = new List<(SqlJoinRoute Route, SqlIndexSeekPath Path, BTreeRangeCount Rows)>();
             foreach (var route in join.Routes)
             {
                 var source = join.Bindings[route.Binding].Source.Table!;
-                if (choose(source, route.Start) is SqlIndexSeekPath path && Rows(source, path) is { } rows) { starts.Add((route, path, rows)); }
+                // Even a whole small dimension can lead to few keys of a much larger
+                // table. Price the route against that table before discarding the start.
+                var chosen = choose(source, route.Start);
+                if (chosen is SqlScanPath { Cost.Estimate.IsComplete: true }) { continue; }
+                var path = chosen as SqlIndexSeekPath ?? route.Start;
+                if (Rows(source, path) is { } rows) { starts.Add((route, path, rows)); }
             }
             starts.Sort((left, right) => left.Rows.Count.CompareTo(right.Rows.Count));
             foreach (var (route, path, rows) in starts) { best = Follow(route, path, rows) ?? best; }
@@ -80,7 +85,7 @@ internal sealed partial class SqlPlanExecutor
                     values.CopyTo(frame, source.Offset);
                     if (!evaluator.Matches(filter, frame) || JoinProbeValues(seek, frame) is not { } key || !next.Add(key)) { continue; }
                     foreach (var value in key) { bytes += 64 + SqlHashJoinTable.ValueBytes(value); }
-                    if (bytes > mostKeyBytes || !TryCountAll(target.Source.Table!, new(seek.Index, key, null, null), cost, weight, out var matches)) { return null; }
+                    if (bytes > mostKeyBytes || !TryCountAll(target.Source.Table!, new(seek.Index, key), cost, weight, out var matches)) { return null; }
                     cost += weight * matches.Count;
                     rows = new(rows.Count + matches.Count, true, rows.EntriesExamined + matches.EntriesExamined, rows.PagesVisited + matches.PagesVisited);
                 }
@@ -139,7 +144,7 @@ internal sealed partial class SqlPlanExecutor
         var ordinals = _definitions.Get(table, cancellationToken).GetKey(index.ColumnNames).Ordinals;
         foreach (var key in keys)
         {
-            foreach (var row in SeekRows(table, new(index, key, null, null), tree, statement, cancellationToken, indexOrdinals: ordinals)) { yield return row; }
+            foreach (var row in SeekRows(table, new(index, key), tree, statement, cancellationToken, indexOrdinals: ordinals)) { yield return row; }
         }
     }
 }

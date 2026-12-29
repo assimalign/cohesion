@@ -1,8 +1,7 @@
-using System.Collections.Generic;
-
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-/// <summary>A proven key order; only this path may omit SELECT's sort.</summary>
-internal sealed record SqlOrderedIndexPath(SqlCatalogIndex Index, IReadOnlyList<object?> EqualityValues,
-    SqlSeekBound? Lower, SqlSeekBound? Upper, bool Reverse, string? Proof)
-    : SqlIndexSeekPath(Index, EqualityValues, Lower, Upper);
+/// <summary>
+/// A proven key order that permits SELECT to omit its sort.
+/// </summary>
+internal sealed record SqlOrderedIndexPath(SqlCatalogIndex Index, SqlKeySet Keys, bool Reverse, string? Proof)
+    : SqlIndexSeekPath(Index, Keys);

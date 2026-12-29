@@ -60,11 +60,17 @@ internal sealed partial class SqlPlanExecutor
             var input = plan is SqlSubqueryPlan subquery ? subquery.Input : ((SqlCorrelatedSubqueryPlan)plan).Input;
             try
             {
+                input = ChooseDeferred(input, DeferredAccess(plan), child, statement, cancellationToken);
                 await foreach (var row in (child.HasRowCounts
                     ? ReadRecursiveCountedAsync(input, child, statement, cancellationToken)
                     : ReadRecursiveQueryAsync(input, child, statement, cancellationToken)).ConfigureAwait(false)) { yield return row; }
             }
-            finally { child.ClearCorrelated(RecursiveState!.Memory); child.ReleaseMemory(RecursiveState!.Memory); }
+            finally
+            {
+                DeferredAccess(plan)?.Release(statement.Metrics);
+                child.ClearCorrelated(RecursiveState!.Memory);
+                child.ReleaseMemory(RecursiveState!.Memory);
+            }
             yield break;
         }
         if (plan is SqlSetOperationPlan { Operator: SqlSetOperator.Union } union)

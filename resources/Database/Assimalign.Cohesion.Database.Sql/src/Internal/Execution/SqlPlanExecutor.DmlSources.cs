@@ -175,7 +175,7 @@ internal sealed partial class SqlPlanExecutor
         Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
         foreach (var binding in plan.Bindings)
         {
-            if (binding.Source.Derived is not { } derived) { continue; }
+            if (plan.IsEmpty || binding.Source.Derived is not { } derived) { continue; }
             (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] =
                 await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
         }
@@ -242,25 +242,42 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogTable table, SqlAccessPath access, SqlStatementContext statement, CancellationToken cancellationToken)
     {
         var snapshot = statement.Snapshot;
+        if (access is SqlEmptyPath) { statement.Metrics.AccessPath = "empty"; yield break; }
         if (access is SqlIndexSeekPath seek && TryResolveSeekTree(table, seek.Index, out var index))
         {
             statement.Metrics.AccessPath = $"seek:{seek.Index.Name}";
             var bound = _definitions.Get(table, cancellationToken);
-            var range = BuildSeekRange(table, seek, bound.GetKey(seek.Index.ColumnNames).Ordinals);
-            var cursor = index.OpenCursor(snapshot, range, reverse: seek is SqlOrderedIndexPath { Reverse: true }, cancellationToken: cancellationToken);
-            try
+            var ordinals = bound.GetKey(seek.Index.ColumnNames).Ordinals;
+            for (int i = 0; i < seek.Keys.Count; i++)
             {
-                while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
+                cancellationToken.ThrowIfCancellationRequested();
+                bool reverse = seek is SqlOrderedIndexPath { Reverse: true };
+                int position = reverse ? seek.Keys.Count - 1 - i : i;
+                if (seek.Keys.UniquePoint(seek.Index, position))
                 {
-                    statement.Metrics.RecordsExamined++;
-                    var (pageId, slotIndex) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                    if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record)) { continue; }
-                    if (!MustDecode(record.Span, table, snapshot)) { continue; }
-                    var values = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out _);
-                    yield return ((pageId, slotIndex), values, writer);
+                    var key = seek.Keys.Ranges is { } points ? points[position].Start.Bytes! : EncodeUniqueKey(table, seek, ordinals);
+                    if (!index.TryFindVisible(snapshot, key, out ulong entry, out bool others)) { continue; }
+                    if (!others && Read(entry) is { } single) { yield return single; continue; }
                 }
+                var range = BuildSeekRange(table, seek, ordinals, position);
+                var cursor = index.OpenCursor(snapshot, range, reverse, cancellationToken);
+                try
+                {
+                    while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
+                    { if (Read(cursor.CurrentEntryReference) is { } match) { yield return match; } }
+                }
+                finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
             }
-            finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
+
+            ((PageId, int), object?[], TransactionSequence)? Read(ulong entry)
+            {
+                statement.Metrics.RecordsExamined++;
+                var (pageId, slotIndex) = SqlRecordLocation.Unpack(entry);
+                if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record) ||
+                    !MustDecode(record.Span, table, snapshot)) { return null; }
+                var values = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out _);
+                return ((pageId, slotIndex), values, writer);
+            }
             yield break;
         }
 

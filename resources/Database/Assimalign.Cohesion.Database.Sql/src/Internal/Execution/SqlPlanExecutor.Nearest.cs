@@ -80,7 +80,7 @@ internal sealed partial class SqlPlanExecutor
             if (terms.Length < nearestTerms) { plan = plan with { Access = spatial with { Terms = terms } }; }
             fetched = terms.Length;
         }
-        else if (seek is not null && (seek.EqualityValues.Count > 0 || seek.Lower is not null || seek.Upper is not null || seek.Index.Predicate is not null))
+        else if (seek is not null && (!seek.Keys.IsAll || seek.Index.Predicate is not null))
         {
             // A covering index is chosen without a count.
             bool changed = false;
@@ -98,7 +98,7 @@ internal sealed partial class SqlPlanExecutor
         // The sort keeps rows at equal distances in the order in which it reads them. The search orders them
         // by their place in the table, as a scan does, and as a B-tree does for the rows of one key.
         static bool KeepsTies(SqlAccessPath access) => access is SqlScanPath or SqlSpatialPath ||
-            access is SqlIndexSeekPath seek && seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
+            access is SqlIndexSeekPath seek && seek.Keys.FixedCount == seek.Index.ColumnNames.Count;
     }
 
     // The rows of the first LIMIT plus OFFSET places in the order of the sort. Null when the search read too

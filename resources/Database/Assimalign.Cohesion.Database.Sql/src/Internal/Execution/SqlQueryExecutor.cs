@@ -131,7 +131,7 @@ internal sealed partial class SqlQueryExecutor
         {
             using var jsonPlanning = SqlJsonPathExecution.BeginPlanning(statement.Metrics, _definitions.StatementMemoryBudget, cancellationToken);
             if (binding is not null && planner.TryBindCached((SqlSelectExpression)request.Statement.SqlExpression,
-                binding, key.Generation, definitions.ExpressionNestingLimit) is { } specialized)
+                binding, key.Generation, definitions.ExpressionNestingLimit, definitions.StatementMemoryBudget) is { } specialized)
             {
                 plan = specialized;
                 hit = true;

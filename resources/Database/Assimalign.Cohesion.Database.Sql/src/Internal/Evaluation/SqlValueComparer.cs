@@ -218,7 +218,7 @@ internal static class SqlValueComparer
     }
 
     /// <summary>Extracts the exact rational value of a finite IEEE binary64 number.</summary>
-    private static (BigInteger Numerator, BigInteger Denominator) BinaryFraction(double value)
+    internal static (BigInteger Numerator, BigInteger Denominator) BinaryFraction(double value)
     {
         ulong bits = BitConverter.DoubleToUInt64Bits(value);
         int exponent = (int)((bits >> 52) & 0x7ff);

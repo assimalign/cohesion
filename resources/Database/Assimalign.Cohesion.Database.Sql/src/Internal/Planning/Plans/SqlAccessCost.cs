@@ -25,6 +25,23 @@ internal class SqlAccessCost
     }
 }
 
+// Costing a competing range or short list can make a longer written list unnecessary.
+// Keep only the bound terms and the eligible indexes, never an execution frame.
+internal sealed class SqlListAccessCost : SqlAccessCost
+{
+    internal SqlListAccessCost(IReadOnlyList<SqlIndexSeekPath> alternatives, List<SqlCatalogIndex> pending,
+        SqlBoundExpression where, int offset) : base(alternatives)
+    {
+        Pending = pending;
+        Where = where;
+        Offset = offset;
+    }
+
+    internal List<SqlCatalogIndex> Pending { get; }
+    internal SqlBoundExpression Where { get; }
+    internal int Offset { get; }
+}
+
 // Keep the evidence for either winner on the statement's access path.
 // Ordinary seeks keep the same cost object size, and unique lookups need no object.
 internal sealed class SqlSpatialComparisonCost : SqlAccessCost

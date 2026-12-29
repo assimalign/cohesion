@@ -768,38 +768,41 @@ Earlier database and compiled schema formats are refused before any write.
 NULL_PLACEMENT is LAST only for ascending NULLS LAST and FIRST only for descending
 NULLS FIRST. Both columns use NULL for their defaults.
 
-Equality-prefix and range access uses each component's declared order, including descending
-bounds. The planner derives bounds from `=`, `<`, `<=`, `>`, `>=` and BETWEEN. LIKE remains a
-residual filter after an equality-prefix seek. NULL placement is independent of value direction.
-Unique equality and the existing unconditional/partial NULL uniqueness rules
-are unchanged by direction. SQL keys now canonicalize signed zeros together and place every
-NaN in one class below negative infinity, matching SQL comparison. Row values keep their IEEE
-representation. Floating predicate access remains conservatively restricted as before.
+Each index component has its declared direction and independent NULL placement. A condition
+can select several ranges in one index. Comparisons, BETWEEN (including SYMMETRIC), IN,
+quantified comparisons, NULL, DISTINCT FROM and Boolean tests can supply bounds. AND, OR,
+NOT and Boolean tests combine the keys according to SQL's three truth values. LIKE can use
+the literal prefix under the index collation. ILIKE needs a case-insensitive collation.
+An independent scalar or set subquery can supply its values when the table opens.
+The full predicate filters the rows read. A unique index can have several NULL keys.
+SQL keys canonicalize signed zeros and place NaN below negative infinity. Stored values
+keep their IEEE representation.
 
 A matching single-table ORDER BY can read the index in order and omit sorting (#1631, SQ-K3).
-Keys must be a contiguous prefix of the suffix after equality-bound index keys (including IS NULL), with identical
-resolved collations, directions and NULL placement. Reversing every direction and every NULL
-placement together permits a backward scan; partial reversal, computed keys, missing equality
-prefixes and incompatible collations retain sorting. Pass-through aliases/ordinals can match.
-A partial index also needs the query's proven predicate implication. ORDER BY's existing defaults
-remain ASC NULLS FIRST and DESC NULLS LAST. NULL placement need not match for keys proven
-non-NULL by NOT NULL (including primary keys), equality prefixes, mandatory local NULL-rejecting
-conjuncts, or a proven partial-index predicate. Strict comparisons (parameters included), IN,
-BETWEEN, LIKE and IS NOT NULL can supply that proof; OR/NOT branches and outer-join NULL
-extension cannot. Directions still must all match or all reverse.
-Equal ordering keys have unspecified tie order; use a unique final key to pin paginated row identity.
+The ordering starts after leading columns fixed to one value across every range, including
+IS NULL. With an index on (a, b), `a IN (5, 6)` supports ORDER BY a, b. ORDER BY b alone
+requires a sort. The requested keys must be contiguous and match the resolved collations,
+directions and NULL placement. Reversing every direction and every NULL placement together
+permits a backward scan. Partial reversal, computed keys, skipped varying columns and
+incompatible collations require sorting. Pass-through aliases and ordinals can match.
+A partial index requires proof that the query implies its predicate. ORDER BY defaults to
+ASC NULLS FIRST and DESC NULLS LAST. NULL placement is immaterial for fixed keys or keys
+proven non-NULL by NOT NULL (including primary keys), mandatory local NULL-rejecting conjuncts
+or a proven partial-index predicate. Strict comparisons (parameters included), IN, BETWEEN,
+LIKE and IS NOT NULL can supply that proof. OR, NOT and outer-join NULL extension cannot.
+Equal ordering keys have unspecified tie order. A unique final key makes pagination deterministic.
 
-Costing credits the avoided sort and top-N work against random base-row fetches; a large full
-ordered scan can lose to heap-scan-plus-sort. Both directions retain the statement's MVCC snapshot
-and full WHERE check. A plain LIMIT/OFFSET stops after enough qualifying entries. Full-row DISTINCT consumes
-all candidates before duplicate elimination. DISTINCT ON over a matching ordered scan stops
-after enough distinct groups to satisfy OFFSET and LIMIT. Subqueries, volatile projections, recursive
-queries, joins, grouping, windows and ordering by the raw-text JSON type retain their existing
-sort path. A matching JSONB index supplies structural ordering. EXPLAIN
-reports `OrderedIndexScan` for a heap-fetching ordered read and `IndexOnlyScan` for a covered
-ordered read. Both report direction=forward/backward and sort_removed=true, with implication proof
-for partial indexes. LIKE-prefix bounds
-remain future work. Existing InMemory and TCP result/EXPLAIN exchanges carry this behavior unchanged.
+The cost comparison accounts for the avoided sort and random base-row fetches. For a large
+ordered scan the planner can choose to read and sort the table. Both directions retain the
+statement's MVCC snapshot and full WHERE check. A plain LIMIT/OFFSET stops after enough
+qualifying entries. Full-row DISTINCT consumes all candidates before duplicate elimination.
+DISTINCT ON over a matching ordered scan stops after enough distinct groups to satisfy OFFSET
+and LIMIT. Subqueries, volatile projections, recursive queries, joins, grouping, windows and
+ordering by the raw-text JSON type use a sort. A matching JSONB index supplies structural
+ordering. EXPLAIN reports `OrderedIndexScan` for a heap-fetching ordered read and
+`IndexOnlyScan` for a covered ordered read. Both report direction=forward/backward and
+sort_removed=true, with an implication proof for partial indexes. InMemory and TCP carry
+the same results and plans.
 
 
 ## Included columns
@@ -1860,9 +1863,9 @@ including volatile expressions. Failure/cancellation unwinds new statement locks
 including locks taken by WITH/subqueries, while earlier transaction grants remain held. DELETE
 retries retain collected source values and re-acquire source intents before resuming preparation.
 
-UPDATE and DELETE without source clauses choose the same indexed equality-prefix and range access paths as SELECT,
-including target aliases and qualified columns. EXPLAIN shows the chosen IndexSeek and bounds
-or TableScan below the mutation. The complete WHERE remains a residual predicate, including
+UPDATE and DELETE without source clauses choose the same key sets as SELECT, including
+target aliases and qualified columns. EXPLAIN shows the ranges of an IndexSeek, a TableScan
+or EmptyResult below the mutation. The complete WHERE remains a residual predicate, including
 subqueries. Targets are collected through one statement snapshot before any write, so changing
 a sought key updates each original target once; RETURNING order remains unspecified (#1274).
 Execution falls back to a scan if the bound index was dropped or replaced before execution.
@@ -3929,12 +3932,9 @@ numerics, with an explicit NaN/infinity extension rather than an SQL-standard
 NaN claim. Bind binary/IEEE values as parameters or read stored columns; SQL
 fractional/exponent literals still follow the exact Decimal literal contract,
 and there are no NaN/infinity literals.
-Floating range predicates and signed-zero equality predicates do not supply
-index seek bounds: physical index ordering places NaN last and distinguishes
-signed zeros. They are evaluated on scanned rows or as residuals of another
-safe index predicate.
-Nonzero floating equality may still seek; joins retain their conservative
-approximate-numeric scan policy.
+Floating range and equality predicates can supply index bounds. Both signs of zero have
+one key. NaN equals itself and sorts below every other floating value. Comparisons between
+exact and floating values retain the SQL comparer's precision at a range boundary.
 
 ## Timestamp normalization (#1110)
 
@@ -5691,8 +5691,8 @@ both are NULL, and otherwise the negation of equality. `IS NOT DISTINCT FROM`
 is its complement. Both always return a non-NULL BOOLEAN. Non-NULL operands use
 the same SqlValueComparer and effective collation as `=`: incompatible types
 raise the same error, NaN equals NaN, and `'a' COLLATE case_insensitive IS NOT
-DISTINCT FROM 'A'` is TRUE. These predicates use scans in T1, including when an
-index exists; they are not extracted as seek comparisons.
+DISTINCT FROM 'A'` is TRUE. Against a known value, IS NOT DISTINCT FROM can seek the
+matching key, including NULL. IS DISTINCT FROM selects the other keys.
 
 | Input | IS TRUE | IS NOT TRUE | IS FALSE | IS NOT FALSE | IS UNKNOWN | IS NOT UNKNOWN |
 |---|---|---|---|---|---|---|
@@ -7237,8 +7237,10 @@ conversion to its storage type; other values are bounded after conversion.
 DEFAULT validation uses the same rule, including CREATE
 TABLE defaults and ADD COLUMN's existing-row backfill. Domain checks see the
 bounded value. NULL remains NULL, subject to the column's nullability and the
-domain's check. Comparison literals retain their comparison meaning: a bound that
-would change or reject an index-seek comparand falls back to residual evaluation.
+domain's check. Comparison literals retain their comparison meaning. A value between
+two stored values supplies a range boundary. The SQL comparer decides whether the
+converted value belongs in that range. Equality with an unrepresentable value has no
+matching key. When conversion cannot establish a boundary the residual decides.
 Character join probes retain the complete text, since strings of different
 lengths can compare equal under the index's collation.
 

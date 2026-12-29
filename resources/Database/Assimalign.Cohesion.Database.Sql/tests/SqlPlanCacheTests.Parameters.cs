@@ -111,9 +111,11 @@ public sealed partial class SqlPlanCacheTests
                         // Coverage and residual checks can hide a weaker range.
                         // Compare the bound path before costing replaces it.
                         (actual.Seek?.Index.Name).ShouldBe(reference.Seek?.Index.Name, sql);
-                        (actual.Seek?.Lower).ShouldBe(reference.Seek?.Lower, sql);
-                        (actual.Seek?.Upper).ShouldBe(reference.Seek?.Upper, sql);
-                        (actual.Seek?.EqualityValues.ToArray()).ShouldBe(reference.Seek?.EqualityValues.ToArray(), sql);
+                        (actual.Seek?.Keys.Point?.ToArray()).ShouldBe(reference.Seek?.Keys.Point?.ToArray(), sql);
+                        (actual.Seek?.Keys.Ranges?.Select(range => range.Physical()).ToArray())
+                            .ShouldBe(reference.Seek?.Keys.Ranges?.Select(range => range.Physical()).ToArray(), sql);
+                        if (reference.Seek is { } expected)
+                        { SqlPlanner.DescribeKeys(actual.Seek!).ShouldBe(SqlPlanner.DescribeKeys(expected), sql); }
                         actual.Probes.ShouldBe(reference.Probes, sql);
                         actual.Searches.ShouldBe(reference.Searches, sql);
                     }
@@ -305,7 +307,7 @@ public sealed partial class SqlPlanCacheTests
             actual.Rows.Single()[0].ShouldBe(value);
             foreach (var input in ready!.Inputs)
             {
-                input.Access.ShouldBeOfType<SqlIndexSeekPath>().EqualityValues.Single().ShouldBe(value);
+                input.Access.ShouldBeOfType<SqlIndexSeekPath>().Keys.Point!.Single().ShouldBe(value);
                 input.Filter.ShouldNotBeNull();
             }
         }
@@ -334,7 +336,7 @@ public sealed partial class SqlPlanCacheTests
                 {
                     var seek = access.ShouldBeOfType<SqlPartialIndexSeekPath>();
                     seek.Index.Name.ShouldBe("part");
-                    seek.Lower!.Value.Value.ShouldBe(value);
+                    seek.Keys.Ranges!.Single().Start.Values!.Single().ShouldBe(value);
                 }
                 else { access.ShouldBeOfType<SqlScanPath>(); }
             }
