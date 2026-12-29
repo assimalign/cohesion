@@ -141,6 +141,14 @@ internal sealed partial class SqlPlanExecutor
             }
             return;
         }
+        // A published lookup proves the candidates need no subquery preparation.
+        // Ordered DML still finishes the test before it visits a volatile sibling.
+        if (expression is SqlBoundIn { HasLookup: true } fixedList)
+        {
+            await PrepareExpressionAsync(fixedList.Operand, row, statement, cancellationToken).ConfigureAwait(false);
+            if (frame.PreparingOperandsInOrder) { EvaluatePrepared(fixedList, evaluator, row); }
+            return;
+        }
         if (frame.PreparingOperandsInOrder)
         {
             await PrepareOrderedChildrenAsync(expression, evaluator, row, statement, cancellationToken).ConfigureAwait(false);
@@ -188,6 +196,7 @@ internal sealed partial class SqlPlanExecutor
         if (operand is null) { return; }
         for (int index = 0; index < member.Candidates.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var candidate = SqlCharacter.Input(
                 await PrepareOrderedOperandAsync(member.Candidates[index], evaluator, row, statement, cancellationToken).ConfigureAwait(false),
                 member.ComparisonType);

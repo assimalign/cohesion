@@ -17,6 +17,7 @@ internal sealed class SqlStatementSpill
     internal SqlWindowMemory? ReusableLedger;
     internal Dictionary<object, (long Bytes, long Partitions, int Passes)>? Indexed;
     internal HashSet<SqlMembershipVector>? Membership;
+    internal Dictionary<object?[], SqlMembershipSet>? MembershipSets;
     internal Dictionary<SqlSetOperationPlan, SqlPlanExecutor.SetStages>? Sets;
     internal SqlKeptRows? Kept;
     internal SqlCollectedInput? CollectedInput;

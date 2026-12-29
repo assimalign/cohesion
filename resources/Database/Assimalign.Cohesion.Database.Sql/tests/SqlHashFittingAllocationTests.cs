@@ -55,8 +55,10 @@ public sealed class SqlHashFittingAllocationTests
             // #2319 drops the interlock field from the statement context, 8 bytes per boxed copy.
             // #2272 takes LINQ and its closures off the path of a statement.
             // With temporary files a group whose states stay in memory collects its input as a
-            // statement that may spill, 232 bytes more.
-            long[] originalBytes = temp ? [9208000, 9400000, 9120000, 3680000] : [9208000, 9168000, 8888000, 3680000];
+            // statement that may spill.
+            // #2462 does not search a statement without subqueries for one: 40 bytes less for
+            // DISTINCT, 168 less for such a group with temporary files.
+            long[] originalBytes = temp ? [9208000, 9232000, 8952000, 3640000] : [9208000, 9168000, 8888000, 3640000];
             long[] originalPeaks = [1440, 1016, 1112, 448];
             for (int index = 0; index < sql.Length; index++)
             {

@@ -155,6 +155,36 @@ public sealed class SqlPartialIndexProofTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - A condition over a typed constant proves the partial index that repeats it")]
+    [InlineData("k > CAST('17' AS INT)")]
+    [InlineData("k > ABS(CAST('-17' AS INT))")]
+    [InlineData("k > -CAST('-17' AS INT)")]
+    [InlineData("k IN (11, 7, ABS(CAST(NULL AS INT)), ABS(CAST('-5' AS INT)), 127)")]
+    [InlineData("name = LOWER(CAST('ABC' AS VARCHAR(10)))")]
+    [InlineData("name = REGEXP_REPLACE(CAST('axc' AS VARCHAR(10)), 'x', 'b')")]
+    public async Task Plan_ConditionOverTypedConstant_ShouldUseTheIndexThatRepeatsIt(string condition)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("partial-typed-constant", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SqlPartialIndexTests.Execute(session, "CREATE TABLE t(k INT,name VARCHAR(10))");
+        await SqlPartialIndexTests.Execute(session,
+            "INSERT INTO t SELECT n,CASE WHEN n=2 THEN 'abc' ELSE 'other' END FROM GENERATE_SERIES(1,20) AS s(n)");
+        string query = $"SELECT k FROM t WHERE {condition} ORDER BY k";
+        string expected = Canonical(await SqlPartialIndexTests.Rows(session, query));
+        await SqlPartialIndexTests.Execute(session, $"CREATE INDEX ix ON t(k) WHERE {condition}");
+
+        // Act
+        string actual = Canonical(await SqlPartialIndexTests.Rows(session, query));
+        string plan = Canonical(await SqlPartialIndexTests.Rows(session, "EXPLAIN " + query));
+
+        // Assert
+        expected.ShouldNotBeEmpty();
+        actual.ShouldBe(expected);
+        plan.ShouldContain("partial_predicate=", Case.Sensitive);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Partial expression conformance: representation-sensitive constants cannot prove different expressions (#1630)")]
     // Bare fractional literals normalize scale; typmod casts retain the differing decimal bits.
     [InlineData("CAST(1.001 AS DECIMAL(4,2))", "CAST(1.01 AS DECIMAL(4,1))")]

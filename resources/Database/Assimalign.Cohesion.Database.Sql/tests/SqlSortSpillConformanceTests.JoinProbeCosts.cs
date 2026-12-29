@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlSortSpillConformanceTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - In-range misses and hits decode zero and one records with one reader per build (#1851)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - In-range probes decode only matching hash headers with one reader per build (#1851)")]
     [InlineData(3200, 262144, 3200)]
     [InlineData(200000, 1048576, 4096)]
     public async Task Probe_ShuffledKeys_ShouldDecodeOnlyHeaderMatches(int rows, long grant, int probes)
@@ -41,7 +41,14 @@ public sealed partial class SqlSortSpillConformanceTests
             using var spill = new SqlHashJoinSpill(session, keys, metrics, grant, false);
             spill.AdoptBuild(table, CancellationToken.None);
             string payload = new('x', 512);
-            for (int i = 0; i < rows; i++) { spill.Add([null, null, i, payload], CancellationToken.None); }
+            var headers = new Dictionary<int, int>(rows);
+            for (int i = 0; i < rows; i++)
+            {
+                object?[] row = [null, null, i, payload];
+                spill.Add(row, CancellationToken.None);
+                keys.TryHash(row, keys.InnerOrdinals, out int hash);
+                headers[hash] = headers.GetValueOrDefault(hash) + 1;
+            }
             var counters = SqlHashSpillMetrics.For(metrics)!;
             var statement = counters.JoinStatement!;
 
@@ -80,15 +87,26 @@ public sealed partial class SqlSortSpillConformanceTests
             Measure(hits, hit: true, repeat: true);
             readers.ShouldBe(1);
 
+            int HeaderMatches(object?[] outer)
+            {
+                keys.TryHash(outer, keys.OuterOrdinals, out int hash);
+                return headers.GetValueOrDefault(hash);
+            }
+
             void Measure(object?[][] input, bool hit, bool repeat)
             {
+                // A distinct key can share the entire 32-bit hash. The reader must
+                // decode that candidate for the residual equality check. Keep the
+                // one-key allocation measurements on zero and one header matches.
+                int first = repeat ? Array.FindIndex(input, row => HeaderMatches(row) == (hit ? 1 : 0)) : 0;
+                int expectedDecodes = repeat ? (hit ? probes : 0) : input.Sum(HeaderMatches);
                 decodes = 0;
                 int matches = 0;
                 long loads = counters.ProbeChunkReads;
                 long start = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < probes; i++)
                 {
-                    var outer = input[repeat ? 0 : i];
+                    var outer = input[repeat ? first : i];
                     foreach (int entry in spill.Probe(outer, CancellationToken.None))
                     {
                         if ((int)spill.RowAt(entry)[2]! == (int)outer[0]!) { matches++; }
@@ -100,7 +118,7 @@ public sealed partial class SqlSortSpillConformanceTests
                 // Assert both cold loads and cached repeats, including consumption of the yielded entry.
                 _output.WriteLine($"JOIN_PROBE|rows={rows}|hit={hit}|repeat={repeat}|loads={loads}|readers={readers}|decodes={decodes}|probes={probes}|bytes={(double)allocated / probes}");
                 matches.ShouldBe(hit ? probes : 0);
-                decodes.ShouldBe(matches);
+                decodes.ShouldBe(expectedDecodes);
                 if (repeat) { loads.ShouldBeLessThanOrEqualTo(1); }
                 else { loads.ShouldBeGreaterThan(probes * 9 / 10); }
 #if !DEBUG

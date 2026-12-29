@@ -32,7 +32,7 @@ internal class SqlSubqueryValues
         _parent = parent;
         _scope = scope;
         Queries = queries is null ? [] : new Dictionary<int, SqlSubqueryBinding>(queries.Count);
-        StatementValues = ownStatementValues || parent is null ? [] : parent.StatementValues;
+        StatementValues = ownStatementValues || parent is null ? new SqlStatementValues() : parent.StatementValues;
         HasCorrelatedQueries = lazy;
         for (int i = 0; queries is not null && i < queries.Count; i++)
         {
@@ -45,9 +45,24 @@ internal class SqlSubqueryValues
 
     internal Dictionary<int, SqlSubqueryBinding> Queries { get; }
     internal SqlSubqueryValues? Parent => _parent;
-    internal Dictionary<int, object?[]> StatementValues { get; }
+    // Deferred access paths use the identity of these values as their cache key.
+    internal SqlStatementValues StatementValues { get; }
     internal bool HasCorrelatedQueries { get; }
     internal bool HasRowCounts { get; }
+
+    // True when each query of this frame has its values in memory. A plan then reads them like
+    // constants, whatever stage it is in. A list in a file has a reader with memory of its own.
+    internal bool HoldsEveryValue
+    {
+        get
+        {
+            if (HasCorrelatedQueries) { return false; }
+            foreach (int slot in Queries.Keys)
+            { if (!TryGet(slot, out var values) || SqlMembershipVector.For(values) is not null) { return false; } }
+            return true;
+        }
+    }
+
     internal bool PrepareDmlValues { get; set; }
     internal bool PreparingOperandsInOrder { get; set; }
     internal object?[]? Row { get; private set; }
@@ -81,11 +96,24 @@ internal class SqlSubqueryValues
 
     internal void AdmitIndependent(long bytes)
     {
-        if (this is not BudgetedValues owner) { return; }
-        for (var frame = _parent; frame is not null && ReferenceEquals(frame.StatementValues, StatementValues); frame = frame._parent)
-        { if (frame is BudgetedValues parent) { owner = parent; } }
+        if (IndependentOwner() is not { } owner) { return; }
         owner.Metrics.ReservePlainSelectMemory(bytes, owner.Budget);
         owner.StatementBytes += bytes;
+    }
+
+    internal void ReleaseIndependent(long bytes)
+    {
+        if (IndependentOwner() is not { } owner) { return; }
+        owner.Metrics.ReleasePlainSelectMemory(bytes);
+        owner.StatementBytes -= bytes;
+    }
+
+    private BudgetedValues? IndependentOwner()
+    {
+        if (this is not BudgetedValues owner) { return null; }
+        for (var frame = _parent; frame is not null && ReferenceEquals(frame.StatementValues, StatementValues); frame = frame._parent)
+        { if (frame is BudgetedValues parent) { owner = parent; } }
+        return owner;
     }
 
     // Keys that come from the values of independent subqueries live as long as those values.
@@ -156,7 +184,11 @@ internal class SqlSubqueryValues
         }
         if (OwnsStatementValues)
         {
-            foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); }
+            foreach (var pair in StatementValues)
+            {
+                StatementValues.ReleaseMembership(pair.Value);
+                SqlMembershipVector.For(pair.Value)?.Dispose();
+            }
         }
         if (this is not BudgetedValues budgeted) { return; }
         budgeted.Metrics.ReleasePlainSelectMemory(budgeted.StatementBytes + budgeted.CorrelatedBytes);

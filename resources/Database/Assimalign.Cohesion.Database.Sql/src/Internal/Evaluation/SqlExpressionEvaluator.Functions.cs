@@ -45,7 +45,8 @@ internal sealed partial class SqlExpressionEvaluator
         if (resolved is SqlBuiltinScalarFunction { Name: "DATE_TRUNC" })
         {
             var field = Bind(call.Arguments[0]);
-            if (field is SqlBoundConstant or SqlBoundParameter && Evaluate(field, []) is string text &&
+            if (field is SqlBoundConstant { FoldedFrom: null } or SqlBoundParameter &&
+                Evaluate(field, []) is string text &&
                 !SqlTemporalFunctions.AcceptsTruncation(text, StaticTypeOf(call.Arguments[1])))
             {
                 throw SqlEvaluationException.FunctionArgumentTypeMismatch(call.FunctionName, text, "DATE_TRUNC(compatible field, temporal)");

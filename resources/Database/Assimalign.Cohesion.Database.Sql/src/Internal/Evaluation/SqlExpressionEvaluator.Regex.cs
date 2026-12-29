@@ -74,7 +74,7 @@ internal sealed partial class SqlExpressionEvaluator
             {
                 object? result = EvaluateCall(bound, []);
                 if (fixedArguments && (_foldConstants || _validatingIgnoredIdentityInput))
-                { return parameterDependent ? new SqlBoundParameterConstant(result) : new SqlBoundConstant(result); }
+                { return Folded(result, bound, parameterDependent); }
                 return bound;
             }
 

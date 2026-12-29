@@ -17,6 +17,9 @@ internal static class SqlJsonUsage
         // and follow the exact bound function/domain version retained by the plan.
         switch (expression)
         {
+            // A quantified comparison of a fixed array allocates no array workspace.
+            case SqlBoundQuantifiedArrayComparison { Array: SqlBoundConstant or SqlBoundParameter } comparison:
+                return Child(comparison.Operand);
             case SqlBoundArray or SqlBoundArrayCall or SqlBoundArraySubscript or SqlBoundQuantifiedArrayComparison
                 or SqlBoundCast { Target.Storage.Type: DatabaseType.Array }:
             case SqlBoundJsonFunction or SqlBoundRegex: return true;

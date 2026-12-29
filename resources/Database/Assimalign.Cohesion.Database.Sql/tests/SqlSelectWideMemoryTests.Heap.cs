@@ -48,6 +48,7 @@ public sealed partial class SqlSelectWideMemoryTests
             [1146352, 1998256, 1146352, 1998256],
             [34603008, 34603008, 34603008, 34603008],
             [8781824, 8781824, 8781824, 8781824],
+            [1049520, 1049520, 1049520, 1049520],
         ];
         foreach (var row in Buffers())
         {

@@ -490,17 +490,52 @@ internal sealed class SqlStatementMetrics
 
     private void MakeRoom(long bytes, long budget)
     {
+        // The input stays admitted in every frame sharing a membership lookup.
+        if (Spill?.MembershipSets is { Count: > 0 } sets)
+        {
+            foreach (var pair in sets)
+            {
+                if (!pair.Value.IsOptional) { continue; }
+                sets.Remove(pair.Key);
+                ReleasePlainSelectMemory(pair.Value.ReservedBytes);
+            }
+            if (bytes <= budget - _memoryBytes) { return; }
+        }
         SqlHashSpillMetrics.YieldOptionalMemory(this, bytes, budget);
         if (bytes > budget - _memoryBytes) { Spill?.CollectedInput?.Yield(); }
     }
 
-    // Window workspace sizing can count the recursive index's optional bytes. A
+    // The lookups of a statement's lists may take a sixteenth of its budget beside it. One
+    // that fits stays as long as its list, so a large sort does not make every row walk it.
+    internal bool FitsLookupAllowance(long bytes, long budget)
+    {
+        long free = budget / 16;
+        if (Spill?.MembershipSets is { } sets)
+        {
+            foreach (var pair in sets) { if (!pair.Value.IsOptional) { free -= pair.Value.ReservedBytes; } }
+        }
+        return bytes <= free;
+    }
+
+    // A size check before reservation must count the same room that MakeRoom
+    // can recover. Deferred index ranges take precedence over optional lookups.
+    internal long AvailableWithMembership(long budget)
+    {
+        long available = budget - _memoryBytes;
+        if (Spill?.MembershipSets is { } sets)
+        {
+            foreach (var pair in sets) { if (pair.Value.IsOptional) { available += pair.Value.ReservedBytes; } }
+        }
+        return available;
+    }
+
+    // Window workspace can also count the recursive index's optional bytes. A
     // caller allocating metadata immediately must first make its minimum available.
     internal long AvailableWithSeenWorkspace(long budget, long minimum = 0)
     {
         ReusableLedger?.TrimLedger();
         long free = budget - _memoryBytes;
-        long available = free + (SqlHashSpillMetrics.For(this)?.SeenFilterOwner?.OptionalMemoryBytes ?? 0);
+        long available = AvailableWithMembership(budget) + (SqlHashSpillMetrics.For(this)?.SeenFilterOwner?.OptionalMemoryBytes ?? 0);
         if (minimum > free && minimum <= available) { return RemainingHashMemory(budget, minimum); }
         return available;
     }

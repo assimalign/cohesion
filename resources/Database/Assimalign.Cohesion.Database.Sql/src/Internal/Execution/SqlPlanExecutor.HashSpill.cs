@@ -85,12 +85,10 @@ internal sealed partial class SqlPlanExecutor
         if (owner?.Database.Engine.TempSpace is null || !CanPipelineSelectRetention() ||
             plan is SqlGroupingSetsPlan || plan.IsDistinct || plan.Keys.Count == 0 ||
             !IsPlainRetentionInput(plan.Input) || !CanStreamRetentionTree(plan.Input) ||
-            HasRetentionSubquery(plan.Input) || HasRetentionSubquery(plan.Having) ||
-            plan.Projections.Exists(p => HasRetentionSubquery(p.Value)) ||
-            plan.OrderBy.Exists(o => !o.Collation.IsFixed || HasRetentionSubquery(o.Key)) ||
+            PreparesSubqueries && HasRetentionSubquery(plan) || plan.OrderBy.Exists(o => !o.Collation.IsFixed) ||
             HasSequenceProjection(plan.Projections) && plan.OrderBy.Count > 0) { return false; }
         foreach (var key in plan.Keys)
-        { if (!key.Collation.IsFixed || HasRetentionSubquery(key.Value)) { return false; } }
+        { if (!key.Collation.IsFixed) { return false; } }
         // Bound deferred exact sums against Decimal overflow. The root
         // partition files coexist until input ends: even one byte per row is a conservative
         // upper bound on a spilled group's cardinality. The quota is physical, including CRC
@@ -103,8 +101,7 @@ internal sealed partial class SqlPlanExecutor
             bool fixedBoolean = SqlStandardLibrary.Contains(aggregate.Function) && aggregate.Function.Name is "BOOL_AND" or "BOOL_OR" or "EVERY";
             if (!(aggregate.Function is SqlCountFunction or SqlSumFunction or SqlExtremumFunction || fixedBoolean) ||
                 aggregate.Call.Quantifier == Language.SqlSetQuantifier.Distinct || aggregate.OrderBy.Count != 0 ||
-                !aggregate.Collation.IsFixed || HasRetentionSubquery(aggregate.Filter) ||
-                aggregate.Arguments.Exists(HasRetentionSubquery)) { return false; }
+                !aggregate.Collation.IsFixed) { return false; }
             if (aggregate.Function is SqlSumFunction { IsFloating: false } &&
                 (!TryHashNumericBound(aggregate.Arguments[0], plan, out decimal bound) || bound > maximum)) { return false; }
             floating |= aggregate.Function is SqlSumFunction { IsFloating: true };

@@ -45,6 +45,7 @@ internal sealed partial class SqlPlanExecutor
                     if (!child.StatementValues.TryGetValue(query.Slot, out var values))
                     {
                         values = await MaterializeSubqueryAsync(query, statement, cancellationToken).ConfigureAwait(false);
+                        values = AdmitSubqueryValues(child, query, values, statement, cancellationToken);
                         child.StatementValues.Add(query.Slot, values);
                     }
                     child.Set(query.Slot, values);

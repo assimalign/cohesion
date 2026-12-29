@@ -86,7 +86,7 @@ internal sealed partial class SqlExpressionEvaluator
             return new SqlBoundCast(value, integer.Name, integer, _functions.Types.ResolveCasts(null, integer),
                 _functions.Database, _defaultCollation, cell.Location, DatabaseType.Int64, assignment: true);
         }
-        return CoerceAlternative(cell, value, target, types, element: value is SqlBoundConstant { Value: string } ? arrayElement : null);
+        return CoerceAlternative(cell, value, target, types, element: value is SqlBoundConstant { Value: string, FoldedFrom: null } ? arrayElement : null);
     }
 
     private static DatabaseType Common(DatabaseType first, DatabaseType next, SqlExpression syntax)
@@ -259,6 +259,7 @@ internal sealed partial class SqlExpressionEvaluator
             _functions.Database, _defaultCollation, syntax.Location, source);
         // Unknown literal input conversion belongs to analysis, including skipped branches.
         if (operand is not SqlBoundConstant) { return cast; }
+        if (operand is SqlBoundConstant { FoldedFrom: not null }) { return FoldCast(cast); }
         try
         {
             var value = Evaluate(cast, []);

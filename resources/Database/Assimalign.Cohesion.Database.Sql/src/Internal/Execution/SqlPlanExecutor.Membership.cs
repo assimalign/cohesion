@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -80,10 +81,74 @@ internal sealed partial class SqlPlanExecutor
         {
             if (frame.Window is { } owner) { owner.RetainSubquery(query, values); }
             else { frame.Admit(values, query.IsCorrelated, query.IsRowCount); }
-            return values;
         }
         catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure) && CanSpillMembership(query, statement))
         { return SpillCachedVector(query, values, statement, failure, token); }
+
+        if (query.Kind != SqlSubqueryKind.Set || query.IsCorrelated || values.Length <= SqlMembershipSet.LinearLimit ||
+            query.UseSite.Comparison is not { } comparison) { return values; }
+        var quantified = comparison as SqlBoundQuantifiedComparison;
+        var bound = quantified?.Collation ?? ((SqlBoundInSubquery)comparison).Collation;
+        if (!bound.IsFixed || !SqlMembershipSet.Compatible(values, token)) { return values; }
+        int capacity = SqlMembershipSet.Capacity(values.Length, quantified?.Operator ?? SqlBinaryOperator.Equal,
+            quantified?.All == true);
+        if (capacity < 0) { return values; }
+
+        // Only the vector shares payload with a window. Its lookup has no aliases. It takes the
+        // allowance beside the budget, or one plain reservation that lasts across the handoff.
+        long bytes = SqlMembershipSet.Bytes(capacity);
+        var metrics = statement.Metrics;
+        bool optional = !metrics.FitsLookupAllowance(bytes, _definitions.StatementMemoryBudget);
+        try { if (optional) { metrics.ReservePlainSelectMemory(bytes, _definitions.StatementMemoryBudget); } }
+        catch (SqlExecutionException failure) when (SqlWindowInputSpool.IsMemoryRefusal(failure))
+        {
+            if (!CanSpillMembership(query, statement)) { return values; }
+            return TryIndexAdmittedValues(frame, query, values, statement, failure, token);
+        }
+        try
+        {
+            var set = SqlMembershipSet.Create(values, bound.Resolve(null), capacity, optional, token);
+            frame.StatementValues.RegisterMembership(values, set, metrics);
+            return values;
+        }
+        catch { if (optional) { metrics.ReleasePlainSelectMemory(bytes); } throw; }
+    }
+
+    private object?[] TryIndexAdmittedValues(SqlSubqueryValues frame, SqlSubqueryBinding query, object?[] values,
+        SqlStatementContext statement, SqlExecutionException refusal, CancellationToken token)
+    {
+        // Keep the admitted input intact until the file and its directory are
+        // both ready. A quota or workspace refusal must leave a usable list.
+        var state = statement.Metrics.BeginSpill();
+        var first = state.FirstRefusal;
+        var last = state.LastRefusal;
+        SqlMembershipVector? vector = null;
+        try
+        {
+            vector = new SqlMembershipVector(query, statement, _definitions.StatementMemoryBudget, refusal, token);
+            foreach (var item in values) { vector.Append(item); }
+            var handle = vector.Finish();
+            vector.PrepareIndex();
+            if (frame.Window is { } window)
+            {
+                window.DeferredValues!.Remove(query);
+                window.ReleaseRow(values);
+                window.Release(32);
+            }
+            else if (RecursiveState is { } recursive) { recursive.Memory.ReleaseRow(values); }
+            else { frame.ReleaseIndependent(SqlSelectMemory.VectorBytes(values)); }
+            vector = null;
+            return handle;
+        }
+        catch (Exception failure) when (failure is StorageTempException || failure is SqlExecutionException sql &&
+            (SqlWindowInputSpool.IsMemoryRefusal(sql) || SqlOperatorSpillRefusal.IsTemporary(statement.Metrics, sql)))
+        { return values; }
+        finally
+        {
+            vector?.Dispose();
+            state.FirstRefusal = first;
+            state.LastRefusal = last;
+        }
     }
 
     // Independent values can share a wide parameter in the ledger. Once the
@@ -102,6 +167,7 @@ internal sealed partial class SqlPlanExecutor
             {
                 if (!CanSpillMembership(query, statement)) { continue; }
                 var values = frame.StatementValues[query.Slot];
+                frame.StatementValues.ReleaseMembership(values);
                 bytes -= SqlSelectMemory.VectorBytes(values);
                 var handle = SpillCachedVector(query, values, statement, failure, token);
                 frame.StatementValues[query.Slot] = handle;

@@ -718,7 +718,7 @@ internal sealed partial class SqlPlanner
     private static string OuterKey(SqlBoundExpression key) => key switch
     {
         SqlBoundOuterColumn outer => "outer." + outer.Reference.Column.Name,
-        SqlBoundConstant constant => Value(constant.Value),
+        SqlBoundConstant { FoldedFrom: null } constant => Value(constant.Value),
         SqlBoundParameter parameter => Value(parameter.Value),
         _ => "(expression)",
     };

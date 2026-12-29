@@ -36,8 +36,11 @@ internal sealed class SqlJsonPathExecution : IDisposable
     {
         long budget = _planningMetrics is not null ? _planningBudget : Current?._budget ?? long.MaxValue;
         var metrics = _planningMetrics ?? Current?.Metrics;
-        if (bytes > budget - (metrics?.HashMemoryBytes ?? 0) + (metrics?.Spill?.ExpressionRoom ?? 0))
+        long room = metrics?.Spill?.ExpressionRoom ?? 0;
+        if (bytes > budget - (metrics?.HashMemoryBytes ?? 0) + room)
         {
+            if (metrics is not null && bytes - room <= metrics.AvailableWithMembership(budget) &&
+                bytes - room <= metrics.RemainingHashMemory(budget, bytes - room)) { return; }
             throw SqlExecutionException.StatementMemoryBudget(budget);
         }
     }
@@ -66,6 +69,11 @@ internal sealed class SqlJsonPathExecution : IDisposable
     internal static bool IsStatement(SqlStatementMetrics metrics) => Current?.Metrics == metrics;
     internal static SqlJsonPathExecution ForStatement(SqlStatementMetrics metrics, long budget, CancellationToken token)
         => _statements.GetValue(metrics, key => new SqlJsonPathExecution(key, budget, token));
+    // Read the same token as ForExpression without allocating an execution scope
+    // for a comparison that needs no array workspace.
+    internal static CancellationToken ExpressionToken(CancellationToken token)
+        => _planningMetrics is not null ? _planningToken : Current?.CancellationToken ?? token;
+
     internal static SqlJsonPathExecution ForExpression(CancellationToken token)
         => _planningMetrics is { } metrics ? ForStatement(metrics, _planningBudget, _planningToken)
             : Current ?? new SqlJsonPathExecution(cancellationToken: token);

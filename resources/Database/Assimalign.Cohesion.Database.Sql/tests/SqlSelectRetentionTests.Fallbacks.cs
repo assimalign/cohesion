@@ -33,8 +33,7 @@ public sealed partial class SqlSelectRetentionTests
         observed.ShouldContain(("subquery-body", true));
         observed.ShouldContain(("join-matches", true));
 
-        // The independent INSERT now uses the SELECT group pipeline. The
-        // target-reading variant below must retain the original DML collector.
+        // An INSERT reads its source through the same pipeline.
         observed.Clear();
         var inserted = await session.ExecuteAsync("INSERT INTO u SELECT COUNT(*) FROM t", cancellationToken: CancellationToken.None);
         inserted.AffectedCount.ShouldBe(1);
@@ -45,20 +44,38 @@ public sealed partial class SqlSelectRetentionTests
         observed.ShouldContain(("group-input", true));
         observed.ShouldContain(("join-matches", true));
         observed.ShouldNotContain(("group-input", false));
+
+        // An independent subquery has its value before the input starts, so each stage reads it like a constant.
+        foreach (var (stage, sql) in new[]
+        {
+            ("group-input", "SELECT k,COUNT(*) FROM t WHERE k IN (SELECT k FROM u) GROUP BY k"),
+            ("group-input", "SELECT k,COUNT(*) FROM t GROUP BY k HAVING EXISTS(SELECT 1 FROM u)"),
+            ("group-input", "SELECT SUM(k*(SELECT k FROM u WHERE k=2)) FROM t WHERE k<>ALL(SELECT k FROM u WHERE k<0)"),
+            ("group-input", "SELECT k+(SELECT k FROM u WHERE k=1),COUNT(*) FROM t GROUP BY k+(SELECT k FROM u WHERE k=1)"),
+            ("join-matches", "SELECT a.k,(SELECT MIN(k) FROM u) FROM t a CROSS JOIN u b"),
+            ("join-matches", "SELECT DISTINCT a.k FROM t a JOIN u b ON a.k=b.k AND b.k<=ALL(SELECT k FROM u WHERE k>1)"),
+            ("distinct", "SELECT DISTINCT k,(SELECT MIN(k) FROM u) FROM t WHERE k IN (SELECT k FROM u)"),
+            ("group-input", "INSERT INTO u SELECT COUNT(*) FROM t WHERE NOT EXISTS (SELECT 1 FROM u WHERE k<0) RETURNING k"),
+        })
+        {
+            observed.Clear();
+            await Rows(session, sql);
+            observed.ShouldContain((stage, true), sql);
+            observed.ShouldNotContain((stage, false), sql);
+        }
         foreach (var shape in new[]
         {
-            // Recursive scratch, DML, correlated frame, own subquery, both call sides.
+            // Recursive scratch, correlated frame, a query that waits for its first row, both call sides.
             ("group-input", "WITH RECURSIVE r(k) AS (SELECT 1 UNION ALL SELECT k+1 FROM r WHERE k<3) SELECT COUNT(*) FROM r"),
-            ("group-input", "INSERT INTO u SELECT COUNT(*) FROM t WHERE NOT EXISTS (SELECT 1 FROM u WHERE k<0)"),
             ("group-input", "SELECT k,COUNT(*) FROM t GROUP BY k HAVING EXISTS(SELECT 1 FROM u WHERE u.k=t.k)"),
-            ("group-input", "SELECT k,COUNT(*) FROM t GROUP BY k HAVING EXISTS(SELECT 1 FROM u)"),
+            ("group-input", "SELECT COUNT(*) FILTER(WHERE k IN (SELECT k FROM u)) FROM t"),
             ("group-input", "SELECT SUM(record_call(k)) FROM t WHERE record_call(k)>0"),
             ("group-input", "SELECT SUM(record_call(k)) FROM t"),
             ("group-input", "SELECT sum_calls(k) FROM t"),
             ("group-input", "SELECT SUM(JSON_VALUE('{\"k\":1}', '$.k' RETURNING INT)) FROM t"),
             ("join-matches", "SELECT record_call(a.k) FROM t a JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
             ("join-matches", "SELECT record_call(a.k) FROM t a JOIN u b ON a.k=b.k"),
-            ("join-matches", "SELECT a.k,(SELECT MIN(k) FROM u) FROM t a CROSS JOIN u b"),
+            ("join-matches", "SELECT a.k,(SELECT MIN(k) FROM u WHERE u.k>=a.k) FROM t a CROSS JOIN u b"),
             ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON record_call(a.k)=b.k WHERE record_call(b.k)>0"),
             ("join-matches", "SELECT a.k FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),
             ("group-input", "SELECT COUNT(*) FROM t a RIGHT JOIN u b ON a.k=b.k WHERE record_call(b.k)>0"),

@@ -121,7 +121,7 @@ internal sealed partial class SqlPlanExecutor
         // Keys take at most a sixteenth of the memory. Without room for them the level reads as without its subqueries.
         bool TryReserveKeys()
         {
-            if (bytes > budget / 16 || bytes > budget - statement.Metrics.HashMemoryBytes) { return false; }
+            if (bytes > budget / 16 || bytes > statement.Metrics.AvailableWithMembership(budget)) { return false; }
             if (frame.TryAdmitIndependent(bytes)) { return true; }
             // The frames of a recursion have no memory of their own. The run that owns the values gives the keys back.
             if (!frame.OwnsStatementValues) { return false; }
