@@ -51,6 +51,9 @@ internal static class HeapProcess
             if (heapLimitBytes > 0)
             {
                 start.Environment["DOTNET_GCHeapHardLimit"] = heapLimitBytes.ToString("X", System.Globalization.CultureInfo.InvariantCulture);
+                // The test hosts of this area collect without a background thread. New objects may then fill far more of
+                // the heap before a collection, and a limited heap has no such room. The child collects as an application does.
+                start.Environment["DOTNET_gcConcurrent"] = "1";
             }
             using var process = Process.Start(start)!;
             var stdout = process.StandardOutput.ReadToEndAsync();

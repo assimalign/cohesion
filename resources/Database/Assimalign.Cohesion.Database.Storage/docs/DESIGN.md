@@ -1155,7 +1155,9 @@ object ids, so a table scan stops decoding the whole database.
   the standalone measurements and proposed upstream fix. This changes only the test
   host configuration, keeps runner parallelism uncapped and keeps the zero-byte bound.
   `resources/Database/Directory.Build.props` holds the setting. The projects under `samples/`
-  and `fixtures/` keep the runtime's default.
+  and `fixtures/` keep the runtime's default. A test case that runs in a process of its own
+  with a limited heap (`HeapProcess`) keeps it as well: without background GC the collector
+  lets new objects fill more of the heap, and a large array can then find no room in it.
 - **Owner tags belong to the allocating bracket.** First touch captures a cleared
   `Reclaimed` page with its id. Storage then sets the type, owner and any slot header,
   registers the page in the appropriate directory and publishes the reservation.
