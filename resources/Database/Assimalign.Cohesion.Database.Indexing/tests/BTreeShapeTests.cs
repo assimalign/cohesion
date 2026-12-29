@@ -32,10 +32,9 @@ public sealed class BTreeShapeTests
         // Arrange / Act
         var shape = await MeasureAsync(order, seed);
 
-        // Assert: baseline midpoint splits needed 1,666 ordered leaves; shuffled
-        // references needed 1,012. Heights include the leaf level.
-        shape.LeafCounts.Count.ShouldBeLessThanOrEqualTo(order == "random-duplicates" ? 1_012 : 834);
-        shape.Fill.ShouldBeGreaterThanOrEqualTo(order == "random-duplicates" ? 0.64 : 0.78);
+        // Assert: seven entries per full leaf. Heights include the leaf level.
+        shape.LeafCounts.Count.ShouldBeLessThanOrEqualTo(order == "random-duplicates" ? 984 : 715);
+        shape.Fill.ShouldBeGreaterThanOrEqualTo(order == "random-duplicates" ? 0.66 : 0.91);
         shape.Height.ShouldBeLessThanOrEqualTo(order == "ascending" ? 3 : order == "random-duplicates" ? 5 : 6);
     }
 
@@ -251,8 +250,8 @@ public sealed class BTreeShapeTests
 
         // Assert: seek and reverse continuation see every duplicate and neither neighbour.
         shape.LeafCounts.Sum().ShouldBe(5_002);
-        shape.LeafCounts.Count.ShouldBe(1_666);
-        shape.Fill.ShouldBeGreaterThanOrEqualTo(0.39);
+        shape.LeafCounts.Count.ShouldBe(1_250);
+        shape.Fill.ShouldBeGreaterThanOrEqualTo(0.52);
         shape.Height.ShouldBeLessThanOrEqualTo(6);
         var reader = await harness.BeginAsync();
         var key = PaddedKey(50);
@@ -277,9 +276,9 @@ public sealed class BTreeShapeTests
     [InlineData(true, true)]
     public async Task Insert_SingleValueLeaf_ShouldUseRunEndOnlyWithGreaterFence(bool build, bool greaterFence)
     {
-        // Arrange: split at the higher references, then erase the higher keys
-        // remaining on the left. The fence survives erasure and the leaf is now
-        // entirely one key. An equal-key fence cannot prove the run ends here.
+        // Arrange: make the eighth entry an interior insertion, giving a 4/4
+        // split. Remove the two lowest entries of the right leaf. The fence
+        // survives, but only a greater key proves the run ends on the left.
         await using var harness = new IndexTestHarness();
         var setup = await harness.BeginAsync();
         var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("ix_fence", IndexKind.BTree));
@@ -288,7 +287,7 @@ public sealed class BTreeShapeTests
             await index.InsertAsync(setup, PaddedKey(50), i, CancellationToken.None);
         }
         var upper = PaddedKey(greaterFence ? 51 : 50);
-        for (ulong i = 9_000; i < 9_004; i++)
+        foreach (ulong i in new ulong[] { 9_000, 9_001, 9_003, 9_002 })
         {
             await index.InsertAsync(setup, upper, i, CancellationToken.None);
         }
@@ -317,8 +316,8 @@ public sealed class BTreeShapeTests
 
         // Assert
         shape.LeafCounts.Sum().ShouldBe(5_002);
-        shape.LeafCounts.Count.ShouldBe(greaterFence ? 835 : 1_667);
-        shape.Fill.ShouldBeGreaterThanOrEqualTo(greaterFence ? 0.78 : 0.39);
+        shape.LeafCounts.Count.ShouldBe(greaterFence ? 716 : 1_251);
+        shape.Fill.ShouldBeGreaterThanOrEqualTo(greaterFence ? 0.91 : 0.52);
         var reader = await harness.BeginAsync();
         foreach (bool reverse in new[] { false, true })
         {
@@ -377,9 +376,9 @@ public sealed class BTreeShapeTests
         await harness.CommitAsync(writer);
 
         // Assert: a higher key makes this a mixed leaf, so use the midpoint.
-        // A rightmost append still keeps an existing entry on each side.
+        // A rightmost append leaves the entire original page on the left.
         var shape = BTreeShape.Read(harness.Storage, harness.IndexManager.ExportRegistrations().Single().RootPageId);
-        shape.LeafCounts.ShouldBe(higherKey ? new[] { 3, 5 } : new[] { 6, 2 });
+        shape.LeafCounts.ShouldBe(higherKey ? new[] { 4, 4 } : new[] { 7, 1 });
         shape.Height.ShouldBe(2);
     }
 

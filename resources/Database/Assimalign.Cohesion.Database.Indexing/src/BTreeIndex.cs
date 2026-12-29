@@ -86,8 +86,18 @@ public sealed partial class BTreeIndex
     /// </remarks>
     public const int MaxKeyLength = 1024;
 
-    /// <summary>The maximum leaf payload length, in bytes (1,024).</summary>
-    public const int MaxPayloadLength = 1024;
+    /// <summary>
+    /// Gets the largest payload that can accompany a key of the supplied length.
+    /// </summary>
+    /// <param name="keyLength">The encoded key length in bytes.</param>
+    /// <returns>The maximum payload length in bytes.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The length is negative or exceeds <see cref="MaxKeyLength"/>.</exception>
+    public static int MaxPayloadLength(int keyLength)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(keyLength);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(keyLength, MaxKeyLength);
+        return BTreeNode.MaxPayloadLength(keyLength);
+    }
 
     private readonly Storage.Storage _storage;
     private readonly Func<TransactionContext, StorageTransaction> _transactionSource;
@@ -268,12 +278,7 @@ public sealed partial class BTreeIndex
         TransactionSnapshot? heldSnapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        ValidatePayload(payload);
-
-        if (key.Length > MaxKeyLength)
-        {
-            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexInsertAsyncIndex, key.Length, MaxKeyLength));
-        }
+        ValidateEntry(key.Length, payload.Length);
 
         // Unique keys arbitrate concurrent writers through the lock manager before
         // touching the tree: the winner proceeds, others block or deadlock-abort.
@@ -395,6 +400,7 @@ public sealed partial class BTreeIndex
     // entries lie apart, every second one included.
     private static bool IsWorthMeasuring(in BTreeNode leaf, int deleted)
         => deleted % measureStride == 0
+            || leaf.LeafEntryFootprint(deleted) >= BTreeNode.LeafCapacity / 4
             || (deleted == 0 || leaf.GetDeleter(deleted - 1) != 0)
                 && (deleted == leaf.EntryCount - 1 || leaf.GetDeleter(deleted + 1) != 0);
 
@@ -527,13 +533,8 @@ public sealed partial class BTreeIndex
         TransactionSequence deleter, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        ValidatePayload(payload);
+        ValidateEntry(key.Length, payload.Length);
         cancellationToken.ThrowIfCancellationRequested();
-
-        if (key.Length > MaxKeyLength)
-        {
-            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexInsertAsyncIndex, key.Length, MaxKeyLength));
-        }
 
         _latch.EnterWrite();
         try
@@ -571,7 +572,7 @@ public sealed partial class BTreeIndex
         ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        ValidatePayload(payload);
+        ValidateEntry(key.Length, payload.Length);
         cancellationToken.ThrowIfCancellationRequested();
         _latch.EnterWrite();
         try { return new(ReplacePhysicalPayload(transaction, key, entryReference, payload, cancellationToken)); }
@@ -603,8 +604,8 @@ public sealed partial class BTreeIndex
         }
 
         int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
-        int old = BTreeNode.LeafEntrySize(key.Length, oldPayload.Length) + BTreeNode.DirectorySlotSize;
-        if (needed <= node.FreeSpace + node.OrphanedLeafBytes + old)
+        int old = BTreeNode.LeafEntrySize(key.Length, oldPayload.Length);
+        if (needed <= node.FreeSpace + node.OrphanedLeafBytes + old + BTreeNode.DirectorySlotSize)
         {
             ReplaceLeafPayload(node, at, key.Encoded.Span, entryReference, payload.Span, cancellationToken);
             writable.MarkDirty();
@@ -624,33 +625,28 @@ public sealed partial class BTreeIndex
     {
         int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
         bool compact = needed > leaf.FreeSpace + BTreeNode.DirectorySlotSize;
-        // Stage compaction before removal: allocation, entry-access probes and validation
-        // must all finish while the old entry is still readable. Only bounded span writes
-        // follow the final cancellation check, under the caller's single write handle.
-        Span<byte> packed = compact ? stackalloc byte[leaf.Body.Length] : default;
-        if (compact)
+        if (compact) { CompactLeaf(leaf, at, cancellationToken); }
+        else
         {
-            var staging = BTreeNode.Initialize(packed, BTreeNode.LeafKind);
-            staging.PrevLeaf = leaf.PrevLeaf;
-            staging.NextLeaf = leaf.NextLeaf;
-            for (int i = 0; i < leaf.EntryCount; i++)
-            {
-                if (i == at) { continue; }
-                staging.InsertLeafEntry(staging.EntryCount, leaf.GetKey(i), leaf.GetEntryReference(i),
-                    leaf.GetWriter(i), leaf.GetDeleter(i), leaf.GetPayload(i));
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            leaf.RemoveLeafEntry(at);
         }
-        cancellationToken.ThrowIfCancellationRequested();
-        leaf.RemoveLeafEntry(at);
-        if (compact) { packed.CopyTo(leaf.Body); }
         leaf.InsertLeafEntry(at, key, entryReference, 0, 0, payload);
     }
 
-    private static void ValidatePayload(ReadOnlyMemory<byte> payload)
+    private static void ValidateEntry(int keyLength, int payloadLength)
     {
-        if (payload.Length > MaxPayloadLength)
-        { throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-            ErrorMessages.PayloadTooLarge, payload.Length, MaxPayloadLength)); }
+        if (keyLength > MaxKeyLength)
+        {
+            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.BTreeIndexInsertAsyncIndex, keyLength, MaxKeyLength));
+        }
+        int limit = MaxPayloadLength(keyLength);
+        if (payloadLength > limit)
+        {
+            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.PayloadTooLarge, payloadLength, limit));
+        }
     }
 
     /// <summary>
@@ -1062,152 +1058,6 @@ public sealed partial class BTreeIndex
     }
 
     /// <summary>
-    /// Copies a bounded batch, re-descending strictly past the last examined identity.
-    /// Invisible entries consume the examination limit; no physical position survives a call.
-    /// </summary>
-    internal void ReadCursorBatch(BTreeCursor cursor, CancellationToken cancellationToken)
-    {
-        // Order: transaction/key locks (if any) -> tree latch -> page pin/pool monitor.
-        // Never acquire a transaction lock or await under the tree latch. Rollback takes
-        // the same latch exclusively; all page handles leave before the shared hold does.
-        _latch.EnterRead(cancellationToken);
-        try
-        {
-            bool reverse = cursor.Reverse;
-            var range = cursor.Range;
-            var continuation = cursor.Continuation;
-            var boundary = cursor.Boundary;
-            var bound = reverse ? range.End : range.Start;
-            ReadOnlySpan<byte> boundKey = bound.HasValue ? bound.Value.Encoded.Span : default;
-            var position = boundary is not null ? boundary.AsSearchKey() : continuation is { } last
-                ? BTreeSearchKey.AtEntry(last.Key, last.EntryReference, last.Writer)
-                : (reverse ? range.IsEndInclusive : !range.IsStartInclusive)
-                    ? BTreeSearchKey.AfterKey(boundKey) : BTreeSearchKey.AtKey(boundKey);
-            long leafId = DescendWithFence(position, bound.HasValue || continuation.HasValue || boundary is not null,
-                reverse, cursor, cancellationToken, out var leafBoundary);
-            int examined = 0;
-            bool firstLeaf = true;
-
-            while (leafId >= 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                using var handle = _storage.PageManager.GetPage((PageId)leafId);
-                cursor.PagesVisited++;
-                var node = OpenNode(handle.Page.AsBodySpan(), leafId);
-                int index = reverse ? node.EntryCount - 1 : 0;
-                if (firstLeaf && (bound.HasValue || continuation.HasValue || boundary is not null))
-                {
-                    index = node.FindLowerBound(position);
-                    if (reverse) { index--; }
-                    else if (boundary is null && continuation.HasValue && index < node.EntryCount && node.CompareToEntry(position, index) == 0) { index++; }
-                }
-                if (index < 0 || index >= node.EntryCount)
-                {
-                    // Undo can leave arbitrarily long chains of empty leaves. Yield after
-                    // one empty leaf. A separator is a logical fence even after its source
-                    // entry is erased: resume at it, never at a retained physical page id.
-                    // On a later leaf we have made identity progress; the next descent can
-                    // move past that exhausted leaf's fence before visiting the empty chain.
-                    if (firstLeaf)
-                    {
-                        cursor.Continuation = null;
-                        if (leafBoundary is { } fence)
-                        {
-                            cursor.Boundary = CopyFence(fence);
-                            cursor.PagesVisited++;
-                        }
-                        else { cursor.Boundary = null; }
-                        cursor.Completed = leafBoundary is null;
-                    }
-                    return;
-                }
-                firstLeaf = false;
-                int lastExamined = -1;
-                bool lastVisible = false;
-                for (; index >= 0 && index < node.EntryCount; index += reverse ? -1 : 1)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var key = node.GetKey(index);
-                    if (IsPastEnd(key, range, reverse))
-                    {
-                        cursor.Completed = true;
-                        return;
-                    }
-                    cursor.EntriesExamined++;
-                    examined++;
-                    bool visible = IsEntryVisible(node, index, cursor.Snapshot);
-                    lastExamined = index;
-                    lastVisible = visible;
-                    if (visible || examined == BTreeCursor.ExaminationLimit)
-                    {
-                        // Own the key before releasing the pin. Keep an invisible identity
-                        // only at the work boundary, so long dead runs allocate per batch.
-                        var entry = new BTreeCursor.Entry(key.ToArray(), node.GetEntryReference(index), node.GetWriter(index));
-                        cursor.Continuation = entry;
-                        cursor.Boundary = null;
-                        if (visible) { cursor.Add(entry, node.GetPayload(index)); }
-                    }
-                    if (cursor.Count == (cursor.BatchSizeOverride > 0 ? cursor.BatchSizeOverride : cursor.ReadLimit) ||
-                        examined == BTreeCursor.ExaminationLimit)
-                    {
-                        // The next entry can already show that this one was the last. A lookup with
-                        // one result then needs no second descent.
-                        int next = index + (reverse ? -1 : 1);
-                        cursor.Completed = next >= 0 && next < node.EntryCount
-                            ? IsPastEnd(node.GetKey(next), range, reverse) : (reverse ? node.PrevLeaf : node.NextLeaf) < 0;
-                        return;
-                    }
-                }
-                if (lastExamined >= 0 && !lastVisible)
-                {
-                    cursor.Continuation = new BTreeCursor.Entry(node.GetKey(lastExamined).ToArray(),
-                        node.GetEntryReference(lastExamined), node.GetWriter(lastExamined));
-                    cursor.Boundary = null;
-                }
-                leafId = reverse ? node.PrevLeaf : node.NextLeaf;
-            }
-            cursor.Completed = true;
-        }
-        finally { _latch.ExitRead(); }
-    }
-
-    private static bool IsPastEnd(ReadOnlySpan<byte> key, in IndexKeyRange range, bool reverse)
-    {
-        if ((reverse ? range.Start : range.End) is not { } end) { return false; }
-        int comparison = key.SequenceCompareTo(end.Encoded.Span);
-        return (reverse ? comparison < 0 : comparison > 0) ||
-            comparison == 0 && !(reverse ? range.IsStartInclusive : range.IsEndInclusive);
-    }
-
-    private Separator CopyFence((long PageId, int Slot) fence)
-    {
-        using var page = _storage.PageManager.GetPage((PageId)fence.PageId);
-        return Separator.FromNode(OpenNode(page.Page.AsBodySpan(), fence.PageId), fence.Slot);
-    }
-
-    private long DescendWithFence(in BTreeSearchKey position, bool bounded, bool reverse, BTreeCursor? cursor,
-        CancellationToken cancellationToken, out (long PageId, int Slot)? leafBoundary)
-    {
-        long current = RootPageId;
-        leafBoundary = null;
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var handle = _storage.PageManager.GetPage((PageId)current);
-            if (cursor is not null) { cursor.PagesVisited++; }
-            var node = OpenNode(handle.Page.AsBodySpan(), current);
-            if (node.IsLeaf) { return current; }
-            int slot = bounded ? node.FindChildSlot(position) : reverse ? node.EntryCount - 1 : -1;
-            // Reverse positions are exclusive (an inclusive upper key uses +inf).
-            // Equality with a separator therefore belongs in its left child.
-            if (bounded && reverse && slot >= 0 && node.CompareToSeparator(position, slot) == 0) { slot--; }
-            int fence = reverse ? slot : slot + 1;
-            if (fence >= 0 && fence < node.EntryCount) { leafBoundary = (current, fence); }
-            current = node.GetChildAt(slot);
-        }
-    }
-
-    /// <summary>
     /// Whether the key has a live entry (deleter stamp zero) in the LATEST state —
     /// the unique check, which runs under the key's exclusive lock. A key's live
     /// version can sit anywhere among its dead ones, so the check reads the key's
@@ -1500,7 +1350,7 @@ public sealed partial class BTreeIndex
         var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
         if (fitsAfterCompaction)
         {
-            RebuildLeaf(ref writableNode, writableNode.EntryCount, writableNode.PrevLeaf, writableNode.NextLeaf);
+            CompactLeaf(writableNode);
         }
 
         writableNode.InsertLeafEntry(at, key, entryReference, writer, deleter, payload);
@@ -1577,7 +1427,6 @@ public sealed partial class BTreeIndex
         CancellationToken cancellationToken, bool replacing = false)
     {
         long leafId = (long)leafHandle.Id;
-        int incomingSize = BTreeNode.LeafEntrySize(position.Key.Length, payload.Length);
         var leaf = OpenNode(leafHandle.Page.AsBodySpan(), leafId);
         int count = leaf.EntryCount;
         if (count < 2)
@@ -1586,12 +1435,14 @@ public sealed partial class BTreeIndex
             throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
         }
 
-        bool endOfRun = at == count && leaf.GetKey(0).SequenceEqual(position.Key)
-            && (leaf.NextLeaf < 0 || IsEndOfRun(parentPath, position.Key));
-        int mid = ChooseLeafSplit(leaf, at, endOfRun, position, incomingSize, replacing);
-        var separator = BTreeEntryOrder.BuildSeparator(leaf, mid - 1, mid);
-        EnsureLeafSeparator(leaf, leafId, mid, separator);
-        bool goesLeft = IsBeforeSeparator(position, separator.AsSearchKey());
+        var entries = new SplitEntries(leaf, at, new BTreeNode.LeafEntry(position, deleter, payload), replacing);
+        bool append = at == count && (leaf.NextLeaf < 0
+            || leaf.GetKey(0).SequenceEqual(position.Key) && IsEndOfRun(parentPath, position.Key));
+        int mid = append ? at : ChooseLeafSplit(entries);
+        var lastLeft = entries[mid - 1].Position;
+        var firstRight = entries[mid].Position;
+        var separator = BTreeEntryOrder.BuildSeparator(lastLeft, firstRight);
+        EnsureLeafSeparator(lastLeft, firstRight, leafId, mid, separator);
 
         // Under the existing tree write latch, take only fail-fast page locks. Keep
         // the pins too: re-pinning after publication could fail under pool pressure.
@@ -1620,22 +1471,16 @@ public sealed partial class BTreeIndex
             var left = BTreeNode.Initialize(staged, BTreeNode.LeafKind);
             left.PrevLeaf = leaf.PrevLeaf;
             left.NextLeaf = siblingId;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < entries.Count; i++)
             {
-                if (replacing && i == at) { continue; }
+                var entry = entries[i];
                 var half = i < mid ? left : sibling;
-                half.InsertLeafEntry(half.EntryCount, leaf.GetKey(i), leaf.GetEntryReference(i),
-                    leaf.GetWriter(i), leaf.GetDeleter(i), leaf.GetPayload(i));
+                if (entry.Footprint - BTreeNode.DirectorySlotSize > half.FreeSpace)
+                {
+                    throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
+                }
+                entry.AppendTo(half);
             }
-
-            // Include the incoming entry before publication. A retry on the live
-            // tree would introduce another fallible pin and cancellation point.
-            var target = goesLeft ? left : sibling;
-            if (incomingSize > target.FreeSpace)
-            {
-                throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
-            }
-            target.InsertLeafEntry(goesLeft ? at : at - mid, position.Key, position.EntryReference, position.Writer, deleter, payload);
 
             InsertIntoParent(parents, pages.AsSpan(1), left, separator, siblingId, sibling, cancellationToken);
             staged.CopyTo(leaf.Body);
@@ -1698,67 +1543,43 @@ public sealed partial class BTreeIndex
         return path.Count + 2;
     }
 
-    /// <summary>
-    /// Chooses where a full leaf splits: the number of entries that stay on the left.
-    /// Appends to the tree, or to a leaf containing only the incoming key whose
-    /// upper fence proves its duplicate run ends here, keep the last existing entry
-    /// on the right to supply that side of the separator. Since the insertion slot
-    /// is after every entry, equality with the first key proves the whole page,
-    /// including the new item, has one value. These choices are retained when the
-    /// incoming entry fits its half; otherwise the nearest midpoint admitting it
-    /// is chosen by entry footprints, since orphaned bytes do not survive a split.
-    /// This adapts PostgreSQL's rightmost and
-    /// single-value strategies (<c>nbtsplitloc.c:287-292,971,987-1033</c>): its
-    /// single-value strategy also requires the whole page, including the new item,
-    /// to contain duplicates. Both existing halves must be nonempty; the incoming
-    /// entry is staged on the selected side.
-    /// </summary>
-    private static int ChooseLeafSplit(in BTreeNode leaf, int at, bool endOfRun,
-        in BTreeSearchKey position, int incomingSize, bool replacing)
+    // Read the final order without moving the original leaf or materializing its entries.
+    private readonly ref struct SplitEntries
     {
-        int count = leaf.EntryCount;
-        int preferred = endOfRun || at == count && leaf.NextLeaf < 0 ? count - 1 : count / 2;
-        int total = 0;
-        int preferredLeft = 0;
-        for (int i = 0; i < count; i++)
-        {
-            int size = BTreeNode.LeafEntrySize(leaf.GetKey(i).Length, leaf.GetPayload(i).Length) + BTreeNode.DirectorySlotSize;
-            // A replacement discounts the old entry on whichever half it lands in.
-            if (replacing && i == at) { size = 0; }
-            total += size;
-            if (i < preferred) { preferredLeft += size; }
-        }
-        int incoming = incomingSize + BTreeNode.DirectorySlotSize;
-        int capacity = leaf.Body.Length - 32;
-        if (FitsLeafHalf(leaf, preferred, at, position, preferredLeft, total, incoming, capacity)) { return preferred; }
+        private readonly BTreeNode _leaf;
+        private readonly int _at;
+        private readonly BTreeNode.LeafEntry _incoming;
+        private readonly int _added;
 
-        int best = preferred;
-        int distance = int.MaxValue;
-        int left = 0;
-        for (int mid = 1; mid < count; mid++)
+        internal SplitEntries(BTreeNode leaf, int at, BTreeNode.LeafEntry incoming, bool replacing)
         {
-            int i = mid - 1;
-            if (!replacing || i != at)
-            { left += BTreeNode.LeafEntrySize(leaf.GetKey(i).Length, leaf.GetPayload(i).Length) + BTreeNode.DirectorySlotSize; }
-            int candidateDistance = Math.Abs(mid - count / 2);
-            if (candidateDistance < distance && FitsLeafHalf(leaf, mid, at, position, left, total, incoming, capacity))
-            {
-                best = mid;
-                distance = candidateDistance;
-            }
+            _leaf = leaf;
+            _at = at;
+            _incoming = incoming;
+            _added = replacing ? 0 : 1;
         }
-        // A fitting cut exists. If the cut at the incoming slot sends it
-        // to an overfull side, move one entry to the other side and send it
-        // there instead. That side held less than one incoming footprint and
-        // now needs at most three maximum footprints (3 * 2,078 < 8,064).
-        return best;
+
+        internal int Count => _leaf.EntryCount + _added;
+        internal int IncomingIndex => _at;
+
+        internal BTreeNode.LeafEntry this[int index] => index == _at ? _incoming
+            : _leaf.GetLeafEntry(index < _at ? index : index - _added);
     }
 
-    private static bool FitsLeafHalf(in BTreeNode leaf, int mid, int at, in BTreeSearchKey position,
-        int left, int total, int incoming, int capacity)
+    // Grow the lighter half from its end. Each step commits a cut boundary
+    // on that side of the midpoint or crosses it. The last entry goes to
+    // the lighter side, giving the nearer of the two cuts around the middle.
+    private static int ChooseLeafSplit(SplitEntries entries)
     {
-        bool landsLeft = at < mid || at == mid && IsBeforeSeparator(position, BTreeEntryOrder.GetLeafSeparator(leaf, mid - 1, mid));
-        return incoming + (landsLeft ? left : total - left) <= capacity;
+        int low = 0, high = entries.Count;
+        int left = 0, right = 0;
+        while (low < high)
+        {
+            // On an exact tie give the extra entry to the side of the insertion.
+            if (left < right || left == right && entries.IncomingIndex <= low) { left += entries[low++].Footprint; }
+            else { right += entries[--high].Footprint; }
+        }
+        return low;
     }
 
     private static bool IsBeforeSeparator(in BTreeSearchKey position, in BTreeSearchKey separator)
@@ -1792,37 +1613,21 @@ public sealed partial class BTreeIndex
         return true; // No upper fence: the tree's rightmost leaf.
     }
 
-    private static void RebuildLeaf(ref BTreeNode leaf, int keepCount, long prevLeaf, long nextLeaf)
+    // Stage every directory read before changing the live body. A replacement leaves
+    // out its old slot and inserts the new entry immediately after the copy.
+    private static void CompactLeaf(BTreeNode leaf, int omit = -1, CancellationToken cancellationToken = default)
     {
-        int count = keepCount;
-        var keys = new byte[count][];
-        var references = new ulong[count];
-        var writers = new ulong[count];
-        var deleters = new ulong[count];
-        byte[][]? payloads = null;
-
-        for (int i = 0; i < count; i++)
+        Span<byte> packed = stackalloc byte[leaf.Body.Length];
+        var staging = BTreeNode.Initialize(packed, BTreeNode.LeafKind);
+        staging.PrevLeaf = leaf.PrevLeaf;
+        staging.NextLeaf = leaf.NextLeaf;
+        for (int i = 0; i < leaf.EntryCount; i++)
         {
-            keys[i] = leaf.GetKey(i).ToArray();
-            references[i] = leaf.GetEntryReference(i);
-            writers[i] = leaf.GetWriter(i);
-            deleters[i] = leaf.GetDeleter(i);
-            var payload = leaf.GetPayload(i);
-            if (!payload.IsEmpty)
-            {
-                payloads ??= new byte[count][];
-                payloads[i] = payload.ToArray();
-            }
+            if (i == omit) { continue; }
+            leaf.GetLeafEntry(i).AppendTo(staging);
         }
-
-        leaf = BTreeNode.Initialize(leaf.Body, BTreeNode.LeafKind);
-        leaf.PrevLeaf = prevLeaf;
-        leaf.NextLeaf = nextLeaf;
-
-        for (int i = 0; i < count; i++)
-        {
-            leaf.InsertLeafEntry(i, keys[i], references[i], writers[i], deleters[i], payloads?[i]);
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        packed.CopyTo(leaf.Body);
     }
 
     // Repacks an internal node whose removed children left bytes behind. Its content stays.
@@ -1961,11 +1766,12 @@ public sealed partial class BTreeIndex
     /// the caller's storage bracket rolls the split back.
     /// </summary>
     /// <exception cref="IndexException">The separator would not separate the two halves.</exception>
-    private void EnsureLeafSeparator(in BTreeNode leaf, long leafId, int mid, Separator separator)
+    private void EnsureLeafSeparator(in BTreeSearchKey lastLeft, in BTreeSearchKey firstRight,
+        long leafId, int mid, Separator separator)
     {
         var bound = separator.AsSearchKey();
 
-        if (leaf.CompareToEntry(bound, mid - 1) <= 0 || leaf.CompareToEntry(bound, mid) > 0)
+        if (!IsBeforeSeparator(lastLeft, bound) || IsBeforeSeparator(firstRight, bound))
         {
             throw InvariantViolated(
                 leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexEnsureLeafSeparatorIndex, Name, leafId, mid - 1, mid));

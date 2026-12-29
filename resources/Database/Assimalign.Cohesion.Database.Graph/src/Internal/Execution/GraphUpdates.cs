@@ -555,7 +555,7 @@ internal sealed class GraphUpdates : IDisposable
         async ValueTask PrimeAsync(GraphIncidentDirection selected, Guid type)
         {
             token.ThrowIfCancellationRequested();
-            memory?.Add(8192); // A 64-entry adjacency-key batch and its merge/cursor state.
+            memory?.Add(GraphStore.OpeningBytes());
             var stream = StreamRange(selected, type).GetAsyncEnumerator(token);
             streams.Add(stream);
             if (await stream.MoveNextAsync().ConfigureAwait(false)) { pending.Enqueue(stream, stream.Current.Id); }
@@ -565,7 +565,14 @@ internal sealed class GraphUpdates : IDisposable
         {
             using var headMemory = budget is null ? null : new GraphMemoryOwner(budget.Memory);
             headMemory?.Add(128);
-            await foreach (var edge in _database.Store.StreamIncidentRangeAsync(id, selected, [type], snapshot, Reserve, token).ConfigureAwait(false))
+            byte results = 0;
+            Action<long>? grow = headMemory is null ? null : headMemory.Add;
+            void ReserveHead(ulong edgeId)
+            {
+                GraphStore.ReserveScan(grow, ref results);
+                Reserve(edgeId);
+            }
+            await foreach (var edge in _database.Store.StreamIncidentRangeAsync(id, selected, [type], snapshot, ReserveHead, token).ConfigureAwait(false))
             {
                 headMemory?.RetainValue(edge.Properties, token);
                 try { yield return edge; }

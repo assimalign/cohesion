@@ -5428,8 +5428,9 @@ Before direct open records a receipt for an unknown index owner, it loads every 
 
 Index builds read stored content as statements do and parse it once. Extraction reserves its own
 DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE
-validation additionally reserves its bounded cursor batch using the 64 largest built key lengths,
-with bounded charged bookkeeping and separate continuation/previous-key space.
+validation reserves the 64 largest built key lengths plus one leaf, capped at 40 KiB and
+the bytes actually built. It also covers the reusable descriptors, array headers, bounds and
+one more leaf for the previous key. Ordered reads copy the prefix they charge to a tie group.
 The build skips non-scalar (CD02021) and oversized (CD02026) UNIQUE keys while remembering
 the first such error in scan order. A duplicate among valid keys takes precedence (CD03020).
 Otherwise the build raises the saved error before publishing the definition. Cancellation,

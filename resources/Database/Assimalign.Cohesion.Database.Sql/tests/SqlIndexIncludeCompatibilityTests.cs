@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(SqlTimingCollection.Name)]
 public sealed class SqlIndexIncludeCompatibilityTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Plain index page bytes and heap-fetching seek plan retain their original representation")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Packed leaf update pins plain page bytes and the heap-fetching seek plan")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ExecuteAsync_SplitIndex_ShouldKeepOriginalSeekPlan(bool include)
@@ -43,7 +43,9 @@ public sealed class SqlIndexIncludeCompatibilityTests
             var registration = db.IndexManager.ExportRegistrations().Single();
             var owner = db.IndexManager.PageOwner(registration);
             var pages = db.DataStorage.GetOwnerIndexPages(owner).OrderBy(page => (long)page).ToArray();
-            pages.Length.ShouldBe(3);
+            // Key 100 gets another version in the full first leaf. It
+            // splits, leaving three leaves under the same root.
+            pages.Length.ShouldBe(4);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var image = new byte[8192];
             foreach (var page in pages)
@@ -52,7 +54,7 @@ public sealed class SqlIndexIncludeCompatibilityTests
                 hash.AppendData(image);
             }
             // Complete persisted 8 KiB pages, including headers, in page-id order.
-            Convert.ToHexString(hash.GetHashAndReset()).ShouldBe("21DA80A32AD808D31EA6CE3B8126D57AAA8C69769939AC90B9D4861B7D20E177");
+            Convert.ToHexString(hash.GetHashAndReset()).ShouldBe("CA89324A146C88A85B93479FB1E800ED6C58B25C29FAD3EFBAB86B9A57A32F0C");
         }
     }
 }

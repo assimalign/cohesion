@@ -8255,6 +8255,10 @@ Measured on four cores with 1,500,000 rows of 90 bytes on disk and the default o
 | `TEXT` of 26 characters, random order | 5.5 s |
 | `UNIQUE` over that `TEXT` and an `INT` | 6.7 s |
 
+The build memory check uses 10,400 shuffled keys of 900 characters. With eight entries
+per packed leaf the index exceeds ten 128-page pools. The check measures pre-images
+at each chunk commit and checks that the build never spills them.
+
 With progress reporting on, a first scan counts the versions and decodes none of them. Progress
 counts rows, also for a partial index that takes only some of them.
 
@@ -8280,24 +8284,28 @@ SQL forms each payload by applying the row value codec to the named columns, in 
 Every value carries its stored type tag, including a distinct tag for NULL. Strings, CHAR and
 binary data retain their original row representations. The catalog binds each component to its
 column. The SQL format marker versions this tuple, so it needs neither a separate header nor a
-copy of the key, reference or transaction stamps. The 1,024-byte limit applies to the complete
-encoded tuple. A matching row over that limit fails its statement with CS05042, including a
-row encountered while building an index on a populated table.
+copy of the key, reference or transaction stamps. SQL limits the complete encoded tuple to
+1,024 bytes independently of the B-tree key length. An encoded tuple of 1,025 bytes fails
+its statement with CS05042, including during a build on a populated table.
 
 Writes insert the payload on the same leaf version as the base row's reference and writer. Updates
 tombstone the old entry and insert a new reference with the replacement payload, even when only an
 included value changed. Deletes stamp the old entry's deleter. The same partial predicate decides
 membership on both paths. Unique-key locks, equality and comparisons use the key alone. Inserting 32
-integer keys with 960-character ASCII values used one page in the plain index and six in the index
-that included the text. A build encodes the included values from each version it scans, including
+integer keys with 960-character ASCII values used one page in the plain index and five in the index
+that included the text. A packed leaf can split when an update adds a second version of
+an existing key. For example, in the 300-integer compatibility test, updating key 100
+splits the first leaf of the plain index, leaving three leaves under one root.
+
+A build encodes the included values from each version it scans, including
 historical versions and their original stamps. The table's exclusive lock covers build and
 publication. Writers that acquire their lock afterwards maintain the published tree. TYPE
 replacement builds extract the included values from the converted replacement row.
 
 Rollback erases an inserted entry or clears the original entry's deleter. WAL page recovery
 includes the leaf bytes. Recovery removes aborted writers, and horizon pruning unlinks eligible
-entries after older snapshots release them. B-tree pruning retains empty pages and separator
-fences. Insert-time compaction reuses their space. The B-tree cursor copies each nonempty
+entries after older snapshots release them. Pruning can release empty leaves. Insert-time
+compaction reclaims orphaned entry bytes. The B-tree cursor copies each nonempty
 visible payload into its batch, including when a heap-fetching seek needs only the reference.
 
 A SQL column rename rewrites the included names atomically. A type conversion that rewrites
@@ -8445,9 +8453,11 @@ description + exported registrations), the engine binds them.
   tree through the incremental cursor. Adjacent live encoded keys must differ; deleted history
   stays available to older snapshots. Validation uses latest-state visibility under the table
   Exclusive lock, including when the DDL transaction began before a committed writer. No key
-  locks or full key set are acquired. Workspace is one cursor batch (at most 64 keys of at most
-  `BTreeIndex.MaxKeyLength` bytes), its continuation/descent fences and the previous owned key,
-  independent of row count. Existing pool and spillable pre-image budgets bound physical build
+  locks or full key set are acquired. A batch owns less than 40 KiB of keys and payloads.
+  It can hold 63 entries plus one final leaf, with at most 351 reusable descriptors. Each
+  contributing leaf has an exact byte array. The previous key can keep one more such array
+  alive. Bounds and continuation fences are also independent of the row count.
+  Existing pool and spillable pre-image budgets bound physical build
   buffers separately. Duplicate, cancellation and storage failures use the existing unpublished
   tree cleanup. The publication commit confirms the deferred build brackets. Deferred
   CREATE UNIQUE INDEX and UNIQUE/PRIMARY KEY constraint backing builds both construct the whole

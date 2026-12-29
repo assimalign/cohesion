@@ -148,6 +148,16 @@ internal sealed partial class GraphStore
         var definition = new GraphRecord(3, id, Label: name, PropertyKey: "", Revision: 2);
         byte[] bytes = await EncodeAsync(definition, context.Sequence).ConfigureAwait(false);
         reserve(192 * 1024L + bytes.Length);
+        // The bulk writer starts after the source ranges close. Its leaf
+        // buffer can cover one page of their combined cursor reservations.
+        long shared = Storage.Units.Page.Size;
+        void ReserveSource(long amount)
+        {
+            long covered = Math.Min(amount, shared);
+            shared -= covered;
+            if (amount > covered) { reserve(amount - covered); }
+        }
+
         var documents = new List<(ulong Reference, int Length)>();
         var postings = new List<(IndexKey Term, ulong Reference, ReadOnlyMemory<byte> Payload)>();
         long highWater = 0, extraction = 0;
@@ -172,11 +182,11 @@ internal sealed partial class GraphStore
         }
         if (relationship)
         {
-            foreach (var edge in StreamRelationshipTypes(owners, snapshot, token, () => visit(1), reserve)) { Stage(2, edge.Id); }
+            foreach (var edge in StreamRelationshipTypes(owners, snapshot, token, () => visit(1), ReserveSource)) { Stage(2, edge.Id); }
         }
         else
         {
-            foreach (ulong node in StreamLabelIds(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node); }
+            foreach (ulong node in StreamLabelIds(owners, snapshot, token, () => visit(1), ReserveSource)) { Stage(1, node); }
         }
         documents.Sort(static (left, right) => left.Reference.CompareTo(right.Reference));
         postings.Sort(static (left, right) =>

@@ -236,10 +236,12 @@ internal sealed partial class GraphStore
             }
             yield break;
         }
-        reserve(8192); // One bounded cursor batch, matching a visible label posting.
+        reserve(OpeningBytes());
+        byte results = 0;
         await using var postings = new TextPostings(ResolveIndex(definition.Id), (string)value!, snapshot, visit);
         while (await postings.MoveNextAsync(token).ConfigureAwait(false))
         {
+            ReserveScan(reserve, ref results);
             if (ReadAt(postings.Location, snapshot)?.Record.Node is not { } node) { continue; }
             // One trigram never proves equality, position, multiplicity or order.
             // Always recheck the snapshot-visible stored value, including the label and identity.

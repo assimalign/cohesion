@@ -59,7 +59,6 @@
    EN-A1–A3 fix the health endpoint on the new application model (#1785). Two gaps belong to the
    ApplicationModel area (§7).
 8. **Cuts (recommended):**
-   - defer the SQL clustered index #1634, which rewrites SQL row addressing and is about 5 runs;
    - materialized views, triggers and procedures go to a later program;
    - GRANT and REVOKE wait for a cross-model security program;
    - COPY FROM and LOAD CSV become a bulk-load program;
@@ -102,7 +101,7 @@ row by its number.
 | T3-4 ★ | A never-seen schema with destructive steps and no opt-in (Q-RB1) | Open at the stored schema, run nothing, and report Degraded with the `CS03105` detail. Verify mode (`CS03103`) stays the strict path for pipelines |
 | T3-5 | Rollback mechanics (#1779) | An applied-schema history: a new SQL catalog kind, hash-only, never evicted. A rollback ignores the destructive opt-in. `ApplySchemaAsync` keeps throwing (Q-RB2). Schema lineage comes later (Q-RB3) |
 | T3-6 | Default-only changes | Published jointly instead of refused (Q-MG1) |
-| T3-7 ★ | #1634 clustered index | Deferred out of T3 (O6). #1739 INCLUDE and index-only reads is the read path |
+| T3-7 ★ | #1634 clustered index | In T3 since the owner's decision of 2026-12-28, ahead of the next SQL features. Its two kernel steps come first, each in a pull request of its own. The issue holds the design. #1739 INCLUDE stays the read path of a table without a clustered index |
 | T3-8 ★ | GQL CALL and FOREACH versus D3 | D3 amended: inline `CALL { }` subqueries (read and write) yes; named procedures no (indexes use `SEARCH`); FOREACH stays refused |
 | T3-9 | SQL programmability (Q-PG1–PG3) | In T3: generated columns (STORED and VIRTUAL, bare means VIRTUAL, code-first) and user and table functions. Later program: materialized views, triggers and procedures, as application-registered C# with no interpreter |
 | T3-10 | Grants #177 (Q-GR1) | Gated on a cross-model security program; no SQL-only principal store |
@@ -283,7 +282,6 @@ Batch composition is fixed at launch, as in T2.
 | Grants #177 | SQ-G1–G3 | Cross-model security program (T3-10) |
 | Deferrable UNIQUE and PRIMARY KEY | SQ-X2 | T3-14 |
 | Later programmability program | MV1–MV2, TG1–TG3, PR1–PR2 | T3-9 |
-| SQL clustered index #1634 | 5 | T3-7 |
 | Parse and plan caches across models #1538 | 3 | T3-33 |
 | Outer-join reordering; online table rewrite | — | T3-32 |
 | Hardening benchmark proofs: #1527, #1533, #1536, #1540, #1541 | 0 runs | The benchmark suite resuming |

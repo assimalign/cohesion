@@ -94,8 +94,8 @@ public sealed class BTreePayloadTests
         byte[] Payload(int key) => key >= first && (key - first) % step == 0 ? [(byte)key, (byte)(key >> 8), 7] : [];
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Payload: three maximum entries fit and survive leaf and internal root growth (#1809)")]
-    public async Task InsertAsync_MaximumKeyAndPayload_ShouldPreserveThroughRootGrowth()
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Payload: three 1,024-byte keys with 1,024-byte values fit and survive leaf and internal root growth (#1809)")]
+    public async Task InsertAsync_MaximumKeyAndKilobytePayload_ShouldPreserveThroughRootGrowth()
     {
         // Arrange
         await using var harness = new IndexTestHarness();
@@ -189,8 +189,8 @@ public sealed class BTreePayloadTests
         await Should.ThrowAsync<IndexException>(async () => await index.InsertVersionAsync(bracket, Key(0), 0, setup.Sequence, default, Payload(2)));
         var failure = await Should.ThrowAsync<IndexException>(async () => await index.ReplacePayloadAsync(bracket, Key(0), 0, Payload(2)));
         failure.Message.ShouldBe("Payload replacement requires a live physical entry with zero writer and deleter stamps.");
-        await Should.ThrowAsync<IndexException>(async () => await index.InsertVersionAsync(bracket, Key(1), 1, default, default, new byte[1025]));
-        await Should.ThrowAsync<IndexException>(async () => await index.ReplacePayloadAsync(bracket, Key(0), 0, new byte[1025]));
+        await Should.ThrowAsync<IndexException>(async () => await index.InsertVersionAsync(bracket, Key(1), 1, default, default, new byte[BTreeIndex.MaxPayloadLength(BTreeIndex.MaxKeyLength) + 1]));
+        await Should.ThrowAsync<IndexException>(async () => await index.ReplacePayloadAsync(bracket, Key(0), 0, new byte[BTreeIndex.MaxPayloadLength(BTreeIndex.MaxKeyLength) + 1]));
         await index.InsertVersionAsync(bracket, Key(1), 1, default, new(5), Payload(1));
         (await Should.ThrowAsync<IndexException>(async () => await index.ReplacePayloadAsync(bracket, Key(1), 1, Payload(2))))
             .Message.ShouldBe(failure.Message);
@@ -245,7 +245,7 @@ public sealed class BTreePayloadTests
         await index.DeleteAsync(deleting, Key(1), 1);
         await harness.CommitAsync(deleting);
         (await harness.IndexManager.PruneAsync(new(deleting.Sequence.Value + 1))).ShouldBe(1);
-        // Reinsert the pruned key with a maximum payload, reclaiming its orphaned bytes.
+        // Reinsert the pruned key with a 1,024-byte payload, reclaiming its orphaned bytes.
         var insert = await harness.BeginAsync();
         await index.InsertAsync(insert, Key(1), 1, Payload(1));
         await harness.CommitAsync(insert);
@@ -258,7 +258,7 @@ public sealed class BTreePayloadTests
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Payload: compaction accounts for orphaned payload bytes and retains every survivor (#1809)")]
     public async Task InsertVersionAsync_ErasedPayloadSpace_ShouldCompactWithoutSplitting()
     {
-        // Arrange: three worst-case entries leave too little free space for another.
+        // Arrange: three 2,078-byte entries leave too little free space for another.
         await using var harness = new IndexTestHarness();
         var setup = await harness.BeginAsync();
         var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("payload"));

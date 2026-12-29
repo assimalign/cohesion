@@ -42,8 +42,8 @@ internal readonly record struct PostingRecord(ulong Reference, ulong Order, ulon
 internal sealed partial class PostingTree
 {
     private const int MaxPayloadLength = PostingIndex.MaxPayloadLength;
-    // The dictionary takes no longer value. A list of its own page would leave most of that page empty.
-    internal const int InlineLimit = BTreeIndex.MaxPayloadLength;
+    // A short list on its own page would leave most of that page empty.
+    internal const int InlineLimit = 1024;
     private const uint StateMagic = 0x54534c50; // PLST
     private const uint PageMagic = 0x54534750; // PGST
     internal const byte Version = 3;

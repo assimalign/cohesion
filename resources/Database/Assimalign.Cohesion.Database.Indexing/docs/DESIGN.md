@@ -1267,13 +1267,11 @@ and 200 held-out queries. Each recall score counts exact reference/distance matc
 out of 2,000 opportunities. The oracle scans only the surviving or predicate-passing
 points, as appropriate. These results are specific to the eight-cluster corpus.
 
-The four 512-point page hashes (L2, cosine, inner product and L1) and the two
-50,000-point hashes (L2 and cosine) all changed for the same layout changes.
-The graph pages carry version 2, HE slots include their lookup fields, HE pages
-carry occupancy and free-list state, and HA records begin eight bytes farther
-into the page. Each hash covers the complete owner pages, including metadata.
-All six builds retained their original page count and their exact insertion
-visit, expansion and distance-evaluation totals.
+The physical checks cover four 512-point graphs (L2, cosine, inner product and L1)
+and two 50,000-point graphs (L2 and cosine). Each hash includes the address and body
+of every owner page, including metadata and the B-tree reference dictionary. The input
+references descend, so a dictionary split packs the incoming record first in the left
+leaf. The 512-point builds use 55 pages and the 50,000-point builds use 5,107.
 
 The half-deletion experiment starts with 50,000 indexed points and deletes every even
 reference. A separate build of graph format 1 at `b5b8157c` ran its tombstone-only
@@ -1453,33 +1451,48 @@ writer-stamp tiebreakers are separate. Both insertion paths accept 1,024 bytes a
 
 ### Incremental, cancellable cursors (#1542)
 
-OpenCursor captures the supplied visibility snapshot and copies its bounds, without visiting
-a page. It accepts an optional cancellation token after the direction parameter; that token
-applies throughout enumeration, alongside each MoveNextAsync token. Moves complete synchronously
-and copy one visible entry in the first batch, then at most 64 per batch, or examine 256
-entries per latch hold. The one-entry probe bounds Graph incident-type discovery without a
-public batch-size API; continuing scans grow to the normal batch size. Invisible entries
-count toward that work bound. A move that filled its batch looks at the next entry on the leaf.
-When that entry lies past the range, or the leaf is the last one, the cursor is complete, so a
-lookup with one result takes one descent. It takes a second one when the result is the last entry of
-a leaf that has a neighbor, because the look ahead does not leave the leaf. The room for a batch
-grows with its entries, from one to eight to 64, so a lookup does not pay for a scan's batch.
-Both directions descend to their starting bound, then follow
-NextLeaf or PrevLeaf; a reverse scan never collects the forward range. Each move returns with
-all page handles and the tree latch released.
-For b batches and tree height h, a full scan costs O(b h + visited leaf pages), including
-one descent per batch. Undo can leave empty leaves. Passing one can cost an extra descent to
-bound the time a reader holds the latch.
+`OpenCursor` captures the snapshot and copies the bounds without reading a page. Each
+`MoveNextAsync` completes synchronously. It checks both its own token and the opening token,
+even for a buffered result. A refill takes the tree read latch, descends once and follows
+`NextLeaf` or `PrevLeaf`. It consumes the first leaf under the pin acquired during descent.
+Every pin and the latch are released before a result reaches the caller.
+
+- The first nonempty batch holds one result. This bounds Graph's incident-type probe. A
+  look ahead checks the next key, even across a leaf boundary, so a point range can finish
+  with one descent.
+- The second batch stops at 64 visible entries or at the end of the leaf that takes its
+  keys and payloads to 32 KiB. A short read pays for the descriptors it needs.
+- Subsequent batches finish the leaf that takes them to 64 visible entries or 32 KiB.
+  They can start or finish partway through a leaf at a range bound. Up to 63 results can
+  precede the final leaf. That leaf contributes less than 8 KiB, so the batch owns less
+  than 40 KiB of key and payload bytes. A leaf holds at most 288 entries, even with empty
+  keys. The descriptor array has at most 351 slots.
+- Invisible entries count toward the work limit. The first two batches and a test override
+  yield at 256 examined entries. A whole-leaf batch checks the same threshold at the end
+  of each leaf, so it examines at most 255 plus one leaf. This also bounds a sparse scan
+  that finds only a few results. Each nonempty leaf contributes at least one examination
+  except for an exhausted starting leaf and a possible one-key look ahead. An empty leaf
+  ends the hold. Cancellation is checked at each page and each examination.
+
+For a bounded scan the far key of a leaf can prove that the entire remaining fragment is
+in range. Otherwise a lower-bound search finds the stop slot, with the appropriate key
+inclusivity. The one-result probe can decide from the first two keys. Visibility uses the
+snapshot once per consecutive writer on a leaf and checks each nonzero deleter separately.
+A sizing pass keeps the visible offsets on the stack. One exact array per contributing
+leaf holds each selected key immediately followed by its payload, in scan order. Reusable
+descriptors hold the array, slice offsets, lengths and entry references. Only the logical
+continuation needs a writer stamp. The arrays are never pooled or overwritten. Keeping a
+slice retains that leaf's selected bytes, so a caller collecting keys should copy them.
 
 After a batch drains, the next descent starts strictly after (before for reverse) the last
-examined (key, reference, writer) identity. The writer tiebreaker distinguishes reused references.
-Pruning can free a leaf between batches, and a split or rollback can move every entry.
-The cursor keeps no page id or slot. If the first leaf is empty, the cursor resumes at the
-ancestor separator fence, inclusive forward and exclusive reverse. A separator remains a valid
-bound after its source entry is erased. Later empty leaves end the batch at the last examined
-identity. Leaf-chain reads and separator descents use the same total entry order. Descent keeps
-a separator's page and slot only under the latch. Only the empty-leaf path reopens that page
-and copies the fence. Ordinary descent allocates no separator keys.
+examined (key, reference, writer) identity. Its key shares the leaf array if visible.
+A dead run copies at most one invisible key per hold. An exhausted starting leaf leads
+straight to its neighbor under the latch. When undo leaves a chain empty, the first empty
+leaf can advance by a copied ancestor separator, inclusive forward and exclusive reverse.
+An empty leaf after progress ends the batch at the last examined identity. The separator
+remains a valid bound after its source entry disappears. A split, prune or rollback can
+move entries or recycle a page between holds. No physical position survives a hold.
+A scan with b batches and height h costs O(b h + visited leaf pages).
 
 Latch identity belongs to the physical tree, not its replaceable manager. An Indexing-owned
 weak registry keys latches by storage instance and fixed root page, retaining them for the
@@ -1490,14 +1503,13 @@ probe verifies the failed-apply/reattach/rewrite interleaving. Seeded differenti
 at every batch boundary with batch sizes 1, 2 and 64, both directions and all bound inclusivity
 combinations; Entry-tiebreaker fences are covered by a 600-version reused-reference run.
 
-The latch order remains transaction/key locks -> tree latch -> storage page pin/pool monitor.
-A cursor takes no transaction lock and never awaits under its latch. StoragePageLatch's token
-overload checks cancellation while waiting for a writer; moves also check at each descent page,
-leaf and examined entry. Cancellation and any read failure release the batch and dispose the
-cursor; disposal is idempotent and drops owned keys, bounds and snapshot references. Current
-values are invalid before the first move, after exhaustion and after disposal. Retained
-CurrentKey and CurrentPayload own their bytes and survive later moves/disposal. Cursors have one reader; concurrent
-moves or disposal are unsupported.
+The latch order is transaction/key locks, tree latch, then storage page pin/pool monitor.
+A cursor takes no transaction lock and never awaits under its latch. The token overload of
+`StoragePageLatch` observes cancellation while waiting for a writer. A failed move releases
+the batch and disposes the cursor. Disposal is idempotent and drops the bounds, snapshot,
+continuation and descriptors. Current values are invalid before the first move, after
+exhaustion and after disposal. Retained `CurrentKey` and `CurrentPayload` slices remain valid.
+A cursor supports one reader. Concurrent moves and disposal are unsupported.
 
 The caller retains its statement/transaction snapshot pin for the entire enumeration; the cursor
 does not create a second kernel transaction or extend a statement's lifetime. Pruning respects
@@ -1567,9 +1579,8 @@ compare one at a time: the key as unsigned bytes, the reference and the writer a
 unsigned integers. This is PostgreSQL's heap-key-space design: nbtree makes every
 key unique by treating the heap TID as a tiebreaker key attribute
 (`src/backend/access/nbtree/README:42-49`), so every entry has one place in the
-tree and a lookup that knows it descends straight to it. Before #1194 the order
-was the key alone, and every lookup that targeted one entry walked the key's
-duplicate run; the measurements below show what that cost.
+tree and a lookup that knows it descends straight to it. A payload belongs to
+that identity and takes no part in ordering or uniqueness.
 
 - **Why the identity is unique.** Every model's entry reference is the location
   of one record version (SQL `SqlRecordLocation`, key-value
@@ -1596,7 +1607,8 @@ duplicate run; the measurements below show what that cost.
 ### Separators keep the tiebreaker they need (suffix truncation)
 
 A leaf split builds its separator from the last entry that stays left and the
-first entry that moves right, and keeps only what separates them (`BuildSeparator`):
+first entry on the right in the final order. Either may be the incoming entry.
+`BuildSeparator` keeps only the attributes needed to separate these two entries.
 
 | The two entries differ in | The separator keeps | Tiebreaker bits |
 |---|---|---|
@@ -1609,17 +1621,16 @@ An attribute the separator does not keep reads as minus infinity, so the separat
 of it and a lower bound of its child. PostgreSQL keeps the mirror-image bound, a
 non-strict upper bound for the left page built from lastleft's TID
 (`nbtutils.c:771-778`, `:783-798`); this tree keeps the right-hand bound its
-separators always had. Attribute truncation follows `_bt_truncate` and
+separators require. Attribute truncation follows `_bt_truncate` and
 `_bt_keep_natts` (`nbtutils.c:692-760`, `:837-898`). PostgreSQL truncates whole
 attributes only, and its README notes that truncating inside a variable-length
 attribute "would be straightforward" (`README:839-856`): an `IndexKey` is one
 unsigned byte string whose earlier bytes always decide, the "prefix property"
 Bayer and Unterauer's simple prefix B-tree needs, so the key is truncated by byte.
-Separators are unique on their level, so the order check on every split is now
-strict.
+Separators are strictly ordered on their level. Every split checks that order.
 
-**Decision, with evidence: truncate.** Measured on the trees below (2026-10-02,
-Release; "separator" is the average internal entry with its directory slot):
+The separator comparison uses the average internal entry including its directory slot
+(Release, 2026-10-02).
 
 | Workload | Baseline (format 1) | Full key + reference + writer always | Tiebreaker truncation only (PostgreSQL) | Tiebreaker and key bytes (shipped) |
 |---|---|---|---|---|
@@ -1769,25 +1780,12 @@ back, Storage restores the parent links, reclaims the new split pages and
 returns their ids under the tree latch. A split in a committed statement stays
 linked if the user later rolls back the logical transaction.
 
-- **Inserts into a duplicate run keep append locality only while references grow
-  with insertion order.** An entry now goes to its reference's place in the run,
-  not to the run's end, so inserts whose references arrive out of order land on
-  different leaves of the run. Each leaf a transaction writes for the first time
-  costs the storage layer a pre-image and, at commit, a delta (since storage format 3,
-  #1253; until then an 8 KiB before-image and an 8 KiB after-image, about 25 µs each),
-  and a run larger than the buffer pool also reloads pages. Measured with 100,000 inserts over 10 INT keys
-  in 1,000-insert transactions (Release, see "Measurements"): references in
-  insertion order are unaffected; references ascending within shuffled 200-reference
-  blocks (pages a table reuses) insert about 1.5–2× slower; fully random references
-  about 8× slower with the whole tree cached and about 20× slower with the engines'
-  default 128-page pool. In exchange the run packs denser (leaf fill 50% → 69–76%,
-  540–590 leaves instead of 816), and every targeted lookup is one descent.
-  PostgreSQL makes the same trade, heap TID order within a key. The SQL engine
-  appends new row versions to a table's current write page and takes its next page
-  from the free-space map, so its row locations ascend within a page and follow
-  page allocation across pages, close to the block pattern above. The per-leaf
-  journal cost was the storage follow-up named under "Measurements" (#1236; storage
-  formats 2 and 3, #1251 and #1253); #1196 addresses fill, not locality.
+- **Locality follows entry references within a duplicate run.** Ascending references
+  append at the end of the run. Out-of-order references can touch many leaves. Storage
+  takes a pre-image on the first write to each page in a transaction and records its
+  changed bytes at commit. A run larger than the buffer pool can also require repeated
+  page reads. SQL row locations grow within a page and follow the free-space map when
+  the table takes another page.
 - **A split attaches its new node by position.** The insert's descent records the
   child slot it took at every level, and the new right half goes directly after the
   node that split, so the child order always equals the leaf chain. (With unique
@@ -1798,85 +1796,58 @@ linked if the user later rolls back the logical transaction.
   tiebreaker attributes); the promoted separator is the
   first at which the entries before it would exceed half the node, so both halves
   keep room for the largest separator.
-- **The leaf split point is one function, `ChooseLeafSplit` (#1196).** An append
-  to the tree keeps `count - 1` entries left, since the separator needs an existing
-  entry on each side. A duplicate-run append does so only when the entire leaf,
-  including the incoming item, has one value and its upper fence proves the run
-  ends here. Equality with `GetKey(0)` proves the whole-page precondition because
-  the insertion slot is after every existing entry. Mixed-key leaves keep the
-  midpoint except for the unchanged rightmost-append rule. These choices remain when
-  the incoming entry fits its destination half. Otherwise the nearest split to
-  `count / 2` with two nonempty halves that admits it is chosen by entry footprints,
-  excluding orphaned bytes (and discounting the old entry for replacement). At the
-  split slot, the separator comparison decides the destination, including truncated
-  keys and identity tiebreakers. A fitting cut always exists. If a cut at the
-  incoming slot sends the entry to a side too full to hold it, the opposite
-  side holds less than one incoming footprint. Moving the cut one slot toward
-  the full side sends the entry to that other side along with one existing
-  entry. Three maximum footprints occupy 6,234 of the 8,064 available bytes.
-  An edge insertion can always share a half with just one old entry. This adapts PostgreSQL's
-  rightmost and single-value strategies (`src/backend/access/nbtree/nbtsplitloc.c:287-292`,
-  `:971`, `:987-1033`): PostgreSQL's single-value strategy likewise requires the
-  whole page, including the new item, to contain duplicates. The nearest upper
-  ancestor separator serves as the leaf's high key: a greater key proves the run
-  ends here; an equal key retains the midpoint. This takes at most one extra
-  ancestor walk per split, without a sibling-chain scan, page-format change or
-  change to cursor continuation.
-  Deterministic 5,000-entry, 1,024-byte-key tests halve ordered leaves from 1,666
-  (39.153% full) to 834 (78.211%) with duplicate/ascending heights still 6/3, and
-  preserve the gain for a single-value leaf with a greater upper fence. A run
-  sharing its leaf with a higher key retains the midpoint. Three random
-  seeds improve from 3,052 to 3,047 leaves at height 3 while shuffled duplicate
-  references retain their fill and height (`BTreeShapeTests`, page/byte counts
-  without pruning or timing thresholds; the external SF10 gate remains separate).
-  Shuffled duplicate pairs use 3,144 leaves against midpoint's 3,137 (+0.223%);
-  guards allow at most 0.5% in aggregate and 1% per seed. Update workloads and
-  their accepted sequential-load trade-off are detailed below.
-- **Order is checked in every build.** A leaf split fails unless its separator
+- **A leaf splits in its final order.** `SplitEntries` reads the incoming entry at
+  its sorted slot. It skips the displaced entry on replacement. Every other position
+  reads directly from the original leaf. The cut, the separator check and the two
+  staged copies use that same order. Orphaned data has no slot and contributes no
+  bytes. The cut itself determines which side receives the incoming entry.
+- **An append leaves the entire page on the left.** The last leaf of the tree qualifies
+  when the incoming slot follows every existing entry. On another leaf, equality with
+  the first key then proves every key is the incoming key. `IsEndOfRun` checks that
+  the nearest upper ancestor separator has a strictly greater key. An equal-key fence
+  permits more duplicates to the right. An interior insertion or a replacement uses
+  the byte midpoint. This follows the rightmost and single-value strategies in
+  PostgreSQL's `nbtsplitloc.c:287-292,971,987-1033`.
+- **Both halves fit.** `ChooseLeafSplit` grows the lighter half from its end, counting
+  the entry data and directory slot. The last item goes to the lighter side, minimizing
+  the absolute difference. On a tie the side containing the insertion takes the extra
+  item. This keeps the boundary between the same existing entries for equal-size rows.
+  Equivalently, the cut is the nearest boundary to the byte midpoint. For an 8,032-byte
+  budget and a maximum 4,016-byte footprint, the total is at most 12,048. The nearest
+  cut misses the midpoint by at most half an entry, so neither half exceeds
+  6,024 + 2,008 = 8,032 bytes. The same proof applies to all 8,064 physical bytes,
+  including a leaf filled past the admission budget. With at most 4,012 stored bytes per
+  entry, the larger half takes at most (8,064 + 4,012) / 2 + 2,006 = 8,044 bytes.
+  A split requires more than one leaf's room after compaction so neither half is empty.
+- **Order and room are checked in every build.** A leaf split fails unless its separator
   falls strictly after the last entry kept left and at or before the first entry
-  moved right, and every separator written into a parent must be strictly between
-  its neighbours. The order checks run before publication, including on the
-  selected half of a split parent. A violation raises `IndexException` while
-  the live nodes still contain their original entries.
+  on the right. Every separator written into a parent must be strictly between
+  its neighbours. Each entry needs room in the half that takes it. The checks run
+  before publication, including on the selected half of a split parent. A violation
+  raises `IndexException` while the live nodes still contain their original entries.
 
 ### Update workloads after sequential loads
 
-Packing sequential loads leaves less space for later updates: 5,000 ascending
-1,024-byte keys use 834 leaves at 78% fill instead of midpoint's 1,666 at 39%.
-The midpoint baseline absorbs new references into that unused space; the fixed
-policy splits more often during updates, an accepted trade-off for the denser
-load. The table reports total leaves after the load plus one new reference per
-key (10,000 entries, seed 1196, no pruning). Capacities include each entry's
-reference, stamps and directory slot; the size shown is the encoded key length.
+A full sequential load gives later inserts little headroom. Adding a second reference to
+each key can split a freshly packed leaf even if the new reference is small. The table
+counts leaves for 5,000 keys and then 5,000 more references, without pruning. Key sizes
+include the encoding. `BTreeShapeTests` uses seed 1196 for the load and 1197 for shuffled
+updates.
 
-| Key bytes / entries per leaf | Load order | Update order | Base midpoint (`07fcc48c8`) | Unrestricted run ends (`7a4d055ed`) | Fixed (`d24fac410`) |
-|---|---|---|---|---|---|
-| 1,024 / 7 | ascending | random | 1,667 | 2,580 | 1,944 |
-| 1,024 / 7 | ascending | ascending | 1,667 | 2,500 | 2,500 |
-| 500 / 15 | ascending | random | 715 | 1,299 | 870 |
-| 500 / 15 | ascending | ascending | 715 | 1,429 | 1,072 |
-| 52 / 100 | ascending | random | 100 | 193 | 101 |
-| 52 / 100 | ascending | ascending | 100 | 301 | 101 |
-| 1,024 / 7 | random | random | 2,095 | 2,493 | 2,093 |
-| 1,024 / 7 | random | ascending | 2,228 | 2,367 | 2,228 |
-| 500 / 15 | random | random | 967 | 1,256 | 963 |
-| 500 / 15 | random | ascending | 1,075 | 1,177 | 1,076 |
-| 52 / 100 | random | random | 139 | 190 | 139 |
-| 52 / 100 | random | ascending | 139 | 185 | 139 |
+| Key bytes / entries per leaf | Load order | Load leaves | After random updates | After ascending updates |
+|---|---|---|---|---|
+| 1,024 / 7 | ascending | 715 | 2,034 | 2,143 |
+| 500 / 15 | ascending | 334 | 972 | 1,000 |
+| 52 / 100 | ascending | 50 | 100 | 100 |
+| 1,024 / 7 | random | 978 | 2,092 | 2,297 |
+| 500 / 15 | random | 478 | 997 | 1,106 |
+| 52 / 100 | random | 70 | 139 | 139 |
 
-`BTreeShapeTests` bounds the four larger-key ascending-load cases by their
-`7a4d055ed` regression levels and reports both the load's leaves and the total
-after updates. Random-load cases at all three sizes, and the 52-byte
-ascending-load cases, retain the strict 5% midpoint tolerance.
-PostgreSQL makes the equivalent space/headroom trade through its
-[rightmost strategy (`src/backend/access/nbtree/nbtsplitloc.c:287-292`)](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/nbtree/nbtsplitloc.c#L287-L292)
-and [single-value strategy (`nbtsplitloc.c:987-1033`)](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/backend/access/nbtree/nbtsplitloc.c#L987-L1033);
-its default leaf fillfactor is 90%, with 96% for single-value pages
-([`src/include/access/nbtree.h:191-203`, default at line 201](https://github.com/postgres/postgres/blob/85f55534e80b633bdb7bfc91eaa5793021d6bf66/src/include/access/nbtree.h#L191-L203)).
-A 90% byte-fill experiment here retained the 834-leaf sequential result but made
-the 64-byte ascending-update case worse, from 175 to 192 leaves (midpoint: 117;
-unrestricted run ends: 349), so it was not adopted and the committed split policy
-is retained.
+For 5,000 ordered 1,024-byte keys the load uses 715 leaves at 91.228% fill. Ascending
+distinct keys give height three and a single duplicate run gives height six. A mixed
+leaf with a higher key keeps splitting at the midpoint. A single-value run bounded
+by a higher fence packs seven entries on each completed leaf. Across seeds 1196, 77
+and 42, shuffled distinct keys use 2,951 leaves and shuffled pairs use 3,028.
 
 ### Page format 3 and the format gate
 
@@ -1894,15 +1865,14 @@ storage layer's 96-byte page header):
 | 24 | `i64` leftmost child (internal nodes) |
 | 32 | `u16` directory of entry offsets, in entry order |
 
-A leaf entry is `[u16 key length | hasPayload << 15][key][u64 reference][u64 writer][u64 deleter][u16 payload length]?[payload]?`. The length and payload are present only when bit 15 is set; an empty payload adds **zero bytes**. Keys and payloads each have a 1,024-byte maximum. Format 2 used the same empty-entry layout without the payload flag. An
-internal entry is `[u16 key length | tiebreaker << 14][key][u64 reference]?[u64
-writer]?[i64 child]`: the top two bits of the length field count the tiebreaker
-attributes the separator keeps (the key length never exceeds 1,024, so they are
-free), as PostgreSQL stores a pivot's attribute count in spare bits of its tuple
-header (`src/include/access/nbtree.h:409-418`). Format 1 — every engine before
-#1194 — had no magic and no version: its first byte was the kind (1 or 2), which
-can never read as the magic, its directory began at offset 29, and its entries
-were ordered by key alone.
+A leaf entry stores a two-byte key length, the key and three unsigned 64-bit values
+(reference, writer and deleter). Bit 15 of the key length signals a two-byte payload
+length followed by that many bytes. An empty payload adds zero bytes. The admission
+margin and per-entry reservation consume no fields on disk. The format number is 3.
+
+An internal entry stores `[u16 key length | tiebreaker << 14][key][u64 reference]?`
+followed by `[u64 writer]?[i64 child]`. The high two bits count the retained tiebreaker
+attributes. The 1,024-byte key limit leaves both bits free.
 
 The tree that a separator and its children form, for a key `'k'` whose run spans
 three leaves — one separator per truncation level:
@@ -1968,32 +1938,27 @@ roots pass before replay writes anything, and the open that has checked the page
 before checking the tree format. Each engine has process-exit refusal and current-format recovery
 tests.
 
-**The fence against older engines is the model markers.** An engine before #1194
-reads neither the page stamp nor the format-2 layout, so it can be stopped only by
-something it already checks. SQL's format-4 engines require their marker to equal
-4, and key-value engines before #1194 reject an entry-space marker newer than 1, so
-both refuse a database this engine wrote before they attach a tree. Documents and
-Graph engines before #1194 check nothing that #1194 changed, so they cannot detect
-a database this engine wrote and must not open one: they would misread its trees.
-Nothing has shipped (owner decision of 2026-10-02), so this is recorded for owner
-review rather than fenced with a new Documents or Graph marker.
+**Model markers protect against incompatible readers.** SQL engines requiring marker 4
+and key-value engines accepting at most entry-space marker 1 refuse the current files
+before attaching a tree. Documents and Graph engines that lack the #1194 page checks
+cannot reliably reject these databases and must never open them.
 
 ### Leaf payloads (#1809)
 
-Payloads are opaque bytes outside order, uniqueness, entry identity and separators. Both
-InsertAsync and InsertVersionAsync retain their original no-payload signatures and add a
-`ReadOnlyMemory<byte>` overload. Inputs are copied before returning. CurrentPayload uses the
-same positioning/disposal guards as CurrentKey. Each cursor allocates its payload batch
-array only upon seeing a nonempty visible payload; invisible continuation identities retain
-no payload. Leaf rebuilding allocates payload arrays only for nonempty payloads.
-Split-size checks borrow the same truncated key and tiebreakers used to build the owned
-separator, which is copied only once after the split point is chosen. Empty payloads add
-no allocations on the split or compaction paths; the existing key, stamp and storage allocations remain.
-Every visible payload is copied at batch time, even when CurrentPayload is never read:
-up to 64 KiB of payload bytes per batch, plus array overhead, charged to no statement budget. A covering index will need a
-way to skip that copying for a plain seek (#1739).
-PostgreSQL makes the same key-space distinction in src/include/access/nbtree.h:375–403;
-src/backend/access/nbtree/nbtutils.c:663–718 strips INCLUDE attributes from pivots. No code copied.
+`MaxPayloadLength(keyLength)` gives the maximum for every tree. The 8,192-byte page
+has a 96-byte storage header and a 32-byte node header. Admission leaves a further
+32-byte margin and limits one entry to half of the resulting 8,032 bytes. The 4,016
+bytes include a two-byte directory slot, a two-byte key length, 24 bytes of reference
+and stamps, four reserved bytes and a two-byte payload length. Key and payload together
+may occupy 3,982 bytes, of which the key may take at most 1,024. Two largest entries
+fit after compaction. A leaf with just one entry always has room for one more.
+SQL included values and inline posting lists each have their own 1,024-byte limit.
+
+`InsertAsync` and `InsertVersionAsync` copy inputs before returning. A payload is opaque
+and participates in neither comparisons nor separators. A cursor copies visible payloads
+with the keys, even for a consumer that reads only references. The cursor owns one
+bounded batch independently of statement budgets. Consumers that keep slices beyond
+a batch must account for the shared arrays.
 
 ReplacePayloadAsync targets the newest mapping of a key/reference inside a caller-owned
 physical bracket. Missing mappings return false; a nonzero writer **or deleter** is refused
@@ -2018,48 +1983,61 @@ any compacted-body copy and insertion use one write handle with no allocation,
 entry-access callback or cancellation check after removal. In either case the
 caller rolls back its bracket on failure.
 
-Three maximum entries followed by 41 empty-payload, 16-byte-key entries occupy 8,038 bytes.
-Inserting a maximum entry first now splits once into leaves of 3 and 42 entries, with
-3 total pages and 1 separator, instead of 6 pages and 4 separators. Replacement's old
-1,052-byte identity plus three maximum entries and 17 small entries occupy 8,034 bytes;
-growing that first identity splits once into 3 and 18 entries, also 3 pages and 1 separator.
+Compaction packs one page on the stack and copies the completed body back. The free
+space for insertion already reserves a directory slot. Removing an entry returns its
+slot immediately and orphans only the data bytes. The compacted size counts every
+surviving slot exactly once. A length-changing replacement can reclaim both the old
+body and its slot. Equal-length replacements and fitting inserts touch only the
+necessary bytes. A repacked page can require a nearly full-page journal delta.
 
-All leaf copy/rebuild paths carry payloads; erase, clear-deleter, purge and pruning retain their
-identity/stamp rules. Full page images and committed page deltas already cover the payload
-region, so no logical log schema or new durability boundary is introduced. BTreePayloadCrashTests
-reopens images after uncommitted stolen pages plus durable WAL, commit after those stolen
-pages were flushed, committed page flush and checkpoint. It also loses power at every write
-in a replacement/recursive-split workload with 0, 1 and 16 durable torn sectors; stamped
-tombstones and surviving payload entries also exercise the open-time aborted-writer purge (crash
-images follow the durable commit marker). The seeded cursor oracle
-includes empty, 17-byte and 1,024-byte payloads through boundary mutations in both directions.
+For 1,024-byte keys with 1,024-byte payloads each footprint is 2,078 bytes. Three of
+these and 41 short entries of 44 bytes occupy 8,038 bytes. Inserting a fourth large
+entry first splits the sequence into 2 and 43 entries. Growing a leading 1,052-byte
+entry alongside three large and 17 short entries gives 2 and 19. Each needs just one
+separator and two leaves.
 
-No model marker changes: SQL, Documents, Graph and KeyValuePair's EN-G1 process-exit helper
-seeds clean and abruptly stopped format-2 trees. Each refuses with CK06101 and preserves the
-entire file set byte for byte through disposal. SQL also covers its no-metadata-probe strategy.
-Blob uses no B-tree and therefore has no B-tree format-2 image to refuse.
+`BTreePayloadCrashTests` reopens images with stolen pages and durable WAL, after commit,
+after a committed flush and after checkpoint. For both 1,024-byte payloads and the
+largest payload for a 1,024-byte key it interrupts every write of replacement and
+recursive splits with 0, 1 and 16 durable torn sectors. The durable commit marker
+selects the expected image. Recovery purges unproven writers and restores tombstones.
+Physical rollback restores even a grown root and returns the sibling pages under the
+tree latch. The format gate and all model markers apply independently of payload size.
 
-On an 8,192-byte page (96-byte storage header, 32-byte node header), format 2 and format 3
-with empty payloads both hold 183 entries with 16-byte keys and 7 with 1,024-byte keys.
-A 1,024-byte key plus 1,024-byte payload takes 2,076 bytes plus a 2-byte directory slot:
-three fit (6,234 bytes of 8,064). The exact-size test checks the fourth entry's leaf/root
-split and later internal root growth. The minimum of three direct leaf-packing allocation
-rounds is zero bytes for both key sizes. On Windows ARM64, .NET 10.0.13 / SDK 10.0.401,
-the isolated Release cursor guard (minimum of three rounds, ten results) allocates 8,728 bytes
-for a 10,000-key range and 8,696 bytes for a million-key range, both before (e54e9465a) and
-after this change. Accessing CurrentPayload is included in the new guard. Both directions
-retain 8 page visits and 65 examined entries. The cursor's 1/64 read limit is stored as a byte,
-keeping its existing owner allocation unchanged while adding the lazy payload-array reference.
+### In-memory cursor measurements
+
+The load uses eight-byte integer keys, one million rows with zero or 98 payload bytes
+and 200,000 with 1,008 bytes. Random input uses seed 7. The heap iterator reads records
+of the payload size plus 24 bytes. Page counts include the whole storage before the
+heap load. Rows per page divide the input count by that page count.
+
+The table gives nanoseconds / allocated bytes per row for scans and per request for
+lookups and ranges. Load gives nanoseconds per row. These are minima from three runs
+alternating engines on a shared machine. Each run measures the load once and each
+read five times, in Release with tiered compilation and ReadyToRun disabled.
+
+| Operation | 98 ordered | 98 random | Empty ordered | 1,008 ordered | 1,008 random |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Load | 1,991 | 12,255 | 1,613 | 10,243 | 26,718 |
+| Pages | 17,036 | 24,402 | 4,489 | 28,716 | 39,487 |
+| Rows per page | 58.7 | 41.0 | 222.8 | 7.0 | 5.1 |
+| Heap scan | 67 / 153 | 72 / 153 | 37 / 48 | 368 / 1,064 | 330 / 1,064 |
+| Forward | 68 / 108 | 99 / 110 | 25 / 9 | 425 / 1,030 | 491 / 1,034 |
+| Backward | 67 / 108 | 103 / 110 | 26 / 9 | 399 / 1,030 | 444 / 1,034 |
+| One by cursor | 1,801 / 729 | 2,248 / 729 | 1,255 / 624 | 2,213 / 1,639 | 2,400 / 1,641 |
+| TryFindVisible | 1,496 / 176 | 1,582 / 176 | 1,010 / 176 | 1,662 / 176 | 1,432 / 176 |
+| 10 keys | 3,218 / 2,132 | 4,151 / 2,147 | 2,489 / 1,114 | 8,597 / 11,486 | 8,529 / 11,599 |
+| 50 keys | 6,719 / 7,972 | 8,281 / 8,271 | 3,484 / 2,562 | 24,370 / 55,032 | 27,160 / 54,928 |
+| 500 keys | 41,641 / 62,490 | 57,878 / 62,830 | 20,053 / 15,229 | 210,624 / 519,347 | 236,344 / 521,174 |
 
 ### Concurrency and recovery
 
-- **The latch protocol is unchanged, and the new order does not weaken it.** Every
-  mutation — insert, delete, payload replacement, erase, clear-deleter, the build path and the purge —
-  holds the tree's write latch from its descent until its page change is done, and a
+- **The tree latch protects a whole batch or mutation.** Every
+  mutation, including payload replacement, undo, build and purge, holds the tree's
+  write latch from its descent until its page change is done. A
   cursor holds the read latch only while it copies one bounded batch. The unique key lock
   is acquired before the latch, never while holding it, so the order key lock → tree
-  latch → storage page lock stays acyclic. The order change moves which leaf a lookup
-  lands on, not when it holds the latch: `TryFindEntry`'s descent, its forward walk
+  latch → storage page lock stays acyclic. The descent in `TryFindEntry`, its forward walk
   and the caller's tombstone, clear or removal at the returned position all happen in
   one write-latch hold, so no split or removal can move the entry in between, and a
   cursor never sees a split half done. The newest-first lookup of delete and
@@ -2075,71 +2053,34 @@ keeping its existing owner allocation unchanged while adding the lazy payload-ar
   full image once per checkpoint interval and the bytes each committed bracket changed
   (storage format 3, #1253): a crash mid-split leaves the pre-transaction tree, because no
   change of an uncommitted bracket is redone, and committed inserts, deletes and splits
-  replay byte for byte in the order they were written. The open-time purge removes and restores entries in place and
-  never reorders a leaf; a separator stays a valid bound after the entries it was
-  copied from are gone, as PostgreSQL's pivot tuples may hold values of tuples
+  replay byte for byte in journal order. The open-time purge removes and restores
+  entries in place, preserving leaf order. A separator remains a valid bound after
+  its source entries disappear, as PostgreSQL's pivot tuples may hold values of tuples
   VACUUM has since removed (`README:34-38`).
 - **Rollback and undo find the exact entry.** A statement's physical rollback
-  restores its bracket's in-memory page pre-images; the logical undo after a multi-statement ROLLBACK erases by
-  full identity and clears tombstones from the reference's newest version back,
+  restores its bracket's in-memory page pre-images. Logical undo after a multi-statement
+  ROLLBACK erases by full identity and clears tombstones from the newest version back,
   both stamp-checked, so a stale or repeated ledger entry is a no-op.
   `BTreeEntryOrderTests` covers a crash with a committed duplicate run and an
-  in-flight one, the undo pair over 600 versions of one reference that span
-  seventeen leaves, and the newest-first lookups across leaves an erase emptied.
+  in-flight one, undo over 600 versions of one reference spanning several leaves,
+  and the newest-first lookups across leaves an erase emptied.
 
 ### A rollback restores the tree under its latch (#1371)
 
-The physical rollback was the one writer of index pages that did not take the tree
-latch. A storage transaction's rollback (`Storage.RollbackTransaction`) restores each
-page it touched in place: `PageImageCodec.TryApplyImage` clears the page and then
-writes the pre-image's runs back. Until #1371 it did so with no latch at all, so a
-cursor materializing under the read latch could read a leaf in the middle of that
-rewrite, or a parent already restored over a child that was not yet. The engine reaches
-this on every failed statement that changed an index: a multi-row `INSERT` that fails
-on a `UNIQUE` index has inserted its earlier rows' entries (and split leaves for them)
-when the violation rolls its bracket back. Three symptoms followed, all from the same
-torn read:
+`Storage.RollbackTransaction` applies each pre-image in place. A reader must never see
+a cleared page, a partly restored directory or a restored parent pointing at a child
+that still belongs to the failed split. `BTreeIndex` supplies its `StoragePageLatch` to
+`OpenPageForWrite` and `AllocatePageForWrite`. Storage requires exclusive ownership
+and enlists the latch in the bracket. Rollback restores unlatched pages first. It then
+acquires the enlisted latches exclusively in creation order, restores all latched pages
+and releases the latches before appending the rollback record.
 
-- the runs are written in page order, so a leaf's header and entry directory come back
-  before the entry bytes at the end of the page, and for a moment a restored directory
-  slot points at cleared bytes: an entry with an empty key and reference, writer and
-  deleter all zero. Writer zero is below every snapshot's minimum and deleter zero means
-  live, so the entry is visible, and the SQL seek unpacked reference zero to page 0 and
-  failed with `StorageIOException` "Page 0 is the file header";
-- a cleared leaf also hides the committed entries it held, so a seek of a committed key
-  returned no row, with no error. The heap page the same rollback restores hid committed
-  rows too, by another path that the tree latch does not reach: the row read found the
-  page cleared and skipped the row as reclaimed. The #1371 review found that half and the
-  storage now closes it (below, and `Database.Storage` DESIGN, "No reader sees a
-  rollback's restore half done");
-- the root, or any node, read while its header was cleared failed the node check as
-  `IndexCorruptionException` (`CK06102`) on an undamaged tree. The message's "found
-  format 2" is a second read of the header, made after the restore had written it back.
-
-`SqlUniqueViolationRollbackRaceTests`' workload (two sessions inserting 40 fresh keys
-and then a committed one under a unique index, four sessions seeking committed keys)
-failed every one-second run against `f17d8bc0`: 40 of 40 in Release, 27 as
-`CK06102` on the root, 9 as an empty seek and 4 as page 0, within 0.2–1 s of the
-start. With the fix, 0 of 40 one-second runs and one 40-second run failed (5.0 million
-seeks against 177,000 rolled-back statements).
-
-**The fix: the rollback holds the latch the tree's readers hold.** The latch moved into
-the storage as `StoragePageLatch`, and `BTreeIndex` passes it with every page write
-(`Storage.OpenPageForWrite(transaction, page, latch)` and the matching
-`AllocatePageForWrite`). The storage requires the latch held exclusively for such a
-write, enlists it with the transaction and marks the page as latched, and
-`RollbackTransaction` restores the bracket's other pages first, outside every latch, then
-takes every enlisted latch exclusively, in creation order, restores the latched pages,
-and releases the latches before it appends the rollback record (the first version held
-the latches across the heap pages too, which the #1371 review measured as index readers
-held off for a large failed statement's whole restore). A cursor therefore sees the
-tree as the failed statement left it or as it was before the statement, and the
-pre-images form that earlier tree, because no other bracket can change the tree's pages
-while this one holds their page write locks. `BTreeRollbackLatchTests` pins both sides
-against the tree: a rollback waits while a reader holds the latch (the root still the
-grown tree's under the hold, the committed one after), and cursors racing rolled-back
-splits read exactly the committed entries (both fail against a rollback that takes no
-latch: a cursor read 62 or 304 of 400 entries, or met `CK06102`).
+A cursor sees the entire failed tree or the restored tree in each batch. Per-page write
+locks prevent another bracket from changing those pages during the restore. Logical
+continuation lets the next batch descend through either tree. `BTreeRollbackLatchTests`
+checks that rollback waits for readers and that racing cursors read exactly the committed
+entries. `SqlUniqueViolationRollbackRaceTests` exercises the same boundary with a failed
+multi-row insert and concurrent seeks.
 
 **A rollback also returns the pages its bracket allocated (#2143).** Under the same
 latch hold, after the existing pages and the parents' links are restored, Storage restores
@@ -2152,12 +2093,12 @@ Each reader keeps only the following state between latch holds.
 
 | Reader | Keeps between latch holds | After a returned page |
 | --- | --- | --- |
-| B+Tree range cursor | A copy of the separator fence and the last examined identity | Descends from the root each batch |
+| B+Tree range cursor | Last examined identity or a copied separator fence | Descends from the root each batch |
 | B+Tree sweep | A copy of the separator fence | Descends from the root for each leaf |
 | B+Tree queue | Owner, name and entry position | Finds the tree and descends from the root |
 | Queued walk of a posting index | Owner, name, a term and a logical (reference, ordinal) position | Finds the structure and reads the dictionary value under the latch each step |
 | Queued walk of an HNSW index | Owner and name | Finds the structure, whose metadata page says where the walk is |
-| HNSW scan | Element addresses of queued candidates | Checks the map, the owner and the page role before it expands a retained candidate. It reported corruption until #2143 |
+| HNSW scan | Element addresses of queued candidates | Checks the map, the owner and the page role before it expands a retained candidate |
 | HNSW undo receipt | The element address of a committed statement | A failed statement discards its ledger suffix, so no receipt names a returned page |
 | HNSW prune pass | Element addresses in the metadata page | Written in the bracket they describe and read again under the write latch |
 | Posting cursor and query term | A logical (reference, ordinal) position | Reads the dictionary value under the latch each batch |
@@ -2497,8 +2438,9 @@ An empty leaf consumes one page of the budget. A failed visit leaves the continu
 
 Each database supplies its trees with one `BTreeIndexManagerOptions.PruneQueue`. A standalone
 manager can omit it. A delete reports a leaf whose dead entries occupy a quarter of the usable
-page or whose last live entry it removed. Measuring scans the leaf. The delete checks only at
-every seventeenth position or when it completes a run of dead entries. It skips a leaf already
+page or whose last live entry it removed. Measuring scans the leaf. The delete checks at every
+seventeenth position, when it completes a dead run, or when the deleted entry by itself
+occupies a quarter of the page. It skips a leaf already
 waiting. Undo reports an emptied leaf. Recovery reports leaves as it removes unproven writes.
 A visit can report the leaf again and examines its right neighbor. The sweep finds dead ranges
 even after a crash or when the queue has reached its capacity of 4,096 leaves.
@@ -2591,8 +2533,8 @@ from an older active writer; after it ends, the next pass leaves only the live p
 Other guards cover exact horizon equality, cancellation/rollback/resume, more than 64 leaves,
 100 separate indexes with drop/create during the continuation, and one descent per unique
 insert through recursive internal/root splits with 5,000 maximum-length keys. Existing #1196
-shape tests retain their original policy and bounds. `DescentStarted` is an internal null
-observer; the normal path adds no counter or process-wide atomic.
+shape tests cover both appends and byte midpoints. `DescentStarted` is an internal null
+observer on descents, including the single descent in a cursor batch.
 
 ### Unique insertion measurement (2026-10-22)
 

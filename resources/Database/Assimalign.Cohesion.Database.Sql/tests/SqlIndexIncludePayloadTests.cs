@@ -135,7 +135,7 @@ public sealed class SqlIndexIncludePayloadTests
         await session.ExecuteAsync("CREATE INDEX ix ON t(id) INCLUDE(v)");
         var writer = new DatabaseKeyWriter();
         writer.AppendString("", Collation.Binary);
-        string full = new('x', BTreeIndex.MaxPayloadLength - writer.Length);
+        string full = new('x', 1024 - writer.Length);
         string tooLong = full + "y";
         await session.ExecuteAsync($"INSERT INTO t VALUES(1,'{full}')");
         async Task Refuses(string sql)
@@ -222,7 +222,7 @@ public sealed class SqlIndexIncludePayloadTests
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 32).Select(id => $"({id},'{text}')")));
 
         Pages("plain").ShouldBe(1);
-        Pages("ix").ShouldBeGreaterThan(Pages("plain"));
+        Pages("ix").ShouldBe(5); // Four full leaves and their root.
         await using var tx = await session.BeginTransactionAsync();
         (await CheckVisibleAsync(database, tx.Context.Snapshot, "plain", [])).Count.ShouldBe(32);
         (await CheckVisibleAsync(database, tx.Context.Snapshot, "ix", ["v"])).Count.ShouldBe(32);

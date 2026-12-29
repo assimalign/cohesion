@@ -157,7 +157,7 @@ public sealed class IndexEntryRunTests
 
         // Act
         bool added = run.TryAdd(new(new byte[BTreeIndex.MaxKeyLength]), 1, new(1), TransactionSequence.None,
-            new byte[BTreeIndex.MaxPayloadLength]);
+            new byte[1024]);
 
         // Assert
         added.ShouldBeTrue();
@@ -197,7 +197,7 @@ public sealed class IndexEntryRunTests
         var budget = new EntryRunBudget(long.MaxValue);
         using var run = budget.Open();
         var key = new IndexKey(new byte[BTreeIndex.MaxKeyLength]);
-        var payload = new byte[BTreeIndex.MaxPayloadLength];
+        var payload = new byte[1024];
         int count = 0;
 
         // Act
@@ -208,14 +208,14 @@ public sealed class IndexEntryRunTests
         budget.Used.ShouldBeLessThanOrEqualTo(longest);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Entry run: Should take the longest key and payload one at a time under a small budget")]
-    public void TryAdd_LongestEntrySmallBudget_ShouldHoldOneEntry()
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Entry run: Should take a 1,024-byte key and 1,024-byte payload one at a time under a small budget")]
+    public void TryAdd_KilobyteKeyAndPayloadSmallBudget_ShouldHoldOneEntry()
     {
         // Arrange: 2,048 bytes for the entry and 2,072 for the first 64 places.
         var budget = new EntryRunBudget(4_600);
         using var run = budget.Open();
         var key = new IndexKey(new byte[BTreeIndex.MaxKeyLength]);
-        var payload = new byte[BTreeIndex.MaxPayloadLength];
+        var payload = new byte[1024];
 
         // Act
         bool first = run.TryAdd(key, 1, new(1), TransactionSequence.None, payload);
@@ -239,7 +239,7 @@ public sealed class IndexEntryRunTests
 
         // Act
         var refusal = Should.Throw<InvalidOperationException>(() =>
-            run.TryAdd(IndexKey.FromInt64(1), 1, new(1), TransactionSequence.None, new byte[BTreeIndex.MaxPayloadLength]));
+            run.TryAdd(IndexKey.FromInt64(1), 1, new(1), TransactionSequence.None, new byte[1024]));
         run.Dispose();
 
         // Assert
