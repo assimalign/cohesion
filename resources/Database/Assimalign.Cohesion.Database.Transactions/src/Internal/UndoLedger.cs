@@ -178,7 +178,8 @@ internal sealed class UndoLedger : IDisposable
     // first and last entry, so the walk skips what comes before and after. A full adapter table does not
     // know about the entries that keep their adapter aside, so everything is walked then. A rollback waits
     // for the call, so it stops after a stretch of the stream even when it found nothing.
-    internal int ReadCreated<TIndex>(ref long position, Span<(TIndex Index, ulong Location, long Position)> entries)
+    internal int ReadCreated<TIndex>(ref long position, Span<(TIndex Index, ulong Location, long Position)> entries,
+        Span<ReadOnlyMemory<byte>> keys = default)
         where TIndex : RecordVersionIndex
     {
         long first = AdapterCount == sideId ? 0 : long.MaxValue;
@@ -196,7 +197,11 @@ internal sealed class UndoLedger : IDisposable
         while (count < entries.Length && start < stop)
         {
             if (KindAt(start) == Kind.IndexEntryCreated && IndexAt(start) is TIndex index)
-            { entries[count++] = (index, ReadUInt64(start + prefixSize), start); }
+            {
+                // The next read can move the chunk of a key out of memory, so the caller gets a copy.
+                if (!keys.IsEmpty) { keys[count] = Read(start).Key.ToArray(); }
+                entries[count++] = (index, ReadUInt64(start + prefixSize), start);
+            }
             start = Next(start);
         }
         position = start > last ? Position : start;

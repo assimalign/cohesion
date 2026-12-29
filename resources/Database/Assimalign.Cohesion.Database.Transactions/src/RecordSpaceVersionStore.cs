@@ -393,18 +393,23 @@ public sealed partial class RecordSpaceVersionStore : VersionStore
     /// <param name="position">Where to begin: 0, or a position from this method or from
     /// <see cref="GetLedgerPosition"/>. The method moves it past the effects it read.</param>
     /// <param name="entries">Receives the adapter, the entry reference and the position of each entry.</param>
+    /// <param name="keys">Receives a copy of the key of each entry, at the place of the entry. Without
+    /// room it is left alone, otherwise it needs as much room as <paramref name="entries"/>.</param>
     /// <returns>The number of entries read. It can be 0 before the end, because one call passes a limited
     /// number of other effects. The end is where <paramref name="position"/> has reached
     /// <see cref="GetLedgerPosition"/>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="position"/> is negative.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="position"/> is negative, or
+    /// <paramref name="keys"/> has less room than <paramref name="entries"/>, but some.</exception>
     /// <exception cref="StorageTempException">A temporary file of the ledger cannot be read.</exception>
     public int ReadIndexEntriesCreated<TIndex>(TransactionSequence writer, ref long position,
-        Span<(TIndex Index, ulong EntryReference, long Position)> entries) where TIndex : RecordVersionIndex
+        Span<(TIndex Index, ulong EntryReference, long Position)> entries, Span<ReadOnlyMemory<byte>> keys = default)
+        where TIndex : RecordVersionIndex
     {
         ArgumentOutOfRangeException.ThrowIfNegative(position);
+        if (!keys.IsEmpty) { ArgumentOutOfRangeException.ThrowIfLessThan(keys.Length, entries.Length); }
         UndoLedger? ledger;
         lock (_sync) { _ledger.TryGetValue(writer.Value, out ledger); }
-        return ledger?.ReadCreated(ref position, entries) ?? 0;
+        return ledger?.ReadCreated(ref position, entries, keys) ?? 0;
     }
 
     /// <summary>
