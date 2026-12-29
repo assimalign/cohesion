@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -23,17 +24,26 @@ internal sealed class SqlKeptScan : IDisposable
     private bool _hasRun;
     private bool _isRefused;
 
-    internal SqlKeptScan(SqlKeptRows owner, SqlKeyedRowsPath path, SqlCatalogTable table)
+    internal SqlKeptScan(SqlKeptRows owner, SqlKeyedRowsPath path, SqlCatalogTable table, bool target = false)
     {
         _owner = owner;
         Path = path;
         Table = table;
-        _joined = path.Offset == 0 ? null : new object?[path.Offset + table.Columns.Count];
+        IsTarget = target;
+        _joined = path.Offset == 0 ? null : new object?[path.Offset + table.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
     }
 
     internal SqlKeyedRowsPath Path { get; }
 
+    internal bool IsTarget { get; }
+
     internal SqlCatalogTable Table { get; }
+
+    /// <summary>
+    /// Gets or sets the tree that the scan reads for the ranges of an index. A run that lost its kept rows
+    /// skips the returned ones by their number, so it reads the same tree again.
+    /// </summary>
+    internal BTreeIndex? Tree { get; set; }
 
     /// <summary>
     /// Gets the kept rows, or null when the path has none. A lookup that finds other rows here than it
@@ -138,6 +148,7 @@ internal sealed class SqlKeptScan : IDisposable
     internal void Restart()
     {
         _hasRun = false;
+        Tree = null;
         Dispose();
     }
 

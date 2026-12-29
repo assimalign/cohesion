@@ -16,66 +16,41 @@ internal sealed partial class SqlPlanExecutor
 
     internal static Func<bool>? PreferGreedyJoinSearchForTest { get; set; }
 
-    private SqlJoinPlan? SearchJoinOrder(SqlJoinPlan plan, bool sourceOnly,
+    private SqlJoinPlan? SearchJoinOrder(SqlJoinPlan plan,
         Func<SqlCatalogTable, SqlAccessPath, SqlAccessPath> choose,
         Func<SqlCatalogTable, SqlIndexSeekPath?, BTreeRangeCount?> probe,
-        Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, bool retainedFrames, CancellationToken cancellationToken)
+        Func<SqlJoinInput[], BTreeRangeCount?[], SqlJoinPlan> costBound, CancellationToken cancellationToken)
     {
-        int start = sourceOnly ? 1 : 0;
-        int count = plan.Bindings.Count - start;
+        int count = plan.Bindings.Count;
         // Search is optional and outside the statement grant. Above the largest
         // measured graph keep ordinary costing/execution, without search or probes.
         if (count > SqlGreedyJoinSearch.RelationLimit) { return null; }
-        if (count < (sourceOnly ? 2 : 3) || plan.Bindings.Exists(binding => binding.Source.Table is null)) { return null; }
+        if (count < 3 || plan.Bindings.Exists(binding => binding.Source.Table is null)) { return null; }
         // Conservative subset of PostgreSQL optimizer/README:199-285 and
         // joinrels.c:355-676. No reassociation across ANY outer/semi/anti boundary.
         // Derived sources (including LATERAL), subquery slots and unsafe expressions
         // are barriers as well: volatility is insufficient to prove error/count safety.
-        SqlJoinTree? boundary = sourceOnly ? plan.Tree : null;
-        SqlJoinTree? sourceTree = null;
-        if (boundary is not null)
-        {
-            // MERGE associations have no WHERE (BindDmlSources/PlanMerge). Moving it
-            // below the preserved boundary, or dropping target terms, is not legal.
-            if (plan.Where is not null) { throw new System.Diagnostics.UnreachableException(); }
-            if (boundary.Left is { Binding: 0, Step: null }) { sourceTree = boundary.Right; }
-            else if (boundary.Right is { Binding: 0, Step: null }) { sourceTree = boundary.Left; }
-            else { return null; }
-        }
-        var sourceSteps = sourceTree is null ? plan.Steps : TreeSteps(sourceTree);
-        if (sourceSteps.Exists(step => step.Kind is not (SqlJoinType.Inner or SqlJoinType.Cross))) { return null; }
+        if (plan.Steps.Exists(step => step.Kind is not (SqlJoinType.Inner or SqlJoinType.Cross))) { return null; }
         var terms = new List<(int Mask, SqlBoundExpression Expression)>();
         bool greedy = count > SqlJoinSearch.ExactRelationLimit || PreferGreedyJoinSearchForTest?.Invoke() == true;
         var largeTerms = greedy ? new List<(int[] Bindings, SqlBoundExpression Expression)>() : null;
-        var targetTerms = new List<SqlBoundExpression>();
         var seen = new HashSet<SqlBoundExpression>(ReferenceEqualityComparer.Instance);
-        for (int i = 0; i <= sourceSteps.Count; i++)
+        for (int i = 0; i <= plan.Steps.Count; i++)
         {
-            foreach (var term in SqlPredicateImplication.Conjuncts(i < sourceSteps.Count ? sourceSteps[i].Condition : plan.Where))
+            foreach (var term in SqlPredicateImplication.Conjuncts(i < plan.Steps.Count ? plan.Steps[i].Condition : plan.Where))
             {
                 if (!seen.Add(term)) { continue; }
                 var columns = new HashSet<int>();
                 if (!SqlPlanner.JoinRestrictionColumns(term, columns, plan.Columns)) { return null; }
                 int mask = 0;
                 List<int>? members = largeTerms is null ? null : new();
-                bool target = false;
-                bool source = false;
                 foreach (int ordinal in columns)
                 {
                     int binding = BindingOf(ordinal);
-                    if (binding < start) { target = true; }
-                    else
-                    {
-                        source = true;
-                        if (members is null) { mask |= 1 << (binding - start); }
-                        else if (!members.Contains(binding - start)) { members.Add(binding - start); }
-                    }
+                    if (members is null) { mask |= 1 << binding; }
+                    else if (!members.Contains(binding)) { members.Add(binding); }
                 }
-                // A flat UPDATE/DELETE source can be parameterized by the target's row.
-                // Independent source materialization would discard those indexed probes.
-                if (target && source && boundary is null) { return null; }
-                if (target) { targetTerms.Add(term); }
-                else if (members is not null)
+                if (members is not null)
                 {
                     if (members.Count == 0) { members.Add(0); }
                     members.Sort();
@@ -86,8 +61,7 @@ internal sealed partial class SqlPlanExecutor
         }
         if (largeTerms is not null)
         {
-            if (boundary is not null && targetTerms.Count != 0) { throw new System.Diagnostics.UnreachableException(); }
-            return SearchLargeJoinOrder(plan, sourceOnly, largeTerms, targetTerms, choose, probe, costBound, retainedFrames, cancellationToken);
+            return SearchLargeJoinOrder(plan, largeTerms, choose, probe, costBound, cancellationToken);
         }
         var inputs = plan.Inputs.MapToArray((input, i) =>
             input with { Access = choose(plan.Bindings[i].Source.Table!, input.Access) });
@@ -96,26 +70,25 @@ internal sealed partial class SqlPlanExecutor
         var baseRows = new double[count];
         for (int i = 0; i < count; i++)
         {
-            int binding = start + i;
-            estimates[binding] = inputs[binding].Access switch
+            estimates[i] = inputs[i].Access switch
             {
                 SqlIndexSeekPath { Cost.Estimate: { } observed } => observed,
                 SqlScanPath { Cost.Estimate: { } observed } => observed,
-                SqlIndexSeekPath seek when seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count => null,
-                _ => probe(plan.Bindings[binding].Source.Table!, inputs[binding].Access as SqlIndexSeekPath),
+                SqlEmptyPath => new(0, true, 0, 0),
+                SqlIndexSeekPath seek when seek.IsUniqueEquality => null,
+                _ => probe(plan.Bindings[i].Source.Table!, inputs[i].Access as SqlIndexSeekPath),
             };
             // An unprobed unique equality has an upper bound of one, not an exact observation.
-            baseRows[i] = inputs[binding].Access is SqlIndexSeekPath unique && unique.Index.IsUnique &&
-                unique.EqualityValues.Count == unique.Index.ColumnNames.Count ? 1 : Estimate(estimates[binding]);
+            baseRows[i] = AccessRows(inputs[i].Access, estimates[i]);
             HashSet<SqlBoundExpression>? known = null;
-            var local = DistinctConjuncts(inputs[binding].Filter, ref known);
+            var local = DistinctConjuncts(inputs[i].Filter, ref known);
             foreach (var term in terms)
             {
                 if (term.Mask == (1 << i)) { AddDistinct(local, ref known, term.Expression); }
             }
             if (local.Count != 0)
             {
-                inputs[binding] = inputs[binding] with { Filter = Combine(local) };
+                inputs[i] = inputs[i] with { Filter = Combine(local) };
             }
         }
         // Reuse each input count and each subset cardinality throughout all partitions.
@@ -129,60 +102,31 @@ internal sealed partial class SqlPlanExecutor
                 if ((term.Mask & mask) != term.Mask || BitOperations.IsPow2(term.Mask)) { continue; }
                 double selectivity = 1d / 3;
                 if (term.Expression is SqlBoundBinary { Operator: SqlBinaryOperator.Equal, Left: SqlBoundColumn a, Right: SqlBoundColumn b })
-                { selectivity = 1 / Math.Max(1, Math.Max(baseRows[BindingOf(a.Ordinal) - start], baseRows[BindingOf(b.Ordinal) - start])); }
+                { selectivity = 1 / Math.Max(1, Math.Max(baseRows[BindingOf(a.Ordinal)], baseRows[BindingOf(b.Ordinal)])); }
                 value *= selectivity;
             }
             rows[mask] = Math.Min(1e100, value);
         }
         var indexes = new SqlCatalogIndex[count][];
-        for (int i = 0; i < count; i++) { indexes[i] = IndexesByName(plan.Bindings[start + i]); }
+        for (int i = 0; i < count; i++) { indexes[i] = IndexesByName(plan.Bindings[i]); }
         var provenPaths = PartialPaths(plan.Steps);
         var baseline = costBound(boundInputs, estimates);
         var summaries = new JoinRetention[rows.Length];
         var result = SqlJoinSearch.Find(count, mask => rows[mask], MakeJoin, cancellationToken,
             (left, right, join) => Summary(left | right, left, right, join).Retained,
             (mask, left, right, join) => summaries[mask] = Summary(mask, left, right, join));
-        var tree = Remap(result.Tree);
-        if (sourceOnly)
-        {
-            if (boundary is not null)
-            {
-                if (targetTerms.Count != 0) { throw new System.Diagnostics.UnreachableException(); }
-                tree = ReferenceEquals(sourceTree, boundary.Left) ? boundary with { Left = tree } : boundary with { Right = tree };
-            }
-            else
-            {
-                var condition = Combine(targetTerms);
-                tree = new(-1, new(0), tree, new(start, condition is null ? SqlJoinType.Cross : SqlJoinType.Inner, condition, null));
-            }
-            // Preserve normalized costing at the fixed target/source boundary too.
-            // Source reordering must not turn a formerly hashed association into a product.
-            if (tree.Step is { Access: null, Hash: null } rootStep)
-            {
-                var (firstInner, lastInner) = tree.Right!.LeafBounds();
-                tree = tree with { Step = rootStep with { Hash = SqlPlanner.HashKeys(rootStep.Condition,
-                    plan.Bindings, plan.Columns, firstInner, lastInner, fullFrame: true) } };
-            }
-        }
+        var tree = result.Tree;
         var steps = TreeSteps(tree);
         var selected = plan with { Inputs = inputs, InputEstimates = estimates, Tree = tree, Steps = steps,
-            Where = sourceOnly && boundary is not null ? plan.Where : null };
+            Where = null };
         string order = Order(tree);
         string written = plan.Tree is { } original ? Order(original, identities: true) : FlatOrder(plan);
         var searched = new SqlSearchedJoinPlan(selected, result.States, result.Partitions, result.Cost, order,
-            Order(tree, identities: true) != written, sourceOnly);
+            Order(tree, identities: true) != written);
         // Expression vectors evaluate full ordinal frames, so retain the normalized executor.
         bool expressions = steps.Exists(step => step.Hash is { } hash &&
             (hash.OuterExpressions is not null || hash.InnerExpressions is not null));
-        if (sourceOnly && boundary is null && IsLeftDeep(tree.Right!) && !expressions)
-        {
-            // Flatten the independent source tree after the pinned target. Yield directly
-            // to association deduplication; never retain the target x source output.
-            var flat = new List<SqlJoinStep> { LocalKeys(new SqlJoinStep(tree.Right!.Leaves()[0], SqlJoinType.Cross, null, null)) };
-            foreach (var step in TreeSteps(tree.Right!)) { flat.Add(LocalKeys(step)); }
-            selected = selected with { Tree = null, Steps = flat, FirstBinding = 0, Where = Combine(targetTerms) };
-        }
-        else if (!sourceOnly && IsLeftDeep(tree) && !expressions)
+        if (IsLeftDeep(tree) && !expressions)
         {
             selected = selected with { Tree = null, Steps = steps.MapToArray(LocalKeys), FirstBinding = tree.Leaves()[0] };
         }
@@ -190,13 +134,13 @@ internal sealed partial class SqlPlanExecutor
         // duplicate fanout or incomplete probes. Certify the physical retention separately.
         // Normalized/full-width candidates currently have no such certificate: use the old
         // executor and paths, including expression hashes. The permitted byte increase is zero.
-        if (!PreservesRetention(baseline, selected, sourceOnly || retainedFrames))
+        if (!PreservesRetention(baseline, selected))
         {
             var oldTree = PhysicalTree(baseline);
             if (baseline.Tree is null && baseline.FirstBinding == 1)
             { baseline = baseline with { Steps = baseline.Steps.MapToArray((step, i) => i == 0 ? step with { Binding = 0 } : step) }; }
             return new SqlSearchedJoinPlan(baseline, result.States, result.Partitions, result.Cost,
-                Order(oldTree), Order(oldTree, identities: true) != written, sourceOnly);
+                Order(oldTree), Order(oldTree, identities: true) != written);
         }
         return searched with { Tree = selected.Tree, Steps = selected.Steps, FirstBinding = selected.FirstBinding, Where = selected.Where };
 
@@ -223,7 +167,7 @@ internal sealed partial class SqlPlanExecutor
             if (leftMask == 0)
             {
                 int binding = BitOperations.TrailingZeroCount(mask);
-                int width = plan.Bindings[binding + start].Source.Columns.Count;
+                int width = plan.Bindings[binding].FrameWidth;
                 double output = rows[mask] * (24 + 8 * plan.Columns.Count + 32 * width);
                 return new(output, output, width, true, false, 0);
             }
@@ -241,7 +185,7 @@ internal sealed partial class SqlPlanExecutor
             if (flat)
             {
                 int inner = BitOperations.TrailingZeroCount(rightMask);
-                int width = 24 + 40 * plan.Bindings[inner + start].Source.Columns.Count;
+                int width = 24 + 40 * plan.Bindings[inner].FrameWidth;
                 flatBytes += join.Hash is not null ? JoinBuildBytes(baseRows[inner], width) :
                     join.Access is null ? JoinBufferBytes(baseRows[inner], width) : 0;
             }
@@ -257,16 +201,16 @@ internal sealed partial class SqlPlanExecutor
                 { (crossing ??= new()).Add(term.Expression); }
             }
             var condition = crossing is null ? null : Combine(crossing);
-            int inner = start + BitOperations.TrailingZeroCount(right);
-            SqlJoinIndexPath? access = crossing is not null && BitOperations.IsPow2(right) ? IndexPath(inner, left << start, crossing) : null;
+            int inner = BitOperations.TrailingZeroCount(right);
+            SqlJoinIndexPath? access = crossing is not null && BitOperations.IsPow2(right) ? IndexPath(inner, left, crossing) : null;
             SqlHashJoinPath? keys = null;
-            double work = SearchJoinWork(rows[left], rows[right], baseRows[inner - start], ref access, ref keys);
+            double work = SearchJoinWork(rows[left], rows[right], baseRows[inner], ref access, ref keys);
             // Key extraction and its safety proof allocate; a hash which cannot beat
             // the chosen product/probe needs neither. Empty crossings need no paths.
             if (condition is not null && 4 * (rows[left] + rows[right]) < work)
             {
                 keys = SqlPlanner.HashKeys(condition, plan.Bindings, plan.Columns, inner,
-                    fullFrame: true, innerMask: right << start);
+                    fullFrame: true, innerMask: right);
                 if (keys is not null) { work = 4 * (rows[left] + rows[right]); access = null; }
             }
             return new(inner, condition is null ? SqlJoinType.Cross : SqlJoinType.Inner, condition, access, keys, work);
@@ -276,7 +220,7 @@ internal sealed partial class SqlPlanExecutor
         {
             SqlJoinIndexPath? best = null;
             var binding = plan.Bindings[inner];
-            foreach (var index in indexes[inner - start])
+            foreach (var index in indexes[inner])
             {
                 if (index.Posting is not null) { continue; }
                 var proven = provenPaths?.Find(path => path.InnerBinding == inner && ReferenceEquals(path.Index, index));
@@ -322,9 +266,6 @@ internal sealed partial class SqlPlanExecutor
             throw new System.Diagnostics.UnreachableException();
         }
 
-        SqlJoinTree Remap(SqlJoinTree node) => node.Step is null ? new(node.Binding + start)
-            : node with { Left = Remap(node.Left!), Right = Remap(node.Right!) };
-
         string Order(SqlJoinTree node, bool identities = false) => node.Step is null
             ? identities ? node.Binding.ToString(System.Globalization.CultureInfo.InvariantCulture) : Name(node.Binding)
             : "(" + Order(node.Left!, identities) + "," + Order(node.Right!, identities) + ")";
@@ -355,16 +296,14 @@ internal sealed partial class SqlPlanExecutor
 
     private static bool IsLeftDeep(SqlJoinTree tree) => tree.Step is null || tree.Right!.Step is null && IsLeftDeep(tree.Left!);
 
-    private static bool PreservesRetention(SqlJoinPlan baseline, SqlJoinPlan candidate, bool dml)
+    private static bool PreservesRetention(SqlJoinPlan baseline, SqlJoinPlan candidate)
     {
         if (baseline.Tree is not null || candidate.Tree is not null) { return false; }
         var old = baseline.Steps.MapToArray((step, i) => i == 0 && baseline.FirstBinding == 1
             ? step with { Binding = 0 } : step);
-        // Joined DML also charges buffered inputs and selected frames through its ledger.
-        // Until it has a width/fanout proof, retain the same streaming order and buffers.
         // Hash activation must also retain its prefix: a zero-result prefix in the old
         // plan can avoid a later build whose complete input would exceed the grant.
-        if ((dml || old.Exists(step => step.Hash is not null)) && (candidate.FirstBinding != baseline.FirstBinding ||
+        if (old.Exists(step => step.Hash is not null) && (candidate.FirstBinding != baseline.FirstBinding ||
             !SameBindings(candidate.Steps, old))) { return false; }
         for (int i = 0; i < baseline.Inputs.Count; i++)
         { if (!ReferenceEquals(baseline.Inputs[i].Access, candidate.Inputs[i].Access)) { return false; } }
@@ -378,9 +317,6 @@ internal sealed partial class SqlPlanExecutor
         foreach (var step in candidate.Steps)
         {
             var previous = old.Find(item => item.Binding == step.Binding);
-            // Replacing a shared input buffer with repeated seeks can retain fresh
-            // boxed/text cells per association instead of aliasing one decoded row.
-            if (dml && previous?.Access is null && step.Access is not null) { return false; }
             // All flat hash tables coexist. Preserve each build input and its NULL-key
             // population, with local-width rows and unchanged bucket growth. Added safe
             // input restrictions can only remove rows. No new budgeted build is allowed.
@@ -405,7 +341,7 @@ internal sealed partial class SqlPlanExecutor
     }
 
     private static bool Unique(SqlAccessPath access) => access is SqlIndexSeekPath seek &&
-        seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
+        seek.IsUniqueEquality;
 
     private static double FlatRetainedBytes(SqlJoinPlan plan, bool bound)
     {
@@ -414,8 +350,8 @@ internal sealed partial class SqlPlanExecutor
         {
             var step = plan.Steps[i];
             int binding = bound && i == 0 && plan.FirstBinding == 1 ? 0 : step.Binding;
-            double rows = Unique(plan.Inputs[binding].Access) ? 1 : Estimate(plan.InputEstimates?[binding]);
-            int width = 24 + 40 * plan.Bindings[binding].Source.Columns.Count;
+            double rows = AccessRows(plan.Inputs[binding].Access, plan.InputEstimates?[binding]);
+            int width = 24 + 40 * plan.Bindings[binding].FrameWidth;
             retained += step.Hash is not null ? JoinBuildBytes(rows, width) : step.Access is null ? JoinBufferBytes(rows, width) : 0;
         }
         return retained;

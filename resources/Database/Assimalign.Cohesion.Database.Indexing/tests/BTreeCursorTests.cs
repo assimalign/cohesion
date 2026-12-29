@@ -139,7 +139,7 @@ public sealed class BTreeCursorTests
         {
             for (int i = reverse ? 1 : 0; i < (reverse ? 2_000 : 1_999); i++)
             {
-                await index.EraseAsync(erase, WideKey(i), (ulong)i, writer.Sequence);
+                await index.EraseAsync(erase, WideKey(i), (ulong)i, new(writer.Sequence, 0));
             }
             erase.Commit();
         }
@@ -329,7 +329,7 @@ public sealed class BTreeCursorTests
         cursor.Continuation!.Value.Writer.ShouldBe(lastWriter);
         using (var erase = harness.Storage.BeginTransaction())
         {
-            await index.EraseAsync(erase, key, 7, new TransactionSequence(lastWriter));
+            await index.EraseAsync(erase, key, 7, new(new TransactionSequence(lastWriter), 0));
             erase.Commit();
         }
         int count = BTreeCursor.BatchSize;

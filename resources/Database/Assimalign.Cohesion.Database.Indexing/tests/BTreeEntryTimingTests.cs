@@ -333,7 +333,7 @@ public class BTreeEntryTimingTests
                 {
                     if (_operation == Operation.Erase)
                     {
-                        await _index.EraseAsync(bracket, _key, reference, _writer);
+                        await _index.EraseAsync(bracket, _key, reference, new(_writer, 0));
                     }
                     else
                     {

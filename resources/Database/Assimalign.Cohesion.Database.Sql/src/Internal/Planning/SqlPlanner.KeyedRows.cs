@@ -19,7 +19,8 @@ internal sealed partial class SqlPlanner
     /// </remarks>
     private SqlAccessPath SelectKeyedRows(SqlCatalogTable table, SqlAccessPath path, SqlBoundExpression? where)
         => where is null || !CanKeepRows(path) ? path
-            : KeyedRows(SqlPredicateImplication.Conjuncts(where).MapToArray(static term => (term, true)), table.Columns, 0, table.Columns.Count, null) ?? path;
+            : KeyedRows(SqlPredicateImplication.Conjuncts(where).MapToArray(static term => (term, true)), table.Columns, 0, table.Columns.Count, null)
+                ?.WithSource(path) ?? path;
 
     /// <summary>
     /// Does the same for each input of a join. ON conditions are checked before the WHERE condition.
@@ -38,7 +39,8 @@ internal sealed partial class SqlPlanner
             }
             foreach (var term in SqlPredicateImplication.Conjuncts(plan.Where)) { terms.Add((term, !nullable[i])); }
             int offset = plan.Bindings[i].Offset;
-            if (KeyedRows(terms, plan.Columns, offset, offset + table.Columns.Count, IsDerivedText) is { } keyed) { inputs[i] = inputs[i] with { Access = keyed }; }
+            if (KeyedRows(terms, plan.Columns, offset, offset + table.Columns.Count, IsDerivedText) is { } keyed)
+            { inputs[i] = inputs[i] with { Access = keyed.WithSource(inputs[i].Access) }; }
         }
 
         // Stored text is valid. Text of a derived table can be invalid, and then its comparison fails.
@@ -47,7 +49,7 @@ internal sealed partial class SqlPlanner
     }
 
     private bool CanKeepRows(SqlAccessPath path)
-        => ReferenceEquals(path, SqlScanPath.Instance) && HasOuterAccessScope &&
+        => (ReferenceEquals(path, SqlScanPath.Instance) || path is SqlIndexSeekPath { IsUniqueEquality: false }) && HasOuterAccessScope &&
             (!_inferringTableOutput || _tableAsWithData) && _commonTableState?.BindingUnused != true;
 
     private static SqlKeyedRowsPath? KeyedRows(IReadOnlyList<(SqlBoundExpression Term, bool Restricts)> terms,
@@ -78,7 +80,15 @@ internal sealed partial class SqlPlanner
     private static string KeyedRowsDetail(SqlKeyedRowsPath path, SqlCatalogTable table, SqlKeptScan? kept, bool isAnalyzed)
     {
         var keys = path.Keys.MapToArray(key => Text(key.Inner) + (key.MatchesNull ? " IS NOT DISTINCT FROM " : " = ") + OuterKey(key.Outer));
-        string detail = string.Join(" AND ", keys) + "; keeps_rows=from_second_run";
+        string range = "";
+        if (path is SqlKeyedIndexPath indexed)
+        {
+            string bounds = DescribeKeys(indexed.Seek);
+            if (bounds.Length != 0) { range = "; " + bounds; }
+            if (indexed.Seek is SqlPartialIndexSeekPath partial)
+            { range += "; partial_predicate=" + partial.Index.Predicate + "; implied_by=" + partial.Proof; }
+        }
+        string detail = string.Join(" AND ", keys) + range + "; keeps_rows=from_second_run";
         return !isAnalyzed ? detail : $"{detail}; kept_rows={kept?.PeakRows ?? 0}" + (kept?.IsRefused == true ? "; kept_status=did_not_fit" : "");
 
         string Text(SqlBoundExpression value) => value is SqlBoundColumn column ? table.Columns[column.Ordinal - path.Offset].Name : "(expression)";

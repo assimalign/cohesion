@@ -47,6 +47,7 @@ internal sealed class SqlMaterializedResultSet : DatabaseResultSet
     // the input list storage immediately. This is internal to materialized operators.
     internal long RowBufferBytes => 24L + 8L * _rows.Capacity;
     internal void ClearRow(int index) => _rows[index] = [];
+    internal void RemoveRows(int count) => _rows.RemoveRange(0, count);
     internal void ClearRows() { _rows.Clear(); _rows.Capacity = 0; }
 
     // CTAS begins consuming ownership only after its original copy admission fails.

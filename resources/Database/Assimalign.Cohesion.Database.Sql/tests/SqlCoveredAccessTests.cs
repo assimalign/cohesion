@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -56,6 +58,64 @@ public sealed class SqlCoveredAccessTests
         var heapNode = mixed.Single(row => Equals(row[2], "IndexScanWithHeapFetch"));
         ((string)heapNode[5]!).ShouldContain($"base_rows_fetched={session.LastStatementMetrics!.BaseRowsFetched}");
         session.LastStatementMetrics!.BaseRowsFetched.ShouldBeGreaterThan(0);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - A query that an index alone can answer reads the keys of its condition and no row of the table")]
+    [InlineData(1000)]
+    [InlineData(100)]
+    public async Task ExecuteAsync_CoveredRanges_ShouldReadOnlyKeys(int size)
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("covered-ranges", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        foreach (string name in new[] { "t", "plain" })
+        {
+            string key = name == "t" ? "PRIMARY KEY" : "NOT NULL";
+            await Execute(session, $"CREATE TABLE {name}(id INT {key},a INT NOT NULL,b INT NOT NULL,x INT NOT NULL)");
+            await Execute(session, $"INSERT INTO {name} SELECT n,n%10,n,n FROM GENERATE_SERIES(1,{size}) AS g(n)");
+        }
+        foreach (string columns in new[] { "a", "a,b", "b,a" })
+        { await Execute(session, $"CREATE INDEX {columns.Replace(',', '_')} ON t({columns})"); }
+        string half = string.Join(',', Enumerable.Range(1, size / 2).Select(static n => 2 * n));
+        string all = string.Join(',', Enumerable.Range(1, size));
+
+        // Act and assert. A second range costs more than the one key that it leaves out.
+        const string id = "PrimaryKey_t_id_0";
+        await Check("SELECT id FROM t WHERE id>5", id, size - 5);
+        await Check("SELECT id FROM t WHERE id<>5", id, size);
+        await Check("SELECT id FROM t WHERE id>5 AND id<>77", id, size - 6);
+        await Check("SELECT id FROM t WHERE id NOT IN (1,2,3)", id, size);
+        await Check("SELECT id FROM t WHERE id IN (1,2,3)", id, 3);
+        await Check($"SELECT id FROM t WHERE id IN ({half})", id, size == 1000 ? 500 : size);
+        await Check($"SELECT id FROM t WHERE id IN ({all})", id, size);
+        await Check("SELECT id FROM t WHERE id<>5 ORDER BY id DESC LIMIT 3", id, 3);
+        await Check("SELECT a FROM t WHERE a=5", "a", size / 10);
+        await Check("SELECT a,b FROM t WHERE a=5", "a_b", size / 10);
+        await Check("SELECT a,b FROM t WHERE a<>5", "a_b", size / 10 * 9);
+        await Check("SELECT b FROM t WHERE a>=1", "a_b", size / 10 * 9);
+        await Check("SELECT a,b FROM t WHERE a>8 ORDER BY b", "a_b", size / 10);
+        await Check("SELECT a,b FROM t WHERE b>3 ORDER BY a", "a_b", size);
+        await Rows(session, "SELECT x FROM t WHERE a>0");
+        session.LastStatementMetrics!.AccessPath.ShouldBe("scan");
+
+        async Task Check(string sql, string index, int entries)
+        {
+            var expected = await Rows(session, sql.Replace(" t ", " plain "));
+            var plan = await Rows(session, "EXPLAIN " + sql);
+            plan.Single(static row => Equals(row[2], "IndexOnlyScan"))[4].ShouldBe(index, sql);
+            var actual = await Rows(session, sql);
+            session.LastStatementMetrics!.IndexEntriesRead.ShouldBe(entries, sql);
+            session.LastStatementMetrics.BaseRowsFetched.ShouldBe(0, sql);
+            Text(actual).ShouldBe(Text(expected), sql);
+
+            string[] Text(IEnumerable<object?[]> rows)
+            {
+                var lines = rows.Select(static row => string.Join('|', row)).ToArray();
+                if (!sql.Contains("ORDER BY")) { Array.Sort(lines, StringComparer.Ordinal); }
+                return lines;
+            }
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Empty index probes retain the access they would use for a match")]

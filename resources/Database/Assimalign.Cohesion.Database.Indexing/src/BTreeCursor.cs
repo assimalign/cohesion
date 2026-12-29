@@ -7,13 +7,14 @@ using Assimalign.Cohesion.Database.Indexing.Internal;
 
 namespace Assimalign.Cohesion.Database.Indexing;
 
-/// <summary>A cursor over snapshot-visible index entries, in the selected scan direction.</summary>
+/// <summary>
+/// Scans snapshot-visible entries or every stored version in the selected direction.
+/// </summary>
 /// <remarks>
 /// Reads bounded batches and retains owned keys and payloads, never pages or latches between calls.
-/// The caller must keep the statement or transaction's snapshot pin alive until disposal.
-/// Do not mutate through the snapshot owner while enumerating: stamps identify transactions,
-/// not statements. Writers must collect their targets before applying changes.
-/// Instances support one reader at a time; concurrent moves and disposal are unsupported.
+/// For a snapshot scan, keep the snapshot pinned and collect mutation targets before writing.
+/// For a scan of stored versions, hold the lock that excludes writers throughout enumeration.
+/// Instances support one reader at a time. Concurrent moves and disposal are unsupported.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("BTreeCursor")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Indexing.BTreeCursor.DebugView))]
@@ -21,18 +22,24 @@ public sealed class BTreeCursor : IAsyncDisposable
 {
     internal const int BatchSize = 64;
     internal const int ExaminationLimit = 256;
+    internal const int BatchBytes = 32 * 1024;
 
+    // A null index also marks disposal. The cursor needs no separate flag.
     private BTreeIndex? _index;
     private readonly CancellationToken _openingToken;
     private int _position = -1;
-    private bool _disposed;
     private Entry[] _entries = [];
-    private byte[][]? _payloads;
-    private byte _readLimit = 1;
+    private byte _batches;
+    private BTreeEntryVersion[]? _versions;
+    private TransactionSequence[]? _deleters;
+    private Position _continuation;
 
-    internal BTreeCursor(BTreeIndex index, TransactionSnapshot snapshot, IndexKeyRange range, bool reverse, CancellationToken cancellationToken)
+    internal BTreeCursor(BTreeIndex index, TransactionSnapshot? snapshot, IndexKeyRange range,
+        bool reverse, bool versions, CancellationToken cancellationToken)
     {
         _index = index;
+        _versions = versions ? [] : null;
+        _deleters = snapshot is null ? [] : null;
         Snapshot = snapshot;
         // IndexKey accepts borrowed memory. Bounds must stay fixed for the cursor's lifetime.
         Range = new IndexKeyRange(
@@ -43,11 +50,15 @@ public sealed class BTreeCursor : IAsyncDisposable
         _openingToken = cancellationToken;
     }
 
-    internal TransactionSnapshot Snapshot { get; private set; }
+    internal TransactionSnapshot? Snapshot { get; private set; }
     internal IndexKeyRange Range { get; private set; }
     internal bool Reverse { get; }
     internal Entry[] Entries => _entries;
-    internal Entry? Continuation { get; set; }
+    internal Position? Continuation
+    {
+        get => _continuation.Bytes is null ? null : _continuation;
+        set => _continuation = value.GetValueOrDefault();
+    }
     internal BTreeEntryOrder.Separator? Boundary { get; set; }
     internal int Count { get; set; }
     internal bool Completed { get; set; }
@@ -58,12 +69,32 @@ public sealed class BTreeCursor : IAsyncDisposable
     // The first result is commonly a probe (notably Graph type discovery). Grow only
     // after it is consumed, without exposing a batching policy across assemblies.
     internal int BatchSizeOverride { get; set; }
-    internal int ReadLimit => _readLimit;
-    internal bool HasPayloadStorage => _payloads is not null;
+    internal int ReadLimit => BatchSizeOverride > 0 ? BatchSizeOverride
+        : _batches == 0 ? 1 : _batches == 1 ? BatchSize : int.MaxValue;
+    internal bool HasPayloadStorage { get; private set; }
 
-    internal readonly record struct Entry(byte[] Key, ulong EntryReference, ulong Writer);
+    // Only the slice descriptors are reused. A retained slice owns the bytes copied
+    // from one leaf, independently of the cursor and all later page mutations.
+    // Keep the bounds of the owned slice beside the step. A null array marks
+    // no position, leaving room in the cursor for the optional version array.
+    internal readonly record struct Position(byte[] Bytes, ushort Offset, ushort Length, uint Step,
+        ulong EntryReference, ulong Writer)
+    {
+        internal ReadOnlyMemory<byte> Key => Bytes.AsMemory(Offset, Length);
+    }
 
-    /// <summary>Gets the key at the current position.</summary>
+    internal readonly record struct Entry(byte[] Bytes, ushort Offset, ushort KeyLength, ushort PayloadLength,
+        ulong EntryReference)
+    {
+        internal ReadOnlyMemory<byte> Key => Bytes.AsMemory(Offset, KeyLength);
+        internal ReadOnlyMemory<byte> Payload => PayloadLength == 0 ? default
+            : Bytes.AsMemory(Offset + KeyLength, PayloadLength);
+    }
+
+    /// <summary>
+    /// Gets the key at the current position.
+    /// </summary>
+    /// <remarks>The returned memory remains valid after advancing or disposing the cursor.</remarks>
     /// <exception cref="InvalidOperationException">The cursor is not positioned on an entry.</exception>
     /// <exception cref="ObjectDisposedException">The cursor is disposed.</exception>
     public IndexKey CurrentKey
@@ -85,22 +116,68 @@ public sealed class BTreeCursor : IAsyncDisposable
     /// <exception cref="ObjectDisposedException">The cursor is disposed.</exception>
     public ReadOnlyMemory<byte> CurrentPayload
     {
-        get { EnsurePositioned(); return _payloads?.Length > _position ? _payloads[_position] : ReadOnlyMemory<byte>.Empty; }
+        get { EnsurePositioned(); return Entries[_position].Payload; }
     }
 
-    // A lookup often ends after one entry or none, so the room for a batch grows with its entries.
-    internal void Add(Entry entry, ReadOnlySpan<byte> payload)
+    /// <summary>
+    /// Gets the writer and step on a stored version cursor or a snapshot cursor with versions.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No entry is current or versions were omitted.</exception>
+    /// <exception cref="ObjectDisposedException">The cursor is disposed.</exception>
+    public BTreeEntryVersion CurrentVersion
     {
-        if (Count == _entries.Length) { Array.Resize(ref _entries, Math.Clamp(8 * Count, 1, BatchSize)); }
-        if (!payload.IsEmpty)
+        get
         {
-            if (_payloads is null || Count >= _payloads.Length) { Array.Resize(ref _payloads, _entries.Length); }
-            _payloads[Count] = payload.ToArray();
+            EnsurePositioned();
+            if (_versions is null) { throw new InvalidOperationException(ErrorMessages.CursorVersionsRequired); }
+            return _versions[_position];
         }
-        _entries[Count++] = entry;
     }
 
-    /// <summary>Advances to the next visible entry, reading another batch when needed.</summary>
+    /// <summary>
+    /// Gets the transaction that ended this version, or <see cref="TransactionSequence.None"/>
+    /// if the version is live.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// No entry is current or this is a snapshot cursor.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The cursor is disposed.</exception>
+    public TransactionSequence CurrentDeleter
+    {
+        get
+        {
+            EnsurePositioned();
+            if (_deleters is null)
+            {
+                throw new InvalidOperationException(ErrorMessages.CursorDeletersRequired);
+            }
+            return _deleters[_position];
+        }
+    }
+
+    internal Span<Entry> Reserve(int count, bool hasPayload, out Span<BTreeEntryVersion> versions,
+        out Span<TransactionSequence> deleters)
+    {
+        HasPayloadStorage |= hasPayload;
+        int start = Count;
+        Count += count;
+        if (Count > _entries.Length)
+        {
+            // No entries survive a batch. Only copy descriptors for earlier leaves
+            // of this batch when another leaf takes it beyond the current capacity.
+            if (start == 0) { _entries = new Entry[Count]; }
+            else { Array.Resize(ref _entries, Math.Max(Count, Math.Min(start * 2, ReadLimit))); }
+            if (_versions is not null) { Array.Resize(ref _versions, _entries.Length); }
+            if (_deleters is not null) { Array.Resize(ref _deleters, _entries.Length); }
+        }
+        versions = _versions is null ? default : _versions.AsSpan(start, count);
+        deleters = _deleters is null ? default : _deleters.AsSpan(start, count);
+        return _entries.AsSpan(start, count);
+    }
+
+    /// <summary>
+    /// Advances to the next matching entry, reading another batch when needed.
+    /// </summary>
     /// <param name="cancellationToken">Cancellation token for this move, in addition to the opening token.</param>
     /// <returns>True when positioned on an entry; false after exhaustion.</returns>
     /// <exception cref="ObjectDisposedException">The cursor is disposed.</exception>
@@ -109,19 +186,22 @@ public sealed class BTreeCursor : IAsyncDisposable
     /// <remarks>A failed move releases its batch and disposes the cursor. Storage errors propagate.</remarks>
     public ValueTask<bool> MoveNextAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_position + 1 < Count && !_openingToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            _position++;
+            return new ValueTask<bool>(true);
+        }
+        return ReadNext(cancellationToken);
+    }
+
+    private ValueTask<bool> ReadNext(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_index is null, this);
         try
         {
             _openingToken.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
-            if (_position + 1 < Count)
-            {
-                _position++;
-                return new ValueTask<bool>(true);
-            }
-
-            Array.Clear(_entries);
-            if (_payloads is not null) { Array.Clear(_payloads); }
+            Array.Clear(_entries, 0, Count);
             Count = 0;
             _position = -1;
             using var linked = _openingToken.CanBeCanceled && cancellationToken.CanBeCanceled && _openingToken != cancellationToken
@@ -129,8 +209,8 @@ public sealed class BTreeCursor : IAsyncDisposable
             var token = linked?.Token ?? (_openingToken.CanBeCanceled ? _openingToken : cancellationToken);
             while (!Completed && Count == 0)
             {
-                _index!.ReadCursorBatch(this, token);
-                if (Count > 0) { _readLimit = BatchSize; }
+                _index.ReadCursorBatch(this, token);
+                if (Count > 0 && _batches < 2) { _batches++; }
                 BatchRead?.Invoke(); // Test seam, after every page pin and the tree latch have left.
             }
             if (Count == 0) { Continuation = null; return new ValueTask<bool>(false); }
@@ -156,22 +236,24 @@ public sealed class BTreeCursor : IAsyncDisposable
     private void Release()
     {
         _entries = [];
-        _payloads = null;
+        _versions = null;
+        _deleters = null;
+        HasPayloadStorage = false;
         Continuation = null;
         Boundary = null;
-        Snapshot = null!;
+        Snapshot = null;
         Range = default;
         _index = null;
         BatchRead = null;
         _position = -1;
         Count = 0;
-        _disposed = true;
     }
 
     private void EnsurePositioned()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_position < 0 || _position >= Count) { throw new InvalidOperationException(ErrorMessages.CursorNotPositioned); }
+        if ((uint)_position < (uint)Count) { return; }
+        ObjectDisposedException.ThrowIf(_index is null, this);
+        throw new InvalidOperationException(ErrorMessages.CursorNotPositioned);
     }
 
     private sealed class DebugView

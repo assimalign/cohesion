@@ -29,12 +29,12 @@ internal sealed partial class SqlRowCollector
     {
         if (owner?.Database.Engine.TempSpace is not { } space || _orderBy.Count == 0) { return false; }
         foreach (var order in _orderBy) { if (!order.Collation.IsFixed) { return false; } }
-        bool deferred = SqlHashSpillMetrics.For(_metrics!)?.FullJoin == true;
-        var joinStatement = _metrics!.IsStageResult ? SqlHashSpillMetrics.JoinTemp(_metrics, owner) : SqlHashSpillMetrics.For(_metrics)?.JoinStatement;
+        bool deferred = SqlHashSpillMetrics.For(Metrics!)?.FullJoin == true;
+        var joinStatement = Metrics!.IsStageResult ? SqlHashSpillMetrics.JoinTemp(Metrics, owner) : SqlHashSpillMetrics.For(Metrics)?.JoinStatement;
         var statement = sharedStatement ?? joinStatement;
         bool chargeResidue = deferred || joinStatement is not null && ReferenceEquals(statement, joinStatement);
-        System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);
-        long grant = Math.Min(int.MaxValue, deferred ? _budget : _budget - (_metrics!.HashMemoryBytes - _memory.Bytes));
+        System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(Metrics!)?.HasOptionalArenas != true);
+        long grant = Math.Min(int.MaxValue, deferred ? _budget : _budget - (Metrics!.HashMemoryBytes - _memory.Bytes));
         int bound = SqlTempSort.Bound(grant);
         if (deferred) { bound = Math.Min(SqlTempRowCodec.InitialBufferBytes, bound); }
         if (chargeResidue) { grant -= SpillObjectCharge(_orderBy.Count); }
@@ -49,14 +49,14 @@ internal sealed partial class SqlRowCollector
         var columns = new SqlTempSortKeyCodec.Column[_orderBy.Count];
         for (int i = 0; i < columns.Length; i++)
         { columns[i] = new(_orderBy[i].IsDescending, _orderBy[i].NullsFirst, _collations[i]); }
-        if (_metrics?.IsInternalResult != true) { SqlSpillLifetime.CheckCapacity(owner); }
-        SqlOperatorSpillRefusal.RecordOutputHandoff(_metrics!, refusal);
+        if (Metrics?.IsInternalResult != true) { SqlSpillLifetime.CheckCapacity(owner); }
+        SqlOperatorSpillRefusal.RecordOutputHandoff(Metrics!, refusal);
         var state = new Spill(owner, space, columns, bound, grant, statement);
         try
         {
             // Validate buffered rows as well as the refused row, before comparison or handoff.
-            foreach (var entry in _ordered) { state.Validate(entry.Output, entry.Keys, _metrics!, _budget); }
-            state.Validate(pending.Output, pending.Keys, _metrics!, _budget);
+            foreach (var entry in _ordered) { state.Validate(entry.Output, entry.Keys, Metrics!, _budget); }
+            state.Validate(pending.Output, pending.Keys, Metrics!, _budget);
             try { _ordered.Sort(Compare); }
             catch (InvalidOperationException exception) when (exception.InnerException is DatabaseException or OperationCanceledException)
             { ExceptionDispatchInfo.Throw(exception.InnerException); throw; }
@@ -93,7 +93,7 @@ internal sealed partial class SqlRowCollector
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 var entry = _ordered[i];
-                var encoded = state.Encode(entry.Output, entry.Keys, _metrics!, _budget);
+                var encoded = state.Encode(entry.Output, entry.Keys, Metrics!, _budget);
                 _ordered[i] = default;
                 long bytes = _memory.RemoveRow(entry.Output) + _memory.RemoveRow(entry.Keys, 0);
                 Release(bytes);
@@ -109,10 +109,10 @@ internal sealed partial class SqlRowCollector
 
     private void AppendSpilled(Spill state, object?[] output, object?[] keys)
     {
-        if (state.Deferred is not null && SqlHashSpillMetrics.For(_metrics!)?.FullJoin != true) { SortDeferred(state); }
+        if (state.Deferred is not null && SqlHashSpillMetrics.For(Metrics!)?.FullJoin != true) { SortDeferred(state); }
         try
         {
-            var encoded = state.Encode(output, keys, _metrics!, _budget);
+            var encoded = state.Encode(output, keys, Metrics!, _budget);
             ObserveSpill?.Invoke("append");
             if (state.Deferred is not null) { AppendDeferred(state, encoded.Key.Span, encoded.Value.Span); }
             else { SqlTempSort.Append(state.Statement, ref state.Sorter!, ref state.Bound, encoded.Key.Span, encoded.Value.Span, _budget, _cancellationToken); }
@@ -127,7 +127,7 @@ internal sealed partial class SqlRowCollector
         _memory.Spool = null;
         try { state.Dispose(); }
         catch (SqlExecutionException cleanup) { failure.Data[nameof(SqlRowCollector)] = cleanup; }
-        finally { _metrics?.ReleasePlainSelectMemory(_memory.Bytes); _memory.Clear(); _ordered.Clear(); _ordered.Capacity = 0; }
+        finally { Metrics?.ReleasePlainSelectMemory(_memory.Bytes); _memory.Clear(); _ordered.Clear(); _ordered.Capacity = 0; }
     }
 
     private void AppendDeferred(Spill state, ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
@@ -148,14 +148,14 @@ internal sealed partial class SqlRowCollector
     {
         var source = state.Deferred!; source.Seal(_cancellationToken);
         long scratch = hashDeferredReaderBytes + source.MaximumRecordLength;
-        System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(_metrics!)?.HasOptionalArenas != true);
-        long grant = Math.Min(int.MaxValue, _budget - (_metrics!.HashMemoryBytes - _memory.Bytes) - scratch - SpillObjectCharge(state.Columns.Length));
+        System.Diagnostics.Debug.Assert(SqlHashSpillMetrics.For(Metrics!)?.HasOptionalArenas != true);
+        long grant = Math.Min(int.MaxValue, _budget - (Metrics!.HashMemoryBytes - _memory.Bytes) - scratch - SpillObjectCharge(state.Columns.Length));
         int bound = SqlTempSort.Admit(grant, SqlTempSort.Bound(grant), source.MaximumRecordLength + 12L, _budget);
         if (grant < 65536 || bound < 16)
         { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         state.DeferredBuffer = null;
         Release(_memory.Bytes); Reserve(SpillObjectCharge(state.Columns.Length));
-        _metrics.ReservePlainSelectMemory(scratch, _budget);
+        Metrics.ReservePlainSelectMemory(scratch, _budget);
         try
         {
             Reserve(grant); state.Grant = grant; state.Bound = bound;
@@ -172,7 +172,7 @@ internal sealed partial class SqlRowCollector
             }
             source.Dispose(); state.Deferred = null; state.DeferredBuffer = null;
         }
-        finally { _metrics.ReleasePlainSelectMemory(scratch); }
+        finally { Metrics.ReleasePlainSelectMemory(scratch); }
     }
 
     private const long hashDeferredReaderBytes = StorageTempSpace.PageSize + 256;
@@ -187,11 +187,11 @@ internal sealed partial class SqlRowCollector
             if (state.Deferred is not null) { SortDeferred(state); }
             ObserveSpill?.Invoke("complete");
             var reader = state.Sorter!.Complete(_cancellationToken);
-            SqlSortSpillMetrics.Record(_metrics!, state.Statement, state.Sorter);
+            SqlSortSpillMetrics.Record(Metrics!, state.Statement, state.Sorter);
             state.Sorter.Dispose(); state.Sorter = null;
             Release(_memory.Bytes);
             var result = new SqlSpilledResultSet(columns, state.Statement, reader, offset, limit, state.Owner, state.Grant, state.MaximumDecodedRowBytes,
-                _metrics!.LargeValueSources, ownsStatement: !ReferenceEquals(state.Statement, SqlHashSpillMetrics.For(_metrics!)?.JoinStatement), stageResult: _metrics.IsStageResult, internalResult: _metrics.IsInternalResult);
+                Metrics!.LargeValueSources, ownsStatement: !ReferenceEquals(state.Statement, SqlHashSpillMetrics.For(Metrics!)?.JoinStatement), stageResult: Metrics.IsStageResult, internalResult: Metrics.IsInternalResult);
             _memory.Spool = null;
             return result;
         }

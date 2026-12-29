@@ -13,24 +13,27 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlPlanExecutor
 {
+    private static SqlMaterializedResultSet ReadSpilledInput(SqlWindowInputSpool source, SqlWindowMemory memory,
+        CancellationToken token)
+    {
+        var rows = new List<object?[]>();
+        foreach (var row in source.Read(token))
+        {
+            memory.Retain(row);
+            rows.Add(row);
+        }
+        return new SqlMaterializedResultSet(source.Columns, rows);
+    }
+
     private async Task<DatabaseResult> ExecuteWindowAggregateAsync(SqlWindowAggregatePlan plan, SqlStatementContext statement,
         CancellationToken cancellationToken, SqlDatabaseSession? spillOwner = null)
     {
-        long previousPending = _subqueryValues?.PendingStatementMemoryBytes ?? 0;
-        using var memory = new SqlWindowMemory(statement.Metrics, _definitions.StatementMemoryBudget);
-        // WITH and independent subqueries can complete outside the window stage.
-        // Their caches remain reachable throughout it and belong to this grant too.
-        if (_subqueryValues is { MemoryMetrics: null } subqueries)
-        {
-            foreach (var values in subqueries.StatementValues.Values) { memory.AdoptResult(values); }
-        }
-        if (_materializedRelations is { Reserved: 0 } relations)
-        {
-            foreach (var relation in relations.Values)
-            { foreach (var row in relation) { memory.AdoptResult(row); } }
-        }
+        using var memory = new SqlWindowMemory.Stage(statement.Metrics, _definitions.StatementMemoryBudget) { ReadsInputBack = spillOwner is null };
+        // Statement caches, joined DML and recursive scratch keep their own
+        // reservations across this stage, including each spilled pass.
         memory.Reserve(128L + 96L * (plan.InputWidth + plan.Projections.Count) + 64L * plan.OrderBy.Count);
         DatabaseResult inputResult;
+        memory.ExpectOutput(((SqlRelationPlan)plan.Input).OutputProjections);
         try
         {
             inputResult = await (spillOwner is null
@@ -51,7 +54,9 @@ internal sealed partial class SqlPlanExecutor
             }
             throw;
         }
+        finally { memory.CancelOutput(); }
         await using var stageInput = (DatabaseResultSet)inputResult;
+        using var expressions = _subqueryValues?.BeginWindow(memory);
         var input = stageInput as SqlMaterializedResultSet;
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
         var rows = new List<object?[]>();
@@ -63,11 +68,20 @@ internal sealed partial class SqlPlanExecutor
         long keyBytes = 0;
         var frameOffsets = new Dictionary<SqlWindowFrameBinding, (object Start, object End)>();
         int copied = 0;
-        bool expressionsStarted = false;
+        bool expressionsStarted = false, outputStarted = false;
         long previousVisits = statement.Metrics.WindowFrameWorkVisits;
         if (stageInput is SqlWindowInputSpool spooledInput)
-        { return await PreserveWindowRefusalAsync(SpillWindowStageAsync(spooledInput, plan, previousPending, width, spillOwner,
-            statement, cancellationToken, memory, evaluator, rows, frameOffsets, ComputePartitionAsync, FrameOffsetAsync, BindPartition), spooledInput.Refusal!, statement.Metrics).ConfigureAwait(false); }
+        {
+            if (spillOwner is not null)
+            {
+                return await PreserveWindowRefusalAsync(SpillWindowStageAsync(spooledInput, plan, width, spillOwner,
+                    statement, cancellationToken, memory, evaluator, rows, frameOffsets, ComputePartitionAsync,
+                    FrameOffsetAsync, BindPartition), spooledInput.Refusal!, statement.Metrics).ConfigureAwait(false);
+            }
+            // The input can use files although its window cannot. The groups and
+            // hash tables below are gone now, so more rows can fit than before.
+            input = ReadSpilledInput(spooledInput, memory, cancellationToken);
+        }
         try
         {
             long inputBufferBytes = input!.RowBufferBytes;
@@ -88,6 +102,7 @@ internal sealed partial class SqlPlanExecutor
             memory.Release(inputBufferBytes);
             memory.Reserve(128L + 4L * rows.Count); // exact sort index plus fixed sort scratch
             sorted = new WindowPartitionOrder(SqlListExtensions.Ordinals(0, rows.Count));
+            if (spillOwner is not null) { AdmitWindow(plan, rows.Count, memory); }
             foreach (var group in plan.Groups)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -115,6 +130,8 @@ internal sealed partial class SqlPlanExecutor
                             collations[k] = ordering[k].Collation.Resolve(_subqueryValues);
                         }
                     }
+                    if (_subqueryValues is { HasCorrelatedQueries: true } keyFrame && RecursiveState is null)
+                    { keyFrame.EndRow(); }
                     int comparisons = 0;
                     try
                     {
@@ -164,6 +181,8 @@ internal sealed partial class SqlPlanExecutor
                         }
                     }
                 }
+                // A group without keys evaluates its first expression here.
+                expressionsStarted = true;
                 for (int passIndex = 0; passIndex < group.PassCount; passIndex++)
                 {
                     var pass = group.Pass(passIndex);
@@ -204,19 +223,30 @@ internal sealed partial class SqlPlanExecutor
             }
             // The final projection reads the grouped row and its window results directly.
             if (plan.Groups[^1].HasGroupColumn) { ReleaseKeys(); }
-            var result = _subqueryValues is { HasCorrelatedQueries: true }
+            memory.ProjectingResult = true;
+            outputStarted = true;
+            memory.ExpectOutput(plan.Projections);
+            var result = HasCorrelatedWindowOutput(plan)
                 ? await ExecuteCorrelatedSelectAsync(rows, plan.Projections, null, plan.OrderBy, plan.Limit, plan.Offset,
                     plan.IsDistinct, statement, cancellationToken).ConfigureAwait(false)
                 : MaterializeSelect(rows, plan.Projections, plan.OrderBy, plan.Limit, plan.Offset, plan.IsDistinct,
-                    evaluator, plan.OrderByProjections, cancellationToken);
-            memory.Dispose();
-            AdmitWindowSubqueryMemory(previousPending, statement, cancellationToken);
+                    evaluator, plan.OrderByProjections, cancellationToken,
+                    spillOwner: plan.OrderBy.Count == 0 && !plan.IsDistinct ? spillOwner : null);
+            TransferWindowValues(memory, statement, cancellationToken);
             return result;
+        }
+        catch (SqlExecutionException failure) when (memory.SpillRefusal is { } original &&
+            failure.Diagnostics[0].Code is StorageTempException.EngineQuotaCode or StorageTempException.StatementQuotaCode or StorageTempException.FreeSpaceCode &&
+            SqlOperatorSpillRefusal.RowFailure(statement.Metrics, failure) is null)
+        {
+            original.Data[nameof(SqlOutputSpool)] = failure;
+            ExceptionDispatchInfo.Throw(original); throw;
         }
         catch (SqlExecutionException failure) when (spillOwner is not null && SqlWindowInputSpool.IsMemoryRefusal(failure))
         {
+            memory.CancelOutput();
             var original = memory.SpillRefusal ?? failure;
-            if (expressionsStarted && !CanRestartWindow(plan))
+            if (expressionsStarted && !CanRestartWindow(plan) || outputStarted && !CanRestartWindowOutput(plan))
             {
                 if (!ReferenceEquals(original, failure)) { original.Data[nameof(SqlWindowInputSpool)] = failure; }
                 ExceptionDispatchInfo.Throw(original); throw;
@@ -239,7 +269,7 @@ internal sealed partial class SqlPlanExecutor
                         foreach (var function in group.Functions) { ClearWork(statement.Metrics.Analysis(function)); }
                     }
                 }
-                return await PreserveWindowRefusalAsync(SpillWindowStageAsync(source, plan, previousPending, width, spillOwner,
+                return await PreserveWindowRefusalAsync(SpillWindowStageAsync(source, plan, width, spillOwner,
                     statement, cancellationToken, memory, evaluator, rows, frameOffsets, ComputePartitionAsync, FrameOffsetAsync, BindPartition), original, statement.Metrics).ConfigureAwait(false);
             }
             catch (SqlExecutionException refused) when (!ReferenceEquals(refused, original) && SqlWindowInputSpool.IsMemoryRefusal(refused))
@@ -454,8 +484,10 @@ internal sealed partial class SqlPlanExecutor
                             await PrepareSubqueriesAsync(aggregate.Filter, inputRow, statement, cancellationToken).ConfigureAwait(false);
                             if (evaluator.Matches(aggregate.Filter, inputRow))
                             {
+                                memory.PreparingArguments = true;
                                 foreach (var argument in aggregate.Arguments)
                                 { await PrepareSubqueriesAsync(argument, inputRow, statement, cancellationToken).ConfigureAwait(false); }
+                                memory.PreparingArguments = false;
                                 object? value = aggregate.Arguments.Length == 0 || IsCountedLargeValue(aggregate, inputRow)
                                     ? SqlMovingWindowState.CountedRow : evaluator.Evaluate(aggregate.Arguments[0], inputRow);
                                 if (value is not null) { memory.RetainValue(value); }
@@ -535,8 +567,10 @@ internal sealed partial class SqlPlanExecutor
                             { frame.BeginRow([], RecursiveState?.Memory); }
                             await PrepareSubqueriesAsync(aggregate.Filter, inputRow, statement, cancellationToken).ConfigureAwait(false);
                             if (!evaluator.Matches(aggregate.Filter, inputRow)) { continue; }
+                            memory.PreparingArguments = true;
                             foreach (var argument in aggregate.Arguments)
                             { await PrepareSubqueriesAsync(argument, inputRow, statement, cancellationToken).ConfigureAwait(false); }
+                            memory.PreparingArguments = false;
                             if (orderedInput)
                             {
                                 foreach (var order in aggregate.OrderBy)

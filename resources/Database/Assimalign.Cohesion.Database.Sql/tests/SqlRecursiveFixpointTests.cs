@@ -357,7 +357,8 @@ public sealed class SqlRecursiveFixpointTests
                 "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT ROW_NUMBER() OVER() FROM r LIMIT 10", cancellationToken: CancellationToken.None));
 
             // Assert
-            error.Diagnostics.ShouldContain(d => d.Code == "CS05067");
+            // The consumer keeps every row until it can assign row numbers.
+            error.Diagnostics[0].Code.ShouldBe("CS05079");
             produced.ShouldBeGreaterThan(0);
             session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0);
         }

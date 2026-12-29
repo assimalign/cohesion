@@ -46,14 +46,7 @@ internal sealed partial class SqlPlanExecutor
                     var values = new object?[row.FieldCount];
                     for (int i = 0; i < values.Length; i++)
                     { values[i] = SqlMaterializedRow.RetainValue(row, i, result.Columns[i].Type); }
-                    if (statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget) is { } memory)
-                    {
-                        memory.Retain(values);
-                        memory.Reserve(32);
-                        rows.Add(values);
-                        continue;
-                    }
-                    try { RetainSelectRow(ref retainedBytes, values, includeWindow: true); }
+                    try { RetainSelectRow(ref retainedBytes, values); }
                     catch (SqlExecutionException failure) when (failure.Diagnostics[0].Code == SqlExecutionException.StatementMemoryBudgetCode
                         && !relation.IsCorrelated && statement.Session?.Database.Engine.TempSpace is not null && result is SqlMaterializedResultSet)
                     {

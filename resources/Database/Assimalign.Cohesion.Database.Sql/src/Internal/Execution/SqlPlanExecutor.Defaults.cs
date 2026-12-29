@@ -44,16 +44,17 @@ internal sealed partial class SqlPlanExecutor
     /// <param name="defaults">That version's frozen missing values, by ordinal (<see cref="SqlBoundTable.MissingValues"/>).</param>
     /// <param name="writer">The record's writer stamp.</param>
     /// <param name="deleter">The record's deleter stamp.</param>
+    /// <param name="target">Include the location and writer of this version.</param>
     /// <returns>The row's values.</returns>
     /// <exception cref="StorageCorruptionException">The confirmed record does not decode through the table's definition.</exception>
     private object?[] DecodeRow(ReadOnlyMemory<byte> record, PageId pageId, int slotIndex, SqlCatalogTable table,
-        IReadOnlyList<SqlBoundExpression?> defaults, out TransactionSequence writer, out TransactionSequence deleter)
+        IReadOnlyList<SqlBoundExpression?> defaults, out TransactionSequence writer, out TransactionSequence deleter, bool target = false)
     {
         _metrics?.RecordRowRead();
         var values = SqlRowCodec.DecodeStored(record.Span, pageId, slotIndex, table,
-            out writer, out deleter, out int storedColumnCount, this);
+            out writer, out deleter, out int storedColumnCount, this, target);
 
-        for (int ordinal = storedColumnCount; ordinal < values.Length; ordinal++)
+        for (int ordinal = storedColumnCount; ordinal < table.Columns.Count; ordinal++)
         {
             // A deleted historical version can predate a NOT NULL addition
             // to a currently empty table. Nullability validates live rows at
@@ -65,11 +66,12 @@ internal sealed partial class SqlPlanExecutor
 
         if (table.HasVirtualColumns)
         {
-            for (int ordinal = 0; ordinal < values.Length; ordinal++)
+            for (int ordinal = 0; ordinal < table.Columns.Count; ordinal++)
             {
                 if (table.Columns[ordinal].IsVirtual) { values[ordinal] = _virtualRowPresent; }
             }
         }
+        if (target) { SqlRecordLocation.Write(values, table.Columns.Count, pageId, slotIndex, writer); }
         RowDecoded?.Invoke(values);
         return values;
     }
@@ -120,7 +122,7 @@ internal sealed partial class SqlPlanExecutor
                     ? new SqlBoundConstant(ResolveDefault(column, literal))
                     : BindDefault(column, literal);
             }
-            using var window = new SqlWindowBinding(functions);
+            using var binding = new SqlStatementBinding(functions);
             scope = new SqlExpressionEvaluator([], null, defaultCollation: collation, functions: functions,
                 cancellationToken: cancellationToken, foldConstants: false);
             SqlDefinitionBinder.PinCalls(expression, scope, column.DefaultFunctionCalls);
@@ -170,11 +172,11 @@ internal sealed partial class SqlPlanExecutor
                     functions.Database, collation, sourceType: source, assignment: true);
             }
             var volatility = DefaultVolatility(expression, scope);
-            var bound = new SqlBoundDefault(value, column, volatility != SqlFunctionVolatility.Immutable) { WindowUsage = window.Usage };
+            var bound = new SqlBoundDefault(value, column, volatility != SqlFunctionVolatility.Immutable) { StatementUsage = binding.Usage };
             // Immutable defaults are proved at definition time, even on an empty table.
             // Loading retains the tree; stable and volatile calls run when a value is assigned.
             return declaring && volatility == SqlFunctionVolatility.Immutable
-                ? new SqlBoundConstant(DeclaredDefaultValue(bound, column, cancellationToken)) { DefaultWindowUsage = window.Usage }
+                ? new SqlBoundConstant(DeclaredDefaultValue(bound, column, cancellationToken)) { DefaultStatementUsage = binding.Usage }
                 : bound;
         }
         catch (SqlEvaluationException failure) when (declaring && scope is not null)

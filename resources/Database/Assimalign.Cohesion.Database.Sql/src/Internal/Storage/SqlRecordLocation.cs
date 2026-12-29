@@ -1,5 +1,5 @@
 using Assimalign.Cohesion.Database.Storage;
-
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -13,6 +13,19 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal static class SqlRecordLocation
 {
     private const int slotBits = 16;
+
+    // The signed BIGINT cells preserve both unsigned bit patterns in a frame
+    // or a temporary run. A null location belongs to a null-extended side.
+    internal const int FrameCells = 2;
+
+    internal static void Write(object?[] row, int ordinal, PageId page, int slot, TransactionSequence writer)
+    {
+        row[ordinal] = unchecked((long)Pack(page, slot));
+        row[ordinal + 1] = unchecked((long)writer.Value);
+    }
+
+    internal static (ulong Location, TransactionSequence Writer) Read(object?[] row, int ordinal)
+        => (unchecked((ulong)(long)row[ordinal]!), new TransactionSequence(unchecked((ulong)(long)row[ordinal + 1]!)));
 
     internal static ulong Pack(PageId pageId, int slotIndex)
         => ((ulong)(long)pageId << slotBits) | (ushort)slotIndex;

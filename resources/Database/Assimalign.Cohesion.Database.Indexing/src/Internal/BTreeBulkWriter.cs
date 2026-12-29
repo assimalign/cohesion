@@ -50,17 +50,17 @@ internal sealed class BTreeBulkWriter
     /// <summary>
     /// Appends a live entry. False when it does not come after the entry before it.
     /// </summary>
-    internal bool TryAppend(ReadOnlySpan<byte> key, ulong entryReference, ulong writer, ReadOnlySpan<byte> payload = default)
+    internal bool TryAppend(ReadOnlySpan<byte> key, ulong entryReference, ulong writer, uint step, ReadOnlySpan<byte> payload = default)
     {
         var leaf = new BTreeNode(_leaf);
         int count = leaf.EntryCount;
         if (count != 0)
         {
-            var position = BTreeSearchKey.AtEntry(key, entryReference, writer);
+            var position = BTreeSearchKey.AtEntry(key, entryReference, writer, step);
             if (leaf.CompareToEntry(position, count - 1) <= 0) { return false; }
-            if (leaf.FreeSpace - BTreeNode.LeafEntrySize(key.Length, payload.Length) < _reservedBytes)
+            if (leaf.FreeSpace - BTreeNode.LeafEntrySize(key.Length, step, payload.Length) < _reservedBytes)
             {
-                var separator = Separator.FromSearchKey(BTreeEntryOrder.GetLeafSeparator(leaf, count - 1, position));
+                var separator = BTreeEntryOrder.BuildSeparator(leaf.GetLeafEntry(count - 1).Position, position);
                 _full.Add((_leaf, _leafLowerBound));
                 _leaf = _spare.TryPop(out byte[]? spare) ? spare : new byte[_leaf.Length];
                 _leafLowerBound = separator;
@@ -68,7 +68,7 @@ internal sealed class BTreeBulkWriter
                 count = 0;
             }
         }
-        leaf.InsertLeafEntry(count, key, entryReference, writer, 0, payload);
+        leaf.InsertLeafEntry(count, key, entryReference, writer, step, 0, payload);
         return true;
     }
 

@@ -147,6 +147,13 @@ identities avoids hashing inside statement apply. A binding for a posting or
 HNSW index decodes its particular receipt from the key at undo. Graph B-tree
 postings use ordinary encoded keys. Keys can cross chunk boundaries.
 
+For a B-tree record location, the reference names one record version. For a row number,
+the reference stays the same across versions. Its adapter appends the creating writer
+(eight bytes) and step (four bytes) to the key, both little-endian. These bytes name the
+exact version to erase or whose deleter to clear. The ledger copies them at registration
+and treats them as opaque. A replacement records the old version's tombstone followed by
+the new version's creation.
+
 The side list holds state that requires an object. This includes Graph merge locks,
 SQL constraint modes and function replacement, and coordinator memory undo.
 Empty-key, zero-reference callbacks use side slots unless the adapter recurs.
@@ -301,7 +308,8 @@ prefix work runs outside both the version-store monitor and the database apply g
 other writers can apply statements and commit during duplicate lookup construction.
 Index keys compare by bytes. Every `RecordVersionIndex` recorded under markers must compare
 equal and hash equal by logical index across adapter instances. `BTreeRecordVersionIndex`
-supplies that equality, as do the Graph and Documents IndexUndo adapters.
+and `BTreeEntryUndo` each supply that equality within their own binding type, as do the
+Graph and Documents IndexUndo adapters. The two B-tree key encodings are distinct.
 This follows PostgreSQL's
 release-to-target and rollback/restart semantics (`src/backend/access/transam/xact.c:4595-4607,
 4707-4733`, rechecked locally); name resolution belongs to XT-4.
@@ -1526,9 +1534,9 @@ The seam follows the executable differences between the original implementations
   retains its key/value tuple and entry APIs. Their current location encoding is
   `(pageId << 16) | (ushort)slotIndex`, but the ledger treats it as an opaque identity.
 - `RecordVersionIndex` supplies stamp-checked erase and clear-deleter operations
-  over encoded key bytes. Indexing's `BTreeRecordVersionIndex` adapts `BTreeIndex` to this
-  contract, and `DocumentCatalog` and `GraphStore` supply their own adapters. Indexing
-  already references Transactions; the reverse reference would form a cycle. The ledger
+  over encoded key bytes. Indexing supplies `BTreeRecordVersionIndex` for record locations
+  and `BTreeEntryUndo` for row numbers. `DocumentCatalog` and `GraphStore` have their own
+  adapters. Indexing references Transactions, so a reverse reference would form a cycle. The ledger
   copies keys at registration, keeps index undo in the same physical bracket as record
   undo, and retries the same entries on failure.
 - The engine adapts `TryGetStorageTransaction` to the existing Indexing pairing

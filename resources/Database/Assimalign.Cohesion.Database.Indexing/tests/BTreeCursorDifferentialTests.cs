@@ -120,7 +120,7 @@ public sealed class BTreeCursorDifferentialTests
                     {
                         if (last is not { } entry) { break; }
                         using var erase = harness.Storage.BeginTransaction();
-                        await index.EraseAsync(erase, new IndexKey(entry.Key), entry.EntryReference, new TransactionSequence(entry.Writer));
+                        await index.EraseAsync(erase, new IndexKey(entry.Key), entry.EntryReference, new(new TransactionSequence(entry.Writer), 0));
                         erase.Commit();
                         break;
                     }
@@ -265,7 +265,7 @@ public sealed class BTreeCursorDifferentialTests
             for (ulong writer = 1; writer <= 600; writer++)
             {
                 if (writer is >= 20 and <= 580)
-                { await index.EraseAsync(erase, key, 7, new TransactionSequence(writer)); }
+                { await index.EraseAsync(erase, key, 7, new(new TransactionSequence(writer), 0)); }
                 else { expected.Add(writer); }
             }
             erase.Commit();
@@ -279,7 +279,7 @@ public sealed class BTreeCursorDifferentialTests
         cursor.BatchRead = () =>
         {
             if (cursor.Boundary is { } fence)
-            { fence.Tiebreaker.ShouldBe(BTreeTiebreaker.Entry); emptyFences++; }
+            { fence.Tiebreaker.ShouldBe(BTreeTiebreaker.Writer); emptyFences++; }
         };
         var actual = new List<ulong>();
 

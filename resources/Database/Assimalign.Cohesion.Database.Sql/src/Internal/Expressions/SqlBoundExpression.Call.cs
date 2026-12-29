@@ -46,9 +46,9 @@ internal class SqlBoundCall : SqlBoundExpression
             {
                 var fixedCollation = collation.Resolve(null);
                 expression.PrepareBody(fixedCollation, cancellationToken);
-                if (SqlWindowBinding.Collecting) { expression.IncludeBinding(fixedCollation); }
+                if (SqlStatementBinding.Collecting) { expression.IncludeBinding(fixedCollation); }
             }
-            else { SqlWindowBinding.Include(SqlWindowUsage.KeepBase); }
+            else { SqlStatementBinding.Include(SqlStatementUsage.WholeCatalog); }
         }
     }
 

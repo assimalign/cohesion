@@ -396,13 +396,13 @@ public class BTreeDuplicateKeyTests
         {
             for (int i = 0; i < 700; i++)
             {
-                await index.EraseAsync(undo, IndexKey.FromInt64(hot), 50_000UL + (ulong)i, aborting.Sequence);
+                await index.EraseAsync(undo, IndexKey.FromInt64(hot), 50_000UL + (ulong)i, new(aborting.Sequence, 0));
             }
             for (int i = 0; i < duplicates; i += 2)
             {
                 await index.ClearDeleterAsync(undo, IndexKey.FromInt64(hot), (ulong)i, aborting.Sequence);
             }
-            await index.EraseAsync(undo, IndexKey.FromInt64(hot), 1UL, aborting.Sequence);
+            await index.EraseAsync(undo, IndexKey.FromInt64(hot), 1UL, new(aborting.Sequence, 0));
         });
 
         // Assert: exactly the committed run is visible again.
@@ -558,7 +558,7 @@ public class BTreeDuplicateKeyTests
         {
             foreach (long value in burst)
             {
-                await index.EraseAsync(undo, PaddedKey(value, padding), 10_000UL + (ulong)value, aborting.Sequence);
+                await index.EraseAsync(undo, PaddedKey(value, padding), 10_000UL + (ulong)value, new(aborting.Sequence, 0));
             }
         });
 
@@ -700,7 +700,7 @@ public class BTreeDuplicateKeyTests
                 {
                     foreach (var (reference, value) in inserted)
                     {
-                        await index.EraseAsync(undo, Key(value), reference, transaction.Sequence);
+                        await index.EraseAsync(undo, Key(value), reference, new(transaction.Sequence, 0));
                     }
                     foreach (var (reference, value) in deleted)
                     {

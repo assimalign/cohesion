@@ -232,7 +232,7 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
     /// <summary>
     /// The terms of a chain run first to last and the first deciding term ends it (the #1069
     /// contract): a guard anywhere before a division protects it, however long the chain, and a
-    /// guard after it or an unknown term does not.
+    /// guard after it or an unknown term does not. A WHERE that can never be TRUE reads no rows.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Nesting: AND/OR chains short-circuit left to right")]
     public async Task LogicalChain_ShouldShortCircuitLeftToRight()
@@ -250,8 +250,10 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         var guardedOr = await ScalarAsync(session, $"SELECT COUNT(*) FROM g WHERE {falseTerms} OR d = 0 OR 10 / d >= 1 OR {falseTerms}");
         var guardAfter = await Should.ThrowAsync<DatabaseException>(() =>
             session.ExecuteAsync($"SELECT COUNT(*) FROM g WHERE {terms} AND 10 / d >= 1 AND d <> 0").AsTask());
+        var neverTrue = await ScalarAsync(session, "SELECT COUNT(*) FROM g WHERE NULL AND 10 / d >= 1");
+        var empty = Metrics(session);
         var unknownAnd = await Should.ThrowAsync<DatabaseException>(() =>
-            session.ExecuteAsync("SELECT COUNT(*) FROM g WHERE NULL AND 10 / d >= 1").AsTask());
+            session.ExecuteAsync("SELECT COUNT(*) FROM g WHERE (NULL AND 10 / d >= 1) IS UNKNOWN").AsTask());
         var unknownOr = await Should.ThrowAsync<DatabaseException>(() =>
             session.ExecuteAsync("SELECT COUNT(*) FROM g WHERE NULL OR id < 0 OR 10 / d >= 1").AsTask());
         var faultFirst = await Should.ThrowAsync<DatabaseException>(() =>
@@ -260,6 +262,9 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         // Assert
         guardedAnd.ShouldBe(1L);
         guardedOr.ShouldBe(2L);
+        neverTrue.ShouldBe(0L);
+        empty.AccessPath.ShouldBe("empty");
+        empty.RecordsExamined.ShouldBe(0);
         foreach (var fault in new[] { guardAfter, unknownAnd, unknownOr, faultFirst })
         {
             fault.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS02001");

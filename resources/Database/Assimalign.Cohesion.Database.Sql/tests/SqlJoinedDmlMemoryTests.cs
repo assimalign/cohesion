@@ -14,8 +14,41 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlJoinedDmlMemoryTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE streams the preserved source and discards every false action")]
+    [InlineData(200, 8192)]
+    [InlineData(50000, 1024)]
+    public async Task ExecuteAsync_FalseAction_ShouldKeepNoCandidates(int count, int budget)
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var token = guard.Token;
+        await using var engine = SqlDatabaseEngine.Create("merge-no-action", new() { StatementMemoryBudget = budget });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
+        var database = await engine.CreateDatabaseAsync("db", token);
+        await using var session = await database.CreateSessionAsync(token);
+        await SetupAsync(session, token);
+        for (int start = 2; start <= count + 1; start += 1000)
+        {
+            var values = Enumerable.Range(start, Math.Min(1000, count + 2 - start)).Select(id => $"({id},{id})");
+            await session.ExecuteAsync("INSERT INTO s VALUES" + string.Join(',', values), cancellationToken: token);
+        }
+
+        // Act
+        var result = await session.ExecuteAsync("MERGE INTO t USING s ON t.id>s.id " +
+            "WHEN NOT MATCHED AND FALSE THEN INSERT VALUES(s.id,s.v)", cancellationToken: token);
+
+        // Assert
+        result.AffectedCount.ShouldBe(0);
+        var metrics = session.LastStatementMetrics!;
+        metrics.DmlAssociationRowReads.ShouldBe(count + 1L);
+        metrics.PeakDmlTargetRows.ShouldBe(0);
+        metrics.HashMemoryBytes.ShouldBe(0);
+        metrics.PeakHashMemoryBytes.ShouldBeInRange(1, budget);
+        (await RowsAsync(session, "SELECT id,v FROM t", token)).ShouldHaveSingleItem().ShouldBe([1, 1]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Joined DML: 50,000 nonmatching source rows obey the statement grant (#1715, #1751)")]
-    [InlineData("MERGE INTO t USING s ON t.id>s.id WHEN NOT MATCHED AND FALSE THEN INSERT VALUES(s.id,s.v)")]
+    [InlineData("MERGE INTO t USING s ON t.id>s.id WHEN NOT MATCHED BY SOURCE AND FALSE THEN DELETE")]
     [InlineData("UPDATE t SET v=s.v FROM s WHERE t.id>s.id")]
     [InlineData("DELETE FROM t USING s WHERE t.id>s.id")]
     public async Task ExecuteAsync_NonmatchingSourceExceedsBudget_ShouldRefuseBeforeWriting(string sql)
@@ -78,11 +111,11 @@ public sealed class SqlJoinedDmlMemoryTests
         else { stored.ShouldHaveSingleItem().ShouldBe([expected.Value]); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Joined DML: decoded target identities obey the grant even with no source rows (#1715, #1751)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Joined DML: empty sources keep no target rows in a tiny grant (#1715, #1751)")]
     [InlineData("MERGE INTO t USING s ON t.id>s.id WHEN MATCHED THEN DELETE")]
     [InlineData("UPDATE t SET v=s.v FROM s WHERE t.id>s.id")]
     [InlineData("DELETE FROM t USING s WHERE t.id>s.id")]
-    public async Task ExecuteAsync_TargetsExceedBudget_ShouldRefuseWithoutWriting(string sql)
+    public async Task ExecuteAsync_EmptySource_ShouldKeepNoTargetRows(string sql)
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("joined-memory-target", new() { StatementMemoryBudget = 1024 });
@@ -94,14 +127,16 @@ public sealed class SqlJoinedDmlMemoryTests
             cancellationToken: CancellationToken.None);
 
         // Act
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
+        var result = await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None);
         var metrics = session.LastStatementMetrics.ShouldNotBeNull();
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05067");
+        result.AffectedCount.ShouldBe(0);
+        metrics.PeakDmlTargetRows.ShouldBe(0);
         metrics.HashMemoryBytes.ShouldBe(0);
-        metrics.PeakHashMemoryBytes.ShouldBeInRange(1, 1024);
-        metrics.RecordsExamined.ShouldBeLessThan(100);
+        bool merge = sql.StartsWith("MERGE", StringComparison.Ordinal);
+        metrics.PeakHashMemoryBytes.ShouldBe(merge ? 576L : 0L); // MERGE prepares empty constraint maps.
+        metrics.RecordsExamined.ShouldBe(merge ? 0L : 100L);
         (await RowsAsync(session, "SELECT COUNT(*) FROM t", CancellationToken.None))[0][0].ShouldBe(100L);
     }
 
@@ -222,8 +257,8 @@ public sealed class SqlJoinedDmlMemoryTests
         metrics.HashMemoryBytes.ShouldBe(0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Joined DML: buffered source growth is refused after target admission (#1715, #1751)")]
-    [InlineData("MERGE INTO t USING s ON t.id>s.id WHEN NOT MATCHED AND FALSE THEN INSERT VALUES(s.id,s.v)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Joined DML: non-spillable inner and derived inputs obey the statement grant (#1715, #1751)")]
+    [InlineData("MERGE INTO t USING s ON t.id>s.id WHEN NOT MATCHED BY SOURCE AND FALSE THEN DELETE")]
     [InlineData("UPDATE t SET v=s.v FROM s WHERE t.id>s.id")]
     [InlineData("DELETE FROM t USING s WHERE t.id>s.id")]
     [InlineData("MERGE INTO t USING (SELECT id,v FROM s) AS q ON t.id>q.id WHEN NOT MATCHED AND FALSE THEN INSERT VALUES(q.id,q.v)")]

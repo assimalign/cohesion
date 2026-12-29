@@ -50,11 +50,11 @@ public sealed class SqlArrayAggregateTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Array reductions stop at the statement memory boundary")]
-    [InlineData("SELECT array_agg(RPAD(id::TEXT,256,'x')) FROM generate_series(1,32) t(id)")]
-    [InlineData("SELECT array_agg(DISTINCT RPAD(id::TEXT,256,'x') ORDER BY RPAD(id::TEXT,256,'x')) FROM generate_series(1,32) t(id)")]
-    [InlineData("SELECT array_agg(RPAD(id::TEXT,256,'x')) OVER () FROM generate_series(1,8) t(id)")]
-    [InlineData("SELECT ARRAY(SELECT RPAD(id::TEXT,256,'x') FROM generate_series(1,32) t(id))")]
-    public async Task ExecuteAsync_ArrayMemory_ShouldRefuseAndReleaseAtBoundary(string sql)
+    [InlineData("SELECT array_agg(RPAD(id::TEXT,256,'x')) FROM generate_series(1,32) t(id)", "CS05067")]
+    [InlineData("SELECT array_agg(DISTINCT RPAD(id::TEXT,256,'x') ORDER BY RPAD(id::TEXT,256,'x')) FROM generate_series(1,32) t(id)", "CS05067")]
+    [InlineData("SELECT array_agg(RPAD(id::TEXT,256,'x')) OVER () FROM generate_series(1,8) t(id)", "CS05079")]
+    [InlineData("SELECT ARRAY(SELECT RPAD(id::TEXT,256,'x') FROM generate_series(1,32) t(id))", "CS05067")]
+    public async Task ExecuteAsync_ArrayMemory_ShouldRefuseAndReleaseAtBoundary(string sql, string code)
     {
         long peak = await Measure(2_000_000, false);
         peak.ShouldBeGreaterThan(2_000);
@@ -69,7 +69,7 @@ public sealed class SqlArrayAggregateTests
             if (refuse)
             {
                 var failure = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, sql));
-                failure.Diagnostics[0].Code.ShouldBe("CS05067");
+                failure.Diagnostics[0].Code.ShouldBe(code);
             }
             else { (await RowsAsync(session, sql)).ShouldNotBeEmpty(); }
             var metrics = session.LastStatementMetrics.ShouldNotBeNull();

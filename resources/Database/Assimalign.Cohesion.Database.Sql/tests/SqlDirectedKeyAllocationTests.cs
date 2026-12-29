@@ -41,7 +41,7 @@ public sealed class SqlDirectedKeyAllocationTests
         var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
         int[] ordinals = Enumerable.Range(0, columns).ToArray();
         object?[] values = ordinals.Cast<object?>().ToArray();
-        var seek = new SqlIndexSeekPath(metadata, values, null, null);
+        var seek = new SqlIndexSeekPath(metadata, values);
         IndexKey BaselineKey()
         {
             var writer = new DatabaseKeyWriter();

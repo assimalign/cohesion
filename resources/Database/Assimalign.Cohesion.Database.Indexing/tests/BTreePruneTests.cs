@@ -93,7 +93,7 @@ public sealed class BTreePruneTests
     [InlineData(true)]
     public async Task PruneAsync_RolledBackSplitAtBudget_ShouldResumeOnRestoredLeaf(bool reassign)
     {
-        // Arrange. Sequential long keys leave six entries on each left page.
+        // Arrange. Sequential long keys leave seven entries on each left page.
         // The final committed tombstone moves to the provisional right sibling.
         await using var harness = new IndexTestHarness();
         var setup = await harness.BeginAsync();
@@ -101,7 +101,7 @@ public sealed class BTreePruneTests
         await harness.CommitAsync(setup);
         var deletion = await harness.BeginAsync();
         await harness.CommitAsync(deletion);
-        int last = BTreeIndexManager.PrunePageBudget * 6 + 1;
+        int last = BTreeIndexManager.PrunePageBudget * 7;
         using (var build = harness.Storage.BeginTransaction())
         {
             for (int key = 1; key <= last; key++)
@@ -114,7 +114,7 @@ public sealed class BTreePruneTests
         var committed = harness.Storage.GetOwnerIndexPages(1);
         BTreeShape.Read(harness.Storage, index.RootPageId).LeafCounts.Count.ShouldBe(BTreeIndexManager.PrunePageBudget);
         using var split = harness.Storage.BeginTransaction();
-        await index.InsertVersionAsync(split, BTreePayloadTests.Key(last + 1), (ulong)(last + 1), setup.Sequence, default);
+        await index.InsertVersionAsync(split, BTreePayloadTests.Key(last - 1), (ulong)(last + 1), setup.Sequence, default);
         BTreeShape.Read(harness.Storage, index.RootPageId).LeafCounts.Count.ShouldBe(BTreeIndexManager.PrunePageBudget + 1);
         var added = harness.Storage.GetOwnerIndexPages(1).Except(committed).ToArray();
         var bound = new TransactionSequence(deletion.Sequence.Value + 1);

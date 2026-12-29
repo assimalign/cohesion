@@ -25,11 +25,11 @@ namespace Assimalign.Cohesion.Database.Indexing;
 /// A single index over an object's entries: ordered key → entry-reference mappings. Index
 /// mutations ride the owning transaction — they are stamped with the writing transaction's
 /// sequence and become visible under the same MVCC rules as the data they reference. Values
-/// are opaque entry references (typically a page address or entry identity) supplied by the
-/// model's storage layer.
+/// include a reference supplied by the caller and an optional payload. The reference can
+/// name a record location or a row number shared by every version of the row.
 /// </para>
 /// <para>
-/// An entry is identified by its key, its entry reference and its writer stamp, and
+/// An entry is identified by its key, entry reference, writer stamp and step, and
 /// that identity is unique: inserting an identity that is already present is a defect
 /// in the caller and fails with <see cref="IndexException"/>. Any operation fails with
 /// <see cref="IndexCorruptionException"/> (<c>CK06102</c>) when it reaches a damaged
@@ -42,25 +42,23 @@ namespace Assimalign.Cohesion.Database.Indexing;
 /// <para>
 /// Concurrency model (MVP): a tree-level reader/writer latch serializes structural
 /// access — writers are exclusive, cursors copy bounded batches under the read
-/// latch and resume by entry identity. Entry-level write conflicts are the lock manager's
-/// job (unique keys) and the storage page write locks' job (everything else).
+/// latch and resume by entry identity. The caller locks a row number before changing
+/// the row. Inserts and deletes on unique trees also acquire the key lock.
 /// Deletes stamp entries. Pruning unlinks empty leaves under the exclusive latch.
 /// Readers resume from a copied entry or separator, never a saved leaf page id.
 /// </para>
 /// <para>
 /// The latch is a <see cref="StoragePageLatch"/>, and every page write goes through the storage
 /// overloads that take it, so a storage transaction that changed the tree restores its pages
-/// under the latch when it rolls back (#1371): a failed statement's bracket rollback rewrites
-/// each page in place, and a cursor that read during it saw cleared leaves (an entry reference
-/// of zero, an empty seek) and a root that was no node.
+/// under the latch when it rolls back (#1371). No reader can see a partial restore.
 /// </para>
 /// <para>
 /// Entry order (#1194): keys repeat — secondary indexes repeat a value per row, and
 /// every MVCC version adds an entry — so entries are ordered by their identity
-/// <c>(key, entry reference, writer)</c> (<see cref="BTreeEntryOrder"/>), which is
+/// <c>(key, entry reference, writer, step)</c> (<see cref="BTreeEntryOrder"/>), which is
 /// unique, and separators carry as much of that identity as they need to separate
-/// their neighbours. Every operation that targets one entry descends straight to
-/// it; seeks start before the first entry of their key, at <c>(key, -inf)</c>.
+/// their neighbours. A full identity locates one leaf. A live or snapshot read starts
+/// after the key or reference and walks back until it finds a match or leaves the run.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("BTreeIndex")]
@@ -79,15 +77,25 @@ public sealed partial class BTreeIndex
     /// </summary>
     /// <remarks>
     /// The limit includes all encoded components, NULL markers and collation transforms.
-    /// Entry-reference and writer-stamp tiebreakers are stored separately and do not count
+    /// The reference, writer and step are stored separately and do not count
     /// toward it. Keys exactly this long are accepted. The bound ensures a fresh node
     /// holds several entries, as required for splitting. Models can validate write keys
     /// against this limit before beginning a storage mutation.
     /// </remarks>
     public const int MaxKeyLength = 1024;
 
-    /// <summary>The maximum leaf payload length, in bytes (1,024).</summary>
-    public const int MaxPayloadLength = 1024;
+    /// <summary>
+    /// Gets the largest payload that can accompany a key of the supplied length.
+    /// </summary>
+    /// <param name="keyLength">The encoded key length in bytes.</param>
+    /// <returns>The maximum payload length in bytes.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The length is negative or exceeds <see cref="MaxKeyLength"/>.</exception>
+    public static int MaxPayloadLength(int keyLength)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(keyLength);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(keyLength, MaxKeyLength);
+        return BTreeNode.MaxPayloadLength(keyLength);
+    }
 
     private readonly Storage.Storage _storage;
     private readonly Func<TransactionContext, StorageTransaction> _transactionSource;
@@ -221,7 +229,7 @@ public sealed partial class BTreeIndex
     /// </exception>
     /// <exception cref="IndexException">
     /// The key exceeds the maximum key length, or an entry with the same key, entry
-    /// reference and writer already exists (a defect: entry identities are unique).
+    /// reference, writer and step already exists (a defect: entry identities are unique).
     /// </exception>
     public ValueTask InsertAsync(TransactionContext transaction, IndexKey key, ulong entryReference, CancellationToken cancellationToken = default)
         => InsertAsync(transaction, key, entryReference, ReadOnlyMemory<byte>.Empty, cancellationToken);
@@ -242,14 +250,8 @@ public sealed partial class BTreeIndex
         => InsertAsync(transaction, key, entryReference, payload, heldSnapshot: null, cancellationToken);
 
     /// <summary>
-    /// Inserts a mapping for a transaction that goes on reading through a fixed snapshot.
+    /// Inserts a step-zero mapping for a transaction that keeps a fixed snapshot.
     /// </summary>
-    /// <remarks>
-    /// Another transaction may have deleted the key's entry and committed after
-    /// <paramref name="heldSnapshot"/> was taken. The key is then free in the latest state, but the
-    /// snapshot still shows the old entry, and the inserting transaction would read two entries of
-    /// one unique key. The insert is a write conflict instead.
-    /// </remarks>
     /// <param name="transaction">The transaction the mutation belongs to.</param>
     /// <param name="key">The key to insert.</param>
     /// <param name="entryReference">The opaque entry reference.</param>
@@ -264,16 +266,40 @@ public sealed partial class BTreeIndex
     /// transaction has deleted (<see cref="IndexUniqueViolationException.Deleter"/> names it).
     /// </exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-    public async ValueTask InsertAsync(TransactionContext transaction, IndexKey key, ulong entryReference, ReadOnlyMemory<byte> payload,
+    public ValueTask InsertAsync(TransactionContext transaction, IndexKey key, ulong entryReference, ReadOnlyMemory<byte> payload,
         TransactionSnapshot? heldSnapshot, CancellationToken cancellationToken = default)
+        => InsertAsync(transaction, key, entryReference, 0, payload, heldSnapshot, cancellationToken);
+
+    /// <summary>
+    /// Inserts a row version, optionally protecting a fixed snapshot.
+    /// </summary>
+    /// <remarks>
+    /// Another transaction may have deleted the key's entry and committed after
+    /// <paramref name="heldSnapshot"/> was taken. The key is then free in the latest state, but the
+    /// snapshot still shows the old entry, and the inserting transaction would read two entries of
+    /// one unique key. The insert is a write conflict instead.
+    /// </remarks>
+    /// <param name="transaction">The transaction the mutation belongs to.</param>
+    /// <param name="key">The key to insert.</param>
+    /// <param name="entryReference">The opaque entry reference.</param>
+    /// <param name="step">The step of the row version creating this entry.</param>
+    /// <param name="payload">Payload bytes copied during this call; at most <see cref="MaxPayloadLength"/>.</param>
+    /// <param name="heldSnapshot">The snapshot that later reads of the transaction use too, or null if they take a newer one or there are none.</param>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>A task representing the insert.</returns>
+    /// <exception cref="ArgumentNullException">The transaction is null.</exception>
+    /// <exception cref="IndexException">The key or payload is too large, or the identity already exists.</exception>
+    /// <exception cref="IndexUniqueViolationException">
+    /// The unique key already has a live entry, or <paramref name="heldSnapshot"/> shows an entry that another
+    /// transaction has deleted (<see cref="IndexUniqueViolationException.Deleter"/> names it).
+    /// </exception>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    public async ValueTask InsertAsync(TransactionContext transaction, IndexKey key, ulong entryReference, uint step,
+        ReadOnlyMemory<byte> payload,
+        TransactionSnapshot? heldSnapshot = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        ValidatePayload(payload);
-
-        if (key.Length > MaxKeyLength)
-        {
-            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexInsertAsyncIndex, key.Length, MaxKeyLength));
-        }
+        ValidateEntry(key.Length, payload.Length);
 
         // Unique keys arbitrate concurrent writers through the lock manager before
         // touching the tree: the winner proceeds, others block or deadlock-abort.
@@ -296,13 +322,9 @@ public sealed partial class BTreeIndex
         _latch.EnterWrite();
         try
         {
-            // Uniqueness is enforced against the LATEST state, not the begin
-            // snapshot — snapshot-based checks would let two transactions that
-            // began before each other's commit both insert (write skew). With the
-            // key lock held, any live entry (deleter stamp zero) is either
-            // committed or our own: uncommitted others are excluded by the lock,
-            // and aborted writers' entries were physically reverted by rollback.
-            InsertCore(storageTransaction, key.Encoded.Span, entryReference, transaction.Sequence.Value, 0, payload.Span,
+            // The key lock serializes changes in ownership. A concurrent replacement may
+            // change the version under its row lock, but the key stays occupied either way.
+            InsertCore(storageTransaction, key.Encoded.Span, entryReference, transaction.Sequence.Value, step, 0, payload.Span,
                 IsUnique, pruneBound, cancellationToken, prune: true, heldSnapshot);
         }
         finally
@@ -317,7 +339,8 @@ public sealed partial class BTreeIndex
     /// no-op.
     /// </summary>
     /// <remarks>
-    /// The caller's write locks decide the record version the reference names, and the caller
+    /// For a row number the caller holds the row lock and has checked the live version.
+    /// For a record location the caller's locks decide the version it names, and the caller
     /// has checked that version's stamps under them, so the version's writer is decided,
     /// committed or the caller itself, and the reference's live entry is that version's.
     /// KeyValuePair's key lock and the Documents and Graph database writer lock exclude every
@@ -338,8 +361,8 @@ public sealed partial class BTreeIndex
     /// <param name="key">The key to delete.</param>
     /// <param name="entryReference">The entry reference to remove for the key.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
-    /// <returns>A task representing the delete.</returns>
-    public async ValueTask DeleteAsync(TransactionContext transaction, IndexKey key, ulong entryReference, CancellationToken cancellationToken = default)
+    /// <returns>The version tombstoned, or null when there was no live entry.</returns>
+    public async ValueTask<BTreeEntryVersion?> DeleteAsync(TransactionContext transaction, IndexKey key, ulong entryReference, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         cancellationToken.ThrowIfCancellationRequested();
@@ -361,32 +384,28 @@ public sealed partial class BTreeIndex
         _latch.EnterWrite();
         try
         {
-            // The reference's live mapping — tombstone it under the transaction's
-            // write scope. No match: nothing to delete. The caller knows the key and
-            // the reference but not the writer; the live version is the reference's
-            // newest (TryFindNewestEntry), so the lookup starts after the reference's
-            // last version and reads backward.
-            if (TryFindNewestEntry(
-                key.Encoded.Span,
-                entryReference,
-                EntryMatch.LiveOf(entryReference),
-                out long leafId,
-                out int index))
-            {
-                using var writable = _storage.OpenPageForWrite(storageTransaction, (PageId)leafId, _latch);
-                var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
-                writableNode.SetDeleter(index, transaction.Sequence.Value);
-                writable.MarkDirty();
-                if (_pruneQueue is not null && IsWorthMeasuring(writableNode, index)
-                    && !_pruneQueue.Contains(leafId) && writableNode.IsMostlyDead(out ulong newest))
-                {
-                    _pruneQueue.Add(_objectId, Name, leafId, CopyPosition(writableNode, index), newest);
-                }
-            }
+            if (!TryFindVersion(key.Encoded.Span, entryReference, deleter: 0, out long leafId, out int index))
+            { return null; }
+            using var writable = _storage.OpenPageForWrite(storageTransaction, (PageId)leafId, _latch);
+            var node = OpenNode(writable.Page.AsBodySpan(), leafId);
+            var version = node.GetVersion(index);
+            node.SetDeleter(index, transaction.Sequence.Value);
+            writable.MarkDirty();
+            ReportDelete(node, leafId, index);
+            return version;
         }
         finally
         {
             _latch.ExitWrite();
+        }
+    }
+
+    private void ReportDelete(in BTreeNode node, long leafId, int index)
+    {
+        if (_pruneQueue is not null && IsWorthMeasuring(node, index)
+            && !_pruneQueue.Contains(leafId) && node.IsMostlyDead(out ulong newest))
+        {
+            _pruneQueue.Add(_objectId, Name, leafId, CopyPosition(node, index), newest);
         }
     }
 
@@ -395,33 +414,36 @@ public sealed partial class BTreeIndex
     // entries lie apart, every second one included.
     private static bool IsWorthMeasuring(in BTreeNode leaf, int deleted)
         => deleted % measureStride == 0
+            || leaf.LeafEntryFootprint(deleted) >= BTreeNode.LeafCapacity / 4
             || (deleted == 0 || leaf.GetDeleter(deleted - 1) != 0)
                 && (deleted == leaf.EntryCount - 1 || leaf.GetDeleter(deleted + 1) != 0);
 
     private static Separator CopyPosition(in BTreeNode leaf, int index)
-        => new(leaf.GetKey(index).ToArray(), BTreeTiebreaker.Entry, leaf.GetEntryReference(index), leaf.GetWriter(index));
+        => new(leaf.GetKey(index).ToArray(), BTreeTiebreaker.Entry, leaf.GetEntryReference(index), leaf.GetWriter(index), leaf.GetStep(index));
 
     /// <summary>
     /// Opens a cursor over the specified key range, positioned before the first match.
     /// </summary>
     /// <remarks>
     /// Entries with equal keys are returned in entry-reference order (reversed when
-    /// <paramref name="reverse"/> is true), with writer stamps breaking reference ties.
+    /// <paramref name="reverse"/> is true), with writer and step breaking reference ties.
     /// Opening reads no pages. Keep the transaction alive throughout enumeration and
     /// collect mutation targets before applying writes; see <see cref="BTreeCursor"/>.
     /// </remarks>
     /// <param name="transaction">The transaction whose snapshot reads resolve through.</param>
     /// <param name="range">The key range to scan.</param>
     /// <param name="reverse">Whether to scan in descending key order.</param>
+    /// <param name="versions">Whether to retain each result's version for <see cref="BTreeCursor.CurrentVersion"/>.</param>
     /// <param name="cancellationToken">Cancellation token for opening and reading the cursor.</param>
     /// <returns>A cursor over the visible entries in the range.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-    public BTreeCursor OpenCursor(TransactionContext transaction, IndexKeyRange range, bool reverse = false, CancellationToken cancellationToken = default)
+    public BTreeCursor OpenCursor(TransactionContext transaction, IndexKeyRange range, bool reverse = false,
+        bool versions = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         cancellationToken.ThrowIfCancellationRequested();
-        return OpenCursor(transaction.Snapshot, range, reverse, cancellationToken);
+        return OpenCursor(transaction.Snapshot, range, reverse, versions, cancellationToken);
     }
 
     /// <summary>
@@ -433,41 +455,67 @@ public sealed partial class BTreeIndex
     /// </summary>
     /// <remarks>
     /// Entries with equal keys are returned in entry-reference order (reversed when
-    /// <paramref name="reverse"/> is true), with writer stamps breaking reference ties.
+    /// <paramref name="reverse"/> is true), with writer and step breaking reference ties.
     /// Opening reads no pages. The caller retains the snapshot pin throughout enumeration;
     /// see <see cref="BTreeCursor"/> for mutation and lifetime requirements.
     /// </remarks>
     /// <param name="snapshot">The visibility snapshot entries filter through.</param>
     /// <param name="range">The key range to scan.</param>
     /// <param name="reverse">Whether to scan in descending key order.</param>
+    /// <param name="versions">Whether to retain each result's version for <see cref="BTreeCursor.CurrentVersion"/>.</param>
     /// <param name="cancellationToken">Cancellation token for opening and reading the cursor.</param>
     /// <returns>A cursor over the visible entries in the range.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
-    public BTreeCursor OpenCursor(TransactionSnapshot snapshot, IndexKeyRange range, bool reverse = false, CancellationToken cancellationToken = default)
+    public BTreeCursor OpenCursor(TransactionSnapshot snapshot, IndexKeyRange range, bool reverse = false,
+        bool versions = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         cancellationToken.ThrowIfCancellationRequested();
-        return new BTreeCursor(this, snapshot, range, reverse, cancellationToken);
+        return new BTreeCursor(this, snapshot, range, reverse, versions, cancellationToken);
+    }
+
+    /// <summary>
+    /// Opens a cursor over every stored version in the range, ordered by key, reference,
+    /// writer and step. Opening reads no pages.
+    /// </summary>
+    /// <remarks>
+    /// For index builds and commit checks, the caller must hold the lock that excludes
+    /// writers throughout the scan. There is no snapshot filter. The cursor includes writes
+    /// and deletions by running transactions and entries awaiting undo. Cleanup may already
+    /// have removed versions that no snapshot can see. Both <see cref="BTreeCursor.CurrentVersion"/>
+    /// and <see cref="BTreeCursor.CurrentDeleter"/> are available on every result.
+    /// </remarks>
+    /// <param name="range">The key range to scan.</param>
+    /// <param name="reverse">Whether to reverse the entire entry order.</param>
+    /// <param name="cancellationToken">Cancellation token for opening and reading the cursor.</param>
+    /// <returns>A cursor positioned before the first stored version in the range.</returns>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    public BTreeCursor OpenVersionCursor(IndexKeyRange range, bool reverse = false,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return new BTreeCursor(this, null, range, reverse, versions: true, cancellationToken);
     }
 
     /// <summary>Locks a unique key and finds its live entry in the latest index state.</summary>
     /// <remarks>
     /// Acquires the key's Exclusive entry lock before taking the tree's read latch. The lock
-    /// belongs to the transaction until commit or rollback, keeping the result stable for its
+    /// belongs to the transaction until commit or rollback, keeping ownership stable for its
     /// decision. Call before entering a physical apply bracket; pre-held locks are re-granted.
-    /// No snapshot filter is applied: a live entry is committed or belongs to this transaction.
+    /// No snapshot filter is applied. A row-number caller must lock the row and recheck
+    /// the version before relying on mutable payload bytes. A replacement takes only the row lock.
     /// </remarks>
     /// <param name="transaction">The transaction that owns the key lock.</param>
     /// <param name="key">The complete unique index key.</param>
     /// <param name="cancellationToken">Cancellation token for lock acquisition.</param>
-    /// <returns>The live entry reference, or null if no live entry exists.</returns>
+    /// <returns>The live entry with its payload, or null if no live entry exists.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The index is not unique.</exception>
     /// <exception cref="OperationCanceledException">Lock acquisition is canceled.</exception>
     /// <exception cref="TransactionDeadlockException">The key lock closes a wait cycle.</exception>
     /// <exception cref="IndexCorruptionException">A tree page is damaged.</exception>
-    public async ValueTask<ulong?> FindLiveEntryAsync(TransactionContext transaction, IndexKey key, CancellationToken cancellationToken = default)
+    public async ValueTask<BTreeEntry?> FindLiveEntryAsync(TransactionContext transaction, IndexKey key, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         cancellationToken.ThrowIfCancellationRequested();
@@ -477,14 +525,7 @@ public sealed partial class BTreeIndex
             await _lockManager.AcquireAsync(transaction.Sequence, LockResource.Entry(_objectId, key.Hash()),
                 LockMode.Exclusive, cancellationToken).ConfigureAwait(false);
         }
-        _latch.EnterRead();
-        try
-        {
-            if (!TryFindEntry(BTreeSearchKey.AtKey(key.Encoded.Span), EntryMatch.Live, out long leafId, out int index)) { return null; }
-            using var handle = _storage.PageManager.GetPage((PageId)leafId);
-            return OpenNode(handle.Page.AsBodySpan(), leafId).GetEntryReference(index);
-        }
-        finally { _latch.ExitRead(); }
+        return TryReadEntry(null, key.Encoded.Span, null, out var entry) ? entry : null;
     }
 
     /// <summary>
@@ -505,12 +546,14 @@ public sealed partial class BTreeIndex
     /// <returns>A task representing the insert.</returns>
     /// <exception cref="IndexException">
     /// The key exceeds the maximum key length, or an entry with the same key, entry
-    /// reference and writer already exists (a defect: entry identities are unique).
+    /// reference, writer and step already exists (a defect: entry identities are unique).
     /// </exception>
     public ValueTask InsertVersionAsync(StorageTransaction transaction, IndexKey key, ulong entryReference, TransactionSequence writer, TransactionSequence deleter, CancellationToken cancellationToken = default)
         => InsertVersionAsync(transaction, key, entryReference, writer, deleter, ReadOnlyMemory<byte>.Empty, cancellationToken);
 
-    /// <summary>Inserts a payload-bearing version with explicit stamps inside a physical bracket.</summary>
+    /// <summary>
+    /// Inserts a step-zero version with explicit stamps inside a physical bracket.
+    /// </summary>
     /// <remarks>The builder owns uniqueness checks. Payload bytes never participate in the entry identity.</remarks>
     /// <param name="transaction">The physical write bracket.</param>
     /// <param name="key">The key to insert.</param>
@@ -525,20 +568,35 @@ public sealed partial class BTreeIndex
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public ValueTask InsertVersionAsync(StorageTransaction transaction, IndexKey key, ulong entryReference, TransactionSequence writer,
         TransactionSequence deleter, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default)
+        => InsertVersionAsync(transaction, key, entryReference, writer, deleter, 0, payload, cancellationToken);
+
+    /// <summary>
+    /// Inserts a payload-bearing version with explicit stamps inside a physical bracket.
+    /// </summary>
+    /// <remarks>The builder owns uniqueness checks. Payload bytes never participate in the entry identity.</remarks>
+    /// <param name="transaction">The physical write bracket.</param>
+    /// <param name="key">The key to insert.</param>
+    /// <param name="entryReference">The opaque entry reference.</param>
+    /// <param name="writer">The source writer stamp.</param>
+    /// <param name="deleter">The source deleter stamp.</param>
+    /// <param name="step">The step of the source row version.</param>
+    /// <param name="payload">Payload bytes copied during this call; at most <see cref="MaxPayloadLength"/>.</param>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>A task representing the insert.</returns>
+    /// <exception cref="ArgumentNullException">The transaction is null.</exception>
+    /// <exception cref="IndexException">The key or payload is too large, or the identity already exists.</exception>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    public ValueTask InsertVersionAsync(StorageTransaction transaction, IndexKey key, ulong entryReference, TransactionSequence writer,
+        TransactionSequence deleter, uint step, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        ValidatePayload(payload);
+        ValidateEntry(key.Length, payload.Length);
         cancellationToken.ThrowIfCancellationRequested();
-
-        if (key.Length > MaxKeyLength)
-        {
-            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexInsertAsyncIndex, key.Length, MaxKeyLength));
-        }
 
         _latch.EnterWrite();
         try
         {
-            InsertCore(transaction, key.Encoded.Span, entryReference, writer.Value, deleter.Value, payload.Span, cancellationToken: cancellationToken);
+            InsertCore(transaction, key.Encoded.Span, entryReference, writer.Value, step, deleter.Value, payload.Span, cancellationToken: cancellationToken);
         }
         finally
         {
@@ -564,14 +622,14 @@ public sealed partial class BTreeIndex
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>True if a live physical mapping accepts the payload, including identical bytes; false if no mapping exists.</returns>
     /// <exception cref="ArgumentNullException">The transaction is null.</exception>
-    /// <exception cref="IndexException">The payload is too large, or the newest mapping has a writer or deleter stamp.</exception>
+    /// <exception cref="IndexException">The payload is too large or the last mapping has a nonzero writer, step or deleter.</exception>
     /// <exception cref="StorageTransactionException">Another physical bracket holds a page write lock, including for an identical payload.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     public ValueTask<bool> ReplacePayloadAsync(StorageTransaction transaction, IndexKey key, ulong entryReference,
         ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        ValidatePayload(payload);
+        ValidateEntry(key.Length, payload.Length);
         cancellationToken.ThrowIfCancellationRequested();
         _latch.EnterWrite();
         try { return new(ReplacePhysicalPayload(transaction, key, entryReference, payload, cancellationToken)); }
@@ -581,12 +639,12 @@ public sealed partial class BTreeIndex
     private bool ReplacePhysicalPayload(StorageTransaction transaction, IndexKey key, ulong entryReference,
         ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
-        if (!TryFindNewestEntry(key.Encoded.Span, entryReference, EntryMatch.AnyOf(entryReference), out long leafId, out int at))
+        if (!TryFindVersion(key.Encoded.Span, entryReference, deleter: null, out long leafId, out int at))
         { return false; }
         using (var handle = _storage.PageManager.GetPage((PageId)leafId))
         {
             var leaf = OpenNode(handle.Page.AsBodySpan(), leafId);
-            if (leaf.GetWriter(at) != 0 || leaf.GetDeleter(at) != 0)
+            if (leaf.GetWriter(at) != 0 || leaf.GetStep(at) != 0 || leaf.GetDeleter(at) != 0)
             { throw new IndexException(ErrorMessages.PayloadReplacementRequiresPhysical); }
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -602,9 +660,9 @@ public sealed partial class BTreeIndex
             return true;
         }
 
-        int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
-        int old = BTreeNode.LeafEntrySize(key.Length, oldPayload.Length) + BTreeNode.DirectorySlotSize;
-        if (needed <= node.FreeSpace + node.OrphanedLeafBytes + old)
+        int needed = BTreeNode.LeafEntrySize(key.Length, 0, payload.Length);
+        int old = BTreeNode.LeafEntrySize(key.Length, 0, oldPayload.Length);
+        if (needed <= node.FreeSpace + node.OrphanedLeafBytes + old + BTreeNode.DirectorySlotSize)
         {
             ReplaceLeafPayload(node, at, key.Encoded.Span, entryReference, payload.Span, cancellationToken);
             writable.MarkDirty();
@@ -612,7 +670,7 @@ public sealed partial class BTreeIndex
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, 0);
+        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, 0, 0);
         var path = new List<PathEntry>();
         Descend(position, path);
         SplitLeaf(transaction, path, writable, at, position, 0, payload.Span, cancellationToken, replacing: true);
@@ -622,90 +680,48 @@ public sealed partial class BTreeIndex
     private static void ReplaceLeafPayload(BTreeNode leaf, int at, ReadOnlySpan<byte> key,
         ulong entryReference, ReadOnlySpan<byte> payload, CancellationToken cancellationToken)
     {
-        int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
+        int needed = BTreeNode.LeafEntrySize(key.Length, 0, payload.Length);
         bool compact = needed > leaf.FreeSpace + BTreeNode.DirectorySlotSize;
-        // Stage compaction before removal: allocation, entry-access probes and validation
-        // must all finish while the old entry is still readable. Only bounded span writes
-        // follow the final cancellation check, under the caller's single write handle.
-        Span<byte> packed = compact ? stackalloc byte[leaf.Body.Length] : default;
-        if (compact)
+        if (compact) { CompactLeaf(leaf, at, cancellationToken); }
+        else
         {
-            var staging = BTreeNode.Initialize(packed, BTreeNode.LeafKind);
-            staging.PrevLeaf = leaf.PrevLeaf;
-            staging.NextLeaf = leaf.NextLeaf;
-            for (int i = 0; i < leaf.EntryCount; i++)
-            {
-                if (i == at) { continue; }
-                staging.InsertLeafEntry(staging.EntryCount, leaf.GetKey(i), leaf.GetEntryReference(i),
-                    leaf.GetWriter(i), leaf.GetDeleter(i), leaf.GetPayload(i));
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            leaf.RemoveLeafEntry(at);
         }
-        cancellationToken.ThrowIfCancellationRequested();
-        leaf.RemoveLeafEntry(at);
-        if (compact) { packed.CopyTo(leaf.Body); }
-        leaf.InsertLeafEntry(at, key, entryReference, 0, 0, payload);
+        leaf.InsertLeafEntry(at, key, entryReference, 0, 0, 0, payload);
     }
 
-    private static void ValidatePayload(ReadOnlyMemory<byte> payload)
+    private static void ValidateEntry(int keyLength, int payloadLength)
     {
-        if (payload.Length > MaxPayloadLength)
-        { throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-            ErrorMessages.PayloadTooLarge, payload.Length, MaxPayloadLength)); }
+        if (keyLength > MaxKeyLength)
+        {
+            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.BTreeIndexInsertAsyncIndex, keyLength, MaxKeyLength));
+        }
+        int limit = MaxPayloadLength(keyLength);
+        if (payloadLength > limit)
+        {
+            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.PayloadTooLarge, payloadLength, limit));
+        }
     }
 
     /// <summary>
-    /// Physically removes the entry mapping <paramref name="key"/> to
-    /// <paramref name="entryReference"/> when its writer stamp equals
-    /// <paramref name="writer"/> — the logical undo of an aborted writer's insert.
-    /// Runs inside the given physical bracket (an undo executes while the aborting
-    /// transaction still holds its locks, outside any statement bracket). A no-op
-    /// when no matching entry exists (undo is idempotent by construction).
+    /// Physically removes exactly the named version. A repeated undo has no effect.
     /// </summary>
     /// <param name="transaction">The physical storage bracket the undo rides.</param>
     /// <param name="key">The key of the entry to remove.</param>
     /// <param name="entryReference">The entry reference the key maps to.</param>
-    /// <param name="writer">The writer stamp the entry must carry to be removed.</param>
+    /// <param name="version">The writer and step to remove.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>A task representing the undo.</returns>
-    public ValueTask EraseAsync(StorageTransaction transaction, IndexKey key, ulong entryReference, TransactionSequence writer, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(transaction);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        _latch.EnterWrite();
-        try
-        {
-            // The full identity is known: the descent lands on the entry's leaf.
-            if (TryFindEntry(
-                BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, writer.Value),
-                EntryMatch.WrittenBy(entryReference, writer.Value),
-                out long leafId,
-                out int index))
-            {
-                using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
-                var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
-                writableNode.RemoveLeafEntry(index);
-                writable.MarkDirty();
-                if (writableNode.EntryCount == 0)
-                {
-                    _pruneQueue?.Add(_objectId, Name, leafId,
-                        new Separator(key.Encoded.Span.ToArray(), BTreeTiebreaker.Entry, entryReference, writer.Value), 0);
-                }
-            }
-        }
-        finally
-        {
-            _latch.ExitWrite();
-        }
-
-        return default;
-    }
+    public ValueTask EraseAsync(StorageTransaction transaction, IndexKey key, ulong entryReference,
+        BTreeEntryVersion version, CancellationToken cancellationToken = default)
+        => UndoEntryAsync(transaction, key, entryReference, version, null, cancellationToken);
 
     /// <summary>
-    /// Clears the deleter stamp of the entry mapping <paramref name="key"/> to
-    /// <paramref name="entryReference"/> when it equals <paramref name="deleter"/> —
-    /// the logical undo of an aborted writer's tombstone. Runs inside the given
-    /// physical bracket; a no-op when no matching entry exists.
+    /// Clears the given deleter on a record location whose creator the caller does not know.
+    /// Use the versioned overload for a row number.
     /// </summary>
     /// <param name="transaction">The physical storage bracket the undo rides.</param>
     /// <param name="key">The key of the tombstoned entry.</param>
@@ -713,36 +729,64 @@ public sealed partial class BTreeIndex
     /// <param name="deleter">The deleter stamp the entry must carry to be cleared.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
     /// <returns>A task representing the undo.</returns>
-    public ValueTask ClearDeleterAsync(StorageTransaction transaction, IndexKey key, ulong entryReference, TransactionSequence deleter, CancellationToken cancellationToken = default)
+    public ValueTask ClearDeleterAsync(StorageTransaction transaction, IndexKey key, ulong entryReference,
+        TransactionSequence deleter, CancellationToken cancellationToken = default)
+        => UndoEntryAsync(transaction, key, entryReference, null, deleter, cancellationToken);
+
+    /// <summary>
+    /// Clears the given deleter only on the named version. A stale or repeated undo has no effect.
+    /// </summary>
+    /// <param name="transaction">The physical storage bracket the undo rides.</param>
+    /// <param name="key">The key of the tombstoned entry.</param>
+    /// <param name="entryReference">The entry reference the key maps to.</param>
+    /// <param name="version">The writer and step to restore.</param>
+    /// <param name="deleter">The deleter stamp the entry must carry to be cleared.</param>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>A task representing the undo.</returns>
+    public ValueTask ClearDeleterAsync(StorageTransaction transaction, IndexKey key, ulong entryReference,
+        BTreeEntryVersion version, TransactionSequence deleter, CancellationToken cancellationToken = default)
+        => UndoEntryAsync(transaction, key, entryReference, version, deleter, cancellationToken);
+
+    private ValueTask UndoEntryAsync(StorageTransaction transaction, IndexKey key, ulong entryReference,
+        BTreeEntryVersion? version, TransactionSequence? deleter, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         cancellationToken.ThrowIfCancellationRequested();
-
         _latch.EnterWrite();
         try
         {
-            // The deleter is not part of the order: look among the reference's
-            // versions, newest first — the only one an aborted deleter can have
-            // stamped is the reference's newest (TryFindNewestEntry).
-            if (TryFindNewestEntry(
-                key.Encoded.Span,
-                entryReference,
-                EntryMatch.DeletedBy(entryReference, deleter.Value),
-                out long leafId,
-                out int index))
+            long leafId;
+            int index;
+            if (version is { } exact)
             {
-                using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
-                var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
-                writableNode.SetDeleter(index, 0);
-                writable.MarkDirty();
+                var position = BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, exact.Writer.Value, exact.Step);
+                using var handle = DescendToLeaf(position, null);
+                leafId = (long)handle.Id;
+                var leaf = OpenNode(handle.Page.AsBodySpan(), leafId);
+                index = leaf.FindLowerBound(position);
+                if (index == leaf.EntryCount || leaf.CompareToEntry(position, index) != 0
+                    || deleter.HasValue && leaf.GetDeleter(index) != deleter.Value.Value)
+                { return default; }
             }
-        }
-        finally
-        {
-            _latch.ExitWrite();
-        }
+            else if (!TryFindVersion(key.Encoded.Span, entryReference, deleter!.Value.Value, out leafId, out index))
+            { return default; }
 
-        return default;
+            using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
+            var node = OpenNode(writable.Page.AsBodySpan(), leafId);
+            if (deleter.HasValue) { node.SetDeleter(index, 0); }
+            else
+            {
+                node.RemoveLeafEntry(index);
+                if (node.EntryCount == 0)
+                {
+                    _pruneQueue?.Add(_objectId, Name, leafId, new Separator(key.Encoded.Span.ToArray(),
+                        BTreeTiebreaker.Entry, entryReference, version!.Value.Writer.Value, version.Value.Step), 0);
+                }
+            }
+            writable.MarkDirty();
+            return default;
+        }
+        finally { _latch.ExitWrite(); }
     }
 
     internal (long Removed, bool Completed) PruneLeaf(TransactionSequence bound, CancellationToken cancellationToken)
@@ -1061,162 +1105,6 @@ public sealed partial class BTreeIndex
         finally { _latch.ExitRead(); }
     }
 
-    /// <summary>
-    /// Copies a bounded batch, re-descending strictly past the last examined identity.
-    /// Invisible entries consume the examination limit; no physical position survives a call.
-    /// </summary>
-    internal void ReadCursorBatch(BTreeCursor cursor, CancellationToken cancellationToken)
-    {
-        // Order: transaction/key locks (if any) -> tree latch -> page pin/pool monitor.
-        // Never acquire a transaction lock or await under the tree latch. Rollback takes
-        // the same latch exclusively; all page handles leave before the shared hold does.
-        _latch.EnterRead(cancellationToken);
-        try
-        {
-            bool reverse = cursor.Reverse;
-            var range = cursor.Range;
-            var continuation = cursor.Continuation;
-            var boundary = cursor.Boundary;
-            var bound = reverse ? range.End : range.Start;
-            ReadOnlySpan<byte> boundKey = bound.HasValue ? bound.Value.Encoded.Span : default;
-            var position = boundary is not null ? boundary.AsSearchKey() : continuation is { } last
-                ? BTreeSearchKey.AtEntry(last.Key, last.EntryReference, last.Writer)
-                : (reverse ? range.IsEndInclusive : !range.IsStartInclusive)
-                    ? BTreeSearchKey.AfterKey(boundKey) : BTreeSearchKey.AtKey(boundKey);
-            long leafId = DescendWithFence(position, bound.HasValue || continuation.HasValue || boundary is not null,
-                reverse, cursor, cancellationToken, out var leafBoundary);
-            int examined = 0;
-            bool firstLeaf = true;
-
-            while (leafId >= 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                using var handle = _storage.PageManager.GetPage((PageId)leafId);
-                cursor.PagesVisited++;
-                var node = OpenNode(handle.Page.AsBodySpan(), leafId);
-                int index = reverse ? node.EntryCount - 1 : 0;
-                if (firstLeaf && (bound.HasValue || continuation.HasValue || boundary is not null))
-                {
-                    index = node.FindLowerBound(position);
-                    if (reverse) { index--; }
-                    else if (boundary is null && continuation.HasValue && index < node.EntryCount && node.CompareToEntry(position, index) == 0) { index++; }
-                }
-                if (index < 0 || index >= node.EntryCount)
-                {
-                    // Undo can leave arbitrarily long chains of empty leaves. Yield after
-                    // one empty leaf. A separator is a logical fence even after its source
-                    // entry is erased: resume at it, never at a retained physical page id.
-                    // On a later leaf we have made identity progress; the next descent can
-                    // move past that exhausted leaf's fence before visiting the empty chain.
-                    if (firstLeaf)
-                    {
-                        cursor.Continuation = null;
-                        if (leafBoundary is { } fence)
-                        {
-                            cursor.Boundary = CopyFence(fence);
-                            cursor.PagesVisited++;
-                        }
-                        else { cursor.Boundary = null; }
-                        cursor.Completed = leafBoundary is null;
-                    }
-                    return;
-                }
-                firstLeaf = false;
-                int lastExamined = -1;
-                bool lastVisible = false;
-                for (; index >= 0 && index < node.EntryCount; index += reverse ? -1 : 1)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var key = node.GetKey(index);
-                    if (IsPastEnd(key, range, reverse))
-                    {
-                        cursor.Completed = true;
-                        return;
-                    }
-                    cursor.EntriesExamined++;
-                    examined++;
-                    bool visible = IsEntryVisible(node, index, cursor.Snapshot);
-                    lastExamined = index;
-                    lastVisible = visible;
-                    if (visible || examined == BTreeCursor.ExaminationLimit)
-                    {
-                        // Own the key before releasing the pin. Keep an invisible identity
-                        // only at the work boundary, so long dead runs allocate per batch.
-                        var entry = new BTreeCursor.Entry(key.ToArray(), node.GetEntryReference(index), node.GetWriter(index));
-                        cursor.Continuation = entry;
-                        cursor.Boundary = null;
-                        if (visible) { cursor.Add(entry, node.GetPayload(index)); }
-                    }
-                    if (cursor.Count == (cursor.BatchSizeOverride > 0 ? cursor.BatchSizeOverride : cursor.ReadLimit) ||
-                        examined == BTreeCursor.ExaminationLimit)
-                    {
-                        // The next entry can already show that this one was the last. A lookup with
-                        // one result then needs no second descent.
-                        int next = index + (reverse ? -1 : 1);
-                        cursor.Completed = next >= 0 && next < node.EntryCount
-                            ? IsPastEnd(node.GetKey(next), range, reverse) : (reverse ? node.PrevLeaf : node.NextLeaf) < 0;
-                        return;
-                    }
-                }
-                if (lastExamined >= 0 && !lastVisible)
-                {
-                    cursor.Continuation = new BTreeCursor.Entry(node.GetKey(lastExamined).ToArray(),
-                        node.GetEntryReference(lastExamined), node.GetWriter(lastExamined));
-                    cursor.Boundary = null;
-                }
-                leafId = reverse ? node.PrevLeaf : node.NextLeaf;
-            }
-            cursor.Completed = true;
-        }
-        finally { _latch.ExitRead(); }
-    }
-
-    private static bool IsPastEnd(ReadOnlySpan<byte> key, in IndexKeyRange range, bool reverse)
-    {
-        if ((reverse ? range.Start : range.End) is not { } end) { return false; }
-        int comparison = key.SequenceCompareTo(end.Encoded.Span);
-        return (reverse ? comparison < 0 : comparison > 0) ||
-            comparison == 0 && !(reverse ? range.IsStartInclusive : range.IsEndInclusive);
-    }
-
-    private Separator CopyFence((long PageId, int Slot) fence)
-    {
-        using var page = _storage.PageManager.GetPage((PageId)fence.PageId);
-        return Separator.FromNode(OpenNode(page.Page.AsBodySpan(), fence.PageId), fence.Slot);
-    }
-
-    private long DescendWithFence(in BTreeSearchKey position, bool bounded, bool reverse, BTreeCursor? cursor,
-        CancellationToken cancellationToken, out (long PageId, int Slot)? leafBoundary)
-    {
-        long current = RootPageId;
-        leafBoundary = null;
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            using var handle = _storage.PageManager.GetPage((PageId)current);
-            if (cursor is not null) { cursor.PagesVisited++; }
-            var node = OpenNode(handle.Page.AsBodySpan(), current);
-            if (node.IsLeaf) { return current; }
-            int slot = bounded ? node.FindChildSlot(position) : reverse ? node.EntryCount - 1 : -1;
-            // Reverse positions are exclusive (an inclusive upper key uses +inf).
-            // Equality with a separator therefore belongs in its left child.
-            if (bounded && reverse && slot >= 0 && node.CompareToSeparator(position, slot) == 0) { slot--; }
-            int fence = reverse ? slot : slot + 1;
-            if (fence >= 0 && fence < node.EntryCount) { leafBoundary = (current, fence); }
-            current = node.GetChildAt(slot);
-        }
-    }
-
-    /// <summary>
-    /// Whether the key has a live entry (deleter stamp zero) in the LATEST state —
-    /// the unique check, which runs under the key's exclusive lock. A key's live
-    /// version can sit anywhere among its dead ones, so the check reads the key's
-    /// entries from <c>(key, -inf)</c> until it finds a live one or passes the key:
-    /// one descent, then a walk over the run on consecutive leaves. Bounding that
-    /// walk needs dead versions pruned (#1195).
-    /// </summary>
-    private bool HasLiveEntry(ReadOnlySpan<byte> key) => TryFindEntry(BTreeSearchKey.AtKey(key), EntryMatch.Live, out _, out _);
-
     private int CheckUniqueAndPrune(StorageTransaction transaction, in BTreeSearchKey position, long leafId,
         TransactionSequence bound, TransactionSnapshot? heldSnapshot, CancellationToken cancellationToken)
     {
@@ -1296,140 +1184,48 @@ public sealed partial class BTreeIndex
         return (at, previous, next, left, right);
     }
 
-    /// <summary>
-    /// Finds the first entry at or after <paramref name="start"/> that still shares
-    /// its prefix — the key, plus the entry reference and writer when
-    /// <paramref name="start"/> names them — and that <paramref name="match"/>
-    /// accepts. The descent lands on the leaf whose range holds
-    /// <paramref name="start"/>; the walk follows the leaf chain until an entry leaves
-    /// the prefix. For a full identity that is at most one entry (identities are
-    /// unique); for a key, its whole run (a reference's versions are read newest
-    /// first instead, <see cref="TryFindNewestEntry"/>). The caller holds the tree
-    /// latch, so the returned position stays valid while it acts on it.
-    /// </summary>
-    private bool TryFindEntry(in BTreeSearchKey start, in EntryMatch match, out long leafId, out int index)
+    // Writer sequence orders entries, not commits. A reference has at most one live
+    // entry and at most one visible to a given snapshot. Either may precede dead versions.
+    // A null deleter selects the last physical mapping for ReplacePayloadAsync.
+    private bool TryFindVersion(ReadOnlySpan<byte> key, ulong reference, ulong? deleter, out long leafId, out int index)
     {
-        leafId = Descend(start, null);
-        bool firstLeaf = true;
-
-        while (leafId >= 0)
-        {
-            long nextLeaf;
-
-            using (var handle = _storage.PageManager.GetPage((PageId)leafId))
-            {
-                var node = OpenNode(handle.Page.AsBodySpan(), leafId);
-                nextLeaf = node.NextLeaf;
-                index = firstLeaf ? node.FindLowerBound(start) : 0;
-                firstLeaf = false;
-
-                for (; index < node.EntryCount; index++)
-                {
-                    if (!SharesPrefix(node, index, start))
-                    {
-                        leafId = -1;
-                        index = -1;
-                        return false; // walked past the prefix
-                    }
-
-                    if (match.Accepts(node, index))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            leafId = nextLeaf; // the prefix may continue on the next leaf
-        }
-
-        index = -1;
-        return false;
-    }
-
-    /// <summary>
-    /// Finds the newest version of <paramref name="entryReference"/> under
-    /// <paramref name="key"/> that <paramref name="match"/> accepts, reading the
-    /// reference's versions from the last one backward: the descent goes to the
-    /// position after the reference's last version
-    /// (<see cref="BTreeSearchKey.AfterReference"/>), and the walk follows the leaf
-    /// chain leftward until an entry leaves the reference.
-    /// </summary>
-    /// <remarks>
-    /// The newest version is the one delete and clear-deleter want. A record slot holds
-    /// one version at a time, and an engine reuses a slot under the same key only after
-    /// the version purge reclaimed the slot's previous version, which needs that
-    /// version's deleter committed below every active transaction. Every version of a
-    /// reference but the newest therefore carries a committed deleter: the newest is
-    /// the only one that can be live, and the only one an in-flight or aborting deleter
-    /// can have stamped. The lookup is then one descent, however many dead versions a
-    /// reused slot has left under the key until they are pruned (#1195). When the
-    /// newest does not match — a replayed or stale undo, which is a no-op — the walk
-    /// reads the older versions too, so the result never depends on that invariant;
-    /// only the cost does.
-    /// </remarks>
-    private bool TryFindNewestEntry(ReadOnlySpan<byte> key, ulong entryReference, in EntryMatch match, out long leafId, out int index)
-    {
-        var end = BTreeSearchKey.AfterReference(key, entryReference);
-        var prefix = BTreeSearchKey.AtReference(key, entryReference);
+        var end = BTreeSearchKey.AfterReference(key, reference);
         leafId = Descend(end, null);
-        bool firstLeaf = true;
+        return FindVersionBackward(key, reference, deleter, ref leafId, out index);
+    }
 
+    private bool FindVersionBackward(ReadOnlySpan<byte> key, ulong reference, ulong? deleter,
+        ref long leafId, out int index)
+    {
+        var end = BTreeSearchKey.AfterReference(key, reference);
+        bool first = true;
         while (leafId >= 0)
         {
-            long previousLeaf;
-
-            using (var handle = _storage.PageManager.GetPage((PageId)leafId))
-            {
-                var node = OpenNode(handle.Page.AsBodySpan(), leafId);
-                previousLeaf = node.PrevLeaf;
-
-                // On the first leaf, the entries before the end position; on every
-                // earlier leaf, all of them. An undo can leave a leaf empty, and the
-                // walk then simply moves on to the leaf before it.
-                index = (firstLeaf ? node.FindLowerBound(end) : node.EntryCount) - 1;
-                firstLeaf = false;
-
-                for (; index >= 0; index--)
-                {
-                    if (!SharesPrefix(node, index, prefix))
-                    {
-                        leafId = -1;
-                        index = -1;
-                        return false; // walked past the reference's first version
-                    }
-
-                    if (match.Accepts(node, index))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            leafId = previousLeaf; // the reference's versions may continue on the leaf before
+            using var handle = _storage.PageManager.GetPage((PageId)leafId);
+            var node = OpenNode(handle.Page.AsBodySpan(), leafId);
+            int limit = first ? node.FindLowerBound(end) : node.EntryCount;
+            index = FindVersion(node, limit, key, reference, deleter);
+            if (index >= 0) { return true; }
+            if (index == pastReference) { break; }
+            first = false;
+            leafId = node.PrevLeaf;
         }
-
         index = -1;
         return false;
     }
 
-    /// <summary>
-    /// Whether leaf entry <paramref name="index"/> lies inside the prefix
-    /// <paramref name="start"/> names: the same key, and the same entry reference and
-    /// writer as far as <paramref name="start"/> carries them.
-    /// </summary>
-    private static bool SharesPrefix(in BTreeNode node, int index, in BTreeSearchKey start)
-    {
-        if (!node.GetKey(index).SequenceEqual(start.Key))
-        {
-            return false;
-        }
+    private const int pastReference = -2;
 
-        return start.Tiebreaker switch
+    // -1 means the run may continue on the preceding leaf.
+    private static int FindVersion(in BTreeNode node, int limit, ReadOnlySpan<byte> key, ulong reference, ulong? deleter)
+    {
+        for (int index = limit - 1; index >= 0; index--)
         {
-            BTreeTiebreaker.Reference => node.GetEntryReference(index) == start.EntryReference,
-            BTreeTiebreaker.Entry => node.GetEntryReference(index) == start.EntryReference && node.GetWriter(index) == start.Writer,
-            _ => true,
-        };
+            if (node.GetEntryReference(index) != reference || !node.GetKey(index).SequenceEqual(key))
+            { return pastReference; }
+            if (!deleter.HasValue || node.GetDeleter(index) == deleter.Value) { return index; }
+        }
+        return -1;
     }
 
     private static bool IsEntryVisible(in BTreeNode node, int index, TransactionSnapshot snapshot)
@@ -1443,12 +1239,12 @@ public sealed partial class BTreeIndex
         return deleter == 0 || !snapshot.IsVisible(new TransactionSequence(deleter));
     }
 
-    private void InsertCore(StorageTransaction transaction, ReadOnlySpan<byte> key, ulong entryReference, ulong writer, ulong deleter,
+    private void InsertCore(StorageTransaction transaction, ReadOnlySpan<byte> key, ulong entryReference, ulong writer, uint step, ulong deleter,
         ReadOnlySpan<byte> payload,
         bool unique = false, TransactionSequence pruneBound = default, CancellationToken cancellationToken = default, bool prune = false,
         TransactionSnapshot? heldSnapshot = null)
     {
-        var position = BTreeSearchKey.AtEntry(key, entryReference, writer);
+        var position = BTreeSearchKey.AtEntry(key, entryReference, writer, step);
         var path = new List<PathEntry>();
         long leafId = Descend(position, path);
         int? cachedAt = unique ? CheckUniqueAndPrune(transaction, position, leafId, pruneBound, heldSnapshot, cancellationToken) : null;
@@ -1462,19 +1258,9 @@ public sealed partial class BTreeIndex
         {
             var node = OpenNode(handle.Page.AsBodySpan(), leafId);
 
-            // An entry's identity is unique — the order is total only because it
-            // is, and a separator can only fall between two different entries.
-            // An equal entry would be in this leaf, at the insert position.
-            // PostgreSQL treats a duplicate heap TID the same way, as corruption
-            // (nbtsearch.c, _bt_binsrch_insert).
             at = cachedAt ?? node.FindLowerBound(position);
-            if (at < node.EntryCount && node.CompareToEntry(position, at) == 0)
-            {
-                throw new IndexException(
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexInsertCoreIndex, Name, entryReference, writer));
-            }
-
-            int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
+            CheckIdentity(node, at, position);
+            int needed = BTreeNode.LeafEntrySize(key.Length, step, payload.Length);
             fits = needed <= node.FreeSpace;
 
             // Undo removals (erase, purge) orphan entry bytes. A leaf they fill is
@@ -1487,8 +1273,9 @@ public sealed partial class BTreeIndex
         if (!fits && !fitsAfterCompaction && prune && _pruneBound is not null)
         {
             // A full leaf gives up its dead entries before it splits.
+            int ignored = -1;
             fitsAfterCompaction = PruneFullLeaf(OpenNode(writable.Page.AsBodySpan(), leafId),
-                BTreeNode.LeafEntrySize(key.Length, payload.Length), (unique ? pruneBound : _pruneBound()).Value, ref at);
+                BTreeNode.LeafEntrySize(key.Length, step, payload.Length), (unique ? pruneBound : _pruneBound()).Value, ref at, ref ignored);
         }
         if (!fits && !fitsAfterCompaction)
         {
@@ -1500,14 +1287,23 @@ public sealed partial class BTreeIndex
         var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
         if (fitsAfterCompaction)
         {
-            RebuildLeaf(ref writableNode, writableNode.EntryCount, writableNode.PrevLeaf, writableNode.NextLeaf);
+            CompactLeaf(writableNode);
         }
 
-        writableNode.InsertLeafEntry(at, key, entryReference, writer, deleter, payload);
+        writableNode.InsertLeafEntry(at, key, entryReference, writer, step, deleter, payload);
         writable.MarkDirty();
     }
 
-    private static bool PruneFullLeaf(BTreeNode leaf, int needed, ulong bound, ref int at)
+    private void CheckIdentity(in BTreeNode node, int at, in BTreeSearchKey position)
+    {
+        if (at < node.EntryCount && node.CompareToEntry(position, at) == 0)
+        {
+            throw new IndexException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.BTreeIndexInsertCoreIndex, Name, position.EntryReference, position.Writer, position.Step));
+        }
+    }
+
+    private static bool PruneFullLeaf(BTreeNode leaf, int needed, ulong bound, ref int at, ref int old)
     {
         int prunable = leaf.GetPrunableBytes(bound);
         if (prunable < leaf.Body.Length / 8 || needed > leaf.FreeSpace + leaf.OrphanedLeafBytes + prunable)
@@ -1520,6 +1316,7 @@ public sealed partial class BTreeIndex
             if (dead == 0 || dead >= bound) { continue; }
             leaf.RemoveLeafEntry(index);
             if (index < at) { at--; }
+            if (index < old) { old--; }
         }
         return true;
     }
@@ -1553,31 +1350,39 @@ public sealed partial class BTreeIndex
     /// </summary>
     private long Descend(in BTreeSearchKey key, List<PathEntry>? path)
     {
+        using var handle = DescendToLeaf(key, path);
+        return (long)handle.Id;
+    }
+
+    private StoragePageHandle DescendToLeaf(in BTreeSearchKey key, List<PathEntry>? path)
+    {
         DescentStarted?.Invoke();
         long current = RootPageId;
-
         while (true)
         {
-            using var handle = _storage.PageManager.GetPage((PageId)current);
-            var node = OpenNode(handle.Page.AsBodySpan(), current);
-
-            if (node.IsLeaf)
+            var handle = _storage.PageManager.GetPage((PageId)current);
+            try
             {
-                return current;
+                var node = OpenNode(handle.Page.AsBodySpan(), current);
+                if (node.IsLeaf) { return handle; }
+                int slot = node.FindChildSlot(key);
+                path?.Add(new PathEntry(current, slot));
+                current = node.GetChildAt(slot);
             }
-
-            int slot = node.FindChildSlot(key);
-            path?.Add(new PathEntry(current, slot));
-            current = node.GetChildAt(slot);
+            catch
+            {
+                handle.Dispose();
+                throw;
+            }
+            handle.Dispose();
         }
     }
 
     private void SplitLeaf(StorageTransaction transaction, List<PathEntry> parentPath, StoragePageHandle leafHandle,
         int at, in BTreeSearchKey position, ulong deleter, ReadOnlySpan<byte> payload,
-        CancellationToken cancellationToken, bool replacing = false)
+        CancellationToken cancellationToken, bool replacing = false, int tombstone = -1)
     {
         long leafId = (long)leafHandle.Id;
-        int incomingSize = BTreeNode.LeafEntrySize(position.Key.Length, payload.Length);
         var leaf = OpenNode(leafHandle.Page.AsBodySpan(), leafId);
         int count = leaf.EntryCount;
         if (count < 2)
@@ -1586,12 +1391,14 @@ public sealed partial class BTreeIndex
             throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
         }
 
-        bool endOfRun = at == count && leaf.GetKey(0).SequenceEqual(position.Key)
-            && (leaf.NextLeaf < 0 || IsEndOfRun(parentPath, position.Key));
-        int mid = ChooseLeafSplit(leaf, at, endOfRun, position, incomingSize, replacing);
-        var separator = BTreeEntryOrder.BuildSeparator(leaf, mid - 1, mid);
-        EnsureLeafSeparator(leaf, leafId, mid, separator);
-        bool goesLeft = IsBeforeSeparator(position, separator.AsSearchKey());
+        var entries = new SplitEntries(leaf, at, new BTreeNode.LeafEntry(position, deleter, payload), replacing, tombstone);
+        bool append = at == count && (leaf.NextLeaf < 0
+            || leaf.GetKey(0).SequenceEqual(position.Key) && IsEndOfRun(parentPath, position.Key));
+        int mid = append ? at : ChooseLeafSplit(entries);
+        var lastLeft = entries[mid - 1].Position;
+        var firstRight = entries[mid].Position;
+        var separator = BTreeEntryOrder.BuildSeparator(lastLeft, firstRight);
+        EnsureLeafSeparator(lastLeft, firstRight, leafId, mid, separator);
 
         // Under the existing tree write latch, take only fail-fast page locks. Keep
         // the pins too: re-pinning after publication could fail under pool pressure.
@@ -1620,22 +1427,28 @@ public sealed partial class BTreeIndex
             var left = BTreeNode.Initialize(staged, BTreeNode.LeafKind);
             left.PrevLeaf = leaf.PrevLeaf;
             left.NextLeaf = siblingId;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < entries.Count; i++)
             {
-                if (replacing && i == at) { continue; }
+                var entry = entries[i];
                 var half = i < mid ? left : sibling;
-                half.InsertLeafEntry(half.EntryCount, leaf.GetKey(i), leaf.GetEntryReference(i),
-                    leaf.GetWriter(i), leaf.GetDeleter(i), leaf.GetPayload(i));
+                if (entry.Footprint - BTreeNode.DirectorySlotSize > half.FreeSpace)
+                {
+                    throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
+                }
+                entry.AppendTo(half);
             }
 
-            // Include the incoming entry before publication. A retry on the live
-            // tree would introduce another fallible pin and cancellation point.
-            var target = goesLeft ? left : sibling;
-            if (incomingSize > target.FreeSpace)
+            // Locate the tombstone by identity in the final order. The root's
+            // lower half moves to a newly allocated page when the root grows.
+            bool report = tombstone >= 0 && _pruneQueue is not null;
+            bool movedRight = false;
+            int deleted = -1;
+            if (report)
             {
-                throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
+                var old = leaf.GetLeafEntry(tombstone).Position;
+                movedRight = !IsBeforeSeparator(old, separator.AsSearchKey());
+                deleted = (movedRight ? sibling : left).FindLowerBound(old);
             }
-            target.InsertLeafEntry(goesLeft ? at : at - mid, position.Key, position.EntryReference, position.Writer, deleter, payload);
 
             InsertIntoParent(parents, pages.AsSpan(1), left, separator, siblingId, sibling, cancellationToken);
             staged.CopyTo(leaf.Body);
@@ -1646,6 +1459,11 @@ public sealed partial class BTreeIndex
             }
             leafHandle.MarkDirty();
             siblingHandle.MarkDirty();
+            if (report)
+            {
+                var page = movedRight ? siblingHandle : parents.Length == 0 ? pages[1] : leafHandle;
+                ReportDelete(new BTreeNode(page.Page.AsBodySpan()), (long)page.Id, deleted);
+            }
             IndexEventSource.Log.PageSplit(_storage, Name, leafId, leaf: true, count);
 
             for (int i = parents.Length - 1; i >= 0 && parents[i].Promoted is not null; i--)
@@ -1676,12 +1494,8 @@ public sealed partial class BTreeIndex
             step.EntryCount = parent.EntryCount;
             EnsureSeparatorOrder(parent, id, step.Position, separator);
             int needed = BTreeNode.InternalEntrySize(separator.Key.Length, separator.Tiebreaker);
-            if (needed > parent.FreeSpace && needed <= parent.FreeSpace + parent.OrphanedInternalBytes)
-            {
-                CompactInternal(parent);
-                step.Handle.MarkDirty();
-            }
-            if (needed <= parent.FreeSpace)
+            // Repack only after the sibling allocations and last cancellation check.
+            if (needed <= parent.FreeSpace || needed <= parent.FreeSpace + parent.OrphanedInternalBytes)
             {
                 return path.Count - depth;
             }
@@ -1698,80 +1512,68 @@ public sealed partial class BTreeIndex
         return path.Count + 2;
     }
 
-    /// <summary>
-    /// Chooses where a full leaf splits: the number of entries that stay on the left.
-    /// Appends to the tree, or to a leaf containing only the incoming key whose
-    /// upper fence proves its duplicate run ends here, keep the last existing entry
-    /// on the right to supply that side of the separator. Since the insertion slot
-    /// is after every entry, equality with the first key proves the whole page,
-    /// including the new item, has one value. These choices are retained when the
-    /// incoming entry fits its half; otherwise the nearest midpoint admitting it
-    /// is chosen by entry footprints, since orphaned bytes do not survive a split.
-    /// This adapts PostgreSQL's rightmost and
-    /// single-value strategies (<c>nbtsplitloc.c:287-292,971,987-1033</c>): its
-    /// single-value strategy also requires the whole page, including the new item,
-    /// to contain duplicates. Both existing halves must be nonempty; the incoming
-    /// entry is staged on the selected side.
-    /// </summary>
-    private static int ChooseLeafSplit(in BTreeNode leaf, int at, bool endOfRun,
-        in BTreeSearchKey position, int incomingSize, bool replacing)
+    // Read the final order without moving the original leaf or materializing its entries.
+    private readonly ref struct SplitEntries
     {
-        int count = leaf.EntryCount;
-        int preferred = endOfRun || at == count && leaf.NextLeaf < 0 ? count - 1 : count / 2;
-        int total = 0;
-        int preferredLeft = 0;
-        for (int i = 0; i < count; i++)
-        {
-            int size = BTreeNode.LeafEntrySize(leaf.GetKey(i).Length, leaf.GetPayload(i).Length) + BTreeNode.DirectorySlotSize;
-            // A replacement discounts the old entry on whichever half it lands in.
-            if (replacing && i == at) { size = 0; }
-            total += size;
-            if (i < preferred) { preferredLeft += size; }
-        }
-        int incoming = incomingSize + BTreeNode.DirectorySlotSize;
-        int capacity = leaf.Body.Length - 32;
-        if (FitsLeafHalf(leaf, preferred, at, position, preferredLeft, total, incoming, capacity)) { return preferred; }
+        private readonly BTreeNode _leaf;
+        private readonly int _at;
+        private readonly BTreeNode.LeafEntry _incoming;
+        private readonly int _added;
+        private readonly int _tombstone;
 
-        int best = preferred;
-        int distance = int.MaxValue;
-        int left = 0;
-        for (int mid = 1; mid < count; mid++)
+        internal SplitEntries(BTreeNode leaf, int at, BTreeNode.LeafEntry incoming, bool replacing, int tombstone)
         {
-            int i = mid - 1;
-            if (!replacing || i != at)
-            { left += BTreeNode.LeafEntrySize(leaf.GetKey(i).Length, leaf.GetPayload(i).Length) + BTreeNode.DirectorySlotSize; }
-            int candidateDistance = Math.Abs(mid - count / 2);
-            if (candidateDistance < distance && FitsLeafHalf(leaf, mid, at, position, left, total, incoming, capacity))
+            _leaf = leaf;
+            _at = at;
+            _incoming = incoming;
+            _added = replacing ? 0 : 1;
+            _tombstone = tombstone;
+        }
+
+        internal int Count => _leaf.EntryCount + _added;
+        internal int IncomingIndex => _at;
+
+        internal BTreeNode.LeafEntry this[int index]
+        {
+            get
             {
-                best = mid;
-                distance = candidateDistance;
+                if (index == _at) { return _incoming; }
+                int slot = index < _at ? index : index - _added;
+                var entry = _leaf.GetLeafEntry(slot);
+                return slot == _tombstone
+                    ? new BTreeNode.LeafEntry(entry.Position, _incoming.Position.Writer, entry.Payload)
+                    : entry;
             }
         }
-        // A fitting cut exists. If the cut at the incoming slot sends it
-        // to an overfull side, move one entry to the other side and send it
-        // there instead. That side held less than one incoming footprint and
-        // now needs at most three maximum footprints (3 * 2,078 < 8,064).
-        return best;
     }
 
-    private static bool FitsLeafHalf(in BTreeNode leaf, int mid, int at, in BTreeSearchKey position,
-        int left, int total, int incoming, int capacity)
+    // Grow the lighter half from its end. Each step commits a cut boundary
+    // on that side of the midpoint or crosses it. The last entry goes to
+    // the lighter side, giving the nearer of the two cuts around the middle.
+    private static int ChooseLeafSplit(SplitEntries entries)
     {
-        bool landsLeft = at < mid || at == mid && IsBeforeSeparator(position, BTreeEntryOrder.GetLeafSeparator(leaf, mid - 1, mid));
-        return incoming + (landsLeft ? left : total - left) <= capacity;
+        int low = 0, high = entries.Count;
+        int left = 0, right = 0;
+        while (low < high)
+        {
+            // On an exact tie give the extra entry to the side of the insertion.
+            if (left < right || left == right && entries.IncomingIndex <= low) { left += entries[low++].Footprint; }
+            else { right += entries[--high].Footprint; }
+        }
+        return low;
     }
 
     private static bool IsBeforeSeparator(in BTreeSearchKey position, in BTreeSearchKey separator)
     {
         int comparison = position.Key.SequenceCompareTo(separator.Key);
         return comparison < 0 || comparison == 0 && BTreeEntryOrder.CompareTiebreakers(
-            position, separator.Tiebreaker, separator.EntryReference, separator.Writer) < 0;
+            position, separator.Tiebreaker, separator.EntryReference, separator.Writer, separator.Step) < 0;
     }
 
     /// <summary>
     /// Uses the nearest upper separator as the leaf's high key. A strictly greater
     /// key proves this is the last leaf of the incoming key's run; an equal key with
-    /// a reference or writer tiebreaker means the run can continue to the right.
+    /// a reference, writer or step means the run can continue to the right.
     /// Retained separators remain valid fences after erase/purge, including when
     /// every entry in a neighbouring leaf has gone. No sibling-chain scan is needed.
     /// </summary>
@@ -1792,37 +1594,21 @@ public sealed partial class BTreeIndex
         return true; // No upper fence: the tree's rightmost leaf.
     }
 
-    private static void RebuildLeaf(ref BTreeNode leaf, int keepCount, long prevLeaf, long nextLeaf)
+    // Stage every directory read before changing the live body. A replacement leaves
+    // out its old slot and inserts the new entry immediately after the copy.
+    private static void CompactLeaf(BTreeNode leaf, int omit = -1, CancellationToken cancellationToken = default)
     {
-        int count = keepCount;
-        var keys = new byte[count][];
-        var references = new ulong[count];
-        var writers = new ulong[count];
-        var deleters = new ulong[count];
-        byte[][]? payloads = null;
-
-        for (int i = 0; i < count; i++)
+        Span<byte> packed = stackalloc byte[leaf.Body.Length];
+        var staging = BTreeNode.Initialize(packed, BTreeNode.LeafKind);
+        staging.PrevLeaf = leaf.PrevLeaf;
+        staging.NextLeaf = leaf.NextLeaf;
+        for (int i = 0; i < leaf.EntryCount; i++)
         {
-            keys[i] = leaf.GetKey(i).ToArray();
-            references[i] = leaf.GetEntryReference(i);
-            writers[i] = leaf.GetWriter(i);
-            deleters[i] = leaf.GetDeleter(i);
-            var payload = leaf.GetPayload(i);
-            if (!payload.IsEmpty)
-            {
-                payloads ??= new byte[count][];
-                payloads[i] = payload.ToArray();
-            }
+            if (i == omit) { continue; }
+            leaf.GetLeafEntry(i).AppendTo(staging);
         }
-
-        leaf = BTreeNode.Initialize(leaf.Body, BTreeNode.LeafKind);
-        leaf.PrevLeaf = prevLeaf;
-        leaf.NextLeaf = nextLeaf;
-
-        for (int i = 0; i < count; i++)
-        {
-            leaf.InsertLeafEntry(i, keys[i], references[i], writers[i], deleters[i], payloads?[i]);
-        }
+        cancellationToken.ThrowIfCancellationRequested();
+        packed.CopyTo(leaf.Body);
     }
 
     // Repacks an internal node whose removed children left bytes behind. Its content stays.
@@ -1858,6 +1644,8 @@ public sealed partial class BTreeIndex
         if (step.Promoted is null)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (BTreeNode.InternalEntrySize(separator.Key.Length, separator.Tiebreaker) > parent.FreeSpace)
+            { CompactInternal(parent); }
             parent.InsertInternalEntry(step.Position, separator.AsSearchKey(), siblingId);
             step.Handle.MarkDirty();
             return;
@@ -1961,11 +1749,12 @@ public sealed partial class BTreeIndex
     /// the caller's storage bracket rolls the split back.
     /// </summary>
     /// <exception cref="IndexException">The separator would not separate the two halves.</exception>
-    private void EnsureLeafSeparator(in BTreeNode leaf, long leafId, int mid, Separator separator)
+    private void EnsureLeafSeparator(in BTreeSearchKey lastLeft, in BTreeSearchKey firstRight,
+        long leafId, int mid, Separator separator)
     {
         var bound = separator.AsSearchKey();
 
-        if (leaf.CompareToEntry(bound, mid - 1) <= 0 || leaf.CompareToEntry(bound, mid) > 0)
+        if (!IsBeforeSeparator(lastLeft, bound) || IsBeforeSeparator(firstRight, bound))
         {
             throw InvariantViolated(
                 leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexEnsureLeafSeparatorIndex, Name, leafId, mid - 1, mid));
@@ -2036,85 +1825,6 @@ public sealed partial class BTreeIndex
     /// taken (<c>-1</c> for the leftmost child).
     /// </summary>
     private readonly record struct PathEntry(long PageId, int Slot);
-
-    private enum EntryMatchKind : byte
-    {
-        AnyOf,
-        Live,
-        LiveOf,
-        WrittenBy,
-        DeletedBy,
-    }
-
-    /// <summary>
-    /// Which of the entries a lookup walks it wants: an allocation-free predicate for
-    /// <see cref="TryFindEntry"/>.
-    /// </summary>
-    [global::System.Diagnostics.DebuggerDisplay("EntryMatch")]
-    [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Indexing.BTreeIndex.EntryMatch.DebugView))]
-    private readonly struct EntryMatch
-    {
-        private readonly EntryMatchKind _kind;
-        private readonly ulong _entryReference;
-        private readonly ulong _stamp;
-
-        private EntryMatch(EntryMatchKind kind, ulong entryReference, ulong stamp)
-        {
-            _kind = kind;
-            _entryReference = entryReference;
-            _stamp = stamp;
-        }
-
-        /// <summary>
-        /// Any live entry (deleter stamp zero) — the unique check's latest-state test.
-        /// </summary>
-        internal static EntryMatch Live => new(EntryMatchKind.Live, 0, 0);
-
-        /// <summary>Any mapping to <paramref name="entryReference"/>, regardless of its stamps.</summary>
-        internal static EntryMatch AnyOf(ulong entryReference) => new(EntryMatchKind.AnyOf, entryReference, 0);
-
-        /// <summary>
-        /// The live mapping to <paramref name="entryReference"/> (deleter stamp zero), whoever
-        /// wrote it — the entry a delete tombstones.
-        /// </summary>
-        internal static EntryMatch LiveOf(ulong entryReference)
-            => new(EntryMatchKind.LiveOf, entryReference, 0);
-
-        /// <summary>
-        /// The mapping to <paramref name="entryReference"/> stamped by
-        /// <paramref name="writer"/> — the entry an erase removes.
-        /// </summary>
-        internal static EntryMatch WrittenBy(ulong entryReference, ulong writer)
-            => new(EntryMatchKind.WrittenBy, entryReference, writer);
-
-        /// <summary>
-        /// The mapping to <paramref name="entryReference"/> tombstoned by
-        /// <paramref name="deleter"/> — the entry a clear-deleter restores.
-        /// </summary>
-        internal static EntryMatch DeletedBy(ulong entryReference, ulong deleter)
-            => new(EntryMatchKind.DeletedBy, entryReference, deleter);
-
-        internal bool Accepts(in BTreeNode node, int index) => _kind switch
-        {
-            EntryMatchKind.AnyOf => node.GetEntryReference(index) == _entryReference,
-            EntryMatchKind.Live => node.GetDeleter(index) == 0,
-            EntryMatchKind.LiveOf => node.GetEntryReference(index) == _entryReference
-                && node.GetDeleter(index) == 0,
-            EntryMatchKind.WrittenBy => node.GetEntryReference(index) == _entryReference
-                && node.GetWriter(index) == _stamp,
-            EntryMatchKind.DeletedBy => node.GetEntryReference(index) == _entryReference
-                && node.GetDeleter(index) == _stamp,
-            _ => false,
-        };
-
-        private sealed class DebugView
-        {
-            public DebugView(global::Assimalign.Cohesion.Database.Indexing.BTreeIndex.EntryMatch value)
-            {
-                _ = value;
-            }
-        }
-    }
 
     private sealed class DebugView
     {

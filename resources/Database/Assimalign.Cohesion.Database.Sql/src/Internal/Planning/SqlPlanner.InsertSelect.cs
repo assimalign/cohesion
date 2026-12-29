@@ -46,10 +46,10 @@ internal sealed partial class SqlPlanner
             {
                 throw SqlPlanningException.IdentityViolation(target.Name, ErrorMessages.IdentityInsertForbidden);
             }
-            if (projections[i].HasUnresolvedResult) { SqlWindowBinding.Include(SqlWindowUsage.UnknownRead); }
+            if (projections[i].HasUnresolvedResult) { SqlStatementBinding.Include(SqlStatementUsage.UnknownRead); }
             var sourceType = projections[i].Type;
             // Write includes target domain checks after the source dependency test.
-            SqlWindowBinding.Assignment(target, sourceType, projections[i].Metadata?.DomainName, checkDomain: false);
+            SqlStatementBinding.Assignment(target, sourceType, projections[i].Metadata?.DomainName, checkDomain: false);
             if (target.Enum is { } enumeration && sourceType != DatabaseType.Null &&
                 projections[i].Expression is not (SqlLiteralExpression { LiteralType: SqlLiteralType.String } or SqlParameterExpression) &&
                 (projections[i].Metadata?.DomainName is not { } name || _functions.Types.Find(name)?.Enum != enumeration))

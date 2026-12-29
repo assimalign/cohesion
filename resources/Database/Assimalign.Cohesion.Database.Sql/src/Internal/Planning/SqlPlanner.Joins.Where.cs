@@ -12,7 +12,7 @@ internal sealed partial class SqlPlanner
     // brings the inputs of such a condition together gets it, so that it can use an index or a hash and hands fewer
     // rows to the next step. Only a condition that cannot fail goes there. The WHERE keeps all of its terms: it is
     // checked for each row that the join returns, also when the executor runs a step as it was written.
-    private SqlJoinPlan AddWhereConditions(SqlJoinPlan plan, bool pinFirst)
+    private SqlJoinPlan AddWhereConditions(SqlJoinPlan plan)
     {
         if (plan.Where is null || !plan.Steps.Exists(static step => step.Kind is SqlJoinType.Inner or SqlJoinType.Cross)) { return plan; }
         Dictionary<SqlJoinTree, (int Lowest, int Highest)>? ranges = null;
@@ -46,7 +46,7 @@ internal sealed partial class SqlPlanner
             var condition = Conjunction(terms);
             if (step is SqlLateralLoopStep) { steps.Add(step, step with { Kind = SqlJoinType.Inner, Condition = condition }); continue; }
             var access = !conditions.Seeks ? step.Access : SelectJoinAccessPath(plan.Bindings, plan.Columns, ColumnEqualities(condition), step.Binding,
-                maySwap: plan.Tree is null && !pinFirst && ReferenceEquals(step, plan.Steps[0]));
+                maySwap: plan.Tree is null && ReferenceEquals(step, plan.Steps[0]));
             steps.Add(step, new SqlWhereJoinStep(step, condition, access, conditions.Text));
         }
         // A lambda here would capture the steps, and its closure costs every join an allocation.

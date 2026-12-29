@@ -15,16 +15,34 @@ internal sealed partial class SqlPlanExecutor
     // A join compares the rows of its inputs with each other, or keeps them. So it gets only the rows of the key,
     // also in a run that reads the table. A table on its own passes all rows, and the condition is their first check.
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> ReadKeyedRows(SqlCatalogTable table,
-        SqlKeyedRowsPath path, bool isJoined, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token)
+        SqlKeyedRowsPath path, bool isJoined, SqlSubqueryValues? frame, SqlStatementContext statement, CancellationToken token, bool target = false)
     {
         var kept = statement.Metrics.BeginSpill().Kept ??= new SqlKeptRows(statement.Metrics, _definitions.StatementMemoryBudget);
-        if (kept.Begin(path, table) is { } scan)
+        if (kept.Begin(path, table, target) is { } scan)
         {
             statement.Metrics.AccessPath = "rows-by-key";
             return LookUpRows(scan, true, isJoined, frame, statement, token);
         }
-        statement.Metrics.AccessPath = "scan";
-        return isJoined && kept.Find(path) is { } unread ? LookUpRows(unread, false, true, frame, statement, token) : Scan(table, statement, token);
+        statement.Metrics.AccessPath = path is SqlKeyedIndexPath indexed ? $"seek:{indexed.Seek.Index.Name}" : "scan";
+        return isJoined && kept.Find(path) is { } unread ? LookUpRows(unread, false, true, frame, statement, token)
+            : KeyedSource(table, path, statement, token, target);
+    }
+
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyedSource(
+        SqlCatalogTable table, SqlKeyedRowsPath path, SqlStatementContext statement, CancellationToken token, bool target)
+        => path is SqlKeyedIndexPath indexed && TryResolveSeekTree(table, indexed.Seek.Index, out var tree)
+            ? SeekRows(table, indexed.Seek, tree, statement, token, target: target) : Scan(table, statement, token, target: target);
+
+    // A reservation can drop the kept rows in the middle of a run. The run then reads their source again and
+    // skips the returned rows, so both reads need one order. Another session can drop the index between them:
+    // the tree of the first read stays readable until the statement ends.
+    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> KeyedSource(SqlKeptScan scan,
+        SqlStatementContext statement, CancellationToken token)
+    {
+        if (scan.Path is not SqlKeyedIndexPath indexed) { return Scan(scan.Table, statement, token, target: scan.IsTarget); }
+        if (scan.Tree is null && TryResolveSeekTree(scan.Table, indexed.Seek.Index, out var tree)) { scan.Tree = tree; }
+        return scan.Tree is { } first ? SeekRows(scan.Table, indexed.Seek, first, statement, token, target: scan.IsTarget)
+            : Scan(scan.Table, statement, token, target: scan.IsTarget);
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> LookUpRows(SqlKeptScan scan, bool isKept,
@@ -37,7 +55,7 @@ internal sealed partial class SqlPlanExecutor
         if (TryHashOuterKey(scan.Path, ExecutionEvaluator(frame, token), token, out int? key))
         {
             if (key is not { } hash) { yield break; }
-            var rows = isKept ? scan.Open(Scan(scan.Table, statement, token)) : null;
+            var rows = isKept ? scan.Open(KeyedSource(scan, statement, token)) : null;
             int match = -1, unknown = -1;
             while (rows is not null && ReferenceEquals(scan.Rows, rows))
             {
@@ -57,7 +75,7 @@ internal sealed partial class SqlPlanExecutor
 
         // The key gives no lookup, or no rows are kept, or they were dropped. The scan passes the rows that
         // were kept up to the last one this run returned, and goes on with those that follow.
-        foreach (var row in Scan(scan.Table, statement, token))
+        foreach (var row in KeyedSource(scan, statement, token))
         {
             if (passed != 0) { passed -= TryHashRow(scan, row.Values, evaluator, out _) ? 1 : 0; }
             else if (!isJoined || key is not { } hash || CanMatch(scan, row.Values, hash, evaluator)) { yield return row; }

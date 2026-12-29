@@ -31,6 +31,10 @@ internal record SqlJoinPlan(
     /// <summary>The driving input of the first pair, independent of runtime index attachment.</summary>
     internal int FirstBinding { get; init; }
 
+    // In a flat join the first written input is always required. A proof of no result
+    // marks all inputs, regardless of which one would have driven the first step.
+    internal bool IsEmpty => Tree is null && Inputs.Count != 0 && Inputs[0].Access is SqlEmptyPath;
+
     internal Assimalign.Cohesion.Database.Indexing.BTreeRangeCount?[]? InputEstimates { get; init; }
 
     internal override IReadOnlyList<SqlProjection> OutputProjections => Projections;

@@ -18,9 +18,9 @@ internal sealed partial class SqlPlanner
         SqlBoundExpression? where, SqlExpressionEvaluator evaluator)
     {
         if (SelectTextAccess(table, select, projections, ordering, where, evaluator) is { } text) { return text; }
-        var original = SelectAccessPath(table, select.Where, HasOuterAccessScope ? evaluator : null, out var predicates);
+        var original = SelectAccessPath(table, where, delayLists: ordering.Count == 0 || _subquerySlots.Count != 0);
         if (HasOuterAccessScope) { return SelectOuterAccess(table, original, where); }
-        if (original is SqlIndexSeekPath { Index.IsUnique: true } unique && unique.EqualityValues.Count == unique.Index.ColumnNames.Count)
+        if (original is SqlIndexSeekPath { IsUniqueEquality: true } or SqlEmptyPath)
         { return original; }
         if (ordering.Count == 0 || _subquerySlots.Count != 0 || _queryScopes?.DeferQueryEvaluation == true ||
             ViewDefinitionBinding is not null || _inferringTableOutput && !_tableAsWithData || _commonTableState?.BindingUnused == true)
@@ -40,42 +40,38 @@ internal sealed partial class SqlPlanner
             int ordinal = OrderingOrdinal(ordering[i], table, projections);
             var metadata = table.Columns[ordinal];
             var collation = metadata.Collation ?? _catalog.DefaultCollation;
-            if (!(IsRangeSargable(metadata.Type.Type) || metadata.Type.Type is DatabaseType.Float32 or DatabaseType.Float64 or DatabaseType.Guid or DatabaseType.Binary) ||
+            if (metadata.Type.Type == DatabaseType.Json ||
                 !ordering[i].Collation.IsFixed || ordering[i].Collation.Resolve(null) != collation)
             { return original; }
         }
 
         var indexes = ViewImageState is { } image ? image.Snapshot.GetIndexes(table.ObjectId) : _catalog.GetPlanningIndexes(table.ObjectId);
         if (indexes.Count == 0) { return original; }
-        bool hasNullEquality = CollectOrderedNullEqualities(where, null);
         OrderedPrecheck?.Invoke(false);
         bool possible = false;
         for (int indexOrdinal = 0; indexOrdinal < indexes.Count; indexOrdinal++)
         {
             var index = indexes[indexOrdinal];
             OrderedIndexInspected?.Invoke(index);
-            if (MatchOrderedIndex(table, index, original, projections, ordering, where, predicates, hasNullEquality, out _, out _, out _)) { possible = true; break; }
+            if (MatchOrderedIndex(table, index, original, projections, ordering, where, out _, out _, out _)) { possible = true; break; }
         }
         OrderedPrecheck?.Invoke(true);
         if (!possible) { return original; }
         foreach (var projection in select.Columns)
         { if (RequiresRuntimeEvaluation(projection.Expression, evaluator)) { return original; } }
 
-        if (hasNullEquality) { CollectOrderedNullEqualities(where, predicates!); }
         OrderedCandidatesStarted?.Invoke();
         List<SqlIndexSeekPath>? candidates = null;
         for (int indexOrdinal = 0; indexOrdinal < indexes.Count; indexOrdinal++)
         {
             var index = indexes[indexOrdinal];
-            if (!MatchOrderedIndex(table, index, original, projections, ordering, where, predicates, hasNullEquality, out var seek, out var proof, out bool reverse)) { continue; }
-            seek = hasNullEquality ? TryBuildSeek(table, index, predicates!, out _, out _) : seek;
-            seek ??= new SqlIndexSeekPath(index, [], null, null);
+            if (!MatchOrderedIndex(table, index, original, projections, ordering, where, out var seek, out var proof, out bool reverse)) { continue; }
             if (candidates is null)
             {
                 candidates = original is SqlIndexSeekPath existing ? new(existing.Cost?.Alternatives ?? [existing]) : [];
             }
             candidates.RemoveAll(path => ReferenceEquals(path.Index, index));
-            candidates.Add(new SqlOrderedIndexPath(index, seek.EqualityValues, seek.Lower, seek.Upper, reverse, proof));
+            candidates.Add(new SqlOrderedIndexPath(index, seek?.Keys ?? SqlKeySet.All, reverse, proof));
         }
         if (candidates is null) { return original; }
         var ordered = candidates.Find(path => path is SqlOrderedIndexPath)!;
@@ -85,7 +81,6 @@ internal sealed partial class SqlPlanner
 
     private bool MatchOrderedIndex(SqlCatalogTable table, SqlCatalogIndex index, SqlAccessPath original,
         IReadOnlyList<SqlProjection> projections, IReadOnlyList<SqlBoundOrdering> ordering, SqlBoundExpression? where,
-        Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>? predicates, bool hasNullEquality,
         out SqlIndexSeekPath? seek, out string? proof, out bool reverse)
     {
         seek = null; proof = null; reverse = false;
@@ -106,20 +101,7 @@ internal sealed partial class SqlPlanner
             if (seek is not SqlPartialIndexSeekPath partial) { return false; }
             proof = partial.Proof;
         }
-        int equalityPrefix = seek?.EqualityValues.Count ?? 0;
-        if (hasNullEquality)
-        {
-            equalityPrefix = 0;
-            foreach (string name in index.ColumnNames)
-            {
-                int ordinal = FindColumnOrdinal(table, name);
-                bool fixedKey = OrderedNullEquality(where, ordinal);
-                if (predicates is not null && predicates.TryGetValue(ordinal, out var values))
-                { for (int i = 0; i < values.Count; i++) { fixedKey |= values[i].Op == SqlBinaryOperator.Equal; } }
-                if (!fixedKey) { break; }
-                equalityPrefix++;
-            }
-        }
+        int equalityPrefix = seek?.Keys.FixedCount ?? 0;
         // An equality-bound leading component may be omitted from ORDER BY. The
         // remaining requested keys must be a contiguous prefix of the suffix.
         // PostgreSQL pathkeys.c:720-814 flips direction AND NULL placement together.
@@ -149,36 +131,4 @@ internal sealed partial class SqlPlanner
     private static int OrderingOrdinal(SqlBoundOrdering order, SqlCatalogTable table, IReadOnlyList<SqlProjection> projections)
         => order.Key is SqlBoundColumn column ? column.Ordinal
             : projections[((SqlBoundSlot)order.Key).Ordinal - table.Columns.Count].ColumnOrdinal!.Value;
-
-    private static bool OrderedNullEquality(SqlBoundExpression? expression, int ordinal)
-    {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is SqlBoundLogical { IsOr: false } logical)
-        {
-            foreach (var term in logical.Operands) { if (OrderedNullEquality(term, ordinal)) { return true; } }
-            return false;
-        }
-        return expression is SqlBoundIsNull { IsNegated: false, Operand: SqlBoundColumn column } && column.Ordinal == ordinal;
-    }
-
-    // IS NULL fixes a key just as equality does. Keep this admission local to the
-    // new ordered path; ordinary SELECT/DML access selection retains its prior work.
-    private static bool CollectOrderedNullEqualities(SqlBoundExpression? expression,
-        Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>? predicates)
-    {
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is SqlBoundLogical { IsOr: false } logical)
-        {
-            bool found = false;
-            foreach (var term in logical.Operands) { found |= CollectOrderedNullEqualities(term, predicates); }
-            return found;
-        }
-        if (expression is not SqlBoundIsNull { IsNegated: false, Operand: SqlBoundColumn column }) { return false; }
-        if (predicates is not null)
-        {
-            if (!predicates.TryGetValue(column.Ordinal, out var values)) { predicates.Add(column.Ordinal, values = []); }
-            values.Add((SqlBinaryOperator.Equal, null));
-        }
-        return true;
-    }
 }

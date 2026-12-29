@@ -26,7 +26,7 @@ internal class SqlBoundFailure : SqlBoundExpression
     internal SqlBoundFailure(Func<object?> raise)
         : base(SqlBoundExpressionKind.Failure)
     {
-        SqlWindowBinding.Include(SqlWindowUsage.UnknownRead);
+        SqlStatementBinding.Include(SqlStatementUsage.UnknownRead);
         _raise = raise;
     }
 

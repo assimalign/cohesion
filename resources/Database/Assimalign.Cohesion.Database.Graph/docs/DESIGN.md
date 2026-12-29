@@ -74,7 +74,7 @@ The existing Graph event source reports each successful tightening exactly once:
 Catalog format 12 assigns method 4 to a named point index on one label or type and
 one property. The physical kind-3 definition has revision 4, the index name in
 the label field and an empty property key. Its object ID identifies one B-tree
-generation with a kind-4 root registration. Graph entities use format 8 and B-trees use format 3.
+generation with a kind-4 root registration. Graph entities use format 8 and B-trees use format 4.
 Invalid bounds fail decoding with CG06006. SHOW INDEXES gives POINT and
 NULL for analyzer, dimension and similarity. It omits the extent.
 
@@ -387,7 +387,8 @@ work even for small pages.
 
 Builds charge owner and key discovery, candidate visits, an analysis high-water
 mark, 192 KiB for build workspace, 64 bytes per length marker and 192 bytes plus
-encoded key and payload per posting. The build keeps the references of the elements in
+encoded key and payload per posting. One page of the build workspace covers source cursors
+until they close and the bulk writer starts. The build keeps the references of the elements in
 4 KiB steps, about 16 bytes for each record page, while the statement's memory has them
 left. A refusal of these makes the build slower and does not fail it.
 Maintenance charges each analyzed value,
@@ -491,7 +492,7 @@ that has the fewest left:
   time it has read four times as many postings. A complete count is at most four times what was
   read, so at most one more round follows it.
 - The cursor of the chosen trigram replaces the current one, so a seek holds one cursor batch at
-  a time and its reservation stays 8,192 bytes.
+  a time and reserves 8 KiB, rising to 16 KiB on the second result.
 
 What a seek has read pays for its counting: an entry counts in about 15 ns and a posting read
 with its node takes about 2 microseconds, so the 16 counts of a round cost less than the reads
@@ -663,7 +664,7 @@ and the default grants, storage on disk:
 
 The first release batch runs under the coordinator's index pruning gate. Each follow-up takes the
 same gate for reclamation alone. The shared page helper assumes the caller holds it. Graph uses
-catalog format 12, record format 8 and B-tree format 3. Build events 16 and 17 identify the database
+catalog format 12, record format 8 and B-tree format 4. Build events 16 and 17 identify the database
 and physical object. Event 17 includes the outcome. Event 18 reports a committed page count. Events
 22 to 24 track the release of that object. The events contain no indexed values.
 
@@ -970,8 +971,8 @@ index-kind bytes. Receipt checks use read-only lifecycle classification to deter
 liveness.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
 catalog v3 and B-tree page format 2 therefore reports only CK06101 in `Diagnostics`
-before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
-repeated opens preserve that order (FormatOrderIntegrationTests, #1809, #1644).
+before CG06019 could be reached. Page format 3 gives the same refusal. Clean and abruptly
+stopped images retain every byte across repeated opens (FormatOrderIntegrationTests).
 
 ## Unknown entity properties (#1249, #1738, GQ-D3)
 
@@ -3167,7 +3168,9 @@ in `C:/Source/repos/neo4j/neo4j`); no reference code is copied.
 
 Deterministic tests compare the existing reachability traversal's retained wide entity payloads
 with distance search over the same reachable set, and prove unchanged peak state for one versus
-128 parallel relationship types, using the minimum of three rounds. External benchmark digests
+128 parallel relationship types, using the minimum of three rounds. One shared 16 KiB
+adjacency cursor grant covers every successive range of a shortest-path search.
+External benchmark digests
 and SF10 measurements remain integration gates. GQL selectors, all-shortest output and richer
 predicate/path-history searches belong to GQ-SP2/SP3, with separately budgeted retained state;
 neither Graph.Language nor query planning changes here. No wire or disk format changes.
@@ -3632,7 +3635,7 @@ The [catalog](#catalog-definition-ownership) enforces declaration ownership.
 | `CG05031` | An internal statement lookup unexpectedly lacks its key; the statement boundary retains the KeyNotFoundException cause and reports a code-free internal-error message. Application function failures retain their existing CG05021 wrapper |
 | `CG05032` | EXCEPT/INTERSECT retained frames, rows and hash state exceed the statement memory budget |
 | `CG08021` | Query limits are nonpositive or exceed the configured engine ceilings; invalid engine ceilings use the same code in the configuration exception message |
-| `CK06101` | `Database.Indexing`'s code, carried unchanged: opening a database whose property-index pages are in a B-tree page format this engine does not read (formats 1 and 2, written before #1809) fails with "Database 'x' cannot be opened. CK06101: …", checked before any write, through a recovered preflight when replay is needed, preserving every file of clean and crashed databases (#1744) |
+| `CK06101` | `Database.Indexing`'s code, carried unchanged: opening a database whose property-index pages are in a B-tree page format this engine does not read (including formats 1, 2 and 3) fails with "Database 'x' cannot be opened. CK06101: …", checked before any write, through a recovered preflight when replay is needed, preserving every file of clean and crashed databases (#1744) |
 | `CK06001` | `Database.Storage`'s code, carried unchanged: opening a database whose file set is in another storage format (#1251) fails with "Database 'x' cannot be opened. CK06001: …", the storage's `StorageFormatException` as its inner exception, refused before its journal is read, so the files stay as they were |
 | `CK06003` | Storage corruption; `DatabaseCorruptionException` names the database and page, retains the storage cause, and advises restoration from a verified backup. Operations fail as `ExecutionFailure` on the wire. |
 
@@ -4867,10 +4870,12 @@ O(b log E + r) for b bounded cursor batches; only snapshot-visible references ar
 cause no record decodes. The instance-local IncidentRecordsDecoded counter proves this with
 leaf splits and minimum-of-three-round comparisons. The unfiltered list overload and engine
 materialization sort by relationship identity; the streaming overload specifies no cross-range
-ordering. Shared B+Tree cursors open without a page read and copy at most 64 visible entries per
-batch, examining at most 256 retained entries under each read-latch hold (#1542). Invisible runs
-and undo-empty leaves yield between batches too; cancellation is observed during latch acquisition and at page/entry
-reads. The executor merges single-type/direction streams by identity, preserving its deterministic
+ordering. Shared B+Tree cursors open without a page read. They probe one result, take up to 64,
+then finish the leaf that brings a batch to 64 results or 32 KiB (#1542). A 16 KiB reservation
+covers up to 63 adjacency keys plus a full final leaf, descriptors and merge state. Invisible
+runs yield at the 256-entry work threshold or the end of that leaf. Empty leaves also yield.
+Cancellation is checked during latch acquisition and on page and entry reads.
+The executor merges single-type/direction streams by identity, preserving its deterministic
 order while decoding and charging candidates incrementally. Only one decoded head per selected
 range is prefetched; stopping at the expansion budget closes all streams instead of loading the
 whole range. List-returning storage APIs still materialize the result their contract requires.
@@ -5025,7 +5030,7 @@ duplicate identities are refused. Reserving identities before insertion lets the
 changes before first publication. Formats 1 through 7 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-Graph uses record and tree-registration version 8, catalog version 12 and B-tree page format 3.
+Graph uses record and tree-registration version 8, catalog version 12 and B-tree page format 4.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires
@@ -5052,9 +5057,9 @@ physical statement rollback. They are physical
 infrastructure, so logical rollback leaves an unused tree available for recovery;
 logical property-index definitions remain stamped and determine visibility.
 
-The trees' pages carry `Database.Indexing`'s own B-tree page format (3 since #1809: entries
-ordered by key, record location and writer), which the index manager checks on each tree's root
-page when the store attaches it. The store opens after the coordinator's recovery scrub, so
+The index manager checks each root for B-tree page format 4 when the store attaches it.
+Entries sort by key, record location, writer and step. Each graph version has its own location
+and uses step zero. The store opens after the coordinator's recovery scrub, so
 `GraphStore.EnsureIndexFormat(storage)` makes the same check first from the registration records
 (zero-stamped, so the scrub never changes them) and the root pages, writing nothing. The Graph
 open of the storage calls it before recovery writes a page and refuses a database whose indexes use
@@ -5143,7 +5148,9 @@ latches. Writers follow transaction mutation gate -> database writer lock -> coo
 gate -> B+Tree latch -> page latches. Directory publication never holds _sync across an await.
 The merge disposes all cursors on exhaustion, cancellation or failure. BTreeCursor operations
 complete synchronously. OpenCursor is lazy and each move copies a bounded batch with cancellation
-(#1542). Each range reserves 8,192 bytes. Both scans check cancellation between postings. No tree
+(#1542). Each range reserves 8 KiB for its probe and up to 64 more entries. The second result
+raises this to 16 KiB before a move can fetch whole leaves. Exact-property ranges also reserve
+space for the composite keys. Both scans check cancellation between postings. No tree
 latch crosses graph record decoding or the priority queue merge. Anchor tests bound selected
 posting visits so background maintenance cannot disturb their measurements. A nonparallel,
 iteration-bounded stress test holds a posting cursor across replacement, commit/rollback and

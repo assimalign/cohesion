@@ -315,18 +315,19 @@ public sealed partial class SqlSortSpillConformanceTests
         (await session.ExecuteAsync("SELECT 1")).Status.ShouldBe(DatabaseResultStatus.Success);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Reference-observing catalogs retain the original set/inner refusal without temp I/O (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Reached reference callbacks retain the set/inner refusal without temp I/O (#1789)")]
     [InlineData(false, false)] [InlineData(true, false)] [InlineData(false, true)] [InlineData(true, true)]
     public async Task ExecuteAsync_SetInnerReferenceGate_ShouldKeepOriginal(bool inner, bool cte)
     {
-        // Arrange: even an unused callback can inspect aliases in a later CTE consumer.
+        // Arrange: a reached callback can inspect aliases across a materialization.
         var builder = SqlDatabaseEngine.CreateBuilder("set-inner-reference");
         builder.Options.TempDirectory = Path.Combine(_root, "reference-gate"); builder.Options.StatementMemoryBudget = 262144;
         builder.Functions.Add(SqlScalarFunction.Create<string, string, bool>("same_reference", ReferenceEquals));
         await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync(); await Seed(session);
         // Act
-        string sql = inner ? "SELECT u.id FROM u CROSS JOIN t" : "SELECT id FROM t UNION ALL SELECT id FROM t";
+        string sql = inner ? "SELECT u.id FROM u CROSS JOIN t WHERE same_reference(note,note)"
+            : "SELECT id FROM t WHERE same_reference(note,note) UNION ALL SELECT id FROM t";
         if (cte) { sql = "WITH c AS (" + sql + ") SELECT * FROM c"; }
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql));
         // Assert

@@ -22,12 +22,12 @@ public sealed partial class SqlSequenceGroupingTests
     [InlineData(1, 0, 51_200, 63_488)]
     [InlineData(1, 1, 296, 272)]
     [InlineData(1, 2, 40_296, 49_848)]
-    [InlineData(2, 0, 178_176, 169_984)]
-    [InlineData(2, 1, 127_176, 106_744)]
-    [InlineData(2, 2, 167_176, 156_344)]
-    [InlineData(3, 0, 318_508, 320_556)]
-    [InlineData(3, 1, 267_508, 247_116)]
-    [InlineData(3, 2, 307_508, 304_716)]
+    [InlineData(2, 0, 153_600, 145_408)]
+    [InlineData(2, 1, 102_600, 82_168)]
+    [InlineData(2, 2, 142_600, 131_768)]
+    [InlineData(3, 0, 293_932, 295_980)]
+    [InlineData(3, 1, 242_932, 222_540)]
+    [InlineData(3, 2, 282_932, 280_140)]
     public async Task Execute_BoundedSequenceSortCorpus_ShouldMatchOrdinaryAndSequencePeaks(
         int shape, int window, int ordinaryPeak, int sequencePeak)
     {

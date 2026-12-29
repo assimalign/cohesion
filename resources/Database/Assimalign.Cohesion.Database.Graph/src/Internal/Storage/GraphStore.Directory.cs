@@ -116,13 +116,15 @@ internal sealed partial class GraphStore
     {
         token.ThrowIfCancellationRequested();
         if (!_hasDirectory || !Indexes.TryGetIndex(nodesId, treeName, out var index)) { yield break; }
-        reserve?.Invoke(8192);
+        reserve?.Invoke(OpeningBytes());
+        byte results = 0;
         var cursor = index.OpenCursor(snapshot, IndexKeyRange.All, cancellationToken: token);
         try
         {
             while (cursor.MoveNextAsync(token).GetAwaiter().GetResult())
             {
                 token.ThrowIfCancellationRequested();
+                ReserveScan(reserve, ref results);
                 visit?.Invoke();
                 var key = cursor.CurrentKey.Encoded.Span;
                 if (key.Length != 8) { throw new StorageCorruptionException(ErrorMessages.DirectoryKeyInvalid); }

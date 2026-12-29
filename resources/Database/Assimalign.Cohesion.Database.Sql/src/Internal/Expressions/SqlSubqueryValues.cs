@@ -72,61 +72,77 @@ internal class SqlSubqueryValues
     internal void Admit(object?[] values, bool correlated, bool perExecution = false)
     {
         if (this is not BudgetedValues budgeted) { return; }
-        bool windowOwned = SqlWindowMemory.For(budgeted.Metrics) is not null;
-        if (windowOwned && (correlated || perExecution)) { return; }
         long bytes = SqlSelectMemory.VectorBytes(values);
-        if (!correlated && !perExecution)
-        {
-            for (var frame = _parent; frame is not null; frame = frame._parent)
-            { if (frame is BudgetedValues parentBudget) { budgeted = parentBudget; } }
-        }
-        if (windowOwned) { budgeted.PendingStatementBytes += bytes; return; }
+        if (!correlated && !perExecution) { AdmitIndependent(bytes); return; }
         budgeted.Metrics.ReservePlainSelectMemory(bytes, budgeted.Budget);
         if (correlated) { budgeted.CorrelatedBytes += bytes; }
         else { budgeted.StatementBytes += bytes; }
     }
 
-    internal long PendingStatementMemoryBytes
+    internal void AdmitIndependent(long bytes)
+    {
+        if (this is not BudgetedValues owner) { return; }
+        for (var frame = _parent; frame is not null && ReferenceEquals(frame.StatementValues, StatementValues); frame = frame._parent)
+        { if (frame is BudgetedValues parent) { owner = parent; } }
+        owner.Metrics.ReservePlainSelectMemory(bytes, owner.Budget);
+        owner.StatementBytes += bytes;
+    }
+
+    // Keys that come from the values of independent subqueries live as long as those values.
+    // False when no frame that shares them has memory of its own.
+    internal bool TryAdmitIndependent(long bytes)
+    {
+        for (var frame = this; frame is not null && ReferenceEquals(frame.StatementValues, StatementValues); frame = frame._parent)
+        {
+            if (frame is not BudgetedValues) { continue; }
+            frame.AdmitIndependent(bytes);
+            return true;
+        }
+        return false;
+    }
+
+    internal bool OwnsStatementValues => _parent is null || !ReferenceEquals(_parent.StatementValues, StatementValues);
+
+    internal SqlWindowMemory.Stage? Window => (this as BudgetedValues)?.ExpressionOwner;
+
+    internal long StatementMemoryBytes
     {
         get
         {
             BudgetedValues? owner = null;
             for (var frame = this; frame is not null; frame = frame._parent)
             { if (frame is BudgetedValues budgeted) { owner = budgeted; } }
-            return owner?.PendingStatementBytes ?? 0;
+            return owner?.StatementBytes ?? 0;
         }
     }
 
-    internal void AdmitPendingStatementMemory(long previousPending)
+    // Detach the final input row before sorting. A partition may retain values
+    // consumed by its aggregate until EndPartition, even across row changes.
+    internal WindowScope BeginWindow(SqlWindowMemory.Stage memory)
     {
-        BudgetedValues? owner = null;
-        for (var frame = this; frame is not null; frame = frame._parent)
-        { if (frame is BudgetedValues budgeted) { owner = budgeted; } }
-        if (owner is null) { return; }
-        // New independent vectors belong to the outermost registration frame.
-        // An inner window transfers only its own additions; earlier vectors stay
-        // on the still-live parent window ledger until that stage ends.
-        long bytes = owner.PendingStatementBytes - previousPending;
-        if (bytes == 0) { return; }
-        owner.Metrics.ReservePlainSelectMemory(bytes, owner.Budget);
-        owner.StatementBytes += bytes;
-        owner.PendingStatementBytes = previousPending;
+        if (this is not BudgetedValues budgeted || !HasCorrelatedQueries) { return default; }
+        EndRow();
+        budgeted.ExpressionOwner = memory;
+        return new WindowScope(this);
     }
 
-    // A refused transfer can retire any live independent set slot in this cache.
-    // The outermost frame holds a single statement reservation for them all. Free
-    // its already-paid part first, leaving earlier parent-window transfers intact.
-    internal bool ReleaseCachedVector(long bytes, long previousPending)
+    internal void EndRow()
     {
-        BudgetedValues? owner = null;
-        for (var frame = this; frame is not null; frame = frame._parent)
-        { if (frame is BudgetedValues budgeted) { owner = budgeted; } }
-        if (owner is null || bytes > owner.StatementBytes + (owner.PendingStatementBytes - previousPending)) { return false; }
-        long paid = Math.Min(bytes, owner.StatementBytes);
-        owner.StatementBytes -= paid;
-        owner.Metrics.ReleasePlainSelectMemory(paid);
-        owner.PendingStatementBytes -= bytes - paid;
-        return true;
+        Row = null;
+        Evaluated?.Clear();
+        ClearCorrelated(Window);
+    }
+
+    internal readonly struct WindowScope : IDisposable
+    {
+        private readonly SqlSubqueryValues? _frame;
+        internal WindowScope(SqlSubqueryValues frame) { _frame = frame; }
+        public void Dispose()
+        {
+            if (_frame is not BudgetedValues frame) { return; }
+            frame.EndRow();
+            frame.ExpressionOwner = null;
+        }
     }
 
     internal void ReleaseMemory(SqlWindowMemory? countMemory = null)
@@ -138,11 +154,13 @@ internal class SqlSubqueryValues
                 if (query.IsRowCount && TryGet(query.Slot, out var values)) { countMemory.ReleaseRow(values); }
             }
         }
-        if (_parent is null || !ReferenceEquals(_parent.StatementValues, StatementValues))
-        { foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); } }
+        if (OwnsStatementValues)
+        {
+            foreach (var pair in StatementValues) { SqlMembershipVector.For(pair.Value)?.Dispose(); }
+        }
         if (this is not BudgetedValues budgeted) { return; }
         budgeted.Metrics.ReleasePlainSelectMemory(budgeted.StatementBytes + budgeted.CorrelatedBytes);
-        budgeted.StatementBytes = 0; budgeted.CorrelatedBytes = 0; budgeted.PendingStatementBytes = 0;
+        budgeted.StatementBytes = 0; budgeted.CorrelatedBytes = 0; budgeted.ExpressionOwner = null;
     }
 
     private sealed class BudgetedValues : SqlSubqueryValues
@@ -150,7 +168,7 @@ internal class SqlSubqueryValues
         internal readonly SqlStatementMetrics Metrics;
         internal readonly long Budget;
         internal long StatementBytes;
-        internal long PendingStatementBytes;
+        internal SqlWindowMemory.Stage? ExpressionOwner;
         internal long CorrelatedBytes;
 
         internal BudgetedValues(SqlSubqueryValues? parent, int scope, IReadOnlyList<SqlSubqueryBinding> queries,
@@ -163,7 +181,7 @@ internal class SqlSubqueryValues
         if (ReferenceEquals(Row, row)) { return; }
         Row = row;
         Evaluated?.Clear();
-        ClearCorrelated(memory);
+        ClearCorrelated(memory ?? Window);
     }
 
     internal void ClearCorrelated(SqlWindowMemory? memory)
@@ -176,7 +194,7 @@ internal class SqlSubqueryValues
             if (TryGet(query.Slot, out var values))
             {
                 if (SqlMembershipVector.For(values) is { } vector) { vector.Dispose(); }
-                else { memory?.ReleaseRow(values); }
+                else { memory?.ReleaseSubquery(values); }
             }
             Clear(query.Slot);
         }

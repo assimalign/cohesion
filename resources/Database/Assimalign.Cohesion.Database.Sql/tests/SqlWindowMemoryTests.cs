@@ -43,6 +43,37 @@ public sealed class SqlWindowMemoryTests
         metrics.HashMemoryBytes.ShouldBe(0);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql] - A window that asks for its memory at once is refused without a trace or pays for its table once")]
+    [InlineData(0, 48000, "CS05079")]
+    [InlineData(30000, 24000, "CS05067")]
+    public void Require_BeforeFirstValue_ShouldRefuseOrGrowOnce(long plain, long bytes, string code)
+    {
+        // Arrange. The table has 16 places, and 1,001 values need 1,024 of them.
+        const long small = 48 + 20 * 16;
+        const long large = 48 + 20 * 1024;
+        var metrics = new SqlStatementMetrics();
+        using var memory = new SqlWindowMemory(metrics, 65536);
+        memory.RetainValue(new object());
+        long before = metrics.HashMemoryBytes;
+        metrics.ReservePlainSelectMemory(plain, 65536);
+
+        // Act
+        var refusal = Should.Throw<SqlExecutionException>(() => memory.Require(1000, bytes));
+        long refused = metrics.HashMemoryBytes, peak = metrics.PeakHashMemoryBytes;
+        metrics.ReleasePlainSelectMemory(plain);
+        memory.Require(1000, 24000);
+        long granted = metrics.HashMemoryBytes;
+        for (int i = 0; i < 1000; i++) { memory.RetainValue(new object()); }
+
+        // Assert
+        refusal.Diagnostics[0].Code.ShouldBe(code);
+        refused.ShouldBe(before + plain);
+        peak.ShouldBe(before + plain);
+        granted.ShouldBe(before + large - small);
+        metrics.HashMemoryBytes.ShouldBe(granted + 24000);
+        metrics.PeakHashMemoryBytes.ShouldBe(granted + 24000);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Spare window slots yield before a wide pass without changing its refusal (#1874)")]
     [InlineData(false, "CS05079")]
     [InlineData(true, "CS05067")]

@@ -103,7 +103,7 @@ internal sealed partial class SqlPlanner
                 state.BindingUnused = !state.Referenced.Contains(definition);
                 // Validate every definition. Only the materialized dependency
                 // closure below contributes to the statement's spill decision.
-                using var window = new SqlWindowBinding(_functions, SqlWindowBinding.CollectTables);
+                using var binding = new SqlStatementBinding(_functions, SqlStatementBinding.CollectTables);
                 ValidateFunctionCalls(definition.Body, allowNextValue: false);
                 int before = state.RecursiveReads;
                 SqlDerivedRelation relation;
@@ -115,9 +115,9 @@ internal sealed partial class SqlPlanner
                     { IsCommonTable = true, ReadsRecursiveQuery = state.RecursiveReads != before };
                     KeepLargeValues(query);
                 }
-                relation.Query.WindowUsage = window.Usage;
+                relation.Query.StatementUsage = binding.Usage;
                 dependencies.Add(relation, state.Dependencies);
-                if (window.Tables is { } tables) { (reads ??= new(ReferenceEqualityComparer.Instance)).Add(relation, tables); }
+                if (binding.Tables is { } tables) { (reads ??= new(ReferenceEqualityComparer.Instance)).Add(relation, tables); }
                 state.Relations[definition.Name] = relation;
                 ordered.Add(relation);
             }
@@ -134,7 +134,7 @@ internal sealed partial class SqlPlanner
                 if (!reachable.Add(relation)) { continue; }
                 if (dependencies.TryGetValue(relation, out var children))
                 {
-                    SqlWindowBinding.Include(relation.Query.WindowUsage, reads?.GetValueOrDefault(relation));
+                    SqlStatementBinding.Include(relation.Query.StatementUsage, reads?.GetValueOrDefault(relation));
                     foreach (var dependency in children) { pending.Push(dependency); }
                 }
                 else { previous.Dependencies?.Add(relation); }

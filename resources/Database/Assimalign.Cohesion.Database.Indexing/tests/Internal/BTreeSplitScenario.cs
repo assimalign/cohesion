@@ -40,31 +40,38 @@ internal static class BTreeSplitScenario
 
     internal static async Task VerifyWriteConflictsAsync(ITestOutputHelper output, bool replacement)
     {
-        await VerifyFailureAsync(output, replacement, Fault.Neighbor, 13);
-        await VerifyFailureAsync(output, replacement, Fault.Parent, 13);
-        await VerifyFailureAsync(output, replacement, Fault.Grandparent, 73);
+        await VerifyFailureAsync(output, replacement, Fault.Neighbor, 14);
+        await VerifyFailureAsync(output, replacement, Fault.Parent, 14);
+        await VerifyFailureAsync(output, replacement, Fault.Grandparent, 84);
         await VerifyFailureAsync(output, replacement, Fault.OldLeafRoot, 7);
-        await VerifyFailureAsync(output, replacement, Fault.OldInternalRoot, 49);
+        await VerifyFailureAsync(output, replacement, Fault.OldInternalRoot, 56);
     }
 
     internal static async Task VerifyReservationFailuresAsync(ITestOutputHelper output, bool replacement)
     {
         // Storage releases a refused reservation. Cancellation lets the current
         // allocation finish, then stops the next reservation or publication.
-        await VerifyFailureAsync(output, replacement, Fault.LeafSibling, 13, attempts: 1, reserved: 0);
-        await VerifyFailureAsync(output, replacement, Fault.InternalSibling, 73, attempts: 2, reserved: 1);
+        await VerifyFailureAsync(output, replacement, Fault.LeafSibling, 14, attempts: 1, reserved: 0);
+        await VerifyFailureAsync(output, replacement, Fault.InternalSibling, 84, attempts: 2, reserved: 1);
         await VerifyFailureAsync(output, replacement, Fault.NewRoot, 7, attempts: 2, reserved: 1);
-        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 49, attempts: 3, reserved: 2);
-        await VerifyFailureAsync(output, replacement, Fault.BufferPool, 49, attempts: 2, reserved: 1);
-        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 49, attempts: 2, reserved: 2);
-        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 49, attempts: 3, reserved: 3);
+        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 56, attempts: 3, reserved: 2);
+        await VerifyFailureAsync(output, replacement, Fault.BufferPool, 56, attempts: 2, reserved: 1);
+        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 56, attempts: 2, reserved: 2);
+        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 56, attempts: 3, reserved: 3);
     }
 
     private static async Task VerifyFailureAsync(ITestOutputHelper output, bool replacement, Fault fault, int count,
         int attempts = 0, int reserved = 0)
     {
-        // Seven long keys fill a leaf. Sequential splits leave six on the left.
-        // At 49 entries the internal root is full. At 73 the rightmost parent
+        await FailAsync(output, replacement, false, fault, count, attempts, reserved);
+        if (replacement) { await FailAsync(output, false, true, fault, count, attempts, reserved); }
+    }
+
+    private static async Task FailAsync(ITestOutputHelper output, bool replacement, bool versioned, Fault fault,
+        int count, int attempts, int reserved)
+    {
+        // Seven long keys fill a leaf. An append keeps all seven on the left.
+        // At 56 entries the internal root is full. At 84 the rightmost parent
         // is full and its own parent has room.
         await using var harness = new IndexTestHarness();
         var storage = harness.Storage;
@@ -74,18 +81,14 @@ internal static class BTreeSplitScenario
         int target = 2 * (count - 3);
         if (fault == Fault.Neighbor)
         {
-            // Fill the left leaf too. Its split must change the right leaf's back link.
-            using var fill = storage.BeginTransaction();
-            model.Add(1, [1]);
-            await index.InsertVersionAsync(fill, BTreePayloadTests.Key(1), 1, default, default, model[1]);
-            fill.Commit();
+            // Both leaves are full. Splitting the first must update the second.
             using var root = storage.PageManager.GetPage(index.RootPageId);
             blocked = new BTreeNode(root.Page.AsBodySpan()).GetChild(0);
             target = 6;
         }
-        output.WriteLine($"Fault {fault}, committed entries {model.Count}, replacement {replacement}, expected reservations {attempts}.");
+        output.WriteLine($"Fault {fault}, committed entries {model.Count}, physical replacement {replacement}, versioned {versioned}, expected reservations {attempts}.");
         var shape = BTreeShape.Read(storage, index.RootPageId);
-        shape.Height.ShouldBe(count == 7 ? 1 : count == 73 ? 3 : 2);
+        shape.Height.ShouldBe(count == 7 ? 1 : count == 84 ? 3 : 2);
         shape.LeafCounts[^1].ShouldBe(7);
         SeedFreePages(storage, 3);
         var before = Counters(storage);
@@ -173,7 +176,11 @@ internal static class BTreeSplitScenario
         {
             var payload = BTreePayloadTests.Payload(99);
             var change = harness.GetStorageTransaction(writer);
-            if (replacement)
+            if (versioned)
+            {
+                await index.ReplaceAsync(writer, BTreePayloadTests.Key(target), (ulong)target, 0, payload, cancellation.Token);
+            }
+            else if (replacement)
             {
                 await index.ReplacePayloadAsync(change, BTreePayloadTests.Key(target), (ulong)target, payload, cancellation.Token);
             }
@@ -235,7 +242,7 @@ internal static class BTreeSplitScenario
         await using var harness = new IndexTestHarness();
         var storage = harness.Storage;
         var model = new SortedDictionary<int, byte[]>();
-        var index = await SeedAsync(harness, model, 73, physical: false);
+        var index = await SeedAsync(harness, model, 84, physical: false);
         SeedFreePages(storage, 3 * iterations);
         var before = Counters(storage);
         int failed = 0;
@@ -295,14 +302,14 @@ internal static class BTreeSplitScenario
             }
             else
             {
-                // An append leaves two on the right. Fill it to seven so every
+                // An append leaves one on the right. Fill it to seven so every
                 // round drives a split, including the one after a refusal.
-                for (int value = first + 2; value <= first + 10; value += 2)
+                for (int value = first + 2; value <= first + 12; value += 2)
                 {
                     await index.InsertAsync(writer, BTreePayloadTests.Key(value), (ulong)value, new byte[] { 1 });
                 }
                 await harness.CommitAsync(writer);
-                for (int value = first; value <= first + 10; value += 2) { model.Add(value, [1]); }
+                for (int value = first; value <= first + 12; value += 2) { model.Add(value, [1]); }
             }
             await harness.RollbackAsync(reader);
 
@@ -331,7 +338,7 @@ internal static class BTreeSplitScenario
         await using var harness = new IndexTestHarness();
         var storage = harness.Storage;
         var model = new SortedDictionary<int, byte[]>();
-        var index = await SeedAsync(harness, model, 73, physical: true);
+        var index = await SeedAsync(harness, model, 84, physical: true);
         BTreeShape.Read(storage, index.RootPageId).Height.ShouldBeGreaterThanOrEqualTo(3);
         SeedFreePages(storage, iterations);
         var before = Counters(storage);
@@ -447,7 +454,7 @@ internal static class BTreeSplitScenario
             var ascending = await WalkAsync(index, transaction, model, range, false);
             var descending = await WalkAsync(index, transaction, model, range, true);
             if (ascending.SequenceEqual([value]) && descending.SequenceEqual([value])) { bounded++; }
-            if (await index.FindLiveEntryAsync(transaction, key) == (ulong)value) { points++; }
+            if ((await index.FindLiveEntryAsync(transaction, key))?.EntryReference == (ulong)value) { points++; }
         }
         output.WriteLine($"Forward {forward.Count}, reverse {reverse.Count}, bounded in both directions {bounded}, point {points}.");
         forward.ShouldBe(model.Keys);

@@ -23,16 +23,16 @@ public sealed partial class HnswRecallTests
     public HnswRecallTests(ITestOutputHelper output) { _output = output; }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: held-out clustered queries agree with exact nearest neighbors")]
-    [InlineData(VectorMetric.L2, "9584B7695179EFCEAB9F92F0BAA19DE71FC81D52BE7D34052FBA83695281C56A")]
-    [InlineData(VectorMetric.Cosine, "3D52F8A4ADC25452CDD1504E45B2BDC186860D6202D06799B4D506A9EF0ADBA9")]
-    [InlineData(VectorMetric.InnerProduct, "036EBC8CAAA73A2DCE04883E9DB86A35C62577EA1D5DA6DA93D9C50D646F4503")]
-    [InlineData(VectorMetric.L1, "BFB858D51DAE87AC5D57AAD38312D331394A3DE7B92613815F1D289C02B6AB63")]
+    [InlineData(VectorMetric.L2, "5CE5C52C526AB26C310AF4A80F3A2BCA7462571451C7B607722FAA05FF926C2F")]
+    [InlineData(VectorMetric.Cosine, "BD433DA36AA1CD7A63969B6E719BB2EF116DE36223E8B0689DA08925BAB4F3F9")]
+    [InlineData(VectorMetric.InnerProduct, "A99550552B6FDAC8B5D07F59925ECC8D9C4DAB01437BBC4AF12F962AB0B0D328")]
+    [InlineData(VectorMetric.L1, "F7847DB8A03450ADF47D18D61BBD4CDBB4213D9A9581B91E0727E23B64B1B85F")]
     public Task Search_ClusteredPoints_ShouldRecoverExactNeighbors(VectorMetric metric, string expectedPageHash)
         => MeasureAsync(metric, count: 512, queries: 32, deleteHalf: false, expectedPageHash);
 
     [HnswLongRecallTheory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: recall at ten on 50,000 clustered 128D points")]
-    [InlineData(VectorMetric.L2, "3D85845A58E808C0E79CA0E0C5A1F8232F21E329C7632F64267C5EFB2DDB25C1")]
-    [InlineData(VectorMetric.Cosine, "7AC34A6CA87680092E60A083FCD75FE1A677189062AE9A6842A0E207F50991AE")]
+    [InlineData(VectorMetric.L2, "BEBEC0693D2F5597A4DD365D318AE10404C8E60E36F82CEE2D18B8C501C300FD")]
+    [InlineData(VectorMetric.Cosine, "86F0DDF23BF77899EA831750F63F5737C9B3DA533291F0EE867E6AAC988FBF2C")]
     [Trait("Category", "LongRunning")]
     public Task Search_LargeClusteredGraph_ShouldReachTargetRecall(VectorMetric metric, string expectedPageHash)
         => MeasureAsync(metric, count: 50_000, queries: 200, deleteHalf: false, expectedPageHash);
@@ -71,6 +71,7 @@ public sealed partial class HnswRecallTests
         {
             // Compare the physical graph with the reference build, including the entry
             // point, dictionary, ordered neighbors and MVCC fields on every owner page.
+            // This also pins physical packing order within a split dictionary leaf.
             using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             Span<byte> address = stackalloc byte[sizeof(long)];
             var pages = harness.Storage.GetOwnerIndexPages(HnswTestModel.Owner);

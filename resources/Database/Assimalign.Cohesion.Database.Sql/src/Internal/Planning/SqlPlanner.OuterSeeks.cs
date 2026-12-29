@@ -9,10 +9,11 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed partial class SqlPlanner
 {
     // The access path of the one table of a query that may be a subquery.
-    private SqlAccessPath SelectAccessPath(SqlCatalogTable table, SqlExpression? written, SqlBoundExpression? where,
-        SqlExpressionEvaluator scope)
-        => HasOuterAccessScope ? SelectOuterAccess(table, SelectAccessPath(table, written, scope), where)
-            : SelectAccessPath(table, written);
+    private SqlAccessPath SelectQueryAccess(SqlCatalogTable table, SqlBoundExpression? where)
+    {
+        var path = SelectAccessPath(table, where);
+        return HasOuterAccessScope ? SelectOuterAccess(table, path, where) : path;
+    }
 
     private SqlAccessPath SelectOuterAccess(SqlCatalogTable table, SqlAccessPath path, SqlBoundExpression? where)
         => where is null ? path : SelectKeyedRows(table, SelectOuterAccess(table, path, SqlPredicateImplication.Conjuncts(where), 0), where);
@@ -157,22 +158,5 @@ internal sealed partial class SqlPlanner
         }
 
         static DatabaseType? ExactNumeric(DatabaseType? type) => type is { } known && CanSeekJoinEquality(DatabaseType.Decimal, known) ? known : null;
-    }
-
-    // What a subquery compares its key with may be computed while the statement is planned only if
-    // that calls no code of the application: an action of MERGE or a SET value may never run its subquery.
-    private bool IsWrittenValue(SqlExpression expression)
-    {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        return expression switch
-        {
-            SqlLiteralExpression or SqlParameterExpression => true,
-            SqlUnaryExpression unary => IsWrittenValue(unary.Operand),
-            SqlCollateExpression collate => IsWrittenValue(collate.Operand),
-            SqlCastExpression cast => IsWrittenValue(cast.Operand) && !_functions.Types.HasApplicationCasts &&
-                _functions.Types.Resolve(cast.TargetType, out _) is { IsDomain: false },
-            SqlBinaryExpression binary => IsWrittenValue(binary.Left) && IsWrittenValue(binary.Right),
-            _ => false,
-        };
     }
 }

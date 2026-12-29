@@ -14,7 +14,7 @@ internal sealed partial class DocumentCatalog
     // before reading metadata. Tests can commit concurrent mutations at this point.
     internal Action? OrderedIndexEntryRead { get; set; }
 
-    // The caller owns the statement snapshot pin. Keys are cursor-owned arrays,
+    // The caller owns the statement snapshot pin. Keys share a leaf array,
     // safe to retain after the next move; no lock or latch survives a yield.
     internal async IAsyncEnumerable<(IndexKey Key, DocumentCatalogEntry Document)> ReadIndexInOrderAsync(
         DocumentIndexMetadata definition, IReadOnlyList<object> equalityPrefix,
@@ -24,7 +24,7 @@ internal sealed partial class DocumentCatalog
     {
         var index = ResolveIndex(definition);
         var range = SeekRange(definition, equalityPrefix, lower, includeLower, upper, includeUpper);
-        await using var cursor = index.OpenCursor(snapshot, range, reverse, cancellationToken);
+        await using var cursor = index.OpenCursor(snapshot, range, reverse, cancellationToken: cancellationToken);
         while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
         {
             entryRead();

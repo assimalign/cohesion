@@ -197,6 +197,8 @@ public sealed class SqlWhereJoinMemoryTests
     [InlineData(300000, "SELECT v.n FROM (VALUES ((SELECT COUNT(*) FROM big a, big b WHERE a.x = b.id))) AS v(n)", "a scan, b hash", "1200")]
     [InlineData(300000, "SELECT COUNT(*), SUM(g.n) FROM kind, GENERATE_SERIES(1, (SELECT COUNT(*) FROM big a, big b WHERE a.x = b.id " +
         "AND a.v + kind.id = 9)) AS g(n)", "bound: kind scan, g for each row + a scan, b hash", "432,10584")]
+    [InlineData(300000, "SELECT COUNT(*), SUM(r) FROM (SELECT ROW_NUMBER() OVER (ORDER BY a.id) AS r FROM big a, big b WHERE a.x = " +
+        "b.id AND a.v + b.v = 9) q", "a scan, b hash", "48,1176")]
     public Task Execute_PlaceWithTemporaryFiles_ShouldKeepTheWholeTable(int memory, string sql, string plan, string expected)
         => CheckAsync(memory, true, sql, plan, expected);
 
@@ -220,8 +222,6 @@ public sealed class SqlWhereJoinMemoryTests
         "b WHERE a.x = b.id) q WHERE q.v + kind.id > 3)", "a scan, b by key", "2,5")]
     [InlineData(300000, "SELECT COUNT(*), SUM(id) FROM kind WHERE id = (SELECT a.v FROM big a, big b WHERE a.x = b.id AND a.id + b.id = 41)",
         "a scan, b by key", "1,5")]
-    [InlineData(300000, "SELECT COUNT(*), SUM(r) FROM (SELECT ROW_NUMBER() OVER (ORDER BY a.id) AS r FROM big a, big b WHERE a.x = " +
-        "b.id AND a.v + b.v = 9) q", "a scan, b by key", "48,1176")]
     [InlineData(300000, "SELECT a.v, COUNT(*) FROM big a, big b WHERE a.x = b.id AND a.v + b.v < 9 GROUP BY ROLLUP (a.v) ORDER BY 1 NULLS LAST",
         "a scan, b by key", "0,48;4,48;7,48;NULL,144")]
     [InlineData(300000, "SELECT CARDINALITY(ARRAY(SELECT a.id FROM big a, big b WHERE a.x = b.id AND a.v + b.v = 9))", "a scan, b by key", "48")]
@@ -372,9 +372,11 @@ public sealed class SqlWhereJoinMemoryTests
     [InlineData(200000, "CREATE TABLE made AS SELECT note.id AS n, mark.id AS m FROM note, mark WHERE note.k = mark.k",
         "SELECT COUNT(*), SUM(n), SUM(m) FROM made", "164,5837,11649", 164)]
     [InlineData(200000, "UPDATE kind SET v = 50 + mark.id FROM mark, note WHERE note.k = mark.k AND note.id = kind.id AND mark.id <= 50",
-        "SELECT COUNT(*), SUM(v) FROM kind WHERE v > 50", "16,1198", 2000)]
+        "SELECT COUNT(*), SUM(v) FROM kind WHERE v > 50", "16,1198", 36)]
     [InlineData(200000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20",
-        "SELECT COUNT(*), SUM(id) FROM kind", "1,20", 416)]
+        "SELECT COUNT(*), SUM(id) FROM kind", "1,20", 80)]
+    [InlineData(150000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20",
+        "SELECT COUNT(*), SUM(id) FROM kind", "1,20", 80)]
     [InlineData(400000, "MERGE INTO kind USING (SELECT mark.v AS v FROM note, mark WHERE note.k = mark.k GROUP BY mark.v) s ON s.v = kind.id " +
         "WHEN MATCHED THEN UPDATE SET v = 77 WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.v, 78)",
         "SELECT v, COUNT(*), SUM(id) FROM kind GROUP BY v ORDER BY 1", "77,20,210;78,5,90", 184)]
@@ -401,8 +403,8 @@ public sealed class SqlWhereJoinMemoryTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: a refused writing statement writes nothing")]
     [InlineData(80000, "UPDATE kind SET v = 50 + mark.id FROM mark, note WHERE note.k = mark.k AND note.id = kind.id AND mark.id <= 50")]
-    [InlineData(150000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20")]
-    [InlineData(120000, "MERGE INTO kind USING (SELECT mark.v AS v FROM note, mark WHERE note.k = mark.k GROUP BY mark.v) s ON s.v = kind.id " +
+    [InlineData(20000, "DELETE FROM kind USING note, mark WHERE note.k = mark.k AND kind.id = mark.v AND note.id < 20")]
+    [InlineData(60000, "MERGE INTO kind USING (SELECT mark.v AS v FROM note, mark WHERE note.k = mark.k GROUP BY mark.v) s ON s.v = kind.id " +
         "WHEN MATCHED THEN UPDATE SET v = 77 WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.v, 78)")]
     public async Task Execute_WritingStatementThatDoesNotFit_ShouldWriteNothing(int memory, string sql)
     {
@@ -442,8 +444,8 @@ public sealed class SqlWhereJoinMemoryTests
         });
 
     /// <summary>
-    /// Runs a definition before the join. A domain with a check keeps the values of all statements out of temporary files, and the body of a
-    /// table function has the files of its statement.
+    /// Runs a definition before the join. A domain with a check keeps the values of a statement that uses it out of temporary files, and the
+    /// body of a table function has the files of its statement.
     /// </summary>
     /// <param name="definition">The definition.</param>
     /// <param name="sql">The statement.</param>
@@ -452,7 +454,9 @@ public sealed class SqlWhereJoinMemoryTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join memory: a definition decides about the temporary files of a join")]
     [InlineData("CREATE DOMAIN small AS INT CHECK (VALUE < 1000)",
-        "SELECT COUNT(*), SUM(a.id) FROM big a, big b WHERE a.x = b.id", "a scan, b by key", "1200,720600")]
+        "SELECT COUNT(*), SUM(a.id) FROM big a, big b WHERE a.x = b.id", "a scan, b hash", "1200,720600")]
+    [InlineData("CREATE DOMAIN small AS INT CHECK (VALUE < 1000)",
+        "SELECT COUNT(*), SUM(a.id) FROM big a, big b WHERE a.x = b.id AND CAST(a.v AS small) < 1000", "a scan, b by key", "1200,720600")]
     [InlineData("CREATE FUNCTION found() RETURNS TABLE(n BIGINT) LANGUAGE SQL STABLE BEGIN ATOMIC " +
         "SELECT COUNT(*) FROM mark a, big b, note c WHERE a.k = b.v AND a.k = c.k; END",
         "SELECT n FROM found()", "a scan, c hash, b hash", "3840")]

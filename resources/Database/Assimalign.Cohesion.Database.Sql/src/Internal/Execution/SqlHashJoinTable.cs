@@ -59,8 +59,14 @@ internal sealed class SqlHashJoinTable : IDisposable
     {
         if (!hasKey && !_trackUnmatched) { return; }
         if (_count == _entries.Length) { Grow(cancellationToken); }
-        _metrics.DmlMemory(_budget)?.HashRow(row, adding: true);
-        Reserve(RowBytes(row));
+        var memory = _metrics.DmlMemory(_budget);
+        memory?.HashRow(row, adding: true);
+        try { Reserve(RowBytes(row)); }
+        catch (SqlExecutionException) when (memory is not null)
+        {
+            memory.HashRow(row, adding: false);
+            throw;
+        }
         if (!hasKey)
         {
             // -2 is outside every collision chain: NULL keys must be retained by FULL,
@@ -293,7 +299,11 @@ internal sealed class SqlHashJoinTable : IDisposable
         _reserved = 0;
         if (_count != 0 && _metrics.DmlMemory(_budget) is { } memory)
         {
-            for (int i = 0; i < _count; i++) { memory.HashRow(_entries[i].Row, adding: false); }
+            for (int i = 0; i < _count; i++)
+            {
+                // A cancelled export can have released part of the build.
+                if (_entries[i].Row is { } row) { memory.HashRow(row, adding: false); }
+            }
         }
         _entries = [];
         _buckets = [];
@@ -321,13 +331,16 @@ internal sealed class SqlHashJoinTable : IDisposable
 
     internal void ExportSpillPrefix(SqlHashJoinSpill spill, CancellationToken token, bool probing)
     {
+        var memory = _metrics.DmlMemory(_budget);
         for (int i = 0; i < _count; i++)
         {
             var entry = _entries[i];
             spill.AddHashed(entry.Row, entry.Next != -2, entry.Hash, token);
             _metrics.ReleaseHashMemory(RowBytes(entry.Row));
             _reserved -= RowBytes(entry.Row); _entries[i] = default;
+            memory?.HashRow(entry.Row, adding: false);
         }
+        memory?.ReleaseSpilledSlots();
         if (probing && _trackUnmatched) { spill.ImportMatches(_matched); }
         if (_entries.Length != 0)
         {

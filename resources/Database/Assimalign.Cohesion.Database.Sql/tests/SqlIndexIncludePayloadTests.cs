@@ -135,7 +135,7 @@ public sealed class SqlIndexIncludePayloadTests
         await session.ExecuteAsync("CREATE INDEX ix ON t(id) INCLUDE(v)");
         var writer = new DatabaseKeyWriter();
         writer.AppendString("", Collation.Binary);
-        string full = new('x', BTreeIndex.MaxPayloadLength - writer.Length);
+        string full = new('x', 1024 - writer.Length);
         string tooLong = full + "y";
         await session.ExecuteAsync($"INSERT INTO t VALUES(1,'{full}')");
         async Task Refuses(string sql)
@@ -222,7 +222,7 @@ public sealed class SqlIndexIncludePayloadTests
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 32).Select(id => $"({id},'{text}')")));
 
         Pages("plain").ShouldBe(1);
-        Pages("ix").ShouldBeGreaterThan(Pages("plain"));
+        Pages("ix").ShouldBe(5); // Four full leaves and their root.
         await using var tx = await session.BeginTransactionAsync();
         (await CheckVisibleAsync(database, tx.Context.Snapshot, "plain", [])).Count.ShouldBe(32);
         (await CheckVisibleAsync(database, tx.Context.Snapshot, "ix", ["v"])).Count.ShouldBe(32);
@@ -257,7 +257,7 @@ public sealed class SqlIndexIncludePayloadTests
     }
 
     // Inspect every retained leaf slot, including versions neither current reader can see.
-    // The pinned format-3 offsets also verify that the writer and deleter mirror the exact
+    // The pinned format-4 offsets also verify that the writer and deleter mirror the exact
     // referenced heap version. There are no concurrent mutations during this physical walk.
     internal static int CheckPhysical(SqlDatabase database, string indexName, string[] projection)
     {
@@ -268,19 +268,20 @@ public sealed class SqlIndexIncludePayloadTests
         {
             using var handle = database.DataStorage.PageManager.GetPage(page);
             var body = handle.Page.AsBodySpan();
+            body[2].ShouldBe((byte)4);
             if (body[3] != 1) { continue; }
             int count = BinaryPrimitives.ReadUInt16LittleEndian(body[4..]);
             for (int i = 0; i < count; i++)
             {
                 int offset = BinaryPrimitives.ReadUInt16LittleEndian(body[(32 + 2 * i)..]);
                 int header = BinaryPrimitives.ReadUInt16LittleEndian(body[offset..]);
-                offset += 2 + (header & 0x7fff);
+                (header >> 14).ShouldBe(2); // SQL stores the payload and uses step zero.
+                offset += 2 + (header & 0x3fff);
                 var (rowPage, slot) = SqlRecordLocation.Unpack(BinaryPrimitives.ReadUInt64LittleEndian(body[offset..]));
                 database.DataStorage.TryReadRecord(rowPage, slot, table.ObjectId, out var record).ShouldBeTrue();
                 var values = SqlRowCodec.Decode(record.Span, table, out var writer, out var deleter, out _);
                 BinaryPrimitives.ReadUInt64LittleEndian(body[(offset + 8)..]).ShouldBe(writer.Value);
                 BinaryPrimitives.ReadUInt64LittleEndian(body[(offset + 16)..]).ShouldBe(deleter.Value);
-                (header >> 15).ShouldBe(1);
                 int length = BinaryPrimitives.ReadUInt16LittleEndian(body[(offset + 24)..]);
                 CheckProjection(body.Slice(offset + 26, length), table, projection, values);
                 entries++;

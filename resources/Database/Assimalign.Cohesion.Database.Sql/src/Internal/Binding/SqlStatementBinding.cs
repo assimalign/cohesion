@@ -7,17 +7,28 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
+internal enum SqlValueSpillMode : byte
+{
+    Unbound,
+    None,
+    ValueRuns,
+    ValueRunsAndIndexedPartitions,
+}
+
 [Flags]
-internal enum SqlWindowUsage : byte
+internal enum SqlStatementUsage : byte
 {
     None = 0,
     Window = 1,
     SqlFunction = 2,
-    KeepBase = 4,
+    // An application's code receives the values themselves, so none may come back from a file.
+    KeepsValues = 4,
     View = 8,
     UnknownRead = 16,
     DeferredRead = 32,
     CommonTable = 64,
+    // Binding cannot tell what runs. Include adds everything that the catalog holds.
+    WholeCatalog = 128,
 }
 
 /// <summary>
@@ -26,11 +37,17 @@ internal enum SqlWindowUsage : byte
 /// Like SqlFunctionNesting, nested compilations and reentrant statements save and
 /// restore their caller. Cached bodies contribute the same summary as a fresh bind.
 /// </summary>
-[DebuggerDisplay("Window binding: {Usage}")]
-[DebuggerTypeProxy(typeof(SqlWindowBinding.DebugView))]
-internal readonly struct SqlWindowBinding : IDisposable
+[DebuggerDisplay("Statement binding: {Usage}")]
+[DebuggerTypeProxy(typeof(SqlStatementBinding.DebugView))]
+internal readonly struct SqlStatementBinding : IDisposable
 {
-    [ThreadStatic] private static SqlWindowUsage _usage;
+    // An ordinary and a cached bind use the same grant. Nested binders inherit
+    // it until another statement enters, including a reentrant statement.
+    [ThreadStatic] private static long? _budget;
+    private readonly long? _previousBudget;
+    internal static long StatementMemoryBudget => _budget ?? 64L << 20;
+
+    [ThreadStatic] private static SqlStatementUsage _usage;
     [ThreadStatic] private static SqlFunctionEnvironment? _environment;
     // Only INSERT SELECT and reusable bodies need table identities. A nested
     // binding contributes its reads when the caller actually reaches it.
@@ -38,11 +55,13 @@ internal readonly struct SqlWindowBinding : IDisposable
     [ThreadStatic] private static bool _collectTables;
     private readonly HashSet<string>? _previousTables;
     private readonly bool _previousCollectTables;
-    private readonly SqlWindowUsage _previous;
+    private readonly SqlStatementUsage _previous;
     private readonly SqlFunctionEnvironment? _previousEnvironment;
 
-    internal SqlWindowBinding(SqlFunctionEnvironment? functions, bool collectTables = false)
+    internal SqlStatementBinding(SqlFunctionEnvironment? functions, bool collectTables = false, long? budget = null)
     {
+        _previousBudget = _budget;
+        _budget = budget ?? _budget;
         _previousTables = _tables;
         _previousCollectTables = _collectTables;
         _tables = null;
@@ -53,12 +72,20 @@ internal readonly struct SqlWindowBinding : IDisposable
         _environment = functions;
     }
 
-    internal SqlWindowUsage Usage => _usage;
+    internal SqlStatementUsage Usage => _usage;
+
+    // What the bound statement keeps. Its reads have decided about its write and
+    // must not change the specialization of a cached plain SELECT.
+    internal SqlStatementUsage StatementUsage
+        => _usage & ~(SqlStatementUsage.UnknownRead | SqlStatementUsage.DeferredRead | SqlStatementUsage.CommonTable);
+
     internal static bool Collecting => _environment is not null;
 
-    internal static void Include(SqlWindowUsage usage)
+    internal static void Include(SqlStatementUsage usage)
     {
-        if (_environment is not null) { _usage |= usage; }
+        if (_environment is not { } functions) { return; }
+        if ((usage & SqlStatementUsage.WholeCatalog) != 0) { usage |= functions.StatementUsage; }
+        _usage |= usage;
     }
 
     internal HashSet<string>? Tables => _tables;
@@ -71,50 +98,51 @@ internal readonly struct SqlWindowBinding : IDisposable
         if (_collectTables) { (_tables ??= new(StringComparer.OrdinalIgnoreCase)).Add(SqlObjectIdentity.Table(table.Schema, table.Name)); }
     }
 
-    internal static void Include(SqlWindowUsage usage, HashSet<string>? tables)
+    internal static void Include(SqlStatementUsage usage, HashSet<string>? tables)
     {
         Include(usage);
         if (tables is null) { return; }
         if (_collectTables) { (_tables ??= new(StringComparer.OrdinalIgnoreCase)).UnionWith(tables); }
-        else { Include(SqlWindowUsage.UnknownRead); }
+        else { Include(SqlStatementUsage.UnknownRead); }
     }
 
     public void Dispose()
     {
+        _budget = _previousBudget;
         _tables = _previousTables;
         _collectTables = _previousCollectTables;
         _usage = _previous;
         _environment = _previousEnvironment;
     }
 
-    internal static SqlValueSpillMode Mode(SqlWindowUsage usage)
-        => (usage & SqlWindowUsage.KeepBase) != 0 ? SqlValueSpillMode.None
-            : (usage & SqlWindowUsage.SqlFunction) != 0 ? SqlValueSpillMode.ValueRuns
+    internal static SqlValueSpillMode Mode(SqlStatementUsage usage)
+        => (usage & SqlStatementUsage.KeepsValues) != 0 ? SqlValueSpillMode.None
+            : (usage & SqlStatementUsage.SqlFunction) != 0 ? SqlValueSpillMode.ValueRuns
             : SqlValueSpillMode.ValueRunsAndIndexedPartitions;
-
-    internal static bool ReferenceParameter(SqlType parameter) => parameter.IsPseudo || parameter.Storage.Type is
-        DatabaseType.String or DatabaseType.Character or DatabaseType.Binary or DatabaseType.Json or DatabaseType.JsonBinary;
 
     internal static void Function(SqlFunction function)
     {
-        if (_environment is not { Catalog.HasApplicationFunctions: true } || SqlStandardLibrary.Contains(function)) { return; }
-        if (function is SqlExpressionFunction) { Include(SqlWindowUsage.SqlFunction); }
-        else { Include(SqlWindowUsage.UnknownRead); } // Native callbacks can issue SQL, even with no arguments.
-        if (function.ReturnType.Check is not null ||
-            function.VariadicParameter is { } variadic && (ReferenceParameter(variadic) || variadic.Check is not null))
-        { Include(SqlWindowUsage.KeepBase); }
-        for (int i = 0; i < function.Parameters.Count; i++)
-        {
-            var parameter = function.Parameters[i];
-            if (ReferenceParameter(parameter) || parameter.Check is not null) { Include(SqlWindowUsage.KeepBase); break; }
-        }
+        if (_environment is { Catalog.HasApplicationFunctions: true }) { Include(UsageOf(function)); }
+    }
+
+    internal static SqlStatementUsage UsageOf(SqlFunction function)
+    {
+        if (SqlStandardLibrary.Contains(function)) { return SqlStatementUsage.None; }
+        // Native callbacks can issue SQL, even with no arguments.
+        var usage = function is SqlExpressionFunction ? SqlStatementUsage.SqlFunction : SqlStatementUsage.UnknownRead;
+        bool keeps = function.ReturnType.Check is not null || function.VariadicParameter is { } variadic && KeepsValue(variadic);
+        for (int i = 0; i < function.Parameters.Count && !keeps; i++) { keeps = KeepsValue(function.Parameters[i]); }
+        return keeps ? usage | SqlStatementUsage.KeepsValues : usage;
+
+        static bool KeepsValue(SqlType parameter) => parameter.IsPseudo || parameter.Check is not null || parameter.Storage.Type is
+            DatabaseType.String or DatabaseType.Character or DatabaseType.Binary or DatabaseType.Json or DatabaseType.JsonBinary;
     }
 
     internal static void Cast(SqlType target, SqlCast?[] casts, DatabaseType source,
         SqlExpression? syntax, SqlExpressionEvaluator? scope)
     {
         if (_environment is not { } functions) { return; }
-        if (target.Check is not null) { Include(SqlWindowUsage.KeepBase); }
+        if (target.Check is not null) { Include(SqlStatementUsage.KeepsValues); }
         if (!functions.Types.HasApplicationCasts) { return; }
         for (int i = 0; i < casts.Length; i++)
         {
@@ -126,16 +154,16 @@ internal readonly struct SqlWindowBinding : IDisposable
                 try
                 {
                     if (SqlPartialIndexPredicate.ApplicationConversion(casts, target, syntax, scope) is not null)
-                    { Include(SqlWindowUsage.KeepBase); }
+                    { Include(SqlStatementUsage.KeepsValues); }
                 }
-                catch (DatabaseException) { Include(SqlWindowUsage.KeepBase); }
+                catch (DatabaseException) { Include(SqlStatementUsage.WholeCatalog); }
                 return;
             }
 
             // Synthetic conversions (set operands, join keys and assignments)
             // may have only a storage type. Late inputs can select any slot.
             if (source == DatabaseType.Null || target.Storage.ElementType is not null || i == (int)source)
-            { Include(SqlWindowUsage.KeepBase); return; }
+            { Include(SqlStatementUsage.KeepsValues); return; }
         }
     }
 
@@ -144,7 +172,11 @@ internal readonly struct SqlWindowBinding : IDisposable
         if (_environment is not { } functions) { return; }
         var types = functions.Types;
         var domain = column.DomainName is { } name ? types.Find(name) : null;
-        if (checkDomain && column.DomainName is not null && (domain is null || domain.Check is not null)) { Include(SqlWindowUsage.KeepBase); }
+        if (checkDomain && column.DomainName is not null)
+        {
+            if (domain is null) { Include(SqlStatementUsage.WholeCatalog); }
+            else if (domain.Check is not null) { Include(SqlStatementUsage.KeepsValues); }
+        }
         if (!types.HasApplicationCasts) { return; }
         var target = domain ?? SqlType.ForStorage(column.Type);
         var from = sourceDomain is null ? null : types.Find(sourceDomain);
@@ -153,22 +185,22 @@ internal readonly struct SqlWindowBinding : IDisposable
             foreach (var candidate in types.ResolveCasts(from, target))
             {
                 if (candidate is { Context: not SqlCastContext.Explicit } && !SqlStandardCasts.Contains(candidate))
-                { Include(SqlWindowUsage.KeepBase); break; }
+                { Include(SqlStatementUsage.KeepsValues); break; }
             }
         }
         else if (types.ResolveCast(from, source, target) is { Context: not SqlCastContext.Explicit } conversion &&
             !SqlStandardCasts.Contains(conversion))
-        { Include(SqlWindowUsage.KeepBase); }
+        { Include(SqlStatementUsage.KeepsValues); }
     }
 
     // What the statement bound so far can read rows of the table, or it cannot tell. The source of an
     // INSERT takes a subquery that runs with its rows for a read of any table.
     internal static bool MayRead(SqlCatalogTable table)
-        => (_usage & SqlWindowUsage.DeferredRead) != 0 || Reads(table);
+        => (_usage & SqlStatementUsage.DeferredRead) != 0 || Reads(table);
 
     // The same for SET and RETURNING, where such a subquery reads the tables it names.
     internal static bool Reads(SqlCatalogTable table)
-        => !_collectTables || (_usage & (SqlWindowUsage.KeepBase | SqlWindowUsage.UnknownRead)) != 0
+        => !_collectTables || (_usage & (SqlStatementUsage.KeepsValues | SqlStatementUsage.WholeCatalog | SqlStatementUsage.UnknownRead)) != 0
             || _tables?.Contains(SqlObjectIdentity.Table(table.Schema, table.Name)) == true;
 
     internal bool CanStream(SqlInsertSelectPlan insert)
@@ -178,6 +210,7 @@ internal readonly struct SqlWindowBinding : IDisposable
 
     // Stored expressions belong to a table version, not the SELECT's expression
     // scopes. Include only defaults and domain checks that the write can evaluate.
+    // A write whose parts are not known here counts the whole catalog.
     internal static void Write(SqlPlan plan, SqlBoundTableCache? definitions, SqlCatalog catalog)
     {
         SqlCatalogTable table;
@@ -185,9 +218,11 @@ internal readonly struct SqlWindowBinding : IDisposable
         IReadOnlyList<(int Ordinal, SqlBoundExpression Value)>? updated = null;
         switch (plan)
         {
-            case SqlInsertSelectPlan insert when insert.OnConflict is null:
+            case SqlInsertSelectPlan insert when insert.OnConflict is not { DoUpdate: true }
+                || !catalog.HasIncomingReferences(insert.Table, changingUpdates: true):
                 table = insert.Table;
                 inserted = insert.TargetOrdinals;
+                updated = insert.OnConflict?.Assignments;
                 break;
             case SqlUpdatePlan update when !catalog.HasIncomingReferences(update.Table, changingUpdates: true):
                 table = update.Table;
@@ -195,62 +230,66 @@ internal readonly struct SqlWindowBinding : IDisposable
                 break;
             default:
                 // Branch-dependent writes, cascades and action-specific defaults.
-                Include(SqlWindowUsage.KeepBase);
+                Include(SqlStatementUsage.WholeCatalog);
                 return;
         }
-        if (catalog.ContainsPartialIndex(table.ObjectId)) { Include(SqlWindowUsage.KeepBase); return; }
+        if (catalog.ContainsPartialIndex(table.ObjectId)) { Include(SqlStatementUsage.WholeCatalog); return; }
         if (definitions?.PreparedTable(table) is not { } bound)
         {
             // Never force a lazy stored expression to bind earlier for this optimization.
-            if (inserted is null || table.HasGeneratedColumns) { Include(SqlWindowUsage.KeepBase); return; }
+            if (inserted is null || table.HasGeneratedColumns) { Include(SqlStatementUsage.WholeCatalog); return; }
             foreach (var constraint in table.Constraints)
-            { if (constraint.Kind == SqlCatalogConstraintKind.Check) { Include(SqlWindowUsage.KeepBase); return; } }
-            foreach (var column in table.Columns)
-            { if (column.DomainName is not null || column.DefaultLiteral is not null) { Include(SqlWindowUsage.KeepBase); return; } }
+            { if (constraint.Kind == SqlCatalogConstraintKind.Check) { Include(SqlStatementUsage.WholeCatalog); return; } }
+            for (int column = 0; column < table.Columns.Count; column++)
+            {
+                if (table.Columns[column].DomainName is not null || table.Columns[column].DefaultLiteral is not null && UsesDefault(column))
+                { Include(SqlStatementUsage.WholeCatalog); return; }
+            }
             return;
         }
         for (int i = 0; i < bound.Checks.Count; i++)
         {
             var check = bound.Checks[i];
-            Include(check.Bound is SqlBoundFailure ? SqlWindowUsage.KeepBase : check.WindowUsage);
+            Include(check.Bound is SqlBoundFailure ? SqlStatementUsage.WholeCatalog : check.StatementUsage);
         }
         if (bound.Generated is not null)
         {
-            foreach (var generated in bound.Generated) { Include(generated.WindowUsage); }
+            foreach (var generated in bound.Generated) { Include(generated.StatementUsage); }
         }
         for (int column = 0; column < table.Columns.Count; column++)
         {
-            bool assigned = inserted is not null || table.Columns[column].Generation is not null;
-            bool useDefault = inserted is not null;
-            if (inserted is not null)
+            if ((inserted is not null || table.Columns[column].Generation is not null || Update(column) is not null) &&
+                bound.DomainAt(column) is { } domain)
             {
-                for (int i = 0; i < inserted.Count; i++)
-                { if (inserted[i] == column) { useDefault = false; break; } }
+                if (domain.Unresolved is not null) { Include(SqlStatementUsage.WholeCatalog); }
+                else if (domain.Check is not null) { Include(SqlStatementUsage.KeepsValues); }
             }
-            if (updated is not null)
-            {
-                for (int i = 0; i < updated.Count; i++)
-                {
-                    if (updated[i].Ordinal != column) { continue; }
-                    assigned = true;
-                    useDefault = updated[i].Value is SqlBoundDefaultItem;
-                    break;
-                }
-            }
-            if (assigned && bound.DomainAt(column) is { } domain && (domain.Check is not null || domain.Unresolved is not null))
-            { Include(SqlWindowUsage.KeepBase); }
-            if (useDefault)
+            if (UsesDefault(column))
             {
                 Include(bound.DefaultValues[column] switch
                 {
-                    SqlBoundDefault value => value.WindowUsage,
-                    SqlBoundConstant constant => constant.DefaultWindowUsage,
-                    SqlBoundFailure => SqlWindowUsage.KeepBase,
+                    SqlBoundDefault value => value.StatementUsage,
+                    SqlBoundConstant constant => constant.DefaultStatementUsage,
+                    SqlBoundFailure => SqlStatementUsage.WholeCatalog,
                     _ => default,
                 });
             }
         }
+
+        // A new row takes the default of each column that the INSERT does not name.
+        bool UsesDefault(int column)
+        {
+            bool named = inserted is null;
+            for (int i = 0; !named && i < inserted!.Count; i++) { named = inserted[i] == column; }
+            return !named || Update(column) is SqlBoundDefaultItem;
+        }
+
+        SqlBoundExpression? Update(int column)
+        {
+            for (int i = 0; i < updated?.Count; i++) { if (updated[i].Ordinal == column) { return updated[i].Value; } }
+            return null;
+        }
     }
 
-    private sealed class DebugView { public DebugView(SqlWindowBinding value) { } }
+    private sealed class DebugView { public DebugView(SqlStatementBinding value) { } }
 }

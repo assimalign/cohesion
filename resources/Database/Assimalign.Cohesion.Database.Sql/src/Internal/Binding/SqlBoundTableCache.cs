@@ -10,13 +10,6 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
-internal enum SqlValueSpillMode : byte
-{
-    None,
-    ValueRuns,
-    ValueRunsAndIndexedPartitions,
-}
-
 /// <summary>
 /// The database's bound table versions: successful bindings of a version's persisted CHECKs and
 /// DEFAULTs are shared by validated writes.
@@ -88,16 +81,6 @@ internal sealed class SqlBoundTableCache
     internal SqlFunctionEnvironment NativeFunctions => _native;
 
     internal SqlFunctionEnvironment Functions => Volatile.Read(ref _state).Functions;
-    internal SqlValueSpillMode ValueSpillMode => Volatile.Read(ref _state).ValueSpillMode;
-    internal bool CanSpillValues => ValueSpillMode != SqlValueSpillMode.None;
-
-    internal SqlFunctionEnvironment CaptureFunctions(out SqlValueSpillMode valueSpillMode)
-    {
-        var state = Volatile.Read(ref _state);
-        valueSpillMode = state.ValueSpillMode;
-        return state.Functions;
-    }
-
     // Metadata loading never executes application code. Body compilation happens per entry,
     // after publication, so a statement needing no such body never waits for its compiler.
     internal void EnsureDefinitions(CancellationToken cancellationToken)
@@ -595,7 +578,7 @@ internal sealed class SqlBoundTableCache
     private SqlBoundCheck BindCheck(SqlCatalogTable table, SqlCatalogConstraint constraint, SqlExpression predicate,
         string subject, SqlFunctionEnvironment functions, CancellationToken cancellationToken)
     {
-        using var window = new SqlWindowBinding(functions);
+        using var binding = new SqlStatementBinding(functions);
         var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: _catalog.DefaultCollation,
             functions: functions, cancellationToken: cancellationToken);
         SqlBoundExpression bound;
@@ -609,7 +592,7 @@ internal sealed class SqlBoundTableCache
                 ErrorMessages.CheckRepairRequired, table: table, name: constraint.Name, required: SqlFunctionVolatility.Immutable);
         }
         // Column dependencies survive a failed binding, including for DROP COLUMN.
-        return new SqlBoundCheck(constraint, predicate, ColumnOrdinals(table, predicate), bound) { WindowUsage = window.Usage };
+        return new SqlBoundCheck(constraint, predicate, ColumnOrdinals(table, predicate), bound) { StatementUsage = binding.Usage };
     }
 
     /// <summary>
@@ -658,24 +641,6 @@ internal sealed class SqlBoundTableCache
 
     private sealed record JsonWriteUsage(ulong Generation, bool Used);
 
-    private static SqlValueSpillMode GetValueSpillMode(SqlFunctionEnvironment functions)
-    {
-        // Non-window owners retain their original catalog gate. A statement
-        // containing a window supplies its own decision for the whole execution.
-        if (functions.Types.HasApplicationCasts || functions.Types.HasDomainChecks) { return SqlValueSpillMode.None; }
-        var mode = SqlValueSpillMode.ValueRunsAndIndexedPartitions;
-        if (!functions.Catalog.HasApplicationFunctions) { return mode; }
-        foreach (var function in functions.Catalog)
-        {
-            if (SqlStandardLibrary.Contains(function)) { continue; }
-            if (function is SqlExpressionFunction) { mode = SqlValueSpillMode.ValueRuns; }
-            foreach (var parameter in function.Parameters)
-            { if (SqlWindowBinding.ReferenceParameter(parameter)) { return SqlValueSpillMode.None; } }
-            if (function.VariadicParameter is { } variadic && SqlWindowBinding.ReferenceParameter(variadic)) { return SqlValueSpillMode.None; }
-        }
-        return mode;
-    }
-
     // A refresh replaces the whole state. A slow binding retains its original environment and
     // table map and cannot publish an old result into the replacement generation.
     [global::System.Diagnostics.DebuggerDisplay("CacheState")]
@@ -692,7 +657,6 @@ internal sealed class SqlBoundTableCache
         internal SqlCatalogSnapshot? RetiredImage;
         internal readonly bool HasQueryFunctions;
         internal readonly SqlFunctionEnvironment Functions;
-        internal readonly SqlValueSpillMode ValueSpillMode;
         internal ulong ValidatedGeneration;
         internal SqlBindingEntry<Validation>? Validation;
         internal bool HasUnresolvedPredicates;
@@ -702,7 +666,6 @@ internal sealed class SqlBoundTableCache
         {
             _owner = owner;
             Functions = functions;
-            ValueSpillMode = GetValueSpillMode(functions);
             HasQueryFunctions = functions.Catalog.OfType<SqlExpressionFunction>().Any(function => function.Query is not null);
             StatementBindings = new SqlBoundTableCache(owner, this);
             // A refresh inherits any failures until validation of the new environment.

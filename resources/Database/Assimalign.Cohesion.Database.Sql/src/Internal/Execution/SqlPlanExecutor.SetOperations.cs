@@ -41,7 +41,7 @@ internal sealed partial class SqlPlanExecutor
                         try
                         {
                             for (int i = start; i < rows.Count; i++)
-                            { RetainSelectRow(ref retainedBytes, rows[i], includeWindow: true); if (seen is not null) { RetainSelectRow(ref seenBytes, rows[i], includeWindow: true, overhead: 64); } }
+                            { RetainSelectRow(ref retainedBytes, rows[i]); if (seen is not null) { RetainSelectRow(ref seenBytes, rows[i], overhead: 64); } }
                         }
                         catch (SqlExecutionException failure) when (CanSpillSetOperation(statement, failure))
                         {
@@ -63,13 +63,13 @@ internal sealed partial class SqlPlanExecutor
                 {
                     try
                     {
-                        operandBytes += AdmitSelectRows(right!, cancellationToken, includeWindow: true);
+                        operandBytes += AdmitSelectRows(right!, cancellationToken);
                         var counts = new Dictionary<object?[], int>(comparer);
                         foreach (var row in right!)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             if (!counts.TryGetValue(row, out int count))
-                            { recursiveScratch?.Reserve(64); RetainSelectRow(ref countsBytes, row, includeWindow: true, overhead: 64); }
+                            { recursiveScratch?.Reserve(64); RetainSelectRow(ref countsBytes, row, overhead: 64); }
                             counts[row] = count + 1;
                         }
                         var seen = plan.IsAll ? null : new HashSet<object?[]>(comparer);
@@ -83,8 +83,8 @@ internal sealed partial class SqlPlanExecutor
                             bool include = plan.Operator == SqlSetOperator.Intersect ? count > 0 : count == 0;
                             if (include && (seen is null || !seen.Contains(row)))
                             {
-                                if (seen is not null) { RetainSelectRow(ref seenBytes, row, includeWindow: true, overhead: 64); seen.Add(row); }
-                                recursiveScratch?.Reserve(64); RetainSelectRow(ref retainedBytes, row, includeWindow: true); rows.Add(row);
+                                if (seen is not null) { RetainSelectRow(ref seenBytes, row, overhead: 64); seen.Add(row); }
+                                recursiveScratch?.Reserve(64); RetainSelectRow(ref retainedBytes, row); rows.Add(row);
                             }
                         }
                     }
@@ -151,10 +151,10 @@ internal sealed partial class SqlPlanExecutor
                     }
                     if (seen is null || !seen.Contains(converted))
                     {
-                        if (RecursiveState is not null && SqlWindowMemory.For(statement.Metrics) is { } memory)
+                        if (RecursiveScratch is { } memory)
                         { memory.Retain(converted); memory.Reserve(32); }
-                        if (seen is not null) { RetainSelectRow(ref seenBytes, converted, includeWindow: true, overhead: 64); seen.Add(converted); }
-                        RetainSelectRow(ref retainedBytes, converted, includeWindow: true);
+                        if (seen is not null) { RetainSelectRow(ref seenBytes, converted, overhead: 64); seen.Add(converted); }
+                        RetainSelectRow(ref retainedBytes, converted);
                         rows.Add(converted);
                     }
                 }

@@ -265,11 +265,11 @@ internal static class SqlRowCodec
     /// <summary>Attaches the physical location to a confirmed row that fails to decode.</summary>
     internal static object?[] DecodeStored(ReadOnlySpan<byte> record, PageId pageId, int slotIndex,
         SqlCatalogTable table, out TransactionSequence writer, out TransactionSequence deleter, out int storedColumnCount,
-        SqlPlanExecutor? executor = null)
+        SqlPlanExecutor? executor = null, bool target = false)
     {
         try
         {
-            return Decode(record, table, out writer, out deleter, out storedColumnCount, executor);
+            return Decode(record, table, out writer, out deleter, out storedColumnCount, executor, target);
         }
         catch (DatabaseTypeException defect)
         {
@@ -305,6 +305,7 @@ internal static class SqlRowCodec
     /// <param name="deleter">The record's deleter stamp.</param>
     /// <param name="storedColumnCount">How many of the definition's live columns the record stores.</param>
     /// <param name="executor">The executor that reads the values stored outside the row when they are used.</param>
+    /// <param name="target">Reserve the location and writer cells of a write or lock target.</param>
     /// <returns>
     /// The live columns' values, by position in <see cref="SqlCatalogTable.Columns"/>. A value stored
     /// outside the row is a <see cref="SqlLargeValue"/>, and no page of it was read.
@@ -316,7 +317,7 @@ internal static class SqlRowCodec
         out TransactionSequence writer,
         out TransactionSequence deleter,
         out int storedColumnCount,
-        SqlPlanExecutor? executor = null)
+        SqlPlanExecutor? executor = null, bool target = false)
     {
         storedColumnCount = 0;
 
@@ -339,7 +340,7 @@ internal static class SqlRowCodec
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecDecodeDatabaseType2, objectId, table.ObjectId));
             }
 
-            var values = new object?[table.Columns.Count];
+            var values = new object?[table.Columns.Count + (target ? SqlRecordLocation.FrameCells : 0)];
             var dropped = table.DroppedColumnOrdinals;
 
             for (int physical = 0, next = 0; physical < table.PhysicalColumnCount && !reader.IsAtEnd; physical++)

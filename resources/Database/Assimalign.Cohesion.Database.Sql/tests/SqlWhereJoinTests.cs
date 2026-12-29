@@ -181,7 +181,7 @@ public sealed class SqlWhereJoinTests
     [InlineData("SELECT p.id, t.id FROM person p, town t WHERE p.town = t.id ORDER BY t.id DESC, p.id LIMIT 3", "10,20;17,19;24,18", 22, "join-hash")]
     [InlineData("SELECT p.id, ROW_NUMBER() OVER (PARTITION BY t.name ORDER BY p.id) AS n FROM person p, town t WHERE p.town = " +
         "t.id AND p.id < 8 ORDER BY p.id", "1,1;2,1;5,1;6,2", 4, "join-seek:PrimaryKey_town_id_0")]
-    [InlineData("SELECT p.id, t.id FROM person p, town t WHERE p.town = t.id AND p.id < 6 ORDER BY p.id FOR UPDATE", "1,7;2,14;5,10", 600, "join-scan")]
+    [InlineData("SELECT p.id, t.id FROM person p, town t WHERE p.town = t.id AND p.id < 6 ORDER BY p.id FOR UPDATE", "1,7;2,14;5,10", 3, "join-seek:PrimaryKey_town_id_0")]
     [InlineData("SELECT COUNT(*) FROM (SELECT p.id FROM person p, town t WHERE p.town = t.id UNION ALL SELECT p.id FROM person " +
         "p, trip r WHERE r.person = p.id) AS u", "89", 89, "join-hash")]
     [InlineData("SELECT GROUPING(t.name), COUNT(*) FROM person p, town t WHERE p.town = t.id AND t.id < 4 GROUP BY ROLLUP " +
@@ -252,22 +252,22 @@ public sealed class SqlWhereJoinTests
     /// <returns>A task representing the test.</returns>
     [Theory(DisplayName = "Cohesion Test [Sql] - WHERE join: a writing statement changes the rows that its related sources name")]
     [InlineData("UPDATE town SET size = p.id FROM person p, trip r WHERE p.id = town.id AND r.person = p.id AND r.days = 1",
-        "SELECT COUNT(*), SUM(id * size) FROM town", "20,2870.00", 27)]
+        "SELECT COUNT(*), SUM(id * size) FROM town", "20,2870.00", 17)]
     [InlineData("UPDATE town SET size = size + p.id FROM person p JOIN trip r ON r.id = p.boss WHERE p.id = town.id AND " +
         "r.town <> town.id",
         "SELECT COUNT(*), SUM(id * size) FROM town", "20,5475.00", 39)]
     [InlineData("DELETE FROM trip USING person p, town t WHERE trip.person = p.id AND p.town = t.id AND t.size > 12",
-        "SELECT COUNT(*), SUM(id) FROM trip", "69,3124", 88)]
+        "SELECT COUNT(*), SUM(id) FROM trip", "69,3124", 30)]
     [InlineData("INSERT INTO trip SELECT 200 + p.id, p.id, t.id, 9 FROM person p, town t WHERE p.town = t.id",
         "SELECT COUNT(*), SUM(id * town) FROM trip", "112,100514", 22)]
     [InlineData("MERGE INTO town USING (SELECT p.id, r.town FROM person p, trip r WHERE r.id = p.boss) AS s ON town.id = s.id " +
         "WHEN MATCHED THEN UPDATE SET size = s.town WHEN NOT MATCHED THEN INSERT VALUES (s.id, 'new', 'x', s.town)",
         "SELECT COUNT(*), SUM(id * size) FROM town", "30,5237.00", 48)]
     [InlineData("DELETE FROM person USING town t, trip r WHERE person.town = t.id AND r.town = t.id AND r.days = 4",
-        "SELECT COUNT(*), SUM(id) FROM person", "17,270", 35)]
+        "SELECT COUNT(*), SUM(id) FROM person", "17,270", 26)]
     [InlineData("UPDATE person SET boss = t.id FROM town t JOIN trip r ON r.town = t.id JOIN tag g ON TRUE WHERE g.person = " +
         "r.person AND r.id = person.id",
-        "SELECT COUNT(boss), SUM(id * boss) FROM person", "29,6032", 1216)]
+        "SELECT COUNT(boss), SUM(id * boss) FROM person", "29,6032", 89)]
     [InlineData("INSERT INTO town SELECT 100 + p.id, MAX(t.name), 'x', COUNT(*) FROM person p, town t, trip r WHERE p.name = " +
         "t.name AND r.person = p.id GROUP BY p.id",
         "SELECT COUNT(*), SUM(id * size) FROM town", "46,16066.00", 166)]

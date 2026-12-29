@@ -31,7 +31,7 @@ public sealed class SqlWhereJoinOrderTests
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM shop s, item i, day d, sale f WHERE f.shop = s.id AND f.item = i.id AND " +
         "f.day = d.id AND i.kind = 4", "i scan, f by sale_item, s hash, d hash", "120,181260")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, shop s, item i, day d WHERE f.shop = s.id AND f.item = i.id AND " +
-        "f.day = d.id AND i.id = 7", "i by key, f by sale_item, s by key, d by key", "15,23190")]
+        "f.day = d.id AND i.id = 7", "i by key, f loop by sale_item, s by key, d by key", "15,23190")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM day d, shop s, item i, sale f WHERE f.shop = s.id AND f.item = i.id AND " +
         "f.day = d.id AND f.id = 77", "f by key, d by key, s by key, i by key", "1,77")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM day d, shop s, item i, sale f WHERE f.shop = s.id AND f.item = i.id AND " +
@@ -59,7 +59,7 @@ public sealed class SqlWhereJoinOrderTests
     [InlineData("SELECT COUNT(*), SUM(b.id) FROM shop b, shop a WHERE a.id = b.id", "b scan, a hash", "40,820")]
     [InlineData("SELECT COUNT(*), SUM(a.id) FROM shop a, shop b, shop c WHERE a.region = b.region AND b.region = c.region",
         "a scan, b hash, c hash", "1000,20500")]
-    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i WHERE f.item = i.id AND FALSE", "f scan, i by key", "0,NULL")]
+    [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i WHERE f.item = i.id AND FALSE", "bound: f rows, i loop rows", "0,NULL")]
     public Task Execute_EqualCosts_ShouldKeepTheWrittenOrder(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
 
     /// <summary>
@@ -175,7 +175,7 @@ public sealed class SqlWhereJoinOrderTests
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i WHERE f.item = i.id AND i.kind IS NULL", "i scan, f by sale_item", "0,NULL")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM sale f, item i WHERE f.item = i.id AND i.kind IS NOT NULL", "f scan, i hash", "3000,4501500")]
     [InlineData("SELECT COUNT(*), SUM(f.id) FROM shop s, sale f, item i WHERE f.shop = s.id AND f.item = i.id AND i.id IN (3, " +
-        "5, 7, 9, 11, 13) AND f.id < 900", "i scan, f by sale_item, s hash", "25,11380")]
+        "5, 7, 9, 11, 13) AND f.id < 900", "i by key, f by sale_item, s hash", "25,11380")]
     public Task Execute_ConditionOnOneTable_ShouldCountTheRowsItKeeps(string sql, string plan, string expected) => CheckAsync(sql, plan, expected);
 
     /// <summary>

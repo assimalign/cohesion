@@ -12,14 +12,20 @@ internal abstract record SqlPlan
     // Set once before publication, including cached view bodies.
     // Keep the three byte slots shared by all plans, including costed CTAS sources.
     private byte _features;
-    internal SqlValueSpillMode WindowSpillMode { get; private set; }
-    internal SqlWindowUsage WindowUsage
+    // An empty summary is a valid result of binding. A missing one is an executor defect.
+    internal SqlValueSpillMode ValueSpillMode
+    {
+        get => field != SqlValueSpillMode.Unbound ? field
+            : throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.StatementUsageMissing);
+        private set;
+    }
+    internal SqlStatementUsage StatementUsage
     {
         get;
         set
         {
             field = value;
-            WindowSpillMode = SqlWindowBinding.Mode(value);
+            ValueSpillMode = SqlStatementBinding.Mode(value);
         }
     }
     internal bool ContainsLike

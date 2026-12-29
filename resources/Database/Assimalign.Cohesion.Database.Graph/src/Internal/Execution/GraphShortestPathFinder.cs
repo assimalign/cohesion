@@ -15,7 +15,8 @@ internal static class GraphShortestPathFinder
     {
         CheckActive();
         using var memory = new GraphMemoryOwner(budget.Memory);
-        memory.Add(9216); // Search containers and one bounded adjacency cursor/key batch.
+        // Only one adjacency range is open at a time. Keep its grant across the search.
+        memory.Add(1024 + GraphStore.CursorBytes);
         var snapshot = operation.Context.Snapshot;
         budget.Consume();
         CheckActive();

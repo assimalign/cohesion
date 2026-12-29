@@ -136,7 +136,7 @@ public sealed class SqlUserTests
         (await RowsAsync(session, "SELECT nextval('s')", token)).Single()[0].ShouldBe(1L);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Authorization preserves in-memory membership under grouping sets and locking joins")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Authorization preserves membership spill eligibility for each operator")]
     public async Task Execute_MembershipInView_ShouldKeepSpillEligibility()
     {
         // Arrange
@@ -176,13 +176,20 @@ public sealed class SqlUserTests
                     $"SELECT n.id FROM n JOIN {source} ON v.id=n.id FOR UPDATE OF n",
                 })
                 {
-                    try { await RowsAsync(session, sql, token); accepted.Add(sql); }
+                    try
+                    {
+                        var rows = await RowsAsync(session, sql, token);
+                        rows.ShouldHaveSingleItem().ShouldBe([1]);
+                        accepted.Add(sql);
+                    }
                     catch (DatabaseException error) { error.Diagnostics.First().Code.ShouldBe("CS05067", sql); }
                 }
             }
 
             // Assert
-            accepted.ShouldBeEmpty();
+            // LockRows permits the same membership runs as its input SELECT.
+            accepted.ShouldBe(["SELECT n.id FROM n JOIN v ON v.id=n.id FOR UPDATE OF n",
+                $"SELECT n.id FROM n JOIN ({body}) AS v ON v.id=n.id FOR UPDATE OF n"]);
             checks.ShouldBe([DatabaseRole.Reader, DatabaseRole.Reader, DatabaseRole.Writer,
                 DatabaseRole.Reader, DatabaseRole.Reader, DatabaseRole.Writer]);
         }

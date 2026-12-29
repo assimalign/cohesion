@@ -33,12 +33,24 @@ infrastructure stays independently consumable. Index errors raise the package's
 own `IndexException` root (inherits `Exception`, not `DatabaseException`); model
 engines translate at their boundary.
 
-The package owns the B-tree page format (`BTreeIndexManager.FormatVersion`, format
-3 since #1809: optional leaf payloads up to 1,024 bytes; entries ordered by key, entry reference and writer). Attaching a
-tree written in any other format fails with `IndexFormatException` (`CK06101`);
-each model's open surfaces that refusal — see [DESIGN.md](DESIGN.md), "Page format
-3 and the format gate". An attached tree that reaches a damaged page fails the
+The package owns B-tree page format 4 (`BTreeIndexManager.FormatVersion`). Entries sort by
+key, entry reference, writer and step. The encoded key length determines the payload limit
+through `BTreeIndex.MaxPayloadLength`. Attaching any other format fails with
+`IndexFormatException` (`CK06101`). Each model surfaces that refusal on open. See
+[DESIGN.md](DESIGN.md), "Page format 4 and the format gate". A damaged page fails the
 operation with `IndexCorruptionException` (`CK06102`).
+
+## B-tree scans
+
+`BTreeIndex.OpenCursor` reads through a pinned snapshot. With `versions: true`, it also returns
+the writer and step. `BTreeIndex.OpenVersionCursor` reads every stored version in key, reference,
+writer and step order, including ended versions, running transactions' changes and entries
+awaiting undo. It exposes both `CurrentVersion` and `CurrentDeleter`. Cleanup can remove versions
+that no snapshot can see.
+
+Index builders and commit checks may use this scan while holding the lock that excludes other
+writers throughout enumeration. For a full table build this can be the exclusive table lock.
+The cursor takes the tree read latch only while copying a batch.
 
 ## Consumers
 

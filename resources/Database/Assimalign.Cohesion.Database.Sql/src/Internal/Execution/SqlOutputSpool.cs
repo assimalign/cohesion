@@ -27,9 +27,7 @@ internal sealed class SqlOutputSpool : IDisposable
 
     private SqlOutputSpool(SqlDatabaseSession owner, SqlStatementMetrics metrics, long budget)
     {
-        if (SqlWindowMemory.For(metrics) is { } window)
-        { window.RecordSpillRefusal(SqlExecutionException.StatementMemoryBudget(budget)); }
-        else if (!metrics.IsInternalResult) { SqlSpillLifetime.CheckCapacity(owner); }
+        if (!metrics.IsInternalResult) { SqlSpillLifetime.CheckCapacity(owner); }
         _owner = owner; _metrics = metrics; _budget = budget;
         var shared = metrics.IsStageResult ? SqlHashSpillMetrics.JoinTemp(metrics, owner) : SqlHashSpillMetrics.For(metrics)?.JoinStatement;
         _shared = shared is not null;
@@ -55,7 +53,8 @@ internal sealed class SqlOutputSpool : IDisposable
     }
 
     internal static SqlOutputSpool Add(List<object?[]> rows, object?[] pending, ref SqlSelectMemory memory,
-        SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token)
+        SqlStatementMetrics metrics, long budget, SqlDatabaseSession owner, CancellationToken token,
+        SqlWindowMemory? windowOutput = null)
     {
         if (memory.Spool is SqlOutputSpool existing) { existing.Append(pending, token); return existing; }
         var output = new SqlOutputSpool(owner, metrics, budget);
@@ -70,8 +69,13 @@ internal sealed class SqlOutputSpool : IDisposable
             {
                 output.Append(rows[i], token);
                 SqlRowCollector.ObserveBuffer?.Invoke("output-drain", rows[i]);
-                long bytes = memory.RemoveRow(rows[i]); rows[i] = [];
-                metrics.ReleasePlainSelectMemory(bytes); memory.Bytes -= bytes;
+                var row = rows[i]; rows[i] = [];
+                if (windowOutput is not null) { windowOutput.ReleaseRow(row); }
+                else
+                {
+                    long bytes = memory.RemoveRow(row);
+                    metrics.ReleasePlainSelectMemory(bytes); memory.Bytes -= bytes;
+                }
             }
             rows.Clear(); rows.Capacity = 0; memory.Clear();
             output._reserved = output.ReserveFixed(writerBytes + output._scratch!.Length + 24L);

@@ -29,12 +29,12 @@ public sealed class BTreeHeldSnapshotTests
         var index = await CreateAsync(harness);
         await RunAsync(harness, writer => index.InsertAsync(writer, _key, shown));
         var transaction = await harness.BeginAsync();
-        var deleter = await RunAsync(harness, writer => index.DeleteAsync(writer, _key, shown));
+        var deleter = await RunAsync(harness, async writer => { await index.DeleteAsync(writer, _key, shown); });
         for (int version = 2; version <= versions; version++)
         {
             ulong reference = (ulong)version;
             await RunAsync(harness, writer => index.InsertAsync(writer, _key, reference));
-            await RunAsync(harness, writer => index.DeleteAsync(writer, _key, reference));
+            await RunAsync(harness, async writer => { await index.DeleteAsync(writer, _key, reference); });
         }
 
         // Act
@@ -48,7 +48,7 @@ public sealed class BTreeHeldSnapshotTests
         refused.Key.ShouldBe(_key);
         refused.Message.ShouldContain(deleter.ToString()!);
         refused.Message.ShouldContain("Retry the transaction");
-        (await index.FindLiveEntryAsync(transaction, _key)).ShouldBe(inserted);
+        ((await index.FindLiveEntryAsync(transaction, _key))?.EntryReference).ShouldBe(inserted);
         await harness.CommitAsync(transaction);
     }
 
@@ -60,7 +60,7 @@ public sealed class BTreeHeldSnapshotTests
         var index = await CreateAsync(harness);
         await RunAsync(harness, writer => index.InsertAsync(writer, _key, 1));
         var transaction = await harness.BeginAsync();
-        await RunAsync(harness, writer => index.DeleteAsync(writer, _key, 1));
+        await RunAsync(harness, async writer => { await index.DeleteAsync(writer, _key, 1); });
         await RunAsync(harness, writer => index.InsertAsync(writer, _key, 2));
 
         // Act
@@ -81,10 +81,10 @@ public sealed class BTreeHeldSnapshotTests
         var own = IndexKey.FromInt64(8);
         await RunAsync(harness, writer => index.InsertAsync(writer, own, 10));
         await RunAsync(harness, writer => index.InsertAsync(writer, _key, 1));
-        await RunAsync(harness, writer => index.DeleteAsync(writer, _key, 1));
+        await RunAsync(harness, async writer => { await index.DeleteAsync(writer, _key, 1); });
         var transaction = await harness.BeginAsync();
         await RunAsync(harness, writer => index.InsertAsync(writer, _key, 2));
-        await RunAsync(harness, writer => index.DeleteAsync(writer, _key, 2));
+        await RunAsync(harness, async writer => { await index.DeleteAsync(writer, _key, 2); });
 
         // Act
         await index.InsertAsync(transaction, _key, 3, default, transaction.Snapshot);

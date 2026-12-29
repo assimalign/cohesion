@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -10,6 +11,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Transactions;
 
 /// <summary>
 /// Secondary-index seeks over heavily duplicated keys through the SQL engine
@@ -334,6 +336,8 @@ public sealed class SqlIndexDuplicateKeyTests
             .ToList();
         AccessPathOf(session).ShouldBe("scan");
         scanned.ShouldBe(model.OrderBy(entry => entry.Key).Select(entry => (entry.Key, entry.Value)).ToList());
+        // A heap scan also examines versions that the snapshot rejects.
+        long scanReads = session.LastStatementMetrics!.RecordsExamined;
 
         // Every equality seek.
         for (int qty = -1; qty <= domain; qty++)
@@ -359,11 +363,49 @@ public sealed class SqlIndexDuplicateKeyTests
 
             foreach (var (predicate, holds) in shapes)
             {
-                (await IdsAsync(session, $"SELECT id FROM t WHERE {predicate}"))
-                    .ShouldBe(model.Where(entry => holds(entry.Value)).Select(entry => entry.Key).Order().ToList(), predicate);
-                AccessPathOf(session).ShouldBe("seek:ix_qty");
+                string sql = $"SELECT id FROM t WHERE {predicate}";
+                var expected = model.Where(entry => holds(entry.Value)).Select(entry => entry.Key).Order().ToList();
+                (await IdsAsync(session, sql)).ShouldBe(expected, predicate);
+                bool impossible = low == high && predicate.Contains(" AND qty <", StringComparison.Ordinal);
+                if (impossible)
+                {
+                    AccessPathOf(session).ShouldBe("empty", predicate);
+                    session.LastStatementMetrics!.RecordsExamined.ShouldBe(0);
+                }
+                else if (AccessPathOf(session) == "scan")
+                {
+                    session.LastStatementMetrics!.RecordsExamined.ShouldBe(scanReads, predicate);
+                    // Exercise the duplicate run under its own snapshot even for a broad
+                    // range whose cost favors a scan.
+                    (await BoundSeekAsync(session, sql, "ix_qty")).ShouldBe(expected, predicate);
+                }
+                else
+                {
+                    AccessPathOf(session).ShouldBe("seek:ix_qty", predicate);
+                    session.LastStatementMetrics!.RecordsExamined.ShouldBe(expected.Count, predicate);
+                }
             }
         }
+    }
+
+    private static async Task<List<int>> BoundSeekAsync(SqlDatabaseSession session, string sql, string index)
+    {
+        var database = session.Database;
+        var request = SqlQueryRequest.FromSql(sql);
+        var plan = new SqlPlanner(database.Catalog, null).Plan(request.Statement.SqlExpression);
+        var transaction = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        try
+        {
+            var context = new SqlStatementContext(transaction, database.Coordinator).WithSession(session);
+            var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
+            await using var result = (DatabaseResultSet)await executor.ExecuteRootAsync(plan, context, CancellationToken.None, session);
+            var ids = new List<int>();
+            await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { ids.Add((int)row.GetValue(0)!); }
+            context.Metrics.AccessPath.ShouldBe("seek:" + index, sql);
+            ids.Sort();
+            return ids;
+        }
+        finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
     // ── UNIQUE and FOREIGN KEY lookups through the same seek ────────────
@@ -477,7 +519,10 @@ public sealed class SqlIndexDuplicateKeyTests
 
         // Act / Assert: prefix and full-key seeks, uniqueness, FK insert, cascade.
         (await CountAsync(session, "SELECT COUNT(*) FROM cc WHERE a = 1")).ShouldBe(2_000);
-        AccessPathOf(session).ShouldBe("seek:ix_cc_a");
+        // All 2,000 child rows have this key.
+        AccessPathOf(session).ShouldBe("scan");
+        (await BoundSeekAsync(session, "SELECT id FROM cc WHERE a = 1", "ix_cc_a"))
+            .ShouldBe(Enumerable.Range(0, 2000).ToList());
         (await CountAsync(session, "SELECT COUNT(*) FROM pp WHERE a = 1")).ShouldBe(10);
         (await CountAsync(session, "SELECT COUNT(*) FROM pp WHERE a = 1 AND b = 4")).ShouldBe(1);
         AccessPathOf(session).ShouldBe("seek:ux_pp_ab");

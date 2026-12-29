@@ -10,9 +10,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>Statement grant and reference ownership for window input, sorts, computed cells and partition state.</summary>
 [System.Diagnostics.DebuggerDisplay("SqlWindowMemory")]
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
-internal sealed class SqlWindowMemory : IDisposable
+internal class SqlWindowMemory : IDisposable
 {
-    private static readonly AsyncLocal<SqlWindowMemory?> _current = new();
+    private static readonly AsyncLocal<SqlWindowMemory?> _recursive = new();
     private readonly SqlWindowMemory? _previous;
     private readonly SqlStatementMetrics _metrics;
     private readonly long _budget;
@@ -24,7 +24,6 @@ internal sealed class SqlWindowMemory : IDisposable
     private Dictionary<object?[], int>? _partitionRows;
     private long _partitionRowBytes;
     private int _partitionRowCapacity;
-    private bool _admittingChildren;
     private readonly bool _statementBudgetOnly;
 
     internal SqlWindowMemory(SqlStatementMetrics metrics, long budget, bool statementBudgetOnly = false)
@@ -32,46 +31,142 @@ internal sealed class SqlWindowMemory : IDisposable
         _metrics = metrics;
         _budget = budget;
         _statementBudgetOnly = statementBudgetOnly;
-        _previous = _current.Value;
-        if (metrics.ReusingWindowLedger) { For(metrics)?.TrimLedger(); }
+        metrics.ReusableLedger?.TrimLedger();
         Reserve(1024);
-        _current.Value = this;
+        // Only recursive scratch follows the async reader across MoveNextAsync.
+        if (statementBudgetOnly)
+        {
+            _previous = _recursive.Value;
+            _recursive.Value = this;
+        }
     }
 
-    internal static SqlWindowMemory? Current => _current.Value;
-    internal SqlExecutionException? SpillRefusal => _metrics.Spill?.WindowRefusals?.GetValueOrDefault(this);
-
-    internal void RecordSpillRefusal(SqlExecutionException failure)
-        => (_metrics.BeginSpill().WindowRefusals ??= []).TryAdd(this, failure);
-
-    internal static SqlWindowMemory? For(SqlStatementMetrics? metrics)
+    internal static SqlWindowMemory? Current => _recursive.Value;
+    internal static SqlWindowMemory? RecursiveFor(SqlStatementMetrics? metrics)
         => Current is { } memory && ReferenceEquals(memory._metrics, metrics) ? memory : null;
+
+    internal SqlStatementMetrics Metrics => _metrics;
+    internal bool ProjectingResult { get; set; }
+    internal bool PreparingArguments { get; set; }
+
+    internal void ReleaseSubquery(object?[] values)
+    {
+        // An aggregate may hold the argument after the expression frame advances.
+        if (_partitionRows?.ContainsKey(values) != true) { ReleaseRow(values); }
+    }
+
+    internal bool AwaitingOutput => this is Stage { Output: not null };
+
+    // Keep stage-specific fields out of every recursive reader's scratch.
+    internal sealed class Stage : SqlWindowMemory
+    {
+        internal Stage(SqlStatementMetrics metrics, long budget) : base(metrics, budget) { }
+
+        // Only independent slots first evaluated by a window expression need a
+        // transfer back to the statement. The input never registers a slot here.
+        internal List<SqlSubqueryBinding>? DeferredValues { get; private set; }
+
+        internal void RetainSubquery(SqlSubqueryBinding query, object?[] values)
+        {
+            if (query.IsCorrelated) { RetainResult(values, transient: PreparingArguments); return; }
+            RetainResult(values, transient: false);
+            if (query.IsRowCount) { return; }
+            try { Reserve(32); }
+            catch { ReleaseRow(values); throw; }
+            (DeferredValues ??= []).Add(query);
+        }
+
+        // An expression of the window or of its output can run only once, so the window
+        // cannot start again from a file after that.
+        internal bool RunsOnce { get; set; }
+
+        // The window cannot use a file, so the rows that its input leaves in one come back.
+        internal bool ReadsInputBack { get; init; }
+
+        internal SqlExecutionException? SpillRefusal { get; private set; }
+        internal void RecordSpillRefusal(SqlExecutionException failure) => SpillRefusal ??= failure;
+
+        // The planner gives the window input a dedicated pass-through projection.
+        // Only its output collector can take this handoff. A staged group or join can
+        // run other plans first, including another window with its own handoff.
+        internal IReadOnlyList<SqlProjection>? Output { get; private set; }
+        private Stage? _outerOutput;
+
+        internal void ExpectOutput(IReadOnlyList<SqlProjection> projections)
+        {
+            Metrics.ReusableLedger?.TrimLedger();
+            Output = projections;
+            _outerOutput = Metrics.PendingWindowOutput;
+            Metrics.PendingWindowOutput = this;
+        }
+
+        internal void CancelOutput()
+        {
+            if (Output is null) { return; }
+            Metrics.PendingWindowOutput = _outerOutput;
+            _outerOutput = null;
+            Output = null;
+        }
+    }
+
+    internal static Stage? OutputFor(SqlStatementMetrics? metrics, IReadOnlyList<SqlProjection> projections)
+        => metrics?.PendingWindowOutput is { } pending && ReferenceEquals(pending.Output, projections)
+            ? pending : null;
+
+    internal static Stage? TakeOutput(SqlStatementMetrics? metrics, IReadOnlyList<SqlProjection> projections)
+    {
+        var memory = OutputFor(metrics, projections);
+        memory?.CancelOutput();
+        return memory;
+    }
 
     internal void Reserve(long bytes)
     {
-        if (_metrics.ReusingWindowLedger && bytes > _budget - _metrics.HashMemoryBytes) { TrimLedger(); }
-        if (!_statementBudgetOnly && !_admittingChildren && bytes > _budget - (_metrics.HashMemoryBytes - _metrics.PlainSelectMemoryBytes))
-        { throw new SqlExecutionException("CS05079", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WindowMemoryBudget, _budget)); }
+        if (_metrics.ReusableLedger is { } spare && bytes > _budget - _metrics.HashMemoryBytes) { spare.TrimLedger(); }
+        RefuseWindow(bytes);
         _metrics.ReserveHashMemory(bytes, _budget);
         _reserved += bytes;
     }
     internal void Release(long bytes) { _metrics.ReleaseHashMemory(bytes); _reserved -= bytes; }
 
+    // The SELECT gives its memory back in time. Without it the window is what does not fit.
+    private void RefuseWindow(long bytes)
+    {
+        if (!_statementBudgetOnly && bytes > _budget - (_metrics.HashMemoryBytes - _metrics.PlainSelectMemoryBytes))
+        { throw new SqlExecutionException("CS05079", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WindowMemoryBudget, _budget)); }
+    }
+
+    // The bytes of the statement that are not the window's own.
+    internal long OtherBytes => _metrics.HashMemoryBytes - _reserved;
+
+    // What a row needs here at least. Its numbers and flags may share their values with other rows.
+    internal static long LeastRowBytes(object?[] row)
+    {
+        long bytes = ObjectBytes(row);
+        foreach (var value in row) { if (value is string or byte[] or SqlArray or SqlJsonbValue) { bytes += ObjectBytes(value); } }
+        return bytes;
+    }
+
+    // Refuses before the first value when the coming values and the other bytes do not fit.
+    // The table grows at once, so no later value has to pay for the old and the new one.
+    internal void Require(long objects, long bytes)
+    {
+        // The table waits for its values now. No other owner may trim it.
+        if (ReferenceEquals(_metrics.ReusableLedger, this)) { _metrics.ReusableLedger = null; }
+        long slots = Math.Max(_entries.Length, (long)BitOperations.RoundUpToPowerOf2((ulong)(_count + objects)));
+        bool grows = slots > _entries.Length;
+        long request = bytes + LedgerBytes(slots) - LedgerBytes(_entries.Length);
+        if (grows) { request = Math.Max(request, LedgerBytes(slots)); }
+        if (request > _metrics.AvailableWithSeenWorkspace(_budget, request))
+        { RefuseWindow(request); throw SqlExecutionException.StatementMemoryBudget(_budget); }
+        if (grows) { ResizeLedger(checked((int)slots)); }
+    }
+
     // Aliased boxes, text and binary payloads own one allocation, regardless of the
     // number of keys, navigation results or aggregate caches retaining a reference.
     internal void Retain(object?[] row) => RetainResult(row, transient: _partitionRows is not null);
 
-    // DML and recursive children may complete before this stage acquires its grant.
-    // Adoption uses CS05067. Plain SELECT caches keep separate reservations; if
-    // plain bytes fill the grant first, subsequent window work also reports CS05067.
-    internal void AdoptResult(object?[] row)
-    {
-        _admittingChildren = true;
-        try { RetainResult(row, transient: false); }
-        finally { _admittingChildren = false; }
-    }
-
-    internal void RetainResult(object?[] row, bool transient)
+    private void RetainResult(object?[] row, bool transient)
     {
         RetainValue(row);
         int retained = 0;
@@ -153,7 +248,7 @@ internal sealed class SqlWindowMemory : IDisposable
         else
         {
             at = _count++;
-            if (_metrics.ReusingWindowLedger && _count > _entries.Length / 2) { _metrics.ReusingWindowLedger = false; }
+            if (_count > _entries.Length / 2 && ReferenceEquals(_metrics.ReusableLedger, this)) { _metrics.ReusableLedger = null; }
         }
         _entries[at] = new(value, _buckets[bucket], 1);
         _buckets[bucket] = at;
@@ -191,6 +286,8 @@ internal sealed class SqlWindowMemory : IDisposable
     }
 
     private int Bucket(object value) => RuntimeHelpers.GetHashCode(value) & (_buckets.Length - 1);
+    internal bool OwnsPayload(object? value) => value is not null && Find(value) >= 0;
+
     private int Find(object value)
     {
         if (_buckets.Length == 0) { return -1; }
@@ -204,7 +301,7 @@ internal sealed class SqlWindowMemory : IDisposable
     }
 
     // Entry is one reference and two Int32s (16 B), bucket is Int32 (4 B).
-    private static long LedgerBytes(int size) => size == 0 ? 0 : 48L + 20L * size;
+    private static long LedgerBytes(long size) => size == 0 ? 0 : 48L + 20L * size;
 
     private void Grow() => ResizeLedger(_entries.Length == 0 ? 16 : checked(_entries.Length * 2));
 
@@ -235,6 +332,7 @@ internal sealed class SqlWindowMemory : IDisposable
         string text => (24L + 2L * text.Length + 7) & ~7L,
         byte[] binary => (24L + binary.Length + 7) & ~7L,
         SqlCharacter => 32L,
+        SqlArray array => array.Size,
         SqlJsonbValue jsonb => SqlHashJoinTable.ValueBytes(jsonb),
         decimal or DateTimeOffset or Guid => 32L,
         _ => 24L,
@@ -242,9 +340,9 @@ internal sealed class SqlWindowMemory : IDisposable
 
     public void Dispose()
     {
-        _metrics.Spill?.WindowRefusals?.Remove(this);
-        if (ReferenceEquals(Current, this)) { _metrics.ReusingWindowLedger = false; }
-        _current.Value = _previous;
+        if (this is Stage stage) { stage.CancelOutput(); }
+        if (ReferenceEquals(_metrics.ReusableLedger, this)) { _metrics.ReusableLedger = null; }
+        if (_statementBudgetOnly) { _recursive.Value = _previous; }
         _entries = []; _buckets = []; _partitionRows = null;
         _metrics.ReleaseHashMemory(_reserved);
         _reserved = 0;
@@ -253,12 +351,17 @@ internal sealed class SqlWindowMemory : IDisposable
     internal void Reset()
     {
         _partitionRows = null;
+        PreparingArguments = false;
         Array.Clear(_entries, 0, _count);
         Array.Fill(_buckets, -1);
         _count = 0; _free = -1; _partitionRowBytes = 0; _partitionRowCapacity = 0;
         Release(_reserved - 1024 - LedgerBytes(_entries.Length));
-        _metrics.ReusingWindowLedger = _entries.Length != 0;
-        CheckLedgerHeadroom(0);
+        if (_entries.Length != 0)
+        {
+            if (_metrics.ReusableLedger is { } other && !ReferenceEquals(other, this)) { other.TrimLedger(); }
+            _metrics.ReusableLedger = this;
+            CheckLedgerHeadroom(0);
+        }
     }
 
     // Reuse cannot change admission or the statement peak. Until this pass needs
@@ -273,7 +376,7 @@ internal sealed class SqlWindowMemory : IDisposable
 
     internal void TrimLedger()
     {
-        _metrics.ReusingWindowLedger = false;
+        _metrics.ReusableLedger = null;
         if (_count == 0)
         {
             long bytes = LedgerBytes(_entries.Length);

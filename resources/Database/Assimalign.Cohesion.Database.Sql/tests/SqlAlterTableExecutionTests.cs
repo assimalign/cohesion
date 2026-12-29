@@ -259,7 +259,8 @@ public sealed class SqlAlterTableExecutionTests
             // Act
             var executor = new SqlPlanExecutor(database.DataStorage, database.Catalog, database.IndexManager, database.Definitions);
             var failure = await Should.ThrowAsync<DatabaseException>(() => executor.ExecuteAsync(
-                new SqlRenamePlan(table, null, "TABLES"), new SqlStatementContext(transaction, database.Coordinator), CancellationToken.None));
+                new SqlRenamePlan(table, null, "TABLES") { StatementUsage = SqlStatementUsage.None },
+                new SqlStatementContext(transaction, database.Coordinator), CancellationToken.None));
 
             // Assert
             failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS04021");

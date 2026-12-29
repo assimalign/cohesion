@@ -55,7 +55,7 @@ public class BTreePageFormatTests
             ExistingIndexes = registrations,
         });
 
-    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Page format: new trees are stamped with format 3 and reattach")]
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Page format: new trees are stamped with format 4 and reattach")]
     public async Task Attach_CurrentFormat_ShouldSucceed()
     {
         // Arrange: a tree several leaves wide.
@@ -66,7 +66,7 @@ public class BTreePageFormatTests
         var manager = Attach(harness, registrations);
 
         // Assert
-        BTreeIndexManager.FormatVersion.ShouldBe(3);
+        BTreeIndexManager.FormatVersion.ShouldBe(4);
         manager.TryGetIndex(9, "ix_format", out var index).ShouldBeTrue();
         var reader = await harness.BeginAsync();
         int count = 0;
@@ -80,16 +80,18 @@ public class BTreePageFormatTests
         count.ShouldBe(2_000);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Page format: format-2 leaf and internal roots are refused before any write (#1809)")]
-    [InlineData(3)]
-    [InlineData(2000)]
-    public async Task Attach_Format2Root_ShouldRefuseWithoutWriting(int entries)
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Page format: format-2 and format-3 leaf and internal roots are refused before any write (#1809)")]
+    [InlineData(3, 2)]
+    [InlineData(2000, 2)]
+    [InlineData(3, 3)]
+    [InlineData(2000, 3)]
+    public async Task Attach_OlderRoot_ShouldRefuseWithoutWriting(int entries, byte format)
     {
         // Arrange
         var (harness, registrations) = await CreateTreeAsync(entries);
         await using var lifetime = harness;
         long root = registrations.Single().RootPageId;
-        RewritePage(harness.Storage, root, body => LegacyBTreePages.StampVersion(body, 2));
+        RewritePage(harness.Storage, root, body => LegacyBTreePages.StampVersion(body, format));
         using var page = harness.Storage.PageManager.GetPage((PageId)root);
         byte[] before = page.Page.AsSpan().ToArray();
         long journalLength = harness.Storage.Journal.Length;
@@ -98,8 +100,8 @@ public class BTreePageFormatTests
         var failure = Should.Throw<IndexFormatException>(() => Attach(harness, registrations));
 
         // Assert
-        failure.FoundVersion.ShouldBe(2);
-        failure.SupportedVersion.ShouldBe(3);
+        failure.FoundVersion.ShouldBe(format);
+        failure.SupportedVersion.ShouldBe(4);
         failure.Message.ShouldStartWith("CK06101:", Case.Sensitive);
         page.Page.AsSpan().ToArray().ShouldBe(before);
         harness.Storage.Journal.Length.ShouldBe(journalLength);
@@ -121,10 +123,10 @@ public class BTreePageFormatTests
 
         // Assert
         refusal.Message.ShouldStartWith(IndexFormatException.ErrorCode + ":", Case.Sensitive);
-        refusal.Message.ShouldContain("uses B-tree page format 1, but this engine supports only format 3", Case.Sensitive);
+        refusal.Message.ShouldContain("uses B-tree page format 1, but this engine supports only format 4", Case.Sensitive);
         refusal.Message.ShouldContain("#1152");
         refusal.FoundVersion.ShouldBe(1);
-        refusal.SupportedVersion.ShouldBe(3);
+        refusal.SupportedVersion.ShouldBe(4);
         refusal.IndexName.ShouldBe("ix_format");
         refusal.ObjectId.ShouldBe(9UL);
         refusal.RootPageId.ShouldBe(root);
@@ -136,14 +138,14 @@ public class BTreePageFormatTests
         // Arrange
         var (harness, registrations) = await CreateTreeAsync(10);
         await using var harnessLifetime = harness;
-        RewritePage(harness.Storage, registrations.Single().RootPageId, body => LegacyBTreePages.StampVersion(body, 4));
+        RewritePage(harness.Storage, registrations.Single().RootPageId, body => LegacyBTreePages.StampVersion(body, 5));
 
         // Act
         var refusal = Should.Throw<IndexFormatException>(() => Attach(harness, registrations));
 
         // Assert
-        refusal.FoundVersion.ShouldBe(4);
-        refusal.Message.ShouldContain("uses B-tree page format 4, but this engine supports only format 3", Case.Sensitive);
+        refusal.FoundVersion.ShouldBe(5);
+        refusal.Message.ShouldContain("uses B-tree page format 5, but this engine supports only format 4", Case.Sensitive);
         refusal.Message.ShouldContain("newer engine");
     }
 
@@ -197,7 +199,7 @@ public class BTreePageFormatTests
         RewritePage(harness.Storage, registrations.Single(registration => registration.ObjectId == 2).RootPageId, LegacyBTreePages.DowngradeToFormat1);
         Should.Throw<IndexFormatException>(() => BTreeIndexManager.EnsureFormat(harness.Storage, registrations))
             .IndexName.ShouldBe("ix_second");
-        LegacyBTreePages.DowngradeIndexPages(harness.Storage).ShouldBe(1); // the other root: the only format-3 node left
+        LegacyBTreePages.DowngradeIndexPages(harness.Storage).ShouldBe(1); // the other root: the only format-4 node left
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Page format: one refused tree refuses the attach of every tree")]

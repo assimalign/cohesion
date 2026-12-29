@@ -121,6 +121,8 @@ internal sealed partial class SqlPlanExecutor
                 }
             }
 
+            ReleaseGroupInput(input, ref inputBytes);
+
             // Keep sequence-only row/ordering state out of the ordinary async frame.
             if (SqlSequenceExecution.Current is not null)
             {
@@ -133,7 +135,7 @@ internal sealed partial class SqlPlanExecutor
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
                 plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
-                cancellationToken, statement.Metrics, SelectBufferBudget);
+                cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections));
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -178,7 +180,7 @@ internal sealed partial class SqlPlanExecutor
                     row[projectionStart + i] = NormalizeGroupValue(
                         evaluator.Evaluate(plan.Projections[i].Value!, row, copySharedBinary: true), plan.Projections[i].Type);
                 }
-                if (correlatedOrdering) { RetainSelectRow(ref matchBytes, row, includeWindow: true); matches.Add(row); }
+                if (correlatedOrdering) { RetainSelectRow(ref matchBytes, row); matches.Add(row); }
                 else
                 {
                     if (plan.IsDistinct)
@@ -246,7 +248,7 @@ internal sealed partial class SqlPlanExecutor
             bool correlatedOrdering = _subqueryValues is { HasCorrelatedQueries: true } && plan.OrderBy.Count > 0;
             using var collected = new SqlRowCollector(plan.OrderBy, _subqueryValues,
                 plan.IsDistinct ? null : plan.Limit, plan.IsDistinct ? null : plan.Offset,
-                cancellationToken, statement.Metrics, SelectBufferBudget);
+                cancellationToken, statement.Metrics, SelectBufferBudget, output: SqlWindowMemory.TakeOutput(_metrics, plan.Projections));
             Collation[]? projectionCollations = null;
             foreach (var (key, states) in groups)
             {
@@ -286,7 +288,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     continue;
                 }
-                if (deferredSequence) { var retained = row[..projectionStart]; RetainSelectRow(ref matchBytes, retained, includeWindow: true); matches.Add(retained); continue; }
+                if (deferredSequence) { var retained = row[..projectionStart]; RetainSelectRow(ref matchBytes, retained); matches.Add(retained); continue; }
                 for (int i = 0; i < plan.Projections.Count; i++)
                 {
                     await PrepareSubqueriesAsync(plan.Projections[i].Value, row, statement, cancellationToken).ConfigureAwait(false);
@@ -294,7 +296,7 @@ internal sealed partial class SqlPlanExecutor
                         evaluator.Evaluate(plan.Projections[i].Value!, row, copySharedBinary: true), plan.Projections[i].Type);
                 }
                 if (sequenceOrdering is not null && collected.SkipSequenceOffset()) { continue; }
-                if (correlatedOrdering) { RetainSelectRow(ref matchBytes, row, includeWindow: true); matches.Add(row); }
+                if (correlatedOrdering) { RetainSelectRow(ref matchBytes, row); matches.Add(row); }
                 else
                 {
                     if (plan.IsDistinct)

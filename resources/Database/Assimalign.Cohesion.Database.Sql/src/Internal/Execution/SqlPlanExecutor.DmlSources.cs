@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -94,6 +95,7 @@ internal sealed partial class SqlPlanExecutor
             if (!visited.Add(input)) { return; }
             switch (input)
             {
+                case SqlLockRowsPlan locking: Visit(locking.Input); break;
                 case SqlSelectPlan select: tables[select.Table.ObjectId] = select.Table; break;
                 case SqlJoinPlan join:
                     foreach (var binding in join.Bindings)
@@ -166,108 +168,84 @@ internal sealed partial class SqlPlanExecutor
     private sealed record DmlAssociation(PageId PageId, int SlotIndex, TransactionSequence Writer,
         object?[] TargetValues, object?[] Values);
 
+    private DmlAssociation RetainTarget(SqlRelationBinding binding, object?[] row, SqlStatementContext statement)
+    {
+        var (location, writer) = SqlRecordLocation.Read(row, binding.HiddenOrdinal);
+        var (page, slot) = SqlRecordLocation.Unpack(location);
+        // The write helpers accept a table-width old image. Only selected targets need one.
+        var values = row[binding.Offset..binding.HiddenOrdinal];
+        var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
+        memory.Reserve(24L + 8L * values.Length + 192); // old image, association, location map and apply references
+        return new(page, slot, writer, values, row);
+    }
+
     private async Task<Dictionary<ulong, DmlAssociation>> CollectDmlAssociationsAsync(SqlDmlSource source,
         SqlStatementContext statement, CancellationToken cancellationToken, bool rejectMultiple)
     {
-        var plan = source.Associations;
-        long readsBefore = statement.Metrics.RowReads;
-        var target = plan.Bindings[source.TargetBinding].Source.Table!;
-        Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
-        foreach (var binding in plan.Bindings)
-        {
-            if (binding.Source.Derived is not { } derived) { continue; }
-            (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] =
-                await MaterializeRelationAsync(derived, statement, cancellationToken).ConfigureAwait(false);
-        }
-        // Source intents were prepared before wrappers and target write intents.
-        // All scans/cursors drain before row-lock waits and the physical apply gate.
-        if (plan.Bindings.Exists(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
-
-        var input = plan.Inputs[source.TargetBinding];
-        var targetFilter = ExecutionEvaluator(null, cancellationToken);
-        var frame = input.Filter is null ? null : new object?[plan.Columns.Count];
-        var targetWork = statement.Metrics.Analysis(plan.Bindings[source.TargetBinding]);
-        var identities = new Dictionary<object?[], DmlAssociation>(ReferenceEqualityComparer.Instance);
-        foreach (var (location, values, writer) in EnumerateDmlTargetRows(target, input.Access, statement, cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (targetWork is not null) { targetWork.Candidates++; }
-            if (frame is not null)
-            {
-                values.CopyTo(frame, plan.Bindings[source.TargetBinding].Offset);
-                if (!targetFilter.Matches(input.Filter, frame)) { continue; }
-            }
-            var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
-            memory.Retain(values);
-            memory.Reserve(128); // identity record, dictionary growth and target-input reference
-            identities.Add(values, new(location.PageId, location.SlotIndex, writer, values, values));
-            statement.Metrics.RecordDmlTargetRows(identities.Count);
-        }
         var result = new Dictionary<ulong, DmlAssociation>();
-        var sharedColumns = new bool[plan.Columns.Count];
-        var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, sharedColumns);
-        // The extra slot retains the original target array by reference through join clones,
-        // independent of equal user values, self joins, hidden USING inputs or loop direction.
-        await foreach (var row in EnumerateJoinRowsAsync(plan, statement, sharedColumns, cancellationToken,
-            derivedRows, (source.TargetBinding, [.. identities.Keys])).ConfigureAwait(false))
+        await foreach (var row in DmlRowsAsync(source.Associations, statement, cancellationToken).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await PrepareSubqueriesAsync(plan.Where, row, statement, cancellationToken).ConfigureAwait(false);
-            if (!evaluator.Matches(plan.Where, row)) { continue; }
-            var identity = identities[(object?[])(plan.Tree is null ? row[^1] : row[^2])!];
-            ulong key = SqlRecordLocation.Pack(identity.PageId, identity.SlotIndex);
+            var (key, _) = SqlRecordLocation.Read(row, source.Target.HiddenOrdinal);
             if (result.ContainsKey(key))
             {
                 if (rejectMultiple)
                 {
+                    var target = source.Target.Source.Table!;
                     throw new SqlExecutionException(SqlExecutionException.DmlMultipleSourceMatchesCode, string.Format(CultureInfo.CurrentCulture,
                         ErrorMessages.DmlMultipleSourceMatches, target.Schema, target.Name));
                 }
                 continue;
             }
-            // Decode owns these binary cells; neither SET nor RETURNING may mutate retained
-            // source buffers. Their evaluators request detached binary values on delivery.
-            var memory = statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!;
-            memory.Retain(row);
-            memory.Reserve(192); // association record, dictionary growth and apply references
-            result.Add(key, identity with { Values = row });
+            statement.Metrics.DmlMemory(_definitions.StatementMemoryBudget)!.Retain(row);
+            result.Add(key, RetainTarget(source.Target, row, statement));
+            statement.Metrics.RecordDmlTargetRows(result.Count);
         }
-        statement.Metrics.DmlAssociationRowReads = statement.Metrics.RowReads - readsBefore;
         return result;
     }
 
-    // Joined collection needs the decoded writer as well as values. Keep this richer cursor
-    // separate so ordinary DML's iterator state and allocation budget do not grow by a stamp.
-    private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values, TransactionSequence Writer)> EnumerateDmlTargetRows(
-        SqlCatalogTable table, SqlAccessPath access, SqlStatementContext statement, CancellationToken cancellationToken)
+    // Source intents precede the write intents. Only selected frames survive this enumeration.
+    private async IAsyncEnumerable<object?[]> DmlRowsAsync(SqlJoinPlan plan, SqlStatementContext statement,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var snapshot = statement.Snapshot;
-        if (access is SqlIndexSeekPath seek && TryResolveSeekTree(table, seek.Index, out var index))
+        if (plan.IsEmpty) { yield break; }
+        long readsBefore = statement.Metrics.RowReads;
+        Dictionary<SqlDerivedRelation, List<object?[]>>? derivedRows = null;
+        foreach (var binding in plan.Bindings)
         {
-            statement.Metrics.AccessPath = $"seek:{seek.Index.Name}";
-            var bound = _definitions.Get(table, cancellationToken);
-            var range = BuildSeekRange(table, seek, bound.GetKey(seek.Index.ColumnNames).Ordinals);
-            var cursor = index.OpenCursor(snapshot, range, reverse: seek is SqlOrderedIndexPath { Reverse: true }, cancellationToken: cancellationToken);
-            try
-            {
-                while (cursor.MoveNextAsync(cancellationToken).GetAwaiter().GetResult())
-                {
-                    statement.Metrics.RecordsExamined++;
-                    var (pageId, slotIndex) = SqlRecordLocation.Unpack(cursor.CurrentEntryReference);
-                    if (!_storage.TryReadRecord(pageId, slotIndex, table.ObjectId, out var record)) { continue; }
-                    if (!MustDecode(record.Span, table, snapshot)) { continue; }
-                    var values = DecodeRow(record, pageId, slotIndex, table, bound.MissingValues, out var writer, out _);
-                    yield return ((pageId, slotIndex), values, writer);
-                }
-            }
-            finally { cursor.DisposeAsync().GetAwaiter().GetResult(); }
-            yield break;
+            if (binding.Source.Derived is not { } derived) { continue; }
+            (derivedRows ??= new(ReferenceEqualityComparer.Instance))[derived] =
+                await MaterializeDmlSourceAsync(derived, statement, cancellationToken).ConfigureAwait(false);
         }
-
-        statement.Metrics.AccessPath = "scan";
-        foreach (var row in ScanVersions(table, cancellationToken, statement.Metrics, snapshot))
+        if (plan.Bindings.Exists(binding => binding.Source.View is not null)) { _ = statement.RequireCatalogSnapshot(); }
+        var shared = new bool[plan.Columns.Count];
+        var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken, shared);
+        if (statement.ExecutionSession is { } owner) { statement = statement.WithSession(owner); }
+        await foreach (var row in EnumerateJoinRowsAsync(plan, statement, shared, cancellationToken, derivedRows,
+            streamRoot: true, spillOwner: statement.Session).ConfigureAwait(false))
         {
-            yield return (row.Location, row.Values, row.Writer);
+            cancellationToken.ThrowIfCancellationRequested();
+            await PrepareSubqueriesAsync(plan.Where, row, statement, cancellationToken).ConfigureAwait(false);
+            if (evaluator.Matches(plan.Where, row)) { yield return row; }
+        }
+        statement.Metrics.DmlAssociationRowReads = statement.Metrics.RowReads - readsBefore;
+    }
+
+    // A relation that a joined write reads is a query of its own. It has the operators and the temporary
+    // files of a SELECT, and the ledger of the write does not count its hash tables.
+    private async Task<List<object?[]>> MaterializeDmlSourceAsync(SqlDerivedRelation relation, SqlStatementContext statement,
+        CancellationToken cancellationToken)
+    {
+        if (RecursiveState is not null) { return await MaterializeRelationAsync(relation, statement, cancellationToken).ConfigureAwait(false); }
+        if (statement.ExecutionSession is { } owner) { statement = statement.WithSession(owner); }
+        var metrics = statement.Metrics;
+        var write = metrics.JoinedDmlStatement;
+        metrics.JoinedDmlStatement = null;
+        _expressionFlags |= writeSource;
+        try { return await MaterializeRelationAsync(relation, statement, cancellationToken).ConfigureAwait(false); }
+        finally
+        {
+            _expressionFlags = (byte)(_expressionFlags & ~writeSource);
+            metrics.JoinedDmlStatement = write;
         }
     }
 

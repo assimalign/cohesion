@@ -69,7 +69,8 @@ public sealed partial class SqlSetInnerSpillTests
                     (Architecture.Arm64 or Architecture.X64, 1) => 63552000,
                     (Architecture.Arm64 or Architecture.X64, 3) => 67080000,
                     (Architecture.Arm64 or Architecture.X64, 4) => 62304000,
-                    (Architecture.Arm64 or Architecture.X64, 9) => 45136000,
+                    // Removing the DML target argument saves 72 bytes per flat join.
+                    (Architecture.Arm64 or Architecture.X64, 9) => 45064000,
                     _ => throw new InvalidOperationException("Record the archived base for this architecture."),
                 };
                 measured.ShouldBe(expected);

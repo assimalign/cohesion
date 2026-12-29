@@ -133,9 +133,8 @@ internal sealed class SqlJsonPathExecution : IDisposable
 
     internal void ReserveArray(long bytes)
     {
-        if (bytes > _budget - (Metrics?.HashMemoryBytes ?? _reserved + _retained) + (Metrics?.Spill?.ExpressionRoom ?? 0))
-        { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         if (Metrics is { } metrics) { Charge(metrics, bytes, _budget); }
+        else if (bytes > _budget - _reserved - _retained) { throw SqlExecutionException.StatementMemoryBudget(_budget); }
         _reserved += bytes;
     }
 

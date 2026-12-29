@@ -17,6 +17,11 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 [global::System.Diagnostics.DebuggerDisplay("SqlSubqueryPlan")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSubqueryPlan.DebugView))]
 internal sealed record SqlSubqueryPlan(SqlPlan Input, IReadOnlyList<SqlSubqueryBinding> Queries) : SqlPlan{
+    /// <summary>
+    /// Gets the choice that the input makes when the values of its subqueries are known, or null when it makes none.
+    /// </summary>
+    internal SqlDeferredAccess? Deferred { get; init; }
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Sql.Internal.SqlSubqueryPlan _target;

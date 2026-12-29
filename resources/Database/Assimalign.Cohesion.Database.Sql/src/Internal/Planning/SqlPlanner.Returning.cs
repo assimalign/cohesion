@@ -36,14 +36,14 @@ internal sealed partial class SqlPlanner
     {
         if (returning is null) { return null; }
         IReadOnlyList<SqlProjection>? projections;
-        SqlWindowUsage usage;
-        using (var window = new SqlWindowBinding(_functions, collectTables: true))
+        SqlStatementUsage usage;
+        using (var binding = new SqlStatementBinding(_functions, collectTables: true))
         {
             projections = source is null ? BindReturning(returning, table, target) : BindSourceReturning(returning, source, target);
-            readsTarget |= SqlWindowBinding.Reads(table);
-            usage = window.Usage;
+            readsTarget |= SqlStatementBinding.Reads(table);
+            usage = binding.Usage;
         }
-        SqlWindowBinding.Include(usage);
+        SqlStatementBinding.Include(usage);
         return projections;
     }
 

@@ -39,7 +39,7 @@ public sealed class PostingInlineListTests
         await InsertAsync(harness, index, references[126..], word);
 
         // Assert
-        last.Length.ShouldBe(BTreeIndex.MaxPayloadLength);
+        last.Length.ShouldBe(1024);
         last[5].ShouldBe((byte)0);
         Value(harness, word.Term)[5].ShouldBe((byte)1);
         PostingPages(harness).ShouldBe(pages + 1);
@@ -71,7 +71,7 @@ public sealed class PostingInlineListTests
         lengths[0].ShouldBe(25);
         lengths[1].ShouldBe((25 + 8) * 9 / 8);
         lengths.ShouldBe(lengths.Order());
-        lengths[^1].ShouldBe(BTreeIndex.MaxPayloadLength);
+        lengths[^1].ShouldBe(1024);
         lengths.Distinct().Count().ShouldBeInRange(20, 35);
     }
 
@@ -194,7 +194,7 @@ public sealed class PostingInlineListTests
         undone[6].ShouldBe((byte)1);
         BinaryPrimitives.ReadUInt64LittleEndian(undone.AsSpan(undone.Length - 16)).ShouldBe(1UL);
         BinaryPrimitives.ReadUInt64LittleEndian(undone.AsSpan(undone.Length - 8)).ShouldBe(11UL);
-        full.Length.ShouldBe(BTreeIndex.MaxPayloadLength);
+        full.Length.ShouldBe(1024);
         BinaryPrimitives.ReadUInt64LittleEndian(full.AsSpan(^16)).ShouldBe(1UL);
         Value(harness, word.Term)[5].ShouldBe((byte)1);
         (await PostingTestModel.ReferencesAsync(index, PostingTestModel.View(), word.Term)).ShouldBe(references.Concat(more).Order());

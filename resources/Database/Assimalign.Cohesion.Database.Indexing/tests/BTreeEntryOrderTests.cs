@@ -167,12 +167,14 @@ public class BTreeEntryOrderTests
         DistinctKeys,
         DistinctReferences,
         DistinctWriters,
+        DistinctSteps,
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Entry order: separators keep only the tiebreaker that separates their neighbours")]
     [InlineData(RunShape.DistinctKeys)]
     [InlineData(RunShape.DistinctReferences)]
     [InlineData(RunShape.DistinctWriters)]
+    [InlineData(RunShape.DistinctSteps)]
     public async Task Split_Separators_ShouldKeepOnlyTheTiebreakerTheyNeed(RunShape shape)
     {
         // Arrange: 600 entries with 300-byte keys (about 25 to a leaf), which differ in
@@ -194,7 +196,8 @@ public class BTreeEntryOrderTests
             {
                 var key = shape == RunShape.DistinctKeys ? PaddedKey(i, 292) : PaddedKey(7, 292);
                 ulong reference = shape == RunShape.DistinctReferences ? (ulong)i : 99;
-                await index.InsertVersionAsync(build, key, reference, writers[i], TransactionSequence.None);
+                await index.InsertVersionAsync(build, key, reference, writers[i], TransactionSequence.None,
+                    shape == RunShape.DistinctSteps ? (uint)i : 0, default);
             }
             build.Commit();
         }
@@ -209,7 +212,8 @@ public class BTreeEntryOrderTests
         {
             RunShape.DistinctKeys => 0,
             RunShape.DistinctReferences => 1,
-            _ => 2,
+            RunShape.DistinctWriters => 2,
+            _ => 3,
         };
         separators.ShouldAllBe(separator => separator.Tiebreaker == expected);
         if (shape == RunShape.DistinctKeys)
@@ -225,7 +229,7 @@ public class BTreeEntryOrderTests
         var reader = await harness.BeginAsync();
         var scan = await ReadAsync(index, reader, IndexKeyRange.All);
         scan.Count.ShouldBe(600);
-        if (shape != RunShape.DistinctWriters)
+        if (shape is RunShape.DistinctKeys or RunShape.DistinctReferences)
         {
             ShouldBeInEntryOrder(scan);
         }
@@ -233,10 +237,10 @@ public class BTreeEntryOrderTests
 
     /// <summary>
     /// Reads the separators of every internal node under <paramref name="root"/> from
-    /// the pages (format 3: kind at 3, entry count at 4, leftmost child at 24, directory
+    /// the pages (format 4: kind at 3, entry count at 4, leftmost child at 24, directory
     /// at 32; an internal entry is <c>[u16 keyLen | tiebreaker &lt;&lt; 14][key][8 bytes
-    /// per tiebreaker attribute][i64 child]</c>): the tiebreaker attributes each keeps
-    /// and its key length. Every page visited must carry the format-3 stamp.
+    /// per reference and writer][4 bytes for a step][i64 child]</c>): the tiebreaker attributes each keeps
+    /// and its key length. Every page visited must carry the format-4 stamp.
     /// </summary>
     private static List<(int Tiebreaker, int KeyLength)> ReadSeparators(Storage.Storage storage, long root)
     {
@@ -249,7 +253,7 @@ public class BTreeEntryOrderTests
             long pageId = pending.Pop();
             using var handle = storage.PageManager.GetPage(pageId);
             var body = handle.Page.AsBodySpan();
-            LegacyBTreePages.IsCurrentNode(body).ShouldBeTrue($"page {pageId} carries the format-3 stamp");
+            LegacyBTreePages.IsCurrentNode(body).ShouldBeTrue($"page {pageId} carries the format-4 stamp");
 
             if (body[3] != 2)
             {
@@ -265,7 +269,7 @@ public class BTreeEntryOrderTests
                 int tiebreaker = field >> 14;
                 int keyLength = field & 0x3FFF;
                 separators.Add((tiebreaker, keyLength));
-                pending.Push(BinaryPrimitives.ReadInt64LittleEndian(body[(entry + 2 + keyLength + 8 * tiebreaker)..]));
+                pending.Push(BinaryPrimitives.ReadInt64LittleEndian(body[(entry + 2 + keyLength + (tiebreaker == 3 ? 20 : 8 * tiebreaker))..]));
             }
         }
 
@@ -324,8 +328,8 @@ public class BTreeEntryOrderTests
         // Erase removes exactly the version its writer names.
         using (var undo = harness.Storage.BeginTransaction())
         {
-            await index.EraseAsync(undo, key, reference, writers[300]);
-            await index.EraseAsync(undo, key, reference, writers[300]); // already gone: a no-op
+            await index.EraseAsync(undo, key, reference, new(writers[300], 0));
+            await index.EraseAsync(undo, key, reference, new(writers[300], 0)); // already gone: a no-op
             undo.Commit();
         }
         (await VisibleCountAsync()).ShouldBe(1);
@@ -393,7 +397,7 @@ public class BTreeEntryOrderTests
         {
             for (int i = 540; i < 600; i++)
             {
-                await index.EraseAsync(undo, key, reference, writers[i]);
+                await index.EraseAsync(undo, key, reference, new(writers[i], 0));
             }
             undo.Commit();
         }
@@ -524,7 +528,7 @@ public class BTreeEntryOrderTests
 
     /// <summary>
     /// Descends from <paramref name="root"/> along the first or the last child of every
-    /// internal node (format 3: kind at 3, entry count at 4, leftmost child at 24,
+    /// internal node (format 4: kind at 3, entry count at 4, leftmost child at 24,
     /// directory at 32).
     /// </summary>
     private static long DescendEdge(Storage.Storage storage, long root, bool rightmost)
@@ -549,7 +553,7 @@ public class BTreeEntryOrderTests
 
             int entry = BinaryPrimitives.ReadUInt16LittleEndian(body[(32 + 2 * (count - 1))..]);
             int field = BinaryPrimitives.ReadUInt16LittleEndian(body[entry..]);
-            current = BinaryPrimitives.ReadInt64LittleEndian(body[(entry + 2 + (field & 0x3FFF) + 8 * (field >> 14))..]);
+            current = BinaryPrimitives.ReadInt64LittleEndian(body[(entry + 2 + (field & 0x3FFF) + ((field >> 14) == 3 ? 20 : 8 * (field >> 14)))..]);
         }
     }
 
@@ -756,7 +760,7 @@ public class BTreeEntryOrderTests
 
         using (var undo = recovered.Storage.BeginTransaction())
         {
-            await recoveredIndex.EraseAsync(undo, key, 20_000, writer.Sequence);
+            await recoveredIndex.EraseAsync(undo, key, 20_000, new(writer.Sequence, 0));
             undo.Commit();
         }
 

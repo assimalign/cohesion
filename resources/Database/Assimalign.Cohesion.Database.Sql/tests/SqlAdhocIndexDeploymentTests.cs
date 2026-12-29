@@ -243,7 +243,7 @@ public sealed class SqlAdhocIndexDeploymentTests
 
         string projection = $"SELECT Id, Bucket, {index.Column} FROM items WHERE ";
         string query = projection + $"{index.Filter} ORDER BY Id";
-        string scan = projection + $"({index.Filter}) OR FALSE ORDER BY Id";
+        string scan = projection + $"COALESCE({index.Filter}, FALSE) ORDER BY Id";
         (await RowsAsync(session, "EXPLAIN ANALYZE " + query, cancellationToken)).ShouldContain(row =>
             Equals(row[3], "dbo.items") && Equals(row[4], indexName));
         await AssertScanAsync(session, scan, cancellationToken);
@@ -282,7 +282,7 @@ public sealed class SqlAdhocIndexDeploymentTests
         registration.ObjectId.ShouldBe(table.ObjectId);
         registration.Definition.IsUnique.ShouldBe(index.Unique);
         database.IndexManager.TryGetIndex(table.ObjectId, name, out var tree).ShouldBeTrue();
-        string scan = $"SELECT Id FROM items WHERE ({index.Predicate ?? "TRUE"}) OR FALSE ORDER BY Id";
+        string scan = $"SELECT Id FROM items WHERE COALESCE({index.Predicate ?? "TRUE"}, FALSE) ORDER BY Id";
         await AssertScanAsync(session, scan, cancellationToken);
         var expected = (await RowsAsync(session, scan, cancellationToken)).Select(row => (int)row[0]!).ToArray();
         int[] keyOrdinals = index.Columns.Select(name => Enumerable.Range(0, table.Columns.Count)
